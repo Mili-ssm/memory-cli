@@ -1,7 +1,8 @@
 //! Python semantics the record loaders must reproduce: `str.strip`, `str.splitlines` and `float`, with the error a
-//! Python exception carries. Nothing here is general. Submodules: `quote` (`urllib.parse.unquote`), `dates` (`datetime.date.fromisoformat`), `json`
+//! Python exception carries. Nothing here is general. Submodules: `chars` (`\w` and other character classes of Python 3.12), `quote` (`urllib.parse.unquote`), `dates` (`datetime.date.fromisoformat`), `json`
 //! (`json.loads`), `repr` (`repr` of floats and strings), `textwrap` (`fill`), `html_text` (`html_to_text`: `html.parser` and `html.unescape`); the `repr` and `str` of a loaded value live in `yaml::python`.
 
+pub mod chars;
 pub mod dates;
 pub mod html_text;
 pub mod int;

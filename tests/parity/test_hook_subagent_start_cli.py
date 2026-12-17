@@ -10,7 +10,6 @@ refuse without touching the machine. Skipped when the Rust binary or the `mem-py
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import sysconfig

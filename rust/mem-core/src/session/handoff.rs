@@ -1,11 +1,8 @@
 //! The handoff block an agent writes at the end of a compaction summary (`session/handoff.py`): the instruction that
 //! asks for it, its parse, and the mismatches reported against it.
 //!
-//! Python's `re` and `str` methods are Unicode-aware. `\w` is `str.isalnum()` or `_` there; this port reads it with
-//! Rust's `char::is_alphanumeric`, which differs only for combining marks and symbols that Unicode lists as alphabetic
-//! (Python's `isalpha` is letters only) and for characters newer than Python 3.12's Unicode 15.0: such a character after
-//! `.md` or `none` is the one place the two readers could differ, and neither answer is wrong for a hook that only
-//! counts items.
+//! Python's `re` and `str` methods are Unicode-aware. `\w` is read with `py::chars::is_word`, the table of Python 3.12
+//! (Unicode 15.0), so a character after `.md` or `none` is a word character exactly when Python says so.
 
 use crate::files::resolve;
 use std::path::{Path, PathBuf};
@@ -84,7 +81,7 @@ fn is_letter(c: char, letter: char) -> bool {
 
 /// `\w` of the character after a match: false at the end.
 fn is_word(next: Option<char>) -> bool {
-    next.is_some_and(|c| c == '_' || c.is_alphanumeric())
+    next.is_some_and(crate::py::chars::is_word)
 }
 
 /// The text after `word` when `text` starts with it, letter by letter under `re.IGNORECASE`; `word` is lower case ASCII.

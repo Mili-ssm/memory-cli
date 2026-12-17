@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING
 import pytest
 from parity.post_compact_world import (
     BAD_HOST,
-    DEFERRED,
     HELD_LIMIT,
     NATIVE,
     PREFLIGHT,
@@ -226,21 +225,6 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(post_commands, tmp
 
 
 @POSIX
-@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
-def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(
-    case, post_commands, tmp_path
-):
-    data, kw, _ = DEFERRED[case]
-    expected = side(post_commands["python"], tmp_path / "python", data, **kw)
-    assert side(post_commands["rust"], tmp_path / "rust", data, **kw) == expected
-    code, out, err, files = side(post_commands["lone"], tmp_path / "lone", data, **kw)
-    assert code != 0 and out == b""
-    assert "mem-py" in err
-    assert not any(name.endswith("log.jsonl") for name in files)
-    assert files == untouched(tmp_path / "fresh")
-
-
-@POSIX
 def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(
     post_commands, tmp_path
 ):
@@ -294,14 +278,6 @@ def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_re
     held = side(post_commands["lone"], tmp_path / "held", data, hold=True, **kw)
     assert held[:3] == expected[:3]
     assert not any(name.endswith("log.jsonl") for name in expected[3])
-
-
-@POSIX
-@pytest.mark.parametrize("case", [c for c, v in DEFERRED.items() if v[2]])
-def test_a_call_decided_before_stdin_is_read_does_not_read_it(case, post_commands, tmp_path):
-    data, kw, _ = DEFERRED[case]
-    code, out, err, _ = side(post_commands["lone"], tmp_path / "lone", data, hold=True, **kw)
-    assert code != 0 and out == b"" and "mem-py" in err
 
 
 @WINDOWS

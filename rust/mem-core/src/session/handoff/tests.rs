@@ -1,7 +1,8 @@
 #[cfg(unix)]
 use super::mismatches;
 use super::{
-    Found, field, has_marker, names_plan, parse, plan_token, says_none, split_lines, unrecorded,
+    Found, field, has_marker, is_word, names_plan, parse, plan_token, says_none, split_lines,
+    unrecorded,
 };
 
 #[test]
@@ -60,6 +61,16 @@ fn none_needs_a_word_boundary_and_a_class_for_a_non_ascii_neighbour() {
     assert!(!says_none("none\u{e9}"));
     // a letter of another script is a word character, as Python's `\w` reads it
     assert!(!says_none("none\u{5d0}"));
+    assert!(!says_none("nonex"));
+}
+
+#[test]
+fn a_word_character_is_the_one_of_python_3_12() {
+    // a Devanagari vowel sign is alphabetic to Rust but no word character to Python 3.12
+    assert!(!is_word(Some('\u{93e}')));
+    assert!(is_word(Some('a')));
+    assert!(is_word(Some('_')));
+    assert!(!is_word(None));
 }
 
 #[test]
@@ -72,6 +83,8 @@ fn a_plan_token_is_the_first_markdown_name_not_in_a_url() {
     assert_eq!(token("https://h/p.md"), None);
     assert_eq!(token("a.md.md b.md").as_deref(), Some("a.md.md"));
     assert_eq!(token("x.md\u{5d0}"), None);
+    assert_eq!(token("x.md\u{93e}").as_deref(), Some("x.md"));
+    assert_eq!(token("x.mdz"), None);
     assert!(!names_plan("no plan"));
 }
 

@@ -21,17 +21,20 @@ fn in_ranges(ranges: &[(u32, u32)], c: char) -> bool {
 }
 
 /// `\w` of a str pattern in Python 3.12: `str.isalnum()` or `_`.
-pub(super) fn is_word(c: char) -> bool {
+#[must_use]
+pub fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || (!c.is_ascii() && in_ranges(&unicode15::WORD, c))
 }
 
 /// Whether Unicode 15.0 assigns `c`; an unassigned character is no letter to Python 3.12 and drops out of a handle.
-pub(super) fn is_assigned(c: char) -> bool {
+#[must_use]
+pub fn is_assigned(c: char) -> bool {
     c.is_ascii() || in_ranges(&unicode15::ASSIGNED, c)
 }
 
 /// The closing quotes and brackets that may follow the punctuation of a sentence (`units._CLOSERS`).
-pub(super) fn is_closer(c: char) -> bool {
+#[must_use]
+pub fn is_closer(c: char) -> bool {
     matches!(
         c,
         '"' | '\'' | '\u{201d}' | '\u{2019}' | ')' | ']' | '\u{bb}'

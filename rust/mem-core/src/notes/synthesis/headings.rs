@@ -1,8 +1,8 @@
 //! The headings of a synthesis file as `syntheses/document.py` `_scan` reads them: the `## ` lines after the
 //! frontmatter, outside fenced code, and the handle a heading gives.
 
-use super::chars::is_assigned;
 use crate::py;
+use crate::py::chars::is_assigned;
 use unicode_normalization::UnicodeNormalization;
 
 /// `document._H2` on a line: the heading of a `## ` line.

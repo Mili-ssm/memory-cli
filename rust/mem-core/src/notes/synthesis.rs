@@ -19,7 +19,6 @@
 //! `mem check` needs (the syntheses that load, whether a part has a problem) is in `verdict.rs`.
 
 mod change;
-mod chars;
 mod code;
 mod conserve;
 mod covered;

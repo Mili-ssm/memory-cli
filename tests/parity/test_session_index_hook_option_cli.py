@@ -223,6 +223,7 @@ INPUTS = {
     "bom": b"\xef\xbb\xbf" + b'{"source": "bom"}',
     "no-source": b"{}",
     "source-number": b'{"source": 7}',
+    "nan-in-the-payload": b'{"cwd": NaN, "source": "nan"}',
     "source-null": b'{"source": null}',
     "source-unicode": json.dumps({"source": 'café \U0001f600 \u2028 "q" \\'}).encode(),
     "source-ascii-escapes": b'{"source": "caf\\u00e9 \\ud83d\\ude00 \\n\\t"}',
@@ -335,7 +336,6 @@ def test_the_plugin_root_record_is_kept_when_current(commands, shared, tmp_path)
 
 HANDED_OVER = {
     "invalid-utf8": b'{"source": "a\xffb"}',
-    "nan": b'{"cwd": NaN, "source": "nan"}',
     "lone-surrogate": b'{"source": "\\ud800"}',
     "cwd-trailing-slash": None,  # filled in by the test: the project folder and a slash
     "cwd-dot": None,

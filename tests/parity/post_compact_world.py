@@ -99,6 +99,12 @@ NATIVE = {
     "unicode-text": summary("résumé — café\nHANDOFF\ntask: 中\nplan: café.md"),
     "re-ignorecase-letters": summary("HANDOFF\ntaſk: a\nunverıfied: b\nplan: x.md"),  # ruff: ignore[ambiguous-unicode-character-string] - the characters are the case
     "word-letter-after-md": summary(block("plan.mdé")),
+    "unknown-word-class-after-md": summary(block("plan.mdא")),
+    "unknown-word-class-after-none": summary("not yet recorded: noneא\n"),
+    "vowel-sign-after-md": summary(block("plan.md\u093e")),
+    "vowel-sign-after-none": summary("not yet recorded: none\u093e\n"),
+    "nul-in-plan": summary(block("a\x00.md")),
+    "json-nan": {"compact_summary": "x", "n": float("nan")},
     "symbol-after-md": summary(block("plan.md— gone")),
     "no-summary": {"trigger": "auto"},
     "summary-not-text": {"compact_summary": 3},
@@ -128,11 +134,4 @@ PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
 BAD_HOST = {
     "host-other": ("post-compact", "--host", "other"),
     "host-missing-value": ("post-compact", "--host"),
-}
-# What the binary hands to Python: `before` is true when it decides before standard input is read.
-DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
-    "unknown-word-class-after-md": (summary(block("plan.mdא")), {}, False),
-    "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
-    "nul-in-plan": (summary(block("a\x00.md")), {}, False),
-    "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
 }
