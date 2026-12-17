@@ -25,7 +25,7 @@ pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 use super::command::{Outcome, defer_unported, done, refuse_unreachable};
 use super::lifetimes::PROJECT_FILE;
 use super::locations::{Locations, Refusal, git_remotes, register};
-use crate::config::{Env, data_dir, resolve_store};
+use crate::config::{self, Env, data_dir, resolve_store};
 use crate::files::{os_message, resolve};
 use crate::platform::locks;
 use crate::platform::safe_io::replace_file;
@@ -247,14 +247,34 @@ fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
     if register::plan(req.env, project, req.today).is_err() {
         return defer_unported("a registry or store this port cannot write");
     }
-    if write_lock::held_in_state(req.env, None, || ()).is_err() {
+    if !lock_can_be_taken(req.env) {
         return defer_unported("the write lock cannot be taken");
     }
     Ok(())
 }
 
+/// Takes the write lock once to see whether it can be, leaving no folder or file that was not there: a refusal
+/// that follows (the merge driver) happens in Python before it takes the lock.
+fn lock_can_be_taken(env: &Env) -> bool {
+    let lock = config::state_dir(env).map(|folder| (folder.join(write_lock::LOCK_NAME), folder));
+    let existed = lock
+        .as_ref()
+        .map(|(file, folder)| (file.exists(), folder.exists()));
+    let taken = write_lock::held_in_state(env, None, || ()).is_ok();
+    if let (Some((file, folder)), Some((had_file, had_folder))) = (lock, existed) {
+        if !had_file {
+            let _ = std::fs::remove_file(file);
+        }
+        if !had_folder {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+    taken
+}
+
 /// `locations.linked` as `mem projects link` answers it: the link, a recording to make, or the refusal Python raises.
 fn resolve_link(
+    req: &Request<'_>,
     locations: &Locations<'_>,
     project: &Path,
     local: &Path,
@@ -265,6 +285,10 @@ fn resolve_link(
         // Python records the link it found in the registry while its tracked-files guard asks where the memories
         // are (`memory_folder`), so the guard then finds them in the store.
         Err(Refusal::Records(link)) => {
+            // known now, so a registry this port cannot write is handed over before the merge driver is set
+            if register::plan(req.env, project, req.today).is_err() {
+                return defer_unported("a registry or store this port cannot write");
+            }
             early.records = Some((project.to_path_buf(), link.slug.clone()));
             Ok(Some(link))
         }
@@ -272,7 +296,7 @@ fn resolve_link(
         // without it, from `_linked_record`, after the driver.
         Err(Refusal::Unreachable(Some(message))) => {
             if std::fs::symlink_metadata(local).is_err() {
-                early.driver_for(&early.store.clone())?;
+                early.driver_for()?;
             }
             Err(refuse_unreachable(&message))
         }
@@ -294,7 +318,8 @@ struct Early {
 
 impl Early {
     /// `_merge_driver_ready` is due, unless the clone cannot be told apart from Python's view of it.
-    fn driver_for(&mut self, store: &Path) -> Result<(), Outcome> {
+    fn driver_for(&mut self) -> Result<(), Outcome> {
+        let store = &self.store;
         match sync::projects_routing(store) {
             Routing::NotARepo | Routing::Covered => Ok(()),
             Routing::Unreadable => defer_unported("an attributes file that is not UTF-8"),
@@ -339,13 +364,13 @@ fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
     let local = project.join(super::PROJECT_DIR);
     let (files, _) = local_files(&local)?;
     early.local_first = std::fs::symlink_metadata(&local).is_ok();
-    let current = resolve_link(&locations, &project, &local, early)?;
+    let current = resolve_link(req, &locations, &project, &local, early)?;
     if current.is_none() {
         tracked_guard(&project, &local)?;
     } else if local.join(".git").exists() {
         return defer_unported("a project folder this port does not move");
     }
-    early.driver_for(&store)?;
+    early.driver_for()?;
     let remotes = match git_remotes(&project, req.env) {
         Ok(Some(remotes)) => remotes,
         Ok(None) => {

@@ -103,6 +103,22 @@ fn a_float_year_is_looked_for_as_python_writes_it() {
 }
 
 #[test]
+fn a_float_year_is_not_looked_for_as_another_number() {
+    // Python's regex finds none of these: `2020.0` is not `2020`, `-1.5` needs a word character before the
+    // sign, and `1e+22` is not written out in digits.
+    for (year, text) in [
+        (2020.0, "Smith 2020"),
+        (-1.5, "Smith 1.5"),
+        (-1.5, "Smith -1.5"),
+        (1e22, "Smith 10000000000000000000000"),
+    ] {
+        let cites = knowledge("k/a.md", "A", text);
+        let found = mentions(vec![paper("l/p.md", Value::Float(year)), cites], "l/p.md");
+        assert_eq!(found.unwrap(), Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
 fn text_outside_the_reproduced_ranges_is_left_to_python() {
     let subject = knowledge("k/a.md", "Retry the cache queue", "");
     let accented = knowledge("k/b.md", "B", "na\u{ef}ve");

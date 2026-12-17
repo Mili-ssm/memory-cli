@@ -194,6 +194,7 @@ def build_matcher(root: Path) -> None:
         ("m-cr", "Smith 2022\rsmith\r2022 and J.\r2020 Brown\r1040"),
         ("m-control", "retry\x01the\x02cache\x1fqueue and smith\x01\x7f2022 Brown\x0c2020"),
         ("m-float", "Brown x-1.5 and Brown 1e+22 and Brown 1.5"),
+        ("m-float-int", "Brown 2020 and Brown 1.5 and Brown 10000000000000000000000"),
         ("m-year", "Brown 1040 Brown 02020 Brown 2020 Brown 2020.0 Brown None"),
         ("m-nbsp-link", "[x](\u00a0subject.md\u00a0) smith 2022 [y](\u2028linked.md\u2029)"),
         ("m-gap-40", "smith " + "z" * 38 + " 2022"),

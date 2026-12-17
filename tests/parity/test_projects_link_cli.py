@@ -362,9 +362,12 @@ def defers(rig, args, setup=None, **options):
     work = reset(machine, tmp_path / "m")
     if setup is not None:
         setup(work)
-    before = seen(work)
+    before, routing = seen(work), routing_of(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert seen(work) == before, "the binary wrote before it deferred"
+    assert routing_of(work) == routing, (
+        "the binary changed the clone of the store before it deferred"
+    )
     assert handed_over(args, code, err)
 
 
@@ -372,6 +375,15 @@ def git_store(work: Path) -> None:
     subprocess.run(
         ["git", "-C", str(store_of(work)), "init", "-q"], check=True, capture_output=True
     )
+
+
+def config_locked(work: Path) -> None:
+    put(store_of(work) / ".git" / "config.lock", "")
+
+
+def non_utf8_attributes(work: Path) -> None:
+    git_store(work)
+    put(store_of(work) / ".git" / "info" / "attributes", b"\xff\xfe\n")
 
 
 def symlinked_file(work: Path) -> None:
@@ -468,6 +480,14 @@ DEFERRED = {
         {},
     ),
     "unreadable-store-project": (LINK, broken_link, {}),
+    # Python's `read_text` raises on the attributes: its answer is its own
+    "git-store-with-attributes-that-are-not-utf8": (LINK, non_utf8_attributes, {}),
+    # nothing tells the port whether Python could register the driver
+    "git-store-without-git-on-the-path": (
+        LINK,
+        git_store,
+        {"env": {"MEM_PROJECT": "ROOT/home/proj", "PATH": "/nonexistent-bin"}},
+    ),
 }
 
 
@@ -597,10 +617,17 @@ def routing_of(work: Path) -> dict[str, str | None]:
 
     driver = value("merge.mem-memory.driver")
     attributes = store_of(work) / ".git" / "info" / "attributes"
+    tail = None
+    if driver is not None:
+        # the prefix differs on purpose (Rust registers its own binary, Python its interpreter): compare the tail
+        assert "history merge-file" in driver, driver
+        tail = driver[driver.find("history merge-file") :]
     return {
-        "attributes": attributes.read_text(encoding="utf-8") if attributes.is_file() else None,
+        "attributes": attributes.read_bytes().decode("utf-8", "surrogateescape")
+        if attributes.is_file()
+        else None,
         "name": value("merge.mem-memory.name"),
-        "driver": None if driver is None else driver[driver.find("history merge-file") :],
+        "driver": tail,
     }
 
 
@@ -618,15 +645,16 @@ GIT_STORES = {
     "files-move": (together(git_store, local(**{"a.md": MEMORY.format("A")})), None),
     "link-exists": (together(git_store, FLAGGED), None),
     # Python raises from `_linked_record` after the driver without `.memory/`, from the guard before it with
+    # `.memory/`: either way the driver is registered first, and the refusal follows
+    # git cannot lock the clone's configuration: the driver is not set, Python suppresses it and refuses
+    "config-locked": (together(git_store, config_locked), 2),
     "unreachable-without-memories": (together(git_store, flagged("old")), 1),
     "unreachable-with-memories": (together(git_store, flagged("old"), local(**{"a.md": "a\n"})), 1),
 }
 
 
 @pytest.mark.parametrize("case", sorted(GIT_STORES))
-def test_a_git_store_gets_its_merge_driver_before_the_link_as_python_sets_it(
-    case, lone, machine, tmp_path
-):
+def test_a_git_store_gets_its_merge_driver_as_python_sets_it(case, lone, machine, tmp_path):
     setup, code = GIT_STORES[case]
     calls = [Call(LINK)]
     work = tmp_path / "m"
@@ -696,4 +724,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup, options = DEFERRED[case]
+    # `ROOT` is the machine's folder, which `environment` moves to each copy
+    env = {k: v.replace("ROOT", str(machine.root)) for k, v in options.get("env", {}).items()}
+    options = {**options, "env": env} if env else options
     defers((lone, beside, machine, tmp_path), args, setup, **options)
