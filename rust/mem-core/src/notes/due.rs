@@ -2,7 +2,7 @@
 //! within half a year (`notes/due.py`: `due_counts`, `_retest_lines`, `_reread_lines`; `notes/note.py`:
 //! `load_topics`, `ancestors`, `descendants`, `root_of`).
 
-mod requirements;
+pub(in crate::notes) mod requirements;
 
 use super::Note;
 use super::discover::discover_notes;
@@ -26,7 +26,7 @@ fn text<'a>(meta: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// `_iso_date` of a text: days since the epoch of a `YYYY-MM-DD` that is a real date.
-fn iso_days(value: &str) -> Option<i64> {
+pub(in crate::notes) fn iso_days(value: &str) -> Option<i64> {
     let shaped = value.len() == 10
         && value.bytes().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {

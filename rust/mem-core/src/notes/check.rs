@@ -134,7 +134,7 @@ pub fn check(root: &Path) -> Result<Vec<Problem>, Stop> {
         problems.extend(stale_indexes(root, &notes, topics)?);
     }
     references::placeholders(&context, &mut problems);
-    tree::requirements_file(root)?;
+    tree::requirements_file(root, &mut problems)?;
     tree::file_size(&context, &mut problems)?;
     references::handles(&context, &mut problems);
     references::syntheses(&context, &mut problems)?;

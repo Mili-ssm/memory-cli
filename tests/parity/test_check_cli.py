@@ -123,6 +123,30 @@ def part_of(root: Path, value: str) -> None:
     edit(root, KNOW, "origin: literature\n", f"origin: literature\npart_of: {value}\n")
 
 
+def superseded(root: Path) -> None:
+    edit(root, KNOW, "origin: literature\n", "origin: literature\nsuperseded_by: nonesuch\n")
+
+
+# Rows: a valid one, a duplicate id, one with five cells, a bad date, unknown intents (one, then two), an empty
+# `Serves`, a code span holding a pipe, an indented row, and an intent row that repeats an id.
+REQUIREMENTS_TABLE = (
+    "# Requirements\n\n"
+    "| I-1 | An intent | | | | |\n"
+    "| I-2 | Another | | | | |\n"
+    "| I-1 | Repeated intent | | | | |\n"
+    "| C-1 | Fine | I-1, I-2 | x | y | 2026-01-01 |\n"
+    "| C-1 | Repeated | I-1 | x | y | 2026-01-01 |\n"
+    "| C-2 | Five cells | I-1 | x | 2026-01-01 |\n"
+    "| C-3 | Bad date | I-1 | x | y | 2026-02-30 |\n"
+    "| C-4 | Unknown | I-9 | x | y | 2026-01-01 |\n"
+    "| C-5 | Two unknown | I-8,  I-9 | x | y | 2026-01-01 |\n"
+    "| C-6 | Empty serves | | x | y | nope |\n"
+    "| C-7 | A `a|b` span | I-1 | x | y | 2026-01-01 | extra |\n"
+    "  | C-8 | Indented | I-1 | x | y | 2026-01-01 |\n"
+    "| C-9 | Quote's | I-1's | x | y | 2026-01-01 |\n"
+)
+
+
 # name -> mutation of a fresh copy of the valid hub; every one of these runs natively.
 NATIVE: dict[str, Callable[[Path], object]] = {
     "synthesis-accented-heading": lambda r: synthesis(
@@ -295,16 +319,6 @@ NATIVE: dict[str, Callable[[Path], object]] = {
     "second-note-in-domain": knowledge_pair,
     "crlf-note": lambda r: write(r, KNOW, knowledge_note().replace("\n", "\r\n").encode()),
     "bom-note": lambda r: write(r, KNOW, b"\xef\xbb\xbf" + knowledge_note().encode()),
-    "synthesis-part-with-code": lambda r: synthesis(
-        r, parts="## Part A\n\nA `code` sentence.\n\nSources: https://a.b/c\n"
-    ),
-}
-
-# name -> mutation; each one holds something the binary leaves to Python.
-DEFERRED: dict[str, Callable[[Path], object]] = {
-    # the line of a duplicate key's error is not proven, so the binary leaves it to Python
-    "duplicate-key-in-note": lambda r: write(r, KNOW, "---\nclaim: a\nclaim: b\n---\nbody\n"),
-    "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
     "synthesis-part-without-sources": lambda r: synthesis(r, parts="## Part A\n\nA sentence.\n"),
     "synthesis-reference-in-summary": lambda r: synthesis(r, summary=f"It does. {SOURCE_LINK}"),
     "synthesis-reference-not-listed": lambda r: synthesis(
@@ -314,12 +328,54 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     "synthesis-source-not-a-note": lambda r: synthesis(
         r, parts="## Part A\n\nA sentence.\n\nSources: [x](../knowledge/nope.md)\n"
     ),
-    "synthesis-with-successor": lambda r: (
-        synthesis(r),
-        edit(r, KNOW, "origin: literature\n", "origin: literature\nsuperseded_by: nonesuch\n"),
+    "synthesis-source-outside-the-store": lambda r: synthesis(
+        r, parts="## Part A\n\nA sentence.\n\nSources: [x](../../elsewhere.md)\n"
+    ),
+    "synthesis-with-successor": lambda r: (synthesis(r), superseded(r)),
+    "synthesis-successor-of-a-source-only": lambda r: (
+        synthesis(r, parts=f"## Part A\n\nA sentence.\n\nSources: {SOURCE_LINK}\n"),
+        superseded(r),
+    ),
+    "synthesis-successor-in-the-summary": lambda r: (
+        synthesis(r, summary=f"It does. {SOURCE_LINK}"),
+        superseded(r),
+    ),
+    "synthesis-shown-number": lambda r: synthesis(
+        r, parts="## Part A\n\nIt replaces recurrence [3].\n\nSources: https://a.b/c\n"
+    ),
+    "synthesis-reference-without-a-sentence": lambda r: synthesis(
+        r, parts=f"## Part A\n\n{SOURCE_LINK}\n\nSources: {SOURCE_LINK}\n"
+    ),
+    "synthesis-part-with-no-text": lambda r: synthesis(r, parts="## Part A\n\n"),
+    "synthesis-sources-without-a-citation": lambda r: synthesis(
+        r, parts="## Part A\n\nA sentence.\n\nSources: none\n"
     ),
     "requirements-file": lambda r: write(r, "docs/requirements.md", "| I-1 | x |\n"),
+    "requirements-rows": lambda r: write(r, "docs/requirements.md", REQUIREMENTS_TABLE),
+    "requirements-without-rows": lambda r: write(r, "docs/requirements.md", "# Requirements\n"),
+    "requirements-not-utf8": lambda r: write(r, "docs/requirements.md", b"| C-1 | \xff |\n"),
+    "synthesis-part-with-code": lambda r: synthesis(
+        r, parts="## Part A\n\nA `code` sentence.\n\nSources: https://a.b/c\n"
+    ),
+}
+
+# name -> mutation; the binary reports the same finding (file, line, exit status) as Python but words the reason
+# of a YAML error itself, so only the part before it is compared.
+LOOSE_REASON: dict[str, Callable[[Path], object]] = {
     "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: *nothing\n---\n"),
+    "yaml-alias-before-a-parse-error-in-memory": lambda r: write(
+        r, "memories/torn.md", "---\nkind: *nothing\nclaim: [\n---\n"
+    ),
+    "yaml-duplicate-anchor-in-memory": lambda r: write(
+        r, "memories/torn.md", "---\nkind: &a x\nclaim: &a y\n---\nbody\n"
+    ),
+}
+
+# name -> mutation; each one holds something the binary leaves to Python.
+DEFERRED: dict[str, Callable[[Path], object]] = {
+    # the line of a duplicate key's error is not proven, so the binary leaves it to Python
+    "duplicate-key-in-note": lambda r: write(r, KNOW, "---\nclaim: a\nclaim: b\n---\nbody\n"),
+    "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
     "non-ascii-author": lambda r: edit(r, LIT, "Vaswani", "Vásquez"),
 }
 
@@ -400,6 +456,26 @@ def same(commands, where, args, via, *, env=None):
 @pytest.mark.parametrize("name", list(NATIVE))
 def test_native_check_prints_what_python_prints(name, commands, tmp_path):
     same(commands, (tmp_path, NATIVE[name]), [], "lone")
+
+
+def finding_of(out: str) -> list[str]:
+    """Each finding without the wording of its reason: `path:line: memory does not parse`."""
+    return [line.partition("memory does not parse:")[0] + "memory does not parse" for line in out.splitlines()]
+
+
+@pytest.mark.parametrize("name", list(LOOSE_REASON))
+def test_a_yaml_error_in_a_memory_is_the_same_finding_in_other_words(name, commands, tmp_path):
+    root = hub(tmp_path, LOOSE_REASON[name])
+    results = {
+        via: run(commands[via], root, tmp_path / f"data-{via}", [], {}) for via in ("python", "lone")
+    }
+    (code, out, err, log), (want_code, want_out, want_err, want_log) = (
+        results["lone"],
+        results["python"],
+    )
+    assert (code, err, log) == (want_code, want_err, want_log)
+    assert code == 1
+    assert finding_of(out) == finding_of(want_out) == ["memories/torn.md:1: memory does not parse"]
 
 
 @pytest.mark.parametrize("name", list(ARGUMENTS))
