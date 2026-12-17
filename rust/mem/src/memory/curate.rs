@@ -127,19 +127,27 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
     apply.then_some(Apply { safe, from })
 }
 
-/// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input.
-fn action_text(env: &Env, from: Option<&str>) -> Result<String, Deferral> {
+/// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input. The inner `Err` is
+/// the refusal message for a file that cannot be read (Python's status 2).
+fn action_text(env: &Env, from: Option<&str>) -> Result<Result<String, String>, Deferral> {
     if let Some(path) = from.filter(|path| *path != "-") {
-        return std::fs::read(path)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .or_unported("an action file this port does not read as Python does");
+        return Ok(std::fs::read(path)
+            .map_err(|error| files::io_error(Path::new(path), &error).message)
+            .and_then(|bytes| {
+                String::from_utf8(bytes).map_err(|error| {
+                    format!(
+                        "{path} is not UTF-8 text (invalid byte at offset {})",
+                        error.utf8_error().valid_up_to()
+                    )
+                })
+            }));
     }
     if !cli::environment_is_text() {
         return cli::unported("an environment this port does not read");
     }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
     stdin::stream_text(bytes, env)
+        .map(Ok)
         .or_unported("standard input this port does not decode as Python does")
 }
 
@@ -172,7 +180,10 @@ fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
         let message = "mem: curate apply runs only with --safe: there is no unsafe mode.\n";
         return Ok(cli::finish(b"", message.as_bytes(), 2));
     }
-    let text = action_text(env, asked.from)?;
+    let text = match action_text(env, asked.from)? {
+        Ok(text) => text,
+        Err(why) => return Ok(cli::finish(b"", format!("mem: {why}\n").as_bytes(), 2)),
+    };
     let actions = match parse_actions(&text) {
         Ok(actions) => actions,
         Err(why) => return Ok(cli::finish(b"", format!("mem: {why}\n").as_bytes(), 2)),

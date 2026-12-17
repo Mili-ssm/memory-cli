@@ -379,20 +379,33 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 
 
 FILES = {
-    "missing": (None, ["--from", "nowhere.txt"]),
-    "a-folder": (None, ["--from", ".."]),
-    "not-utf8": (b"merge m:a1 m:a2\n\xff\n", ["--from", f"../{ACTIONS_FILE}"]),
+    "missing": (None, ["--from", "nowhere.txt"], None),
+    "a-folder": (None, ["--from", ".."], None),
+    # Python prints the codec's words; the binary names the file and the byte it stops at
+    "not-utf8": (
+        b"merge m:a1 m:a2\n\xff\n",
+        ["--from", f"../{ACTIONS_FILE}"],
+        [ACTIONS_FILE, "UTF-8"],
+    ),
 }
 
 
 @pytest.mark.parametrize("case", list(FILES))
-def test_a_file_python_reports_on_goes_to_python(case, lone, beside, machine, tmp_path):
-    content, args = FILES[case]
-    defers(
-        (lone, beside, machine, tmp_path),
-        [*SAFE, *args],
-        setup=None if content is None else _in_home(content),
+def test_a_file_that_cannot_be_read_is_refused_with_status_2_and_no_write(
+    case, lone, machine, tmp_path
+):
+    content, args, naming = FILES[case]
+    setup = None if content is None else _in_home(content)
+    [(code, out, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call([*SAFE, *args])],
+        setup,
+        mask_files=ATTACH_STAMP,
+        refused_naming=naming,
     )
+    assert code == 2 and not out
 
 
 @pytest.mark.parametrize(
