@@ -1,6 +1,6 @@
 use super::{
-    DIVERGED_NAME, Git, MIN_STEP, PENDING_NAME, PUSH_LOCK_NAME, Start, clamp, driver_line,
-    failure_word, push_listed, start, usable,
+    DIVERGED_NAME, Git, MIN_STEP, PENDING_NAME, PUSH_LOCK_NAME, Routing, Start, clamp, driver_line,
+    failure_word, projects_routing, push_listed, start, usable,
 };
 use crate::config::Env;
 use crate::store_history::git_run::{Fault, Output};
@@ -354,4 +354,25 @@ fn a_push_that_fails_is_a_word_and_keeps_the_marker() {
     );
     assert_eq!(ready(&store, &env, &git).finish(), Some("rejected"));
     assert!(store.join(".git").join(PENDING_NAME).exists());
+}
+
+#[test]
+fn a_clone_routes_projects_only_when_its_attributes_say_so() {
+    let store = tempfile::tempdir().unwrap();
+    assert_eq!(projects_routing(store.path()), Routing::NotARepo);
+    let info = store.path().join(".git").join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    assert_eq!(projects_routing(store.path()), Routing::Missing);
+    let attributes = info.join("attributes");
+    for (bytes, routing) in [
+        (&b"memories/*.md merge=mem-memory\n"[..], Routing::Missing),
+        (
+            b"*.md text\r\nprojects/*/*.md merge=mem-memory\r\n",
+            Routing::Covered,
+        ),
+        (b"\xff\n", Routing::Unreadable),
+    ] {
+        std::fs::write(&attributes, bytes).unwrap();
+        assert_eq!(projects_routing(store.path()), routing);
+    }
 }
