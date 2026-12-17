@@ -167,8 +167,6 @@ PRE_STDIN = {
     "codex-host": {"args": ["--host", "codex"]},
     "codex-host-joined": {"args": ["--host=codex"]},
     "codex-by-environment": {"env": {"MEM_HOST": "codex"}},
-    "bad-host": {"args": ["--host", "other"]},
-    "host-without-value": {"args": ["--host"]},
     "gone-cwd": {"gone_cwd": True},
 }
 
@@ -201,6 +199,18 @@ def test_a_call_python_must_answer_is_decided_before_stdin(case, commands, tmp_p
     assert b"mem-py" in lone[2]
     assert lone[1] == b""
     assert lone[3] == []
+
+
+BAD_HOSTS = {"bad-host": ["--host", "other"], "host-without-value": ["--host"]}
+
+
+@pytest.mark.parametrize("case", BAD_HOSTS, ids=list(BAD_HOSTS))
+def test_a_bad_host_is_refused_natively_before_stdin(case, commands, tmp_path):
+    stdin = INPUTS["plain-agent"]
+    python = side(commands["python"], tmp_path / "python", stdin, args=BAD_HOSTS[case])
+    assert python[:3] == (0, b"", b"memory: hook: --host takes claude or codex\n")
+    assert python[3] == []
+    assert side(commands["lone"], tmp_path / "lone", stdin, args=BAD_HOSTS[case]) == python
 
 
 def test_a_silent_host_does_not_hang_the_hook(commands, tmp_path):

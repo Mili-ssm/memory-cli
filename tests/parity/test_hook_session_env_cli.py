@@ -461,7 +461,6 @@ DEFERRED: dict[str, tuple[dict[str, str | None], Files, bool]] = {
     "default-store-spelled-differently": ({"XDG_DATA_HOME": "<root>/home//data"}, {}, False),
     "default-store-dot-component": ({"XDG_DATA_HOME": "<root>/home/./data"}, {}, False),
     "deleted-current-folder": ({OPTION_STORE: "/s"}, {}, True),
-    "bad-host": ({OPTION_STORE: "/s"}, {}, False),
 }
 
 
@@ -470,7 +469,7 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
     case, commands, tmp_path
 ):
     env, files, gone = DEFERRED[case]
-    args = ["--host", "other"] if case == "bad-host" else []
+    args: list[str] = []
     env = {**ENV_FILE, **env}
     lone = side(commands["lone"], tmp_path / "lone", args, files=files, env=env, gone_cwd=gone)
     assert lone[0] != 0
@@ -482,7 +481,6 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
     if case in {
         "deleted-current-folder",
         "default-store-spelled-differently",
-        "bad-host",
         "default-store-dot-component",
     }:
         # Python's answer is deterministic here: the binary with `mem-py` beside it gives the same
@@ -491,3 +489,15 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
         )
         rust = side(commands["rust"], tmp_path / "rust", args, files=files, env=env, gone_cwd=gone)
         assert rust == python
+
+
+def test_a_bad_host_is_refused_natively_and_writes_nothing(commands, tmp_path):
+    """`dispatch.run` refuses before the handler: its line on stderr, exit 0, no store or env file touched."""
+    args = ["--host", "other"]
+    env = {**ENV_FILE, OPTION_STORE: "/s"}
+    python = side(commands["python"], tmp_path / "python", args, env=env)
+    lone = side(commands["lone"], tmp_path / "lone", args, env=env)
+    assert lone == python
+    assert python[:3] == (0, b"", "memory: hook: --host takes claude or codex\n")
+    machine(tmp_path / "before", {})
+    assert lone[3] == snapshot(tmp_path / "before")

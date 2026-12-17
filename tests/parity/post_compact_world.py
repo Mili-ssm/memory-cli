@@ -125,13 +125,16 @@ PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
         True,
     ),
 }
+# a bad `--host` is Python's usage refusal, answered natively (`test_a_bad_host_is_refused_natively`)
+BAD_HOST = {
+    "host-other": ("post-compact", "--host", "other"),
+    "host-missing-value": ("post-compact", "--host"),
+}
 # What the binary hands to Python: `before` is true when it decides before standard input is read.
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "unknown-word-class-after-md": (summary(block("plan.mdא")), {}, False),
     "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
     "nul-in-plan": (summary(block("a\x00.md")), {}, False),
     "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
-    "host-other": (summary("x"), {"args": ("post-compact", "--host", "other")}, True),
-    "host-missing-value": (summary("x"), {"args": ("post-compact", "--host")}, True),
     "gone-cwd": (summary(block("exists.md")), GONE, True),
 }

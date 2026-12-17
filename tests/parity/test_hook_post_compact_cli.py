@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.post_compact_world import (
+    BAD_HOST,
     DEFERRED,
     HELD_LIMIT,
     NATIVE,
@@ -237,6 +238,20 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(
     assert "mem-py" in err
     assert not any(name.endswith("log.jsonl") for name in files)
     assert files == untouched(tmp_path / "fresh")
+
+
+@POSIX
+@pytest.mark.parametrize("case", BAD_HOST, ids=list(BAD_HOST))
+def test_a_bad_host_is_refused_natively_before_stdin_with_nothing_written(
+    case, post_commands, tmp_path
+):
+    data, kw = summary("x"), {"args": BAD_HOST[case]}
+    expected = side(post_commands["python"], tmp_path / "python", data, **kw)
+    assert expected[:3] == (0, b"", "memory: hook: --host takes claude or codex\n")
+    assert side(post_commands["lone"], tmp_path / "lone", data, **kw) == expected
+    held = side(post_commands["lone"], tmp_path / "held", data, hold=True, **kw)
+    assert held[:3] == expected[:3]
+    assert expected[3] == untouched(tmp_path / "fresh")
 
 
 @POSIX
