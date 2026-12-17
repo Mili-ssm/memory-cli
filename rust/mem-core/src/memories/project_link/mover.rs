@@ -2,7 +2,7 @@
 //! copy under a temporary name, compare bytes, rename into place, then delete the source. A source is never removed
 //! before its bytes are verified at the target.
 
-use super::settings::{self, Local};
+use super::settings::{self, Local, Merge};
 use crate::memories::project_link::PROJECT_FILE;
 use crate::platform::files::replace;
 use std::io;
@@ -24,8 +24,8 @@ pub(super) struct Report {
     pub renamed: Vec<(String, String)>,
     pub left: Vec<(String, &'static str)>,
     pub ignored: Vec<String>,
-    /// `merged`: the keys of the project's settings added to a file the store already had.
-    pub merged: Vec<(String, Vec<String>)>,
+    /// `merged`: what the project's settings did to a file the store already had.
+    pub merged: Vec<(String, Merge)>,
     /// `unknown_keys`: the keys of a repository's settings that are dropped.
     pub dropped: Vec<(String, Vec<String>)>,
 }
@@ -237,8 +237,8 @@ fn place_settings(folder: &Path, project_file: &Local, report: &mut Report) -> i
             .push((PROJECT_FILE.to_owned(), dropped.clone()));
     }
     let done = settings::merge_into(&folder.join(PROJECT_FILE), added)?;
-    if let Some(keys) = done.merged {
-        report.merged.push((PROJECT_FILE.to_owned(), keys));
+    if let Some(note) = done.merged {
+        report.merged.push((PROJECT_FILE.to_owned(), note));
     }
     if done.moved {
         report.moved += 1;

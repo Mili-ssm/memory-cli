@@ -10,6 +10,7 @@
 //! that name the link (`not linked`, `not marked unlinked`).
 
 use super::mover::{self, Report};
+use super::settings;
 use super::store::{self, Link};
 use super::{
     NOT_IN_A_PROJECT, PROJECT_FILE, refuse, report_lines, run_is_busy, tree_of, writable_store,
@@ -23,6 +24,7 @@ use crate::memories::locations::{Locations, git_remotes, register};
 use crate::platform::safe_io::replace_file;
 use crate::platform::sandbox;
 use crate::platform::write_lock::{self, LockError};
+use crate::yaml::{Layout, Value, dump};
 use std::path::{Path, PathBuf};
 
 /// `project_file.MAX_BYTES`: a settings file is never written larger.
@@ -167,13 +169,13 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let local = project.join(PROJECT_DIR);
     safe_files(&local)?;
     let files = safe_files(&link.folder)?;
-    if !link.bare {
-        return defer_unported("a settings file with more than the link");
+    if !link.others.iter().all(settings::plain_setting) {
+        return defer_unported("a store settings file this port does not write back");
     }
     let text = if link.unlinked {
         None
     } else {
-        let Some(text) = store::link_text(&link, Some(req.today), &store::Settings::default())
+        let Some(text) = store::link_text(&link, Some(req.today), &store::Settings::of(&link))
         else {
             return defer_unported("a link text this port does not write");
         };
@@ -215,7 +217,22 @@ fn copy_back(plan: &Plan) -> std::io::Result<Report> {
             mover::place(&plan.link.folder, &plan.local, rel, &mut report)?;
         }
     }
+    restore_project_file(plan, &mut report)?;
     Ok(report)
+}
+
+/// `_restore_project_file`: the store's settings (not its `link:`) become the project's `mem-project.yaml` when it
+/// has none.
+fn restore_project_file(plan: &Plan, report: &mut Report) -> std::io::Result<()> {
+    let target = plan.local.join(PROJECT_FILE);
+    if plan.link.others.is_empty() || target.exists() {
+        return Ok(());
+    }
+    let kept = Value::Map(plan.link.others.clone());
+    let text = dump(&kept, Layout::Block).map_err(std::io::Error::other)?;
+    replace_file(&target, text.as_bytes(), None)?;
+    report.moved += 1;
+    Ok(())
 }
 
 fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {

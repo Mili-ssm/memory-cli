@@ -236,6 +236,43 @@ def test_unlinking_twice_finds_the_marked_link_by_its_remote(lone, machine, tmp_
     assert "identical 1" in results[1][1]
 
 
+@pytest.mark.parametrize("marked", [None, "2026-11-01"], ids=["live", "already-marked"])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "lifetimes: {forget_after: 12}\n",
+        "notes: x\nlifetimes: {forget_after: 12}\nzed: true\n",
+        "lifetimes: {forget_after: 12, keep_for: 1.5, flag: yes, nothing: ~, text: '1'}\n",
+    ],
+    ids=["lifetimes", "several-keys", "scalar-kinds"],
+)
+def test_a_store_file_with_settings_keeps_them_and_their_order(
+    extra, marked, lone, machine, tmp_path
+):
+    setup = together(
+        in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"], extra)),
+        in_store("projects/acme-app/a.md", "a\n"),
+        flagged("acme-app"),
+    )
+    if marked:
+        setup = together(
+            setup,
+            in_store(
+                "projects/acme-app/mem-project.yaml",
+                link_file(["github.com/acme/app"], extra) + f"  unlinked: {marked}\n",
+            ),
+        )
+    [(code, _, err)] = run(lone, machine, tmp_path, UNLINK, setup)
+    assert code == 0, err
+
+
+def test_a_store_file_with_the_link_between_its_settings_keeps_its_place(lone, machine, tmp_path):
+    text = "a_key: 1\nlink:\n  remotes:\n  - github.com/acme/app\n  aliases: []\nlifetimes: {forget_after: 3}\n"
+    setup = together(in_store("projects/acme-app/mem-project.yaml", text), flagged("acme-app"))
+    [(code, _, err)] = run(lone, machine, tmp_path, UNLINK, setup)
+    assert code == 0, err
+
+
 def test_an_unlinked_project_is_refused_in_the_words_of_python(lone, machine, tmp_path):
     [(code, out, err)] = run(lone, machine, tmp_path, UNLINK)
     assert (code, out, err) == (2, "", "mem: this project is not linked.\n")
@@ -440,14 +477,6 @@ DEFERRED = {
     "extra-word": ([*UNLINK, "extra"], None, {}),
     "memory-is-a-file": (UNLINK, together(linked(), memory_is_a_file), {}),
     "dropped-folder-is-a-symlink": ([*DROP, "acme-app"], symlinked_folder(True), {}),
-    "store-settings": (
-        UNLINK,
-        in_store(
-            "projects/acme-app/mem-project.yaml",
-            link_file(["github.com/acme/app"], "lifetimes: {forget_after: 12}\n"),
-        ),
-        {},
-    ),
     "unreadable-store-project": (UNLINK, together(linked(), broken_link), {}),
     "unreadable-store-project-drop": (
         [*DROP, "acme-app"],
