@@ -1152,17 +1152,11 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, 
     compare(lone, machine, tmp_path / "lone", [Call(["confirm", "decision"], where="elsewhere")])
 
 
-def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
-    lone, beside, machine, tmp_path
+def test_a_registry_with_an_integer_past_128_bits_is_written_back_as_python_writes_it(
+    lone, machine, tmp_path
 ):
     registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
-    calls = [Call(["confirm", "live-lesson"])]
-    compare(beside, machine, tmp_path / "beside", calls, seed_registry(registry))
-    work = reset(machine, tmp_path / "lone")
-    seed_registry(registry)(work)
-    before = snapshot(work)
-    [(_, _, err)] = execute(lone, machine, work, calls)
-    assert "mem-py" in err and snapshot(work) == before
+    compare(lone, machine, tmp_path, [Call(["confirm", "live-lesson"])], seed_registry(registry))
 
 
 def test_a_record_in_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):

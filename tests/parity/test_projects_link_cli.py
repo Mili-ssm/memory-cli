@@ -452,30 +452,23 @@ DEFERRED = {
     "unicode-name": ([*LINK, "--name", "café"], None, {}),
     "empty-alias": ([*LINK, "--alias", ""], None, {}),
     "git-store": (LINK, git_store, {}),
-    "project-settings-float": (
+    # `1 == 1.0` in Python: the port does not compare numbers of different types
+    "store-and-project-settings-of-different-number-types": (
         LINK,
-        local(**{"mem-project.yaml": "lifetimes: {forget_after: 1.5}\n"}),
+        together(
+            in_store(
+                "projects/acme-app/mem-project.yaml",
+                link_file(["github.com/acme/app"], "lifetimes: {a: 1}\n"),
+            ),
+            local(**{"mem-project.yaml": "lifetimes: {a: 1.0}\n"}),
+        ),
         {},
     ),
-    "project-settings-text-value": (
-        LINK,
-        local(**{"mem-project.yaml": "lifetimes: {a: 0o7}\n"}),
-        {},
-    ),
-    "project-settings-unparsed": (LINK, local(**{"mem-project.yaml": "a: [1\n"}), {}),
-    # PyYAML reads these as a bool, None and text: not whole numbers
-    "project-settings-bool": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: yes}\n"}), {}),
-    "project-settings-null": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: ~}\n"}), {}),
-    "project-settings-quoted-number": (
-        LINK,
-        local(**{"mem-project.yaml": 'lifetimes: {a: "1"}\n'}),
-        {},
-    ),
-    "store-settings": (
+    "store-settings-with-a-list": (
         LINK,
         in_store(
             "projects/acme-app/mem-project.yaml",
-            link_file(["github.com/acme/app"], "lifetimes: {forget_after: 12}\n"),
+            link_file(["github.com/acme/app"], "lifetimes: {a: [1]}\n"),
         ),
         {},
     ),
@@ -521,6 +514,13 @@ SETTINGS = {
     "not-utf-8": b"lifetimes: {a: \xff}\n",
     "too-large-to-link": f"lifetimes: {{forget_after: {'1' * 4000}}}\n",
     # YAML 1.1 forms PyYAML reads as whole numbers (80 and 1)
+    "lifetimes-float": "lifetimes: {forget_after: 1.5}\n",
+    "lifetimes-text-value": "lifetimes: {a: 0o7}\n",
+    "lifetimes-unparsed": "a: [1\n",
+    # PyYAML reads these as a bool, None and text: not whole numbers
+    "lifetimes-bool": "lifetimes: {a: yes}\n",
+    "lifetimes-null": "lifetimes: {a: ~}\n",
+    "lifetimes-quoted-number": 'lifetimes: {a: "1"}\n',
     "lifetimes-sexagesimal": "lifetimes: {a: 1:20}\n",
     "lifetimes-explicit-int-tag": "lifetimes: {a: !!int '1'}\n",
 }
@@ -538,6 +538,42 @@ def test_the_settings_file_of_the_project_is_merged_as_python_merges_it(
         put(project_of(work) / ".memory" / "mem-project.yaml", project_file)
 
     setup = together(*([store] if store else []), project, put_settings)
+    (call, _) = raw_run(lone, machine, tmp_path, LINK, setup)
+    assert call[0][0] in {0, 2}, call
+
+
+STORE_SETTINGS = {
+    "store-only": ("lifetimes: {forget_after: 12}\n", ""),
+    "same-value": ("lifetimes: {forget_after: 12}\n", "lifetimes: {forget_after: 12}\n"),
+    "other-value": ("lifetimes: {forget_after: 12}\n", "lifetimes: {forget_after: 7}\n"),
+    "other-keys-too": (
+        "only_store: 1\nlifetimes: {forget_after: 30, keep: 2}\n",
+        "# mine\nlifetimes: {forget_after: 7}\nonly_local: 2\n",
+    ),
+    "added-after-the-link": ("only_store: x\n", "lifetimes: {forget_after: 7}\n"),
+    "scalar-kinds": (
+        "lifetimes: {a: 1.5, b: yes, c: ~, d: '1'}\n",
+        "lifetimes: {a: 1.5, b: no, c: ~, d: 1}\n",
+    ),
+    "link-between": ("", "lifetimes: {forget_after: 7}\n"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(STORE_SETTINGS))
+def test_a_store_file_with_settings_is_merged_and_kept_as_python_does(
+    case, lone, machine, tmp_path
+):
+    held, brought = STORE_SETTINGS[case]
+    text = link_file(["github.com/acme/app"], held)
+    if case == "added-after-the-link":
+        text = link_file(["github.com/acme/app"]) + held
+    if case == "link-between":
+        text = "a_key: 1\n" + link_file(["github.com/acme/app"]) + "lifetimes: {forget_after: 3}\n"
+    setup = together(
+        in_store("projects/acme-app/mem-project.yaml", text),
+        flagged("acme-app"),
+        local(**{"a.md": "a\n", "mem-project.yaml": brought}),
+    )
     (call, _) = raw_run(lone, machine, tmp_path, LINK, setup)
     assert call[0][0] in {0, 2}, call
 

@@ -12,15 +12,16 @@ const PROJECTS_DIR: &str = "projects";
 const MAX_BYTES: u64 = 4 * 1024;
 
 /// One link of the store as its `mem-project.yaml` holds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Link {
     pub slug: String,
     pub folder: PathBuf,
     pub remotes: Vec<String>,
     pub aliases: Vec<String>,
     pub name: Option<String>,
-    /// The file holds no key but `link`, so rewriting it loses nothing.
-    pub bare: bool,
+    /// The other keys of the file, in order, and the place `link` takes among them (past the end for a file to come).
+    pub others: Vec<(Value, Value)>,
+    pub place: usize,
     /// The link carries an `unlinked` date: the project left it and the folder is kept.
     pub unlinked: bool,
 }
@@ -65,17 +66,29 @@ fn read_folder(slug: &str, folder: &Path) -> Result<Option<Link>, Unreadable> {
         None | Some(Value::Null | Value::Date(_) | Value::DateTime { .. }) => {}
         Some(_) => return Err(Unreadable),
     }
+    let (remotes, aliases) = (
+        strings(get(mapping, "remotes")),
+        strings(get(mapping, "aliases")),
+    );
+    let name = match get(mapping, "name") {
+        Some(Value::Str(name)) => Some(name.clone()),
+        _ => None,
+    };
+    let unlinked = !matches!(get(mapping, "unlinked"), None | Some(Value::Null));
+    let is_link = |key: &Value| matches!(key, Value::Str(s) if s == "link");
+    let place = doc
+        .iter()
+        .position(|(k, _)| is_link(k))
+        .unwrap_or(doc.len());
     Ok(Some(Link {
         slug: slug.to_owned(),
         folder: folder.to_owned(),
-        remotes: strings(get(mapping, "remotes")),
-        aliases: strings(get(mapping, "aliases")),
-        name: match get(mapping, "name") {
-            Some(Value::Str(name)) => Some(name.clone()),
-            _ => None,
-        },
-        bare: doc.len() == 1,
-        unlinked: !matches!(get(mapping, "unlinked"), None | Some(Value::Null)),
+        remotes,
+        aliases,
+        name,
+        place,
+        others: doc.into_iter().filter(|(k, _)| !is_link(k)).collect(),
+        unlinked,
     }))
 }
 
@@ -216,12 +229,21 @@ pub(super) fn normalized(urls: &[&str]) -> Option<Vec<String>> {
     urls.iter().map(|url| normalize_remote(url)).collect()
 }
 
-/// The keys of a `mem-project.yaml` besides `link:`, and whether the file held `link:` first (a store file that
-/// existed before the settings of the project were added to it) or last.
+/// The keys of a `mem-project.yaml` besides `link:`, and the place `link:` takes among them (the file's own, else last).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Settings {
     pub entries: Vec<(Value, Value)>,
-    pub link_first: bool,
+    pub place: usize,
+}
+
+impl Settings {
+    /// The settings a link's file holds now.
+    pub(super) fn of(link: &Link) -> Self {
+        Settings {
+            entries: link.others.clone(),
+            place: link.place,
+        }
+    }
 }
 
 /// `link_text(settings, link)`: the `mem-project.yaml` of a link with the other keys of `settings`; `unlinked` is the
@@ -247,7 +269,7 @@ pub(super) fn link_text(
     }
     let link_pair = (Value::Str("link".to_owned()), Value::Map(mapping));
     let mut pairs = settings.entries.clone();
-    pairs.insert(if settings.link_first { 0 } else { pairs.len() }, link_pair);
+    pairs.insert(settings.place.min(pairs.len()), link_pair);
     let doc = Value::Map(pairs);
     dump(&doc, Layout::Block).ok()
 }
@@ -264,7 +286,8 @@ mod tests {
             remotes: remotes.iter().map(|s| (*s).to_owned()).collect(),
             aliases: aliases.iter().map(|s| (*s).to_owned()).collect(),
             name: name.map(str::to_owned),
-            bare: true,
+            others: Vec::new(),
+            place: 0,
             unlinked: false,
         }
     }

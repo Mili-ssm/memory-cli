@@ -1,6 +1,6 @@
 use super::{Registry, dump, plan, refresh, usable, write};
 use crate::config::Env;
-use crate::py::json::value::parse_value;
+use crate::py::json::value::parse_value_wide;
 use std::path::Path;
 
 /// What Python's `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"` writes for this registry.
@@ -8,7 +8,7 @@ const PYTHON_BYTES: &str = "{\n  \"demo\": {\n    \"path\": \"/home/u/demo\",\n 
 const TODAY: &str = "2026-12-06";
 
 fn entries(text: &str) -> Registry {
-    usable(parse_value(text).expect("held").expect("json")).expect("a registry")
+    usable(parse_value_wide(text).expect("held").expect("json")).expect("a registry")
 }
 
 fn registry_of(data: &Path, text: &str) {
@@ -71,8 +71,8 @@ fn values_this_port_cannot_hold_go_to_python() {
     let root = tempfile::tempdir().expect("tempdir");
     let ok = file_for(&root.path().join("demo"), TODAY);
     for odd in [
-        "\"link\": 123456789012345678901234567890123456789012", // past 128 bits
-        "\"link\": \"\\ud800\"",                                // a lone surrogate
+        "\"link\": \"\\ud800\"",                   // a lone surrogate
+        &format!("\"link\": {}", "9".repeat(641)), // more digits than Python reads
     ] {
         let text = ok.replace("\"link\": \"slug\"", odd);
         assert!(run(root.path(), Some(&text)).is_err(), "{odd}");
@@ -99,6 +99,10 @@ fn nested_and_unusual_values_are_written_back_as_python_dumps_them() {
         ("-1e999", "-Infinity"),
         ("NaN", "NaN"),
         ("123456789012345678901", "123456789012345678901"),
+        (
+            "-123456789012345678901234567890123456789012",
+            "-123456789012345678901234567890123456789012",
+        ),
         ("1e5", "100000.0"),
     ] {
         let text = ok.replace("\"link\": \"slug\"", &format!("\"link\": {read}"));
