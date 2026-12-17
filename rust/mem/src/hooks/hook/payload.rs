@@ -2,16 +2,23 @@
 
 pub(super) use super::input::decode;
 use super::session_env::prints_as_written;
-use mem_core::py::json::{OnlyPython, parse};
+use mem_core::py::json::{OnlyPython, has_lone_surrogate, parse_wide};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// `parse_payload`: the JSON object in `text`; `None` when it is blank, not JSON or not an object.
 ///
+/// `NaN` and the infinities read as stand-in numbers (a hook field is text or ignored, never a count of those), so a
+/// payload that carries one is answered like any other.
+///
 /// # Errors
-/// [`OnlyPython`] for JSON that only Python reads (`NaN`, a lone surrogate escape, a number out of range).
+/// [`OnlyPython`] for JSON whose value Python keeps and this reader cannot (a lone surrogate escape, a number out of
+/// range, nesting past 128).
 pub(in crate::hooks) fn object(text: &str) -> Result<Option<Map<String, Value>>, OnlyPython> {
-    Ok(match parse(text)? {
+    if has_lone_surrogate(text) {
+        return Err(OnlyPython);
+    }
+    Ok(match parse_wide(text)? {
         Some(Value::Object(map)) => Some(map),
         _ => None,
     })
@@ -92,7 +99,8 @@ mod tests {
         assert!(object("[1]").is_ok_and(|o| o.is_none()));
         assert!(object("{").is_ok_and(|o| o.is_none()));
         assert!(object("{\"a\": 1}").is_ok_and(|o| o.is_some()));
-        assert!(object("{\"a\": NaN}").is_err());
+        assert!(object("{\"a\": NaN}").is_ok_and(|o| o.is_some()));
+        assert!(object("{\"a\": \"\\ud800\"}").is_err());
     }
 
     #[test]

@@ -228,9 +228,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 gone_folder("subagent-start");
                 return Ok(0);
             }
-            if subagent_start::may_recurse(&raw) {
-                return hand_over(raw);
-            }
             subagent_start::output(&input::decode(&raw))
         }
     };

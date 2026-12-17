@@ -13,7 +13,7 @@ fn run(summary: &Value, extra: &[(&str, Value)]) -> (String, Option<String>) {
     let env = Env::from_pairs([("MEM_DATA", data_dir.as_str())]);
     let mut payload = data(&json!({ "compact_summary": summary }));
     payload.extend(extra.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-    let out = check(&payload, &env, dir.path(), Instant::now(), true).expect("decided");
+    let out = check(&payload, &env, dir.path(), Instant::now(), true);
     let log = std::fs::read_to_string(dir.path().join("hooks/log.jsonl")).ok();
     (out, log)
 }
@@ -55,11 +55,9 @@ fn no_summary_string_prints_and_logs_nothing() {
 }
 
 #[test]
-fn an_undecided_summary_logs_nothing() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let data_dir = dir.path().to_str().expect("utf-8").to_owned();
-    let env = Env::from_pairs([("MEM_DATA", data_dir.as_str())]);
-    let payload = data(&json!({ "compact_summary": "HANDOFF\nplan: x.md\u{5d0}" }));
-    assert!(check(&payload, &env, dir.path(), Instant::now(), true).is_err());
-    assert!(!dir.path().join("hooks").exists());
+fn a_letter_of_any_script_after_the_name_is_part_of_it() {
+    // `\w` holds for it, so `x.md` + Hebrew letter is no plan name and nothing is reported
+    let (out, log) = run(&json!("HANDOFF\nplan: x.md\u{5d0}"), &[]);
+    assert_eq!(out, "");
+    assert!(log.is_some_and(|line| line.contains("\"plan_named\": false")));
 }

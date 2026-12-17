@@ -2,7 +2,7 @@
 
 The handler prints one fixed text for every subagent but the plugin's own, chosen by searching the raw standard input.
 A binary with no `mem-py` beside it (`lone`) must give Python's stdout, stderr and exit code byte for byte and leave
-nothing behind. Calls that go to Python (the Codex host, a bad `--host`, a deleted current folder, deeply nested input)
+nothing behind. Calls that go to Python (the Codex host, a bad `--host`, a deleted current folder)
 run on the binary with `mem-py` beside it; the ones decided before standard input is read must make the lone binary
 refuse without touching the machine. Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
@@ -148,19 +148,15 @@ def test_claude_host_arguments(args, commands, tmp_path):
     assert python[1] != b""
 
 
-def test_a_deeply_nested_input_is_forwarded_to_python(commands, tmp_path):
-    for depth in (1500, 100000):
-        data = b'{"agent_type": "Plan", "a": ' + b"[" * depth + b"]" * depth + b"}"
-        python = side(commands["python"], tmp_path / "python", data)
-        rust = side(commands["rust"], tmp_path / "rust", data)
-        masked = [
-            (*run[:2], re.sub(rb"used \d+ kB", b"used N kB", run[2]), run[3])
-            for run in (rust, python)
-        ]
-        assert (
-            masked[0] == masked[1]
-        )  # the stack the error reports differs by a few kB from run to run
-        assert python[0] == 0
+@pytest.mark.parametrize("depth", [1500, 100000])
+def test_a_deeply_nested_input_still_gets_the_hint(depth, commands, tmp_path):
+    """Python's JSON reader raises `RecursionError` on it at a depth that differs by version, and the subagent loses
+    its hint; the binary searches the text, so the hint comes at any depth and nothing is handed over."""
+    data = b'{"agent_type": "Plan", "a": ' + b"[" * depth + b"]" * depth + b"}"
+    plain = side(commands["python"], tmp_path / "python", INPUTS["plain-agent"])
+    for name in ("rust", "lone"):
+        seen = side(commands[name], tmp_path / name, data)
+        assert seen == plain, name
 
 
 PRE_STDIN = {

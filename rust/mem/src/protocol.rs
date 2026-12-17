@@ -1,11 +1,13 @@
 //! The revisions `core/protocol.py` serves (`PROTOCOLS`, `HOOK_EVENTS`; `mem protocol` prints them) and the check
 //! every entry point of Python runs first, `protocol.require` ([`preflight`]): a clock pin that is not a day (exit 2,
 //! `core/today.py`), then a `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision (exit 78).
-//! A spelling Python might read that this port cannot judge exactly is [`Preflight::Defer`]: Python answers.
+//! Both are judged with Python's own readers (`date.fromisoformat`, `int`): [`Preflight::Defer`] is left for a variable
+//! that is not text.
 
-use mem_core::config::{Env, is_day};
+use mem_core::config::Env;
 use mem_core::platform::text_mode;
-use mem_core::py::repr;
+use mem_core::py::dates::iso_date;
+use mem_core::py::{self, repr};
 
 const VARIABLE: &str = "MEM_REQUIRE_PROTOCOL";
 /// `EXIT_UNSUPPORTED` of `core/protocol.py` (`EX_CONFIG`).
@@ -35,41 +37,17 @@ enum Wanted {
     Other,
     /// `int()` raises `ValueError`: the refusal is the one of a number above the revisions.
     NotAnInteger,
-    /// Digits of other scripts (`int('٢')` is 2) or more digits than `int()` converts: only Python judges it.
-    Unsure,
 }
 
-/// `int()`'s digit limit for a decimal string (`sys.int_info.default_max_str_digits` is 4300); a longer text is Python's.
-const MAX_DIGITS: usize = 4000;
-
-/// Python's `int(text)` for the forms this port reads: surrounding Unicode whitespace (not `str.strip()`'s `\x1c`-`\x1f`,
-/// which `int()` rejects), a sign, ASCII digits with single underscores between them, leading zeros.
+/// Python's `int(text)` read by [`py::int::int`] (surrounding whitespace, a sign, digits of any script, single
+/// underscores); a number of more than 4300 digits makes `int()` raise `ValueError` too, which the refusal words like
+/// any number above the revisions, so the size needs no check.
 fn wanted(text: &str) -> Wanted {
-    let text = text.trim_matches(char::is_whitespace);
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let invalid_ascii = digits
-        .bytes()
-        .any(|b| b.is_ascii() && !b.is_ascii_digit() && b != b'_');
-    let bytes = digits.as_bytes();
-    let shaped = bytes.first().is_some_and(u8::is_ascii_digit)
-        && bytes.last().is_some_and(u8::is_ascii_digit)
-        && !digits.contains("__");
-    if invalid_ascii || (digits.is_ascii() && !shaped) {
-        return Wanted::NotAnInteger;
-    }
-    if !digits.is_ascii() || digits.len() > MAX_DIGITS {
-        return Wanted::Unsure;
-    }
-    let number = digits.replace('_', "");
-    match number.trim_start_matches('0') {
-        "" => Wanted::Below,
-        _ if negative => Wanted::Below,
-        "1" | "2" => Wanted::Served,
-        _ => Wanted::Other,
+    match py::int::int(text) {
+        None => Wanted::NotAnInteger,
+        Some(n) if n <= 0 => Wanted::Below,
+        Some(1 | 2) => Wanted::Served,
+        Some(_) => Wanted::Other,
     }
 }
 
@@ -99,8 +77,7 @@ pub enum Preflight {
     /// Nothing is refused: the command runs.
     Go,
     Refused(Refusal),
-    /// Python must answer the call (a spelling the port cannot judge exactly), for the reason given: always
-    /// `Unported`, because which spellings Python accepts is validation this port does not do.
+    /// Python must answer the call, for the reason given (always `Unported`).
     Defer(&'static str),
 }
 
@@ -113,17 +90,13 @@ pub fn preflight(env: &Env) -> Preflight {
     }
     if env.get_exact("MEM_TEST_CLOCK") == Some("1")
         && let Some(day) = env.get("MEM_TODAY")
-        && !is_day(day)
+        && iso_date(day).is_err()
     {
-        return if iso_spelling_python_may_read(day) {
-            Preflight::Defer("a MEM_TODAY spelling only Python's date parser judges")
-        } else {
-            let shown = repr(day);
-            Preflight::Refused(Refusal {
-                code: 2,
-                text: format!("memory: MEM_TODAY must be YYYY-MM-DD, got {shown}\n"),
-            })
-        };
+        let shown = repr(day);
+        return Preflight::Refused(Refusal {
+            code: 2,
+            text: format!("memory: MEM_TODAY must be YYYY-MM-DD, got {shown}\n"),
+        });
     }
     let raw = match env.get_exact(VARIABLE) {
         None | Some("") => return Preflight::Go,
@@ -131,9 +104,6 @@ pub fn preflight(env: &Env) -> Preflight {
     };
     let fix = match wanted(raw) {
         Wanted::Served => return Preflight::Go,
-        Wanted::Unsure => {
-            return Preflight::Defer("a MEM_REQUIRE_PROTOCOL spelling only Python's int() judges");
-        }
         Wanted::Below => "update the plugin or install an older memory-cli",
         Wanted::Other | Wanted::NotAnInteger => "run: uv tool install --upgrade memory-cli",
     };
@@ -145,17 +115,6 @@ pub fn preflight(env: &Env) -> Preflight {
             mem_core::version()
         ),
     })
-}
-
-/// Whether `date.fromisoformat` might read `text` although it is not `YYYY-MM-DD` (Python 3.11 added `YYYYMMDD` and
-/// the week forms `YYYY-Www-D`, `YYYYWwwD`): a text of digits, `-` and `W` that is not of the shape `YYYY-MM-DD`, which
-/// Python refuses when `is_day` does.
-fn iso_spelling_python_may_read(text: &str) -> bool {
-    let shaped = text.split('-').map(str::len).eq([4, 2, 2]);
-    !shaped
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'W')
 }
 
 #[cfg(test)]
@@ -203,9 +162,10 @@ mod tests {
         ] {
             assert_eq!(wanted(text), Wanted::NotAnInteger, "{text:?}");
         }
-        for text in ["\u{662}", "2\u{a0}2", &"1".repeat(4001)] {
-            assert_eq!(wanted(text), Wanted::Unsure, "{text:?}");
-        }
+        // digits of another script count, as `int('\u{662}')` is 2; two groups of them split by a space do not
+        assert_eq!(wanted("\u{662}"), Wanted::Served);
+        assert_eq!(wanted("2\u{a0}2"), Wanted::NotAnInteger);
+        assert_eq!(wanted(&"1".repeat(4001)), Wanted::Other);
     }
 
     #[test]
@@ -245,7 +205,8 @@ mod tests {
         ] {
             assert_eq!(protocol(value), refused(78, &line(value, fix)), "{value:?}");
         }
-        assert!(matches!(protocol("\u{662}"), Preflight::Defer(_)));
+        assert_eq!(protocol("\u{662}"), Preflight::Go);
+        assert_eq!(protocol("\u{ff12}"), Preflight::Go);
     }
 
     #[test]
@@ -268,9 +229,9 @@ mod tests {
         );
         assert_eq!(pin("2026-12-07"), Preflight::Go);
         assert_eq!(pin(""), Preflight::Go);
-        // `date.fromisoformat` reads these (Python 3.11): only Python judges them
+        // `date.fromisoformat` reads these (Python 3.11): they are days too
         for day in ["20261207", "2026-W50-1", "2026W501"] {
-            assert!(matches!(pin(day), Preflight::Defer(_)), "{day}");
+            assert_eq!(pin(day), Preflight::Go, "{day}");
         }
         // gated by `MEM_TEST_CLOCK=1`
         assert_eq!(check(&[("MEM_TODAY", "tomorrow")]), Preflight::Go);

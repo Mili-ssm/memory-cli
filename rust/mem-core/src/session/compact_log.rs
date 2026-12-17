@@ -1,7 +1,7 @@
 //! The check of a compaction summary behind `mem compact-log` and `mem hook post-compact`
 //! (`session/compact_log.py`): the handoff mismatch lines to print, and one hook log line of counts and flags.
 
-use super::handoff::{self, Undecided};
+use super::handoff;
 use crate::config::Env;
 use crate::usage::{Json, hook_log};
 use serde_json::{Map, Value};
@@ -27,11 +27,11 @@ fn entry(
     lines: usize,
     items: usize,
     started: Instant,
-) -> Result<Vec<(&'static str, Json)>, Undecided> {
+) -> Vec<(&'static str, Json)> {
     let text: String = summary.chars().take(PARSE_LIMIT).collect();
     let text_of = |key: &str| data.get(key).and_then(Value::as_str);
     let count = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
-    Ok(vec![
+    vec![
         ("hook", Json::Str("post-compact".to_owned())),
         (
             "trigger",
@@ -59,7 +59,7 @@ fn entry(
         ),
         (
             "plan_named",
-            Json::Bool(handoff::names_plan(handoff::field(found, "plan"))?),
+            Json::Bool(handoff::names_plan(handoff::field(found, "plan"))),
         ),
         ("unrecorded", count(items)),
         ("mismatches", count(lines)),
@@ -67,7 +67,7 @@ fn entry(
             "ms",
             Json::Int(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
         ),
-    ])
+    ]
 }
 
 fn nudge(items: usize) -> String {
@@ -83,23 +83,21 @@ fn nudge(items: usize) -> String {
 
 /// `check`: the text to print (empty for none) for the hook JSON `data`; with `log` it also appends the log line to the
 /// data folder `env` locates. Empty without a `compact_summary` string, and then nothing is logged.
-///
-/// # Errors
-/// [`Undecided`] before anything is written, when the summary needs a `\w` answer this port lacks.
+#[must_use]
 pub fn check(
     data: &Map<String, Value>,
     env: &Env,
     cwd: &Path,
     started: Instant,
     log: bool,
-) -> Result<String, Undecided> {
+) -> String {
     let Some(summary) = data.get("compact_summary").and_then(Value::as_str) else {
-        return Ok(String::new());
+        return String::new();
     };
     let text: String = summary.chars().take(PARSE_LIMIT).collect();
     let found = handoff::parse(&text);
-    let lines = handoff::mismatches(&found, cwd)?;
-    let items = handoff::unrecorded(&text)?;
+    let lines = handoff::mismatches(&found, cwd);
+    let items = handoff::unrecorded(&text);
     let mut out = Vec::new();
     if items > 0 {
         out.push(nudge(items));
@@ -108,10 +106,10 @@ pub fn check(
     if log {
         hook_log::append(
             env,
-            &entry(data, summary, &found, lines.len(), items, started)?,
+            &entry(data, summary, &found, lines.len(), items, started),
         );
     }
-    Ok(out.join("\n").chars().take(OUT_LIMIT).collect())
+    out.join("\n").chars().take(OUT_LIMIT).collect()
 }
 
 #[cfg(test)]

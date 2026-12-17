@@ -1,8 +1,7 @@
 #[cfg(unix)]
 use super::mismatches;
 use super::{
-    Found, Undecided, field, has_marker, names_plan, parse, plan_token, says_none, split_lines,
-    unrecorded,
+    Found, field, has_marker, names_plan, parse, plan_token, says_none, split_lines, unrecorded,
 };
 
 #[test]
@@ -45,7 +44,7 @@ fn fields_follow_the_last_marker_and_the_first_spelling_wins() {
 
 #[test]
 fn unrecorded_items_are_counted_as_python_counts_them() {
-    let count = |text: &str| unrecorded(text).expect("decided");
+    let count = |text: &str| unrecorded(text);
     assert_eq!(count("not yet recorded: a\n- Not Yet Recorded: b"), 2);
     assert_eq!(count("not yet recorded:\n- a\n* b\n\nc\n- d"), 2);
     assert_eq!(count("not yet recorded: none\n- x"), 0);
@@ -57,22 +56,23 @@ fn unrecorded_items_are_counted_as_python_counts_them() {
 
 #[test]
 fn none_needs_a_word_boundary_and_a_class_for_a_non_ascii_neighbour() {
-    assert_eq!(says_none("none\u{a0}"), Ok(true));
-    assert_eq!(says_none("none\u{e9}"), Ok(false));
-    assert_eq!(says_none("none\u{5d0}"), Err(Undecided));
+    assert!(says_none("none\u{a0}"));
+    assert!(!says_none("none\u{e9}"));
+    // a letter of another script is a word character, as Python's `\w` reads it
+    assert!(!says_none("none\u{5d0}"));
 }
 
 #[test]
 fn a_plan_token_is_the_first_markdown_name_not_in_a_url() {
-    let token = |text: &str| plan_token(text).expect("decided");
+    let token = |text: &str| plan_token(text);
     assert_eq!(token("see `docs/p.md`, ok").as_deref(), Some("docs/p.md"));
     assert_eq!(token("a.MD").as_deref(), Some("a.MD"));
     assert_eq!(token("x.mdx"), None);
     assert_eq!(token("x.md_"), None);
     assert_eq!(token("https://h/p.md"), None);
     assert_eq!(token("a.md.md b.md").as_deref(), Some("a.md.md"));
-    assert_eq!(plan_token("x.md\u{5d0}"), Err(Undecided));
-    assert_eq!(names_plan("no plan"), Ok(false));
+    assert_eq!(token("x.md\u{5d0}"), None);
+    assert!(!names_plan("no plan"));
 }
 
 #[cfg(unix)]
@@ -87,7 +87,7 @@ fn a_missing_plan_is_the_one_mismatch() {
     std::fs::create_dir(root.join("sub")).expect("sub");
     std::fs::write(root.join("here.md"), "x").expect("file");
     let lines = |plan: &str, cwd: &std::path::Path| {
-        mismatches(&parse(&format!("HANDOFF\nplan: {plan}")), cwd).expect("decided")
+        mismatches(&parse(&format!("HANDOFF\nplan: {plan}")), cwd)
     };
     assert_eq!(lines("here.md", &root.join("sub")), NOTHING);
     assert_eq!(lines("no plan", &root), NOTHING);
@@ -101,9 +101,10 @@ fn a_missing_plan_is_the_one_mismatch() {
         lines("/elsewhere/gone.md", &root).is_empty(),
         "outside the project the name itself decides"
     );
-    assert_eq!(mismatches(&Vec::new(), &root).expect("decided").len(), 1);
+    assert_eq!(mismatches(&Vec::new(), &root).len(), 1);
+    // Python 3.12 reads the `ValueError` of a NUL as accepted: nothing is reported
     assert_eq!(
         mismatches(&parse("HANDOFF\nplan: a\0.md"), &root),
-        Err(Undecided)
+        Vec::<String>::new()
     );
 }
