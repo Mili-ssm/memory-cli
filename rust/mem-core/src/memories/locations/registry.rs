@@ -89,10 +89,9 @@ fn entries(value: PyValue) -> Result<Vec<Entry>, Invalid> {
 
 /// The entries of a registry [`PyValue`] cannot hold, read for their `path` and `link` texts only.
 fn serde_entries(text: &str) -> Result<Vec<Entry>, Invalid> {
-    let serde_json::Value::Object(map) = serde_json::from_str(text).map_err(|_| Invalid)? else {
-        return Err(Invalid);
-    };
-    map.into_iter()
+    let FileOrder(pairs) = serde_json::from_str(text).map_err(|_| Invalid)?;
+    pairs
+        .into_iter()
         .map(|(name, v)| {
             let raw_path = v.get("path")?.as_str()?.to_owned();
             let link = v.get("link").filter(|l| !l.is_null()).map(|l| {
@@ -108,4 +107,36 @@ fn serde_entries(text: &str) -> Result<Vec<Entry>, Invalid> {
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(Invalid)
+}
+
+/// A top-level JSON object read in file order (`serde_json::Map` sorts its keys, Python's dict keeps the order);
+/// a repeated key keeps its first place with the last value, as a dict does.
+struct FileOrder(Vec<(String, serde_json::Value)>);
+
+impl<'de> serde::Deserialize<'de> for FileOrder {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = FileOrder;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<FileOrder, A::Error> {
+                let mut pairs: Vec<(String, serde_json::Value)> = Vec::new();
+                while let Some((name, value)) = map.next_entry::<String, serde_json::Value>()? {
+                    match pairs.iter_mut().find(|(n, _)| *n == name) {
+                        Some(slot) => slot.1 = value,
+                        None => pairs.push((name, value)),
+                    }
+                }
+                Ok(FileOrder(pairs))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
 }

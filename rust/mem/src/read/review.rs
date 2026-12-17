@@ -44,9 +44,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if !config::is_store(&root) {
-        return cli::unported("a folder without the store marker");
-    }
     let lines = notes::review_lines(&root, &today)
         .or_unported("a store content the loaders do not support")?;
     let out = lines.iter().fold(String::new(), |mut out, line| {

@@ -5,7 +5,7 @@ that remote, a data folder) is built once; each case resets a copy, runs the com
 and runs the Rust binary, and compares exit code, stdout, stderr and every file and folder (`projects.json` and the
 linked folder's records included). The binary has no `mem-py` beside it, so a deferral fails. The project is linked
 two ways: by its remote only (Python records the link in the registry while it resolves the folder: `FOUND`) and by
-the registry's flag (`FLAGGED`). A link the port cannot resolve as Python does is handed over before any write.
+the registry's flag (`FLAGGED`). A path the registry holds under two names resolves to the first entry, as in Python.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.curate_world import PROJECT_QUEUE, record
-from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     TODAY,
@@ -273,24 +272,11 @@ def test_listing_the_syntheses_with_the_link_found_by_remote_records_it(lone, ma
     assert registry["proj"]["link"] == "linked"
 
 
-# --- what the binary leaves to Python -------------------------------------------------------------------------------
-
-
-def defers(rig, args, setup):
-    """Python answers: the binary leaves the machine as it was and names the missing launcher.
-    `rig` is (beside, lone, machine, tmp_path)."""
-    beside, lone, machine, tmp_path = rig
-    compare(beside, machine, tmp_path / "beside", [Call(args)], setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, [Call(args)])
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert handed_over(args, code, err)
+# --- registry shapes -------------------------------------------------------------------------------
 
 
 def two_names(work: Path) -> None:
-    """The registry holds the path twice: Python raises, the port does not judge it."""
+    """The registry holds the path twice: both implementations read the first entry."""
     data = work / "home" / "data"
     data.mkdir(parents=True, exist_ok=True)
     path = str((work / "home" / "proj").resolve())
@@ -303,7 +289,7 @@ def two_names(work: Path) -> None:
     [LESSON, ["curate"], ["curate", "--done"], ADD, ["project-synthesis", "list"]],
     ids=["remember", "curate", "curate-done", "synthesis-add", "synthesis-list"],
 )
-def test_a_link_the_port_does_not_resolve_goes_to_python_before_any_write(
-    args, lone, beside, machine, tmp_path
+def test_a_path_registered_under_two_names_is_read_as_python_reads_it(
+    args, lone, machine, tmp_path
 ):
-    defers((beside, lone, machine, tmp_path), args, two_names)
+    run_one(lone, machine, tmp_path, args, two_names)

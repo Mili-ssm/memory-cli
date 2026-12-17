@@ -240,7 +240,7 @@ fn a_mark_left_by_unlinking_clears_a_flag_only_when_one_is_there() {
 }
 
 #[test]
-fn a_registry_that_cannot_be_used_is_left_to_python() {
+fn a_registry_that_cannot_be_used_is_left_to_python_and_a_doubled_path_reads_the_first_entry() {
     let m = machine();
     fs::write(m.data.join("projects.json"), "{").unwrap();
     // no live link needs it: Python goes on with none
@@ -259,7 +259,31 @@ fn a_registry_that_cannot_be_used_is_left_to_python() {
     let path = serde_json::to_string(&super::resolve(&m.project).display().to_string()).unwrap();
     let both = format!(r#"{{"a": {{"path": {path}}}, "b": {{"path": {path}}}}}"#);
     fs::write(m.data.join("projects.json"), both).unwrap();
-    assert!(is_python(&folder(&m, &[], Some(&[]))));
+    // both names hold the path: Python reads the first entry, with no flag it goes on to the local folder
+    assert_eq!(folder(&m, &[], Some(&[])), Ok(m.project.join(".memory")));
+}
+
+#[test]
+fn the_first_entry_of_the_file_decides_whatever_the_names_sort_to() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    let path = serde_json::to_string(&super::resolve(&m.project).display().to_string()).unwrap();
+    // `z` comes first in the file but sorts last; `big` holds an integer past the model of `PyValue`,
+    // which sends the file through the serde reader
+    for pad in [
+        "",
+        r#", "big": 123456789012345678901234567890123456789012345678901234567890"#,
+    ] {
+        let text = format!(
+            r#"{{"z": {{"path": {path}, "link": "demo"{pad}}}, "a": {{"path": {path}, "link": "ghost"}}}}"#
+        );
+        fs::write(m.data.join("projects.json"), text).unwrap();
+        assert_eq!(
+            folder(&m, &[], Some(&["x.org/a"])),
+            Ok(slug_folder(&m, "demo")),
+            "pad {pad:?}"
+        );
+    }
 }
 
 #[test]

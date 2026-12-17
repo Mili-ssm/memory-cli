@@ -158,6 +158,8 @@ pub struct Loaded {
     pub dropped: Vec<String>,
     /// The project root the lists were read from (`shown_path` names files relative to it).
     pub project: Option<PathBuf>,
+    /// The labels of the projects asked for by name that are parents of this one: they keep a parent's marks.
+    pub parents_asked: Vec<String>,
 }
 
 /// The lists as `search_lists` returns them, before any filter.
@@ -169,6 +171,8 @@ pub struct Lists {
     pub dropped: Vec<String>,
     /// The project root the lists were read from.
     pub project: Option<PathBuf>,
+    /// The labels of the projects asked for by name that are parents of this one (`mark_if_parent`).
+    pub parents_asked: Vec<String>,
 }
 
 /// `search_lists`: the project, its parents nearest first, its children when asked, then global.
@@ -182,7 +186,7 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
         None => None,
     };
     // a project asked for by name is read first, and prints once, as that project
-    let asked = load_asked(&folders, request)?;
+    let (asked, parents_asked) = load_asked(&folders, request)?;
     let asked_paths: HashSet<PathBuf> = asked
         .iter()
         .flat_map(|(_, found)| found.iter())
@@ -241,38 +245,36 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
         lists,
         dropped,
         project: root,
+        parents_asked,
     })
 }
 
-/// The records of the projects asked for, labelled `project: NAME`. A project that is a parent of this one keeps
-/// the parent's marks in Python (`mark_if_parent`), which this port does not read.
-fn load_asked(
-    folders: &Folders,
-    request: &Request,
-) -> Result<Vec<(String, Vec<Memory>)>, Unsupported> {
+/// The lists of the projects asked for and the labels of those that keep a parent's marks.
+type Asked = (Vec<(String, Vec<Memory>)>, Vec<String>);
+
+/// The records of the projects asked for, labelled `project: NAME`, and the labels of those that are a parent of
+/// this project: their records keep the parent's marks in Python (`mark_if_parent`).
+fn load_asked(folders: &Folders, request: &Request) -> Result<Asked, Unsupported> {
     let mut asked = Vec::new();
+    let mut marked = Vec::new();
     let mut parents = None;
     for other in request.others {
         let found = load_memories(&other.folder, Scope::Project);
+        let label = format!("project: {}", other.name);
         if !found.is_empty() {
             let cwd = request
                 .cwd
                 .ok_or_else(|| Unsupported::new("a working folder that cannot be read"))?;
             let parent = other.folder.parent().map(resolve);
-            if parent.is_some_and(|p| {
-                parents
-                    .get_or_insert_with(|| folders.parents(cwd))
-                    .as_ref()
-                    .map_or(true, |all| all.contains(&p))
-            }) {
-                return Err(Unsupported::new(
-                    "a project asked for by name that is a parent of this one",
-                ));
+            let parents = parents.get_or_insert_with(|| folders.parents(cwd));
+            let all = parents.as_ref().map_err(Clone::clone)?;
+            if parent.is_some_and(|p| all.contains(&p)) {
+                marked.push(label.clone());
             }
         }
-        asked.push((format!("project: {}", other.name), found));
+        asked.push((label, found));
     }
-    Ok(asked)
+    Ok((asked, marked))
 }
 
 /// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
@@ -284,6 +286,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         lists,
         dropped,
         project,
+        parents_asked,
     } = load_lists(request)?;
     let skipped = lists
         .iter()
@@ -302,6 +305,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         skipped,
         dropped,
         project,
+        parents_asked,
     })
 }
 

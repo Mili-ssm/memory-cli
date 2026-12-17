@@ -287,30 +287,57 @@ def test_a_memory_only_another_project_holds_counts_as_a_match(
         (kid / "zebra-only.md").unlink()
 
 
-def test_a_project_asked_for_that_is_a_parent_is_left_to_python(
-    commands, lone_commands, machine, tmp_path
-):
-    """Python keeps the marks of a parent's tracked records when it is asked for by name; the binary hands it over."""
-    # `top` is a parent of the project the call runs in
-    assert machine.project.is_relative_to(machine.home / "ws")
-    registry = machine.home / "state" / "agent-memory" / "projects.json"
-    original = registry.read_text("utf-8")
-    entries = json.loads(original)
-    entries["top"] = {"path": str(machine.home / "ws"), "seen": "2026-12-01"}
-    registry.write_text(json.dumps(entries), encoding="utf-8")
-    try:
-        for args in (["--project", "top"], ["--all-projects"]):
-            same_output(commands, machine, tmp_path / args[0], ["cache queue", *args])
-            lone = run(
-                lone_commands["rust"],
-                tmp_path / args[0] / "lone",
-                ["cache queue", *args],
-                machine.project,
-                lone_environment(machine),
-            )
-            assert (lone[0] != 0, "mem-py" in lone[2], lone[1]) == (True, True, "")
-    finally:
-        registry.write_text(original, encoding="utf-8")
+@pytest.mark.parametrize("args", [["--project", "top"], ["--all-projects"]])
+def test_a_project_asked_for_that_is_a_parent_is_answered_natively(args, lone_commands, tmp_path):
+    """Python keeps the `from repository` marks of a parent's tracked records when it is asked for by name; so
+    does the binary, and an unmarked untracked record stays unmarked."""
+    home = tmp_path / "home"
+    parent = home / "repo"
+    project = parent / "proj"
+    for folder in (parent, project):
+        (folder / ".memory").mkdir(parents=True)
+    matching_store.write_memory(
+        parent / ".memory", "tracked-one", {"claim": "Probe alpha routes retries"}
+    )
+    matching_store.write_memory(
+        parent / ".memory", "loose-two", {"claim": "Probe beta routes retries"}
+    )
+    matching_store.write_memory(
+        project / ".memory", "own-three", {"claim": "Probe gamma routes retries"}
+    )
+    subprocess.run(["git", "-C", str(parent), "init", "-q"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(parent), "add", ".memory/tracked-one.md"], check=True)
+    subprocess.run(["git", "-C", str(project), "init", "-q"], check=True, capture_output=True)
+    registry = home / "state" / "agent-memory" / "projects.json"
+    registry.parent.mkdir(parents=True)
+    entry = {"path": str(parent.resolve()), "seen": "2026-12-01"}
+    registry.write_text(json.dumps({"top": entry}), encoding="utf-8")
+    store = home / "store"
+    (store / "memories").mkdir(parents=True)
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment |= {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / "config"),
+        "XDG_STATE_HOME": str(home / "state"),
+        "XDG_DATA_HOME": str(home / "share"),
+        "MEM_STORE": str(store),
+        "MEM_TODAY": matching_store.TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+        "MEM_TEST_PARENT_BUDGET_MS": "60000",
+        "PYTHONUTF8": "1",
+    }
+    results = {
+        name: run(
+            command, tmp_path / name, ["probe", "--scope", "memories", *args], project, environment
+        )
+        for name, command in lone_commands.items()
+    }
+    assert results["rust"] == results["python"]
+    code, out, _, _ = results["python"]
+    assert code == 0
+    section = out.split("-- memories (project: top) --")[1].splitlines()[1:3]
+    marked = {line.split("\t")[0]: "from repository" in line for line in section}
+    assert marked == {"m:tracked-one": True, "m:loose-two": False}
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

@@ -238,7 +238,12 @@ impl Search<'_> {
             let mut marked = Vec::with_capacity(scope.hits.len());
             for memory in &scope.hits {
                 // the marks are those of a parent or child project's repository
-                let is_other = kind == "parent" || kind == "child";
+                let is_other = kind == "parent"
+                    || kind == "child"
+                    || loaded
+                        .parents_asked
+                        .iter()
+                        .any(|label| label == scope.label);
                 marked.push(is_other && self.repository_mark(memory)?);
             }
             if options.detail == Detail::Paths {

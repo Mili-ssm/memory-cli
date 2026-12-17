@@ -453,15 +453,25 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 
 
 REJECT_DEFERRALS = {
-    "one-folder-under-two-names": in_order(
-        child_project({"one": linked(general="g-pending")}, "a"), twin
-    ),
     "registry-not-json": registry_of("{not json"),
     "registry-wrong-shape": registry_of("[]\n"),
     "record-that-may-name-it": child_project(
         {"broken": "no frontmatter\ngeneral: g-pending\n"}, "a"
     ),
 }
+
+
+def test_a_reject_with_one_folder_under_two_names_is_answered_as_python_answers(
+    lone, machine, tmp_path
+):
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["triage", "reject", "g-pending"],
+        env=COUNTED,
+        setup=in_order(child_project({"one": linked(general="g-pending")}, "a"), twin),
+    )
 
 
 @pytest.mark.parametrize("case", list(REJECT_DEFERRALS))
