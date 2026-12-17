@@ -168,6 +168,8 @@ def build_matcher(root: Path) -> None:
         ("lower", "[ada smith]", "year: 2022\n"),
         ("octal", "[Ann Brown]", "year: 02020\n"),
         ("float", "[Ann Brown]", "year: 2020.0\n"),
+        ("float-negative", "[Ann Brown]", "year: -1.5\n"),
+        ("float-exponent", "[Ann Brown]", "year: 1.0e+22\n"),
         ("quoted", "[Ann Brown]", 'year: "2020"\n'),
     ]:
         _put(
@@ -191,6 +193,7 @@ def build_matcher(root: Path) -> None:
         ("m-lower-cap", "Smith 2022"),
         ("m-cr", "Smith 2022\rsmith\r2022 and J.\r2020 Brown\r1040"),
         ("m-control", "retry\x01the\x02cache\x1fqueue and smith\x01\x7f2022 Brown\x0c2020"),
+        ("m-float", "Brown x-1.5 and Brown 1e+22 and Brown 1.5"),
         ("m-year", "Brown 1040 Brown 02020 Brown 2020 Brown 2020.0 Brown None"),
         ("m-nbsp-link", "[x](\u00a0subject.md\u00a0) smith 2022 [y](\u2028linked.md\u2029)"),
         ("m-gap-40", "smith " + "z" * 38 + " 2022"),
@@ -448,9 +451,21 @@ def test_matcher_cases_find_something(subject, expected, lone, stores, tmp_path)
     assert found == expected
 
 
-@pytest.mark.parametrize("subject", ["knowledge/cache/underscore.md", "literature/queue/float.md"])
-def test_unlinked_mentions_of_a_float_year_match_python(subject, beside, stores, tmp_path):
-    same(beside, "matcher", stores, tmp_path, [subject, "--unlinked-mentions", "--detail", "paths"])
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        ("literature/queue/float.md", ["m-year"]),
+        ("literature/queue/float-negative.md", ["m-float"]),
+        ("literature/queue/float-exponent.md", ["m-float"]),
+    ],
+)
+def test_unlinked_mentions_of_a_float_year_run_natively(subject, expected, lone, stores, tmp_path):
+    """A float year is looked for as Python's `str` writes it (`-1.5`, `1e+22`)."""
+    _, out, _ = same(
+        lone, "matcher", stores, tmp_path, [subject, "--unlinked-mentions", "--detail", "paths"]
+    )
+    found = [line.split("\t")[1].rsplit("/", 1)[1].removesuffix(".md") for line in out.splitlines()]
+    assert found == expected
 
 
 # The breaks whose error is printed natively with libyaml's words; every other one may be handed over.

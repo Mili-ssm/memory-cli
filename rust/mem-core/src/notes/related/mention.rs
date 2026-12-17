@@ -13,6 +13,7 @@ use super::super::Note;
 use super::super::meta::{get, title};
 use super::super::search::links::without_links;
 use super::super::search::{Corpus, link_targets};
+use crate::py::repr::repr_float;
 use crate::yaml::Value;
 use std::path::Path;
 
@@ -80,6 +81,7 @@ fn needle(note: &Note) -> Result<Needle, MentionUnsupported> {
             let year = match get(&note.meta, "year") {
                 None | Some(Value::Null) => "None".to_owned(),
                 Some(Value::Int(text) | Value::Str(text)) => text.clone(),
+                Some(Value::Float(number)) => repr_float(*number),
                 Some(_) => return Err(MentionUnsupported),
             };
             if !year.is_ascii() {
