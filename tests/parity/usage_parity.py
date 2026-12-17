@@ -13,6 +13,7 @@ from collections.abc import Sequence
 
 from memory_cli import mem
 
+EXIT_USAGE = 2
 Result = tuple  # (exit code, stdout, stderr, ...): the streams are text or bytes
 OPTION_LINE = re.compile(r"^ {2}(-[^\s,]+(?:, -[^\s,]+)*)", re.MULTILINE)
 
@@ -57,6 +58,20 @@ def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> No
     else:
         assert not out and not python[1], (rust, python)  # an error: stdout empty
         assert err.startswith("usage: ") and ": error: " in err, rust
+
+
+def error_message(err: str) -> str:
+    """The words after `error: ` in a usage error, whitespace collapsed (argparse wraps them by version)."""
+    return " ".join(err.rsplit(": error: ", 1)[-1].split())
+
+
+def same_meaning(rust: str, python: str) -> bool:
+    """Whether two error messages say the same: equal, or equal once a repeated positional's `[NAME ...]` is dropped
+    (Python 3.12 lists `PATH [PATH ...]` where 3.15 lists `PATH`)."""
+    plain = re.compile(r" \[\S+ \.\.\.\]")
+    return error_message(rust) == error_message(python) or plain.sub(
+        "", error_message(rust)
+    ) == plain.sub("", error_message(python))
 
 
 def handed_over(args: Sequence[str], code: int, err: str) -> bool:

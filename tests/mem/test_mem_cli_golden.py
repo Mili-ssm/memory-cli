@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
+from parity.usage_parity import option_names, parser_exit, same_meaning
 from support import process_mode
 from support.paths import FIXTURE, TESTS
 
@@ -123,7 +124,45 @@ def test_cli_matches_golden(store, capsys):
         expected |= argparse_keys
     assert sorted(actual) == sorted(expected)
     for key in sorted(expected):
-        assert _words(actual[key]) == _words(expected[key]), key
+        _assert_same_entry(key, actual[key], expected[key])
+
+
+def _assert_same_entry(key: str, actual: dict[str, object], expected: dict[str, object]) -> None:
+    if process_mode.rust() and _refused_by_parser(key):
+        _assert_same_refusal(actual, expected)
+    elif process_mode.rust() and key.startswith("help "):
+        _assert_same_help(key, actual, expected)
+    else:
+        assert _words(actual) == _words(expected), key
+
+
+def _refused_by_parser(key: str) -> bool:
+    """Python's own parser refuses this line, so the binary prints its own usage instead of argparse's."""
+    argv = {**USAGE_ERRORS, **SHOW_PARSE_ERRORS}.get(key.removeprefix("error "))
+    return argv is not None and parser_exit(argv) == EXIT_USAGE
+
+
+def _assert_same_refusal(actual: dict[str, object], expected: dict[str, object]) -> None:
+    """The status, the empty stdout, the usage shape and the meaning of the message stay, not argparse's bytes."""
+    assert actual["code"] == expected["code"]
+    assert actual["stdout"] == expected["stdout"]
+    assert not actual["stdout"]
+    err = str(actual["stderr"])
+    assert err.startswith("usage: ") and ": error: " in err, err
+    assert same_meaning(err, str(expected["stderr"])), (actual, expected)
+
+
+def _assert_same_help(key: str, actual: dict[str, object], expected: dict[str, object]) -> None:
+    """Help the binary prints itself (its own layout, or clap's) keeps the status, the empty stderr, the usage line and
+    every option argparse's help lists; a help it does not print itself stays equal word for word."""
+    if _words(actual) == _words(expected):
+        return
+    assert actual["code"] == expected["code"] == 0, key
+    assert actual["stderr"] == expected["stderr"]
+    assert not actual["stderr"], key
+    out = str(actual["stdout"])
+    assert out.startswith("usage: "), key
+    assert option_names(str(expected["stdout"])) <= option_names(out), key
 
 
 def _words(entry: dict[str, object]) -> dict[str, object]:
