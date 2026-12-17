@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -233,7 +234,7 @@ def defers(rig, args, *, oracle=True, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 def write_in(rel: str, text: str) -> Callable[[Path], None]:

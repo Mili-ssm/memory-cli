@@ -347,7 +347,7 @@ def render_usage() -> str:
     commands = str_slice([name for name, _ in subparsers(root)])
     return (
         f"{USAGE_HEADER}#[rustfmt::skip]\npub(super) static ROOT: Words = {root_row.strip().removesuffix(',').replace('    Words', 'Words', 1)};\n\n"
-        f"/// The commands of the root parser, in its order.\npub(super) static COMMANDS: &[&str] = {commands};\n\n"
+        f"/// The commands of the root parser, in its order.\n#[rustfmt::skip]\npub(super) static COMMANDS: &[&str] = {commands};\n\n"
         f"#[rustfmt::skip]\npub(super) static WORDS: &[Words] = &[\n{''.join(rest)}];\n"
     )
 

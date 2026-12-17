@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import yaml_canon
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -341,7 +342,7 @@ def defers(rig, args, setup=None, **options):
     before = seen(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert seen(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 def symlinked_file(work: Path) -> None:

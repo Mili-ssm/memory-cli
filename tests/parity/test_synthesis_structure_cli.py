@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 import parity.write_cli_world as world
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -228,7 +229,7 @@ def defers(rig, args, *, oracle=True, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0, (args, code, err)
+    assert handed_over(args, code, err), (args, code, err)
 
 
 def read(rig, rel: str) -> str:

@@ -13,6 +13,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -181,7 +182,7 @@ def defers(rig, args, setup, *, kind=None):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, [Call(args)])
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0, (code, err)
+    assert handed_over(args, code, err), (code, err)
     assert kind is None or f"hand-over ({kind})" in err, err
 
 
