@@ -495,19 +495,16 @@ def test_text_that_depends_on_unicode_or_line_ends_is_read_as_python_reads_it(
     assert (code, err) == (0, "") and json.loads(out) is not None
 
 
-def test_a_heading_with_a_letter_the_pythons_spell_differently_gets_this_builds_handle(
+def test_a_heading_with_a_letter_unassigned_in_unicode_15_gets_the_handle_python_3_12_gave(
     lone, machine, tmp_path
 ):
-    """U+209D has an NFKD in Unicode 18 and none in Python 3.12 to 3.15: the binary gives every OS one handle (so
-    the file reads the same everywhere) instead of handing the call to a Python whose answer depends on its version."""
-    work = reset(machine, tmp_path)
-    store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vac\u209do"))(work)
-    [(code, out, err)] = execute(lone, machine, work, [Call(CANDIDATES)])
+    """U+209D has an NFKD in Unicode 18 and none in Python 3.12 (Unicode 15.0), which wrote the existing stores: the
+    handle drops it on every OS. `run_one` holds the output equal to Python's."""
+    setup = store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vac\u209do"))
+    code, out, err = run_one(lone, machine, tmp_path, setup=setup)
     assert (code, err) == (0, "")
     sections = [part["section"] for syn in json.loads(out) for part in syn["parts"]]
-    assert "vaco" not in sections and any(
-        name.startswith("vac") and name != "vaco" for name in sections
-    )
+    assert "vaco" in sections
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

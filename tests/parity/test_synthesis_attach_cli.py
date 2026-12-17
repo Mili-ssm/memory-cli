@@ -456,19 +456,22 @@ def test_a_sandboxed_attach_writes_what_python_writes(lone, machine, tmp_path):
     assert code == 0
 
 
-# U+209D has an NFKD in Unicode 18 and none in some Pythons: the binary gives every OS one handle instead of handing over.
+# U+209D is unassigned in Unicode 15.0 (Python 3.12 drops it from a handle) but has an NFKD in Unicode 18: the binary
+# gives every OS the handle of Python 3.12. `compare` holds the files and streams equal to Python's.
 NEWER_LETTER = {
     "in-the-synthesis": (
         attach(),
         {"setup": synthesis_is(QUEUES + "\n## Re\u209dume\n\ntext\n")},
+        None,
     ),
     "in-the-section": (
-        attach("lru", "s:queues#ruta"),
+        attach("lru", "s:queues#ruta-crtica"),
         {
             "setup": synthesis_is(
                 QUEUES + "\n## Ruta cr\u209dtica\n\ntext\n\nSources: experience 2026-12-01\n"
             )
         },
+        "part of s:queues#ruta-crtica\n",
     ),
 }
 
@@ -477,10 +480,12 @@ NEWER_LETTER = {
 def test_a_heading_with_a_letter_newer_than_some_pythons_is_attached_natively(
     case, lone, machine, tmp_path
 ):
-    args, options = NEWER_LETTER[case]
+    args, options, shown = NEWER_LETTER[case]
     setup = options.pop("setup")
-    _, _, err = attached((lone, machine, tmp_path), args, setup, **options)
-    assert "hand-over" not in err
+    code, out, err = attached((lone, machine, tmp_path), args, setup, **options)
+    assert (code, err) == (0, "")
+    if shown:
+        assert out.endswith(shown), out
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

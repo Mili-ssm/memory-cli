@@ -1,6 +1,7 @@
 //! The headings of a synthesis file as `syntheses/document.py` `_scan` reads them: the `## ` lines after the
 //! frontmatter, outside fenced code, and the handle a heading gives.
 
+use super::chars::is_assigned;
 use crate::py;
 use unicode_normalization::UnicodeNormalization;
 
@@ -21,11 +22,16 @@ fn fence_marker(line: &str) -> Option<char> {
 }
 
 /// `section_handle`: NFKD, the characters that are not ASCII dropped (`encode("ascii", "ignore")`), lower case, runs of
-/// anything but `a-z0-9` as one hyphen. Built on this build's Unicode tables, so every OS reads the same handle (Python's own versions differ on a few
-/// newer letters).
+/// anything but `a-z0-9` as one hyphen. A character unassigned in Unicode 15.0 (Python 3.12's tables, which wrote the
+/// existing stores) drops out before NFKD, whatever the newer tables of this build say, so every OS reads one handle.
 pub(in crate::notes) fn handle_of(heading: &str) -> String {
     let mut handle = String::new();
-    for c in heading.nfkd().filter(char::is_ascii) {
+    for c in heading
+        .chars()
+        .filter(|&c| is_assigned(c))
+        .nfkd()
+        .filter(char::is_ascii)
+    {
         let c = c.to_ascii_lowercase();
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
             handle.push(c);
