@@ -265,10 +265,16 @@ DUE_STATES = {
 }
 
 
-@pytest.mark.parametrize("name", list(DUE_STATES))
-@pytest.mark.parametrize(
-    "minutes", ["0", "5", "90", "1e9", "2.5", " 7 ", "1_0", "inf", "nan", "+3", "-1", "-.5"]
-)
+MINUTES = ["0", "5", "90", "1e9", "2.5", " 7 ", "1_0", "inf", "nan", "+3", "-1", "-.5"]
+# `due` compares the minutes with the age of a numeric `last_apply` (a boolean is an integer): those states meet every
+# value. A state without one (absent, text) and the judged lists never look at the minutes: one value each.
+AGE_STATES = ["recent", "old", "integer", "future", "boolean"]
+DUE_CASES = [(name, minutes) for name in AGE_STATES for minutes in MINUTES] + [
+    (name, "5") for name in DUE_STATES if name not in AGE_STATES
+]
+
+
+@pytest.mark.parametrize(("name", "minutes"), DUE_CASES)
 def test_due_counts_the_new_memories_as_python_does(name, minutes, lone, machine, tmp_path):
     code, out, err = run_one(
         lone, machine, tmp_path, ["settle", "due", "--minutes", minutes], seeded(DUE_STATES[name])

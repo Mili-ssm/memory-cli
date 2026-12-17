@@ -182,8 +182,18 @@ def same_output(commands, machine, tmp_path, args, **where: Any):
     return results["python"]
 
 
-@pytest.mark.parametrize("flags", NATIVE_FLAGS, ids=[" ".join(f) or "plain" for f in NATIVE_FLAGS])
-@pytest.mark.parametrize("query", QUERIES)
+# Flags and queries are independent: every flag set once with the first query, every query once with no flags (the
+# flag sets and queries are crossed whole in `test_memories_search_runs_natively`, on the clean machine).
+FLAGS_AND_QUERIES = [(QUERIES[0], flags) for flags in NATIVE_FLAGS] + [
+    (query, []) for query in QUERIES[1:]
+]
+
+
+@pytest.mark.parametrize(
+    ("query", "flags"),
+    FLAGS_AND_QUERIES,
+    ids=[f"{query}|{' '.join(flags) or 'plain'}" for query, flags in FLAGS_AND_QUERIES],
+)
 def test_native_search_prints_what_python_prints(query, flags, commands, machine, tmp_path):
     code, _, _, entries = same_output(commands, machine, tmp_path, [query, *flags])
     assert code == 0

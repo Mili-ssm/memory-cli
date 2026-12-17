@@ -200,11 +200,18 @@ NOT_PRINTED = (
     if os.name == "nt"
     else set()
 )
+# Most calls read the store path in the one resolver (`resolve_store`, then `store_folder_refusing` in
+# `rust/mem/src/cli.rs`), which never looks at the command: every shape on one of them (`index`). `search` and `show`
+# of a note decide on `is_dir` themselves (`read/search.rs`, `read/show.rs`) and so meet every shape too; every
+# call meets the two shapes it must tell apart (a path that is missing, a file).
+CALLS_WITH_EVERY_SHAPE = {"index", "search", "show-a-note"}
+SHAPES_OF_EVERY_CALL = {"missing", "file"}
 CASES = [
     (c, s, r)
     for c in STORE_CALLS
     for s in SHAPES
     if s != "non-utf8" and s not in NOT_REFUSALS and s not in NOT_PRINTED
+    if c in CALLS_WITH_EVERY_SHAPE or s in SHAPES_OF_EVERY_CALL
     for r in (False, True)
 ]
 HAND_OVERS = [
