@@ -72,9 +72,8 @@ fn child(places: &Locations<'_>, name: &str, path: &Path) -> Result<Option<Child
 
 /// `find_children`: the registered projects strictly inside `project` that have a memory folder, by path.
 fn find_children(places: &Locations<'_>, project: &Path) -> Result<Vec<Child>, Outcome> {
-    let registry = places
-        .registry()
-        .map_err(|_| Outcome::unported("a registry of projects Python cannot read"))?;
+    // a registry that cannot be read holds no children (Python's `find_children` swallows the `ValueError`)
+    let registry = places.registry().unwrap_or_default();
     let mut found = Vec::new();
     for entry in registry {
         if !entry.path.starts_with(project) || entry.path == project || !is_dir(&entry.path) {

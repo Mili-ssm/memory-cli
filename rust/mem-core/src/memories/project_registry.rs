@@ -42,6 +42,15 @@ fn data_in_the_way(env: &Env) -> bool {
     data_dir(env).is_some_and(|data| data.exists() && !files::is_dir(&data))
 }
 
+/// A registry that cannot be used is a refusal that names the file (Python's wording says only what is wrong with it).
+pub(super) fn unusable_registry(env: &Env) -> Outcome {
+    let file = register::registry_file(env).unwrap_or_default();
+    failed(format!(
+        "mem: the registry of projects {} cannot be used: it must be readable JSON holding a mapping of projects, each with a text \"path\". Repair or delete the file.\n",
+        file.display()
+    ))
+}
+
 /// Writes what an edit planned; a failure is Python's `mem: <error>` with exit 2.
 fn apply(env: &Env, planned: &register::Planned) -> Result<(), Outcome> {
     register::write(planned).map_err(|e| {
@@ -77,6 +86,7 @@ pub fn projects_add(env: &Env, path: &str, name: Option<&str>, today: &str) -> O
         Ok(Edit::Taken { name, path }) => {
             failed(format!("mem: the name {name} is taken by {path}\n"))
         }
+        Ok(Edit::Unusable) => unusable_registry(env),
         Ok(Edit::Unknown) => Outcome::unported("an edit that names nothing"),
         Ok(Edit::Write { name, planned }) => match apply(env, &planned) {
             Ok(()) => done(format!("{name}\t{text}\n")),
@@ -100,6 +110,7 @@ pub fn projects_remove(env: &Env, name: &str) -> Outcome {
             Ok(()) => done(String::new()),
             Err(outcome) => outcome,
         },
+        Ok(Edit::Unusable) => unusable_registry(env),
         Ok(Edit::Taken { .. }) => Outcome::unported("an edit that names nothing"),
     }
 }
@@ -165,7 +176,7 @@ fn list(call: &ProjectsListCall<'_>) -> Result<Outcome, Outcome> {
         .map_err(|why| Outcome::deferred(&format!("{why:?}")))?;
     let mut entries = places
         .registry()
-        .map_err(|_| Outcome::unported("a registry of projects Python cannot read"))?
+        .map_err(|_| unusable_registry(call.env))?
         .to_vec();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = String::new();

@@ -3,7 +3,7 @@
 One machine (a git project, a store, a data folder) is built once; each case resets a copy, runs the calls through
 `mem-py`, resets again and runs the Rust binary: exit code, both streams and every file and folder of the machine
 (`projects.json` as bytes) must be equal. The native cases run a binary with no `mem-py` beside it, so a deferral
-fails them; the deferral cases show the binary changes nothing and hands the call over. Not native: `list` over a store that holds a link, a registry Python cannot read, `~user` paths, `--help`, an
+fails them; the deferral cases show the binary changes nothing and hands the call over. Not native: `list` over a store that holds a link, `~user` paths, `--help`, an
 empty name or path, and any word that starts with a dash (the `=` forms and abbreviations are read before dispatch).
 """
 
@@ -269,6 +269,31 @@ BAD_REGISTRIES = {
     "entry-without-path": registered({}, raw='{"a": {"seen": "x"}}\n'),
     "empty-name": registered({"": {"path": "@/home/x"}}),
 }
+REFUSED = [
+    (verb, why, args)
+    for why in BAD_REGISTRIES
+    if why != "empty-name"
+    for verb, args in (
+        ("add", ["projects", "add", "../g"]),
+        ("remove", ["projects", "remove", "a"]),
+        ("list", ["projects", "list"]),
+    )
+]
+
+
+@pytest.mark.parametrize(
+    ("why", "args"), [pytest.param(why, args, id=f"{verb}-{why}") for verb, why, args in REFUSED]
+)
+def test_a_registry_that_cannot_be_used_is_refused_naming_the_file_and_nothing_is_written(
+    why, args, lone, machine, tmp_path
+):
+    setup = together(folders("g"), BAD_REGISTRIES[why])
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args)], setup, refused_naming="projects.json"
+    )
+    assert code == 2 and not out and err.startswith("mem: ")
+
+
 DEFERRED = {
     "list-over-links": (
         ["projects", "list"],
@@ -286,19 +311,8 @@ DEFERRED = {
     "add-dash-path": (["projects", "add", "-x"], None),
     "remove-help": (["projects", "remove", "--help"], None),
     "list-extra": (["projects", "list", "x"], None),
-    **{
-        f"{verb}-{why}": (args, setup)
-        for why, setup in BAD_REGISTRIES.items()
-        for verb, args in (
-            ("add", ["projects", "add", "../g"]),
-            ("remove", ["projects", "remove", "a"]),
-        )
-    },
-    **{
-        f"list-{why}": (["projects", "list"], setup)
-        for why, setup in BAD_REGISTRIES.items()
-        if why != "empty-name"  # a name that is empty prints like any other
-    },
+    "add-empty-name-registry": (["projects", "add", "../g"], BAD_REGISTRIES["empty-name"]),
+    "remove-empty-name-registry": (["projects", "remove", "a"], BAD_REGISTRIES["empty-name"]),
 }
 
 

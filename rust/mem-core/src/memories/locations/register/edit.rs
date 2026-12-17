@@ -1,7 +1,8 @@
 //! The registry edits of `mem projects add` and `remove` (`register_project` with a name, `forget_project`).
 //!
-//! Unlike the session start's refresh, a registry Python cannot read is an answer here (`mem: the registry of
-//! projects ...`, exit 2), so a registry that is not usable is [`Unsupported`] and the command goes to Python.
+//! Unlike the session start's refresh, a registry that cannot be read is an answer here: the edit is [`Edit::Unusable`]
+//! and the command refuses (exit 2, nothing written), naming the file, as Python's `mem: the registry of projects ...`
+//! does.
 
 use super::{Entry, Loaded, Planned, REGISTRY_FILE, free_name};
 use crate::config::{Env, data_dir};
@@ -18,34 +19,41 @@ pub enum Edit {
     Taken { name: String, path: String },
     /// `remove`: the registry holds no such name.
     Unknown,
+    /// The registry file cannot be read, is not JSON or is not a mapping of projects that each have a `path`.
+    Unusable,
 }
 
-/// The registry as the file holds it, strictly: nothing a Python read would refuse (an unreadable file, bad JSON,
-/// another shape) and no entry named `""`, whose lookup `register_project` makes by accident.
-fn load_strict(env: &Env, path: String) -> Result<Loaded, Unsupported> {
+/// The registry as the file holds it, strictly: `None` for what a Python read refuses (an unreadable file, bad JSON,
+/// another shape); no entry named `""`, whose lookup `register_project` makes by accident.
+fn load_strict(env: &Env, path: String) -> Result<Option<Loaded>, Unsupported> {
     let Some(data) = data_dir(env) else {
         return Err(Unsupported::new("no data folder"));
     };
-    let unusable = || Unsupported::new("a registry of projects Python cannot read");
     let current = match std::fs::read(data.join(REGISTRY_FILE)) {
-        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| unusable())?),
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => Some(text),
+            Err(_) => return Ok(None),
+        },
         Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(_) => return Err(unusable()),
+        Err(_) => return Ok(None),
     };
     let mut registry = Vec::new();
     if let Some(file) = &current {
         let parsed = parse_value(file).map_err(|Beyond(why)| Unsupported::new(why))?;
-        registry = parsed.and_then(super::usable).ok_or_else(unusable)?;
+        match parsed.and_then(super::usable) {
+            Some(held) => registry = held,
+            None => return Ok(None),
+        }
     }
     if registry.iter().any(|(name, _)| name.is_empty()) {
         return Err(Unsupported::new("a project registered under an empty name"));
     }
-    Ok(Loaded {
+    Ok(Some(Loaded {
         data,
         path,
         current,
         registry,
-    })
+    }))
 }
 
 /// `register_project(data, project, today, name)`: `project` is the resolved folder as text.
@@ -53,7 +61,9 @@ fn load_strict(env: &Env, path: String) -> Result<Loaded, Unsupported> {
 /// # Errors
 /// [`Unsupported`] for a registry this port cannot write back byte for byte.
 pub fn add(env: &Env, project: &str, today: &str, name: Option<&str>) -> Result<Edit, Unsupported> {
-    let mut loaded = load_strict(env, project.to_owned())?;
+    let Some(mut loaded) = load_strict(env, project.to_owned())? else {
+        return Ok(Edit::Unusable);
+    };
     let held = loaded.held().map(|at| loaded.registry[at].0.clone());
     let chosen = match name {
         Some(wanted) => {
@@ -101,7 +111,9 @@ pub fn add(env: &Env, project: &str, today: &str, name: Option<&str>) -> Result<
 /// # Errors
 /// [`Unsupported`] for a registry this port cannot write back byte for byte.
 pub fn remove(env: &Env, name: &str) -> Result<Edit, Unsupported> {
-    let mut loaded = load_strict(env, String::new())?;
+    let Some(mut loaded) = load_strict(env, String::new())? else {
+        return Ok(Edit::Unusable);
+    };
     let Some(at) = loaded.registry.iter().position(|(n, _)| n == name) else {
         return Ok(Edit::Unknown);
     };
