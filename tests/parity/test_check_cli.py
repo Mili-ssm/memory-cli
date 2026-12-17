@@ -460,14 +460,18 @@ def test_native_check_prints_what_python_prints(name, commands, tmp_path):
 
 def finding_of(out: str) -> list[str]:
     """Each finding without the wording of its reason: `path:line: memory does not parse`."""
-    return [line.partition("memory does not parse:")[0] + "memory does not parse" for line in out.splitlines()]
+    return [
+        line.partition("memory does not parse:")[0] + "memory does not parse"
+        for line in out.splitlines()
+    ]
 
 
 @pytest.mark.parametrize("name", list(LOOSE_REASON))
 def test_a_yaml_error_in_a_memory_is_the_same_finding_in_other_words(name, commands, tmp_path):
     root = hub(tmp_path, LOOSE_REASON[name])
     results = {
-        via: run(commands[via], root, tmp_path / f"data-{via}", [], {}) for via in ("python", "lone")
+        via: run(commands[via], root, tmp_path / f"data-{via}", [], {})
+        for via in ("python", "lone")
     }
     (code, out, err, log), (want_code, want_out, want_err, want_log) = (
         results["lone"],
