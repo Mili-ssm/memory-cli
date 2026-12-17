@@ -15,7 +15,10 @@ fn part(text: &str) -> Section {
 #[test]
 fn a_summary_with_a_reference_is_worded_once_per_reference() {
     assert_eq!(summary_messages("").expect("clean"), Vec::<String>::new());
-    assert!(summary_messages("Plain words.").expect("clean").is_empty());
+    assert_eq!(
+        summary_messages("Plain words.").expect("clean"),
+        Vec::<String>::new()
+    );
     assert_eq!(
         summary_messages("It. [n](../knowledge/a/b.md)").expect("one"),
         [
