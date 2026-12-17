@@ -244,7 +244,11 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(
 def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(
     post_commands, tmp_path
 ):
-    native(post_commands, tmp_path, summary(block("exists.md")), gone_cwd=True)
+    code, out, err, files = native(
+        post_commands, tmp_path, summary(block("exists.md")), gone_cwd=True
+    )
+    assert (code, out, err) == (0, b"", "")  # the block checks out: nothing printed
+    assert any(name.endswith("log.jsonl") for name in files)  # but the hook ran and logged it
 
 
 @POSIX

@@ -268,6 +268,11 @@ BAD_REGISTRIES = {
     "not-a-mapping": registered({}, raw="[1]\n"),
     "entry-without-path": registered({}, raw='{"a": {"seen": "x"}}\n'),
     "empty-name": registered({"": {"path": "@/home/x"}}),
+    "bom": registered({}, raw='\ufeff{"a": {"path": "/x"}}\n'),
+    "empty-file": registered({}, raw=""),
+    "truncated": registered({}, raw='{"a": {"path": "/x"'),
+    "non-string-path": registered({}, raw='{"a": {"path": 5}}\n'),
+    "top-level-null": registered({}, raw="null\n"),
 }
 REFUSED = [
     (verb, why, args)
@@ -292,6 +297,17 @@ def test_a_registry_that_cannot_be_used_is_refused_naming_the_file_and_nothing_i
         lone, machine, tmp_path, [Call(args)], setup, refused_naming="projects.json"
     )
     assert code == 2 and not out and err.startswith("mem: ")
+
+
+@pytest.mark.parametrize(
+    "args", [["projects", "list"], ["projects", "remove", "a"], ["projects", "add", "../g"]]
+)
+def test_a_registry_with_a_nan_is_read_where_python_reads_it(args, lone, machine, tmp_path):
+    raw = '{"a": {"path": "/x", "weight": NaN}}\n'
+    [(code, _, err)] = native(
+        lone, machine, tmp_path, args, setup=together(folders("g"), registered({}, raw=raw))
+    )
+    assert code == 0 and not err
 
 
 DEFERRED = {

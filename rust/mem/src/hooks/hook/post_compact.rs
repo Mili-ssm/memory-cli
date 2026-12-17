@@ -6,7 +6,7 @@
 //! check here is bounded text work that ends in milliseconds, so the limit is not kept.
 //!
 //! Handed over before standard input is read (`needs_python`): Windows (its paths compare as Python's `PureWindowsPath`
-//! does, which this port does not). A current folder that is gone is answered before (`hook::gone_folder`). After the read, an input Python reads differently
+//! does, which this port does not). A current folder that is gone is answered after it (`hook::gone_folder`). After the read, an input Python reads differently
 //! (`OnlyPython` JSON, a project folder spelled differently, a character class only Python knows) is forwarded to
 //! `mem-py` as a child with the bytes on its stdin, before anything is written.
 
@@ -19,8 +19,8 @@ use std::time::Instant;
 /// Why the call goes to Python after standard input is read.
 pub(in crate::hooks) struct Forward;
 
-/// Whether the call goes to Python before standard input is read: a gone current folder is not one reason
-/// (the hooks that need it answer it themselves, `hook::gone_folder`).
+/// Whether `mem session-index` goes to Python before standard input is read: Windows, or a gone current folder.
+/// The hooks and `mem signal` answer a gone folder themselves (`hook::gone_folder`).
 pub(in crate::hooks) fn needs_python_here() -> bool {
     WINDOWS || std::env::current_dir().is_err()
 }

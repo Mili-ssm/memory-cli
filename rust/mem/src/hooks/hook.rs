@@ -241,7 +241,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 /// A hook that needs the current folder and finds it gone: Python fails inside the hook with a raw `FileNotFoundError`;
 /// here the same answer (a line on stderr, exit 0 as every hook, nothing written) names the cause.
-fn gone_folder(event: &str) {
+pub(super) fn gone_folder(event: &str) {
     text_mode::write_stderr(&format!(
         "memory: hook: {event}: the current folder no longer exists, so nothing was done\n"
     ));

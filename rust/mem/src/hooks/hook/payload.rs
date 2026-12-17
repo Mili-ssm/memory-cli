@@ -43,11 +43,18 @@ pub(in crate::hooks) fn folder_is_gone(text: &str) -> bool {
     let Ok(payload) = object(text) else {
         return false;
     };
-    let named = payload
-        .as_ref()
-        .and_then(|map| map.get("cwd"))
-        .and_then(Value::as_str);
-    !named.is_some_and(|value| !value.is_empty() && Path::new(value).is_dir())
+    named_folder_is_gone(
+        payload
+            .as_ref()
+            .and_then(|map| map.get("cwd"))
+            .and_then(Value::as_str),
+    )
+}
+
+/// [`folder_is_gone`] for the `cwd` text already taken from the payload.
+pub(in crate::hooks) fn named_folder_is_gone(named: Option<&str>) -> bool {
+    std::env::current_dir().is_err()
+        && !named.is_some_and(|value| !value.is_empty() && Path::new(value).is_dir())
 }
 
 /// [`project_folder`] for the `cwd` text already taken from the payload.

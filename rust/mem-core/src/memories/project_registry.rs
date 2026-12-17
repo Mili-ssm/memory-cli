@@ -44,7 +44,8 @@ fn data_in_the_way(env: &Env) -> bool {
 
 /// A registry that cannot be used is a refusal that names the file (Python's wording says only what is wrong with it).
 pub(super) fn unusable_registry(env: &Env) -> Outcome {
-    let file = register::registry_file(env).unwrap_or_default();
+    // the callers have checked the data folder, so the file is always named; the plain name is only a fallback
+    let file = register::registry_file(env).unwrap_or_else(|| PathBuf::from("projects.json"));
     failed(format!(
         "mem: the registry of projects {} cannot be used: it must be readable JSON holding a mapping of projects, each with a text \"path\". Repair or delete the file.\n",
         file.display()
