@@ -318,6 +318,20 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
+def test_a_note_with_a_byte_order_mark_is_refused_and_left_as_it_is(lone, machine, tmp_path):
+    """Python reads past the mark; a note that begins with one does not read the same on every OS."""
+    rel = "knowledge/cache/beta-note.md"
+    setup = stored(rel, b"\xef\xbb\xbf" + knowledge("Beta holds", sections="x\n").encode())
+    work = reset(machine, tmp_path / "m")
+    forbidden("soft: nothing-matches-this\n")(work)  # the first scan makes the list: a refusal must not show it
+    setup(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(marks("confirm", "beta-note"))])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and "byte-order mark" in err and rel in err
+    assert snapshot(work) == before
+
+
 def test_a_soft_term_the_owner_approved_is_written(lone, machine, tmp_path):
     args = [*marks("dispute", fact="a zebra"), "--owner-approved"]
     assert marked((lone, machine, tmp_path), args, forbidden("soft: zebra\n"))[0] == 0
@@ -376,13 +390,6 @@ DEFERRED = {
         "setup": stored(
             "knowledge/cache/beta-note.md",
             knowledge("Beta holds", sections="x\n", extra="disputed: [1, 2]\n"),
-        ),
-    },
-    "note-with-a-bom": {
-        "args": marks("confirm", "beta-note"),
-        "setup": stored(
-            "knowledge/cache/beta-note.md",
-            b"\xef\xbb\xbf" + knowledge("Beta holds", sections="x\n").encode(),
         ),
     },
 }
