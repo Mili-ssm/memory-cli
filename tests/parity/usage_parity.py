@@ -62,12 +62,8 @@ def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> No
     if expected is None and is_command_refusal(python):
         assert rust[0] == EXIT_USAGE, rust
         assert not rust[1], rust
-        assert _text(rust[2]).startswith("usage: ") and same_meaning(
-            _text(rust[2]), _text(python[2])
-        ), (
-            rust,
-            python,
-        )
+        assert is_usage_error(_text(rust[2]), "mem"), rust
+        assert same_meaning(_text(rust[2]), _text(python[2])), (rust, python)
         assert tuple(rust[3:]) == tuple(python[3:]), (rust, python)  # what the call left behind
         return
     if expected is None:
@@ -81,7 +77,23 @@ def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> No
         assert option_names(_text(python[1])) <= option_names(out), (rust, python)
     else:
         assert not out and not python[1], (rust, python)  # an error: stdout empty
-        assert err.startswith("usage: ") and ": error: " in err, rust
+        assert is_usage_error(err, error_prog(_text(python[2])) or ""), (rust, python)
+
+
+ROOT_USAGE = re.compile(r"usage: mem(?:\s|$)")
+
+
+def error_prog(err: str) -> str | None:
+    """The program named before `: error: ` (`mem` for the root parser, `mem triage` for a subparser), `None` when
+    `err` holds no usage error."""
+    head, found, _ = err.rpartition(": error: ")
+    return head.splitlines()[-1] if found and head else None
+
+
+def is_usage_error(err: str, prog: str) -> bool:
+    """Whether `err` opens with `usage: mem` (the layout after that differs by Python version) and names `prog`
+    before `: error: `."""
+    return ROOT_USAGE.match(err) is not None and error_prog(err) == prog
 
 
 def error_message(err: str) -> str:

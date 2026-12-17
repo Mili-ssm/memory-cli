@@ -33,15 +33,16 @@ struct Words<'a> {
 enum Call<'a> {
     Mark(Words<'a>),
     Edit(EditWords<'a>),
-    Refused(&'static str),
+    Refused(&'static str, Option<&'a str>),
 }
 
 /// A call read by hand: its words, or the refusal of Python's own option checks (a usage error, said once the
 /// store is resolved).
 #[derive(Debug, PartialEq, Eq)]
-enum Read<T> {
+enum Read<'a, T> {
     Words(T),
-    Refused(&'static str),
+    /// The message, and the `--body-file` value given (the sandbox checks it before any usage error).
+    Refused(&'static str, Option<&'a str>),
 }
 
 /// The words and options of a `note edit` call.
@@ -64,7 +65,7 @@ fn value<'a>(given: &mut std::slice::Iter<'a, OsString>, slot: &mut Option<&'a s
 }
 
 /// The call as `note edit` reads it; `None` for any other shape.
-fn parse_edit(rest: &[OsString]) -> Option<Read<EditWords<'_>>> {
+fn parse_edit(rest: &[OsString]) -> Option<Read<'_, EditWords<'_>>> {
     let (mut section, mut body_file, mut claim, mut topics) = (None, None, None, None);
     let (mut note, mut approved, mut shrink) = (None, false, false);
     let mut given = rest.iter();
@@ -94,6 +95,7 @@ fn parse_edit(rest: &[OsString]) -> Option<Read<EditWords<'_>>> {
     if section.is_none() && claim.is_none() && topics.is_none() {
         return Some(Read::Refused(
             "note edit needs --section, --claim or --topics",
+            body_file,
         ));
     }
     // an empty body file is no body
@@ -101,7 +103,10 @@ fn parse_edit(rest: &[OsString]) -> Option<Read<EditWords<'_>>> {
         (Some(heading), Some(file)) if !file.is_empty() => Some((heading, file)),
         (None, None) => None,
         (Some(_), None) | (None, Some(_)) => {
-            return Some(Read::Refused("--section and --body-file go together"));
+            return Some(Read::Refused(
+                "--section and --body-file go together",
+                body_file,
+            ));
         }
         _ => return None,
     };
@@ -116,7 +121,7 @@ fn parse_edit(rest: &[OsString]) -> Option<Read<EditWords<'_>>> {
 }
 
 /// The call as `note confirm | dispute` reads it; `None` for any other shape.
-fn parse(rest: &[OsString]) -> Option<Read<Words<'_>>> {
+fn parse(rest: &[OsString]) -> Option<Read<'_, Words<'_>>> {
     let (verb, rest) = rest.split_first()?;
     let verb = match verb.to_str()? {
         "confirm" => MarkVerb::Confirm,
@@ -144,15 +149,17 @@ fn parse(rest: &[OsString]) -> Option<Read<Words<'_>>> {
     let texts = match (fact, source, quote, clear) {
         (Some(f), Some(s), Some(q), false) => Some((f, s, q)),
         (None, None, None, true) => None,
-        (_, _, _, true) => return Some(Read::Refused("--clear goes alone")),
+        (_, _, _, true) => return Some(Read::Refused("--clear goes alone", None)),
         _ if verb == MarkVerb::Dispute => {
             return Some(Read::Refused(
                 "note dispute needs --fact, --source and --quote (or --clear)",
+                None,
             ));
         }
         _ => {
             return Some(Read::Refused(
                 "note confirm needs --fact, --source and --quote",
+                None,
             ));
         }
     };
@@ -171,12 +178,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let call = if rest.first().and_then(|word| word.to_str()) == Some("edit") {
         match parse_edit(&rest[1..]).or_unparsed(&["note"], rest)? {
             Read::Words(words) => Call::Edit(words),
-            Read::Refused(message) => Call::Refused(message),
+            Read::Refused(message, file) => Call::Refused(message, file),
         }
     } else {
         match parse(rest).or_unparsed(&["note"], rest)? {
             Read::Words(words) => Call::Mark(words),
-            Read::Refused(message) => Call::Refused(message),
+            Read::Refused(message, file) => Call::Refused(message, file),
         }
     };
     let env = Env::from_process();
@@ -185,7 +192,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Call::Edit(EditWords {
             section: Some((_, file)),
             ..
-        }) => vec![("body_file", *file)],
+        })
+        | Call::Refused(_, Some(file)) => vec![("body_file", *file)],
         _ => Vec::new(),
     };
     if let Err(done) = cli::sandbox_gate(&env, "note", &body_file) {
@@ -198,7 +206,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let cwd = std::env::current_dir().ok();
     let today = config::today(&env);
     let words = match call {
-        Call::Refused(message) => return Ok(cli::usage_refusal(message)),
+        Call::Refused(message, _) => return Ok(cli::usage_refusal(message)),
         Call::Mark(words) => words,
         Call::Edit(edit) => {
             return cli::answer(edit_note(&EditRequest {
@@ -336,7 +344,7 @@ mod tests {
     #[test]
     fn options_that_do_not_fit_are_the_usage_errors_python_raises() {
         let refused = |call: &[&str]| match parse(&argv(call)) {
-            Some(Read::Refused(message)) => message,
+            Some(Read::Refused(message, _)) => message,
             other => panic!("{call:?}: {other:?}"),
         };
         assert_eq!(
@@ -352,7 +360,7 @@ mod tests {
             "--clear goes alone"
         );
         let refused_edit = |call: &[&str]| match parse_edit(&argv(call)) {
-            Some(Read::Refused(message)) => message,
+            Some(Read::Refused(message, _)) => message,
             other => panic!("{call:?}: {other:?}"),
         };
         assert_eq!(

@@ -82,8 +82,11 @@ DEFERRED = {
     "query-before-dashes": ["retry", "--", "cache"],
     "bad-limit": ["--limit", "0"],
     "bad-offset": ["--offset", "x"],
-    "links-with-offset": ["--links", "--offset", "1"],
     "bad-scope": ["--scope", "bogus"],
+}
+# Usage errors of the command itself: answered natively (a lone binary has no `mem-py` to hand them to).
+NATIVE_USAGE_ERRORS = {
+    "links-with-offset": ["--links", "--offset", "1"],
     "empty-word-also": ["--also", "!!!"],
 }
 
@@ -311,6 +314,16 @@ def test_a_project_asked_for_that_is_a_parent_is_left_to_python(
             assert (lone[0] != 0, "mem-py" in lone[2], lone[1]) == (True, True, "")
     finally:
         registry.write_text(original, encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", list(NATIVE_USAGE_ERRORS))
+def test_usage_errors_of_the_command_are_answered_natively(
+    name, lone_commands, clean_machine, tmp_path
+):
+    code, _, _, _ = same_output(
+        lone_commands, clean_machine, tmp_path, ["cache queue", *NATIVE_USAGE_ERRORS[name]]
+    )
+    assert code == 2
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

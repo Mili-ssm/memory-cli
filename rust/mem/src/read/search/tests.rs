@@ -43,7 +43,7 @@ fn each_deferred_flag_or_condition_returns_none() {
 }
 
 #[test]
-fn what_python_refuses_after_the_store_is_resolved_is_a_usage_error() {
+fn the_options_python_s_check_args_refuses_are_worded_as_it_words_them() {
     for (words, message) in [
         (
             &["q", "--links", "--offset", "2"][..],

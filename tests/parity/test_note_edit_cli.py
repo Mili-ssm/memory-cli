@@ -500,6 +500,26 @@ def test_the_usage_error_of_note_edit_is_python_s_and_writes_nothing(case, lone,
     assert "mem: error: " in err
 
 
+SANDBOX_FILE_FIRST = {
+    # the sandbox's file rule runs on every `*_file` argument before the command's own checks (`safe_io._file_refusal`)
+    "body-without-a-section": ["beta-note", "--claim", "c", "--body-file", "/etc/hosts"],
+    "body-only": ["beta-note", "--body-file", "/etc/hosts"],
+    "section-and-body": ["beta-note", "--section", "Applies when", "--body-file", "/etc/hosts"],
+}
+
+
+@pytest.mark.parametrize("case", list(SANDBOX_FILE_FIRST), ids=list(SANDBOX_FILE_FIRST))
+def test_a_sandboxed_body_file_is_refused_before_any_usage_error(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["note", "edit", *SANDBOX_FILE_FIRST[case]], env={"MEM_SANDBOX": "1"})],
+    )
+    assert (code, out) == (2, "")
+    assert "outside the folders this session may read" in err
+
+
 DEFERRED = {
     # the usage errors and the help are argparse's, worded differently by Python 3.12 and 3.15
     "help": {"args": ["--help"]},
