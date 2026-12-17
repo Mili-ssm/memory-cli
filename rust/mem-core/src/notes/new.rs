@@ -19,7 +19,7 @@
 
 mod plan;
 
-use self::plan::{Args, listed_topics, plan};
+use self::plan::{Args, Refused, listed_topics, plan};
 use super::check::{check, text_is_judged};
 use super::discover::{read_text, split};
 use super::find::Filters;
@@ -179,27 +179,45 @@ enum Decision {
 }
 
 /// `_note_refuse_existing`: the message when a research folder or the note's path is taken, as `Path.exists()`
-/// sees them (links followed). `Err` for a path whose state this port cannot read as Python does.
+/// sees them (links followed). A link to nothing is refused too: Python writes through it, but a link in a store does
+/// not read the same on every OS. `Err` for a path whose state this port cannot read as Python does.
 fn refused_existing(root: &Path, kind: &str, rel: &str) -> Result<Option<String>, Outcome> {
+    enum State {
+        Free,
+        Taken,
+        Dangling,
+    }
     let target = root.join(rel);
     let folder_rel = rel.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let taken = |path: &Path| match std::fs::metadata(path) {
-        Ok(_) => Ok(true),
+    let state = |path: &Path| match std::fs::metadata(path) {
+        Ok(_) => Ok(State::Taken),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            // A dangling link is not `exists()`, yet `mkdir` and the replace meet it.
-            match std::fs::symlink_metadata(path) {
-                Ok(_) => defer_unported("a dangling link where the note goes"),
-                Err(_) => Ok(false),
-            }
+            Ok(match std::fs::symlink_metadata(path) {
+                Ok(_) => State::Dangling,
+                Err(_) => State::Free,
+            })
         }
         Err(_) => defer_unported("a path whose state Python words itself"),
     };
-    if kind == "research" && taken(target.parent().unwrap_or(root))? {
-        return Ok(Some(format!(
-            "folder {folder_rel} already exists: choose another slug"
-        )));
+    let dangling = |what: &str| {
+        format!("{what} is a link to nothing: remove the link, then run the command again")
+    };
+    if kind == "research" {
+        match state(target.parent().unwrap_or(root))? {
+            State::Taken => {
+                return Ok(Some(format!(
+                    "folder {folder_rel} already exists: choose another slug"
+                )));
+            }
+            State::Dangling => return Ok(Some(dangling(folder_rel))),
+            State::Free => {}
+        }
     }
-    Ok(taken(&target)?.then(|| format!("{rel} already exists")))
+    Ok(match state(&target)? {
+        State::Taken => Some(format!("{rel} already exists")),
+        State::Dangling => Some(dangling(rel)),
+        State::Free => None,
+    })
 }
 
 /// `--part-of`: the section the note links to and the whole-part stamp `new_note` writes first.
@@ -277,7 +295,11 @@ fn decide(
             |(_, body, _)| Ok(body),
         )?;
     let text_body = body.unwrap_or(&template_body);
-    let planned = plan(call.kind, args, &known, text_body, call.today).or_else(defer_unported)?;
+    let planned = match plan(call.kind, args, &known, text_body, call.today) {
+        Ok(planned) => planned,
+        Err(Refused::Refuses(message)) => return Ok(Decision::Refused(message)),
+        Err(Refused::Unjudged(why)) => return defer_unported(why),
+    };
     if let Some(message) = refused_existing(root, call.kind, &planned.rel)? {
         return Ok(Decision::Refused(message));
     }

@@ -495,9 +495,6 @@ def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], Non
 DEFERRED = {
     "unknown-name": (add(name="notes"), {}, None),
     "name-in-capitals": (add(name="Plans"), {}, None),
-    "text-missing": (add(body="nowhere.txt"), {}, None),
-    "text-directory": (add(body="src"), {}, None),
-    "text-not-utf8": (add(), {}, raw_body(b"caf\xe9\n")),
     "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
     "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
     "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
@@ -737,6 +734,27 @@ def test_a_link_on_the_way_is_refused_in_pythons_words_and_nothing_is_written(
     code, out, err = seen[1]
     assert (code, out) == (2, "")
     assert err.startswith("mem: refused: ") and err.endswith(" is a symlink\n")
+
+
+# Python refuses with status 2 and `cannot read the body`: the binary keeps the status, the value and the lack of writes;
+# a file that is not UTF-8 is worded by the binary itself (Python prints the codec's words).
+UNREADABLE_TEXT = {
+    "text-missing": (add(body="nowhere.txt"), None, ["nowhere.txt"]),
+    "text-directory": (add(body="src"), None, ["src"]),
+    "text-not-utf8": (add(), raw_body(b"caf\xe9\n"), ["body.txt", "UTF-8"]),
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE_TEXT))
+def test_a_text_that_cannot_be_read_is_refused_with_status_2_and_no_write(
+    case, lone, machine, tmp_path
+):
+    args, setup, names = UNREADABLE_TEXT[case]
+    steps = [setup] if setup is not None else []
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args)], with_body(BODY, *steps), refused_naming=names
+    )
+    assert code == 2 and not out and "cannot read the body" in err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

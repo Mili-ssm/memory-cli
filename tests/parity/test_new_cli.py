@@ -11,6 +11,7 @@ a store with syntheses are native (Task 12d3).
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -419,6 +420,13 @@ def link_to(rel: str, target: str) -> Callable[[Path], None]:
     return make
 
 
+def dangling_domain_folder(work: Path) -> None:
+    folder = work / "home" / "store" / "knowledge" / "cache"
+    if folder.is_dir() and not folder.is_symlink():
+        shutil.rmtree(folder)
+    link_to("knowledge/cache", "nowhere")(work)
+
+
 dangling_note = link_to("knowledge/cache/queues-need-limits.md", "nowhere.md")
 dangling_folder = link_to("research/2026-12-cache-study", "nowhere")
 
@@ -430,28 +438,66 @@ def folder_is_file(work: Path) -> None:
 
 
 DEFERRED = {
-    "unknown-topic": (knowledge(topics="nowhere"), {}, None),
-    "topic-without-root": (knowledge(topics="loose"), {}, None),
-    "dangling-link-as-note": (knowledge(), {}, dangling_note),
-    "dangling-link-as-research-folder": (research(), {}, dangling_folder),
     "folder-is-a-file": (knowledge(topics="vault"), {}, folder_is_file),
-    "instruction-name": (knowledge(slug="use-limits"), {}, None),
-    "name-too-long": (knowledge(slug="a" * 81), {}, None),
-    "bad-name": (knowledge(slug="Bad Name"), {}, None),
-    "blank-claim": (knowledge(claim="  "), {}, None),
+    "link-to-nothing-as-the-domain-folder": (knowledge(), {}, dangling_domain_folder),
     "control-character": (knowledge(claim="two\nlines"), {}, None),
     "bad-year": (literature(year="21"), {}, None),
     "negative-year": (literature(year="-5"), {}, None),
     "non-ascii-author": (literature(author="Zoë Ünal"), {}, None),
     "author-repeated": (literature(slug="grace-hopper-cache"), {}, None),
     "year-repeated": (literature(slug="2021-cache"), {}, None),
-    "bad-url": (literature(url="ftp://x"), {}, None),
-    "research-bad-name": (research(slug="Not Ok"), {}, None),
     "skipped-note": (knowledge(), {}, broken_note),
     "missing-option": (knowledge()[:-2], {}, None),
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
 }
+
+
+# --- what Python refuses and the binary refuses in its own words: the status, no write and the value to change -----
+
+OWN_WORDS = {
+    "unknown-topic": (knowledge(topics="nowhere"), ["nowhere"]),
+    "topic-without-root": (knowledge(topics="loose"), ["loose"]),
+    "instruction-name": (knowledge(slug="use-limits"), ["use"]),
+    "name-too-long": (knowledge(slug="a" * 81), ["(81 characters)"]),
+    "name-too-long-in-characters-not-bytes": (knowledge(slug="é" * 81), ["(81 characters)"]),
+    "bad-name": (knowledge(slug="Bad Name"), ["Bad Name"]),
+    "blank-claim": (knowledge(claim="  "), ["claim"]),
+    "bad-url": (literature(url="ftp://x"), ["ftp://x"]),
+    "research-bad-name": (research(slug="Not Ok"), ["Not Ok"]),
+}
+
+
+@pytest.mark.parametrize("case", list(OWN_WORDS))
+def test_a_refusal_keeps_its_status_and_names_what_to_change(case, lone, machine, tmp_path):
+    args, names = OWN_WORDS[case]
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)], refused_naming=names)
+    assert code == 1 and not out
+
+
+# A link to nothing where the note goes: Python writes through it, which a store shared across OSes cannot rely on
+LINK_TO_NOTHING = {
+    "as-note": (knowledge(), dangling_note, "knowledge/cache/queues-need-limits.md"),
+    "as-research-folder": (research(), dangling_folder, "research/2026-12-cache-study"),
+}
+
+
+@pytest.mark.parametrize("case", list(LINK_TO_NOTHING))
+def test_a_link_to_nothing_where_the_note_goes_is_refused_before_any_write(
+    case, lone, machine, tmp_path
+):
+    args, setup, name = LINK_TO_NOTHING[case]
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+
+    def in_store() -> dict:
+        return {k: v for k, v in snapshot(work).items() if k.startswith("home/store/")}
+
+    before = in_store()
+    [(code, out, err)] = execute(lone, machine, work, [Call(args)])
+    assert (code, out) == (1, "")
+    assert err.startswith("mem: ") and "mem-py" not in err and name in err
+    assert in_store() == before
 
 
 # --- what Python refuses: a path that is taken ---------------------------------------------------------------------

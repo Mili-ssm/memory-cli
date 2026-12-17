@@ -1,4 +1,4 @@
-use super::{Args, plan, reads_as_instruction, repeats_author, slugify};
+use super::{Args, instruction_word, plan, repeats_author, slugify};
 use crate::notes::topics::Topics;
 
 const TOPICS: &str = "cache: {}\nqueue: {parent: cache}\n";
@@ -60,8 +60,8 @@ fn what_python_refuses_is_refused_here_too() {
 
 #[test]
 fn the_name_rules() {
-    assert!(reads_as_instruction("so-use-it"));
-    assert!(!reads_as_instruction("limits-so"));
+    assert_eq!(instruction_word("so-use-it"), Some("use"));
+    assert_eq!(instruction_word("limits-so"), None);
     assert!(repeats_author("ethereum-org-x", "ethereumorg"));
     assert!(!repeats_author("hopper", "gracehopper"));
     assert_eq!(slugify("O'Neil Jr."), "oneiljr");
