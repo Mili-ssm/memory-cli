@@ -323,15 +323,9 @@ def test_a_pair_is_superseded_outside_any_repository_as_python_does(lone, machin
     run_one(lone, machine, tmp_path, ["supersede", "old", "new"], where="elsewhere")
 
 
-def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(
-    lone, beside, machine, tmp_path
-):
+def test_a_registry_with_an_integer_past_128_bits_is_written_back_as_python_writes_it(lone, machine, tmp_path):
     registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["supersede", "old", "new"],
-        setup=seed_registry(registry),
-    )
+    run_one(lone, machine, tmp_path, ["supersede", "old", "new"], setup=seed_registry(registry))
 
 
 def link_project_folder(work: Path) -> None:

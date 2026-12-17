@@ -48,6 +48,7 @@ fn dump(value: &PyValue, level: usize, out: &mut String) -> Result<(), Unsupport
         PyValue::Null => out.push_str("null"),
         PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         PyValue::Int(n) => out.push_str(&n.to_string()),
+        PyValue::Big(digits) => out.push_str(digits),
         PyValue::Float(_) => {
             return Err(Unsupported::new(
                 "a float in the due-count cache that Python rewrites",

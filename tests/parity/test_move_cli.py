@@ -478,11 +478,15 @@ def test_a_refusal_of_a_target_is_worded_as_python_words_it(case, lone, machine,
     assert WORDS[case] in err
 
 
-def test_the_registry_the_port_cannot_write_back_goes_to_python(lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["move", "decision", "--to", "parent"],
-        setup=registry_the_port_cannot_write_back,
+def test_a_registry_with_an_integer_past_128_bits_is_written_back_as_python_writes_it(
+    lone, machine, tmp_path
+):
+    compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["move", "decision", "--to", "parent"], where=HERE)],
+        registry_the_port_cannot_write_back,
     )
 
 
