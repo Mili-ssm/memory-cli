@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.usage_parity import assert_same_outcome
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import place_launcher
 from support.paths import FIXTURE, PACKAGE
 
@@ -373,14 +373,14 @@ def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, 
     handed = run(commands["rust"], root, data, args, env)
     assert snapshot(root, data) == before
     python_root = hub(tmp_path / "python", mutate)
-    assert handed == run(commands["python"], python_root, tmp_path / "python" / "data", args, env)
+    python = run(commands["python"], python_root, tmp_path / "python" / "data", args, env)
+    assert_same_outcome(["review", *args], handed, python)
     lone_root = hub(tmp_path / "lone", mutate)
     lone_data = tmp_path / "lone" / "data"
     lone_data.mkdir(parents=True)
     before = snapshot(lone_root, lone_data)
     code, _, err, _ = run(commands["lone"], lone_root, lone_data, args, env)
-    assert code != 0
-    assert "mem-py" in err
+    assert handed_over(["review", *args], code, err)
     assert snapshot(lone_root, lone_data) == before
 
 

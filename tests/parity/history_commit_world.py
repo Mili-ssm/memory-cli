@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -217,8 +218,7 @@ def defers(rig, args, *, setup=None, oracle=True, **options):
     assert (masked(snapshot(work)), repository(machine, work)) == before, (
         "the binary changed things before it deferred"
     )
-    assert "mem-py" in err
-    assert code != 0
+    assert handed_over(args, code, err)
 
 
 def list_for_push(work: Path) -> None:

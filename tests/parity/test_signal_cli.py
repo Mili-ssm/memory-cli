@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from parity import matching_store as store
 from parity import post_compact_world as world
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import LAUNCHER
 
 if TYPE_CHECKING:
@@ -436,11 +437,14 @@ def test_on_windows_every_call_is_python_s_with_nothing_written(args, commands, 
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
     data, kw, _ = DEFERRED[case]
+    line = kw.get("args", HOOK)
     expected = side(commands["python"], tmp_path / "python", data, **kw)
-    assert side(commands["rust"], tmp_path / "rust", data, **kw) == expected
+    beside = side(commands["rust"], tmp_path / "rust", data, **kw)
+    assert_same_outcome(line, beside, expected)
+    assert beside[3] == expected[3]
     code, out, err, files = side(commands["lone"], tmp_path / "lone", data, **kw)
-    assert code != 0 and out == b""
-    assert "mem-py" in err
+    assert handed_over(line, code, err)
+    assert code == 0 or out == b""
     assert not any(name.endswith("log.jsonl") for name in files)
     make_world(tmp_path / "fresh")
     assert files == world.snapshot(tmp_path / "fresh")

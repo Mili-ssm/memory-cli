@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 from parity.install_world import DEFERRED, build_install
 from parity.rules_store import day, write
+from parity.usage_parity import handed_over, parser_exit
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -282,8 +283,11 @@ def test_a_call_python_must_answer_is_handed_over_before_anything_is_written(
     if setup is not None:
         setup(work)
     before = snapshot(work)
-    [(code, out, _)] = execute(native, machine, work, [Call(args, env=env)])
-    assert (code, out) == (DEFERRED, "")
+    [(code, out, err)] = execute(native, machine, work, [Call(args, env=env)])
+    if parser_exit(args) is None:
+        assert (code, out) == (DEFERRED, "")
+    else:
+        assert handed_over(args, code, err)
     assert snapshot(work) == before
 
 

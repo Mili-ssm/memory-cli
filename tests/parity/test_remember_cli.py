@@ -18,6 +18,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     BYTE_RATE,
     LAUNCHER,
@@ -96,7 +97,7 @@ def deferred(engines, machine, tmp_path, calls, setup=None) -> str:
     results = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
     err = results[-1][2]
-    assert "mem-py" in err and results[-1][0] != 0
+    assert handed_over(calls[-1].args, results[-1][0], err)
     return err
 
 

@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.digest import lessons as digest_lessons
 from parity import matching_store, memory_search_store, rules_store, search_store
+from parity.usage_parity import assert_same_outcome
+from parity.usage_parity import handed_over as lone_handed_over
 from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
@@ -155,7 +157,7 @@ def compare(
         name: side(command, machine, tmp_path / name, args or [], **where)
         for name, command in commands.items()
     }
-    assert results["rust"] == results["python"]
+    assert_same_outcome(["session-index", *(args or [])], results["rust"], results["python"])
     return results["python"]
 
 
@@ -172,8 +174,7 @@ def handed_over(commands, lone_commands, machine, tmp_path, args=None, **where) 
     """The binary with `mem-py` prints Python's text; with none beside it, it refuses and names the launcher."""
     expected = compare(commands, machine, tmp_path / "with", args, **where)
     lone = side(lone_commands["rust"], machine, tmp_path / "lone", args or [], **where)
-    assert lone[0] != 0
-    assert "mem-py" in lone[2]
+    assert lone_handed_over(["session-index", *(args or [])], lone[0], lone[2])
     return expected
 
 

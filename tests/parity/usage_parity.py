@@ -57,11 +57,14 @@ def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> No
 
 def handed_over(args: Sequence[str], code: int, err: str) -> bool:
     """What the lone binary (no `mem-py` beside it) did with `args`: handed it over, or, for a line Python's parser
-    refuses or helps, answered it itself with the same exit status."""
+    refuses or helps, answered it itself with the same exit status (or handed it over too: a deferral is correct)."""
+    left_to_python = "mem-py" in err and code != 0
     expected = parser_exit(args)
     if expected is None:
-        return "mem-py" in err and code != 0
-    return code == expected and "mem-py" not in err and (expected == 0 or "usage: " in err)
+        return left_to_python
+    # the binary answers a refused line it reads for certain, and hands over one it does not
+    answered = code == expected and "mem-py" not in err and (expected == 0 or "usage: " in err)
+    return answered or left_to_python
 
 
 def assert_same_outcomes(

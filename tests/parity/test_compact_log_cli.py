@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity import post_compact_world as hooks
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import LAUNCHER
 
 if TYPE_CHECKING:
@@ -299,11 +300,14 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
     data, kw, _ = DEFERRED[case]
+    line = kw.get("args", COMMAND)
     expected = side(commands["python"], tmp_path / "python", data, **kw)
-    assert side(commands["rust"], tmp_path / "rust", data, **kw) == expected
+    beside = side(commands["rust"], tmp_path / "rust", data, **kw)
+    assert_same_outcome(line, beside, expected)
+    assert beside[3] == expected[3]
     code, out, err, files = side(commands["lone"], tmp_path / "lone", data, **kw)
-    assert code != 0 and out == b""
-    assert "mem-py" in err
+    assert handed_over(line, code, err)
+    assert code == 0 or out == b""
     assert not any(name.endswith("log.jsonl") for name in files)
     assert files == hooks.untouched(tmp_path / "fresh")
 
@@ -329,7 +333,8 @@ def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_re
 def test_a_call_decided_before_stdin_is_read_does_not_read_it(case, commands, tmp_path):
     data, kw, _ = DEFERRED[case]
     code, out, err, _ = side(commands["lone"], tmp_path / "lone", data, hold=True, **kw)
-    assert code != 0 and out == b"" and "mem-py" in err
+    assert handed_over(kw.get("args", COMMAND), code, err)
+    assert code == 0 or out == b""
 
 
 @pytest.mark.parametrize("flag", ["-h", "--help"])

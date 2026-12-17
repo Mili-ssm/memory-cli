@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.rules_store import day, write
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -345,4 +346,4 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
