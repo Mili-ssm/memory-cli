@@ -319,7 +319,7 @@ def symlinked(work: Path) -> None:
     parent.symlink_to(work / "home" / "ws" / "real", target_is_directory=True)
 
 
-def registry_the_port_cannot_write_back(work: Path) -> None:
+def registry_with_an_integer_past_128_bits(work: Path) -> None:
     registry(
         '{"child": {"path": "CHILD", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
     )(work)
@@ -486,7 +486,7 @@ def test_a_registry_with_an_integer_past_128_bits_is_written_back_as_python_writ
         machine,
         tmp_path,
         [Call(["move", "decision", "--to", "parent"], where=HERE)],
-        registry_the_port_cannot_write_back,
+        registry_with_an_integer_past_128_bits,
     )
 
 

@@ -24,7 +24,8 @@ pub enum PyValue {
     Null,
     Bool(bool),
     Int(i128),
-    /// An integer past 128 bits, as the decimal text Python prints; read only by [`parse_value_wide`].
+    /// An integer past 128 bits, as the decimal text Python prints: read by [`parse_value_wide`] and carried into the
+    /// project settings JSON text; every narrow reader still defers on it.
     Big(String),
     Float(f64),
     Str(String),
