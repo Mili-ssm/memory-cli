@@ -328,6 +328,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert "mem-py" in err and code != 0
 
 
+@NATIVE
 @pytest.mark.parametrize(
     "setup",
     [
@@ -345,6 +346,7 @@ def test_a_log_line_only_pythons_json_reads_is_read_natively(setup, lone, machin
     assert (code, err) == (0, "")
 
 
+@NATIVE
 @pytest.mark.parametrize(
     "setup",
     [

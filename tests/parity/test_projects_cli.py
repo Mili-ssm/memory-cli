@@ -10,6 +10,7 @@ empty name or path, and any word that starts with a dash (the `=` forms and abbr
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -300,7 +301,18 @@ def test_a_registry_that_cannot_be_used_is_refused_naming_the_file_and_nothing_i
 
 
 @pytest.mark.parametrize(
-    "args", [["projects", "list"], ["projects", "remove", "a"], ["projects", "add", "../g"]]
+    "args",
+    [
+        pytest.param(
+            ["projects", "list"],
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="`/x` is not absolute on Windows: the binary leaves its printing to Python",
+            ),
+        ),
+        ["projects", "remove", "a"],
+        ["projects", "add", "../g"],
+    ],
 )
 def test_a_registry_with_a_nan_is_read_where_python_reads_it(args, lone, machine, tmp_path):
     raw = '{"a": {"path": "/x", "weight": NaN}}\n'
