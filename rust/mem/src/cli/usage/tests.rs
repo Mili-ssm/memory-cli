@@ -100,3 +100,17 @@ fn a_line_argparse_accepts_is_left_to_python() {
     assert!(said(&line(&["related", "x", "--limit", "3"])).is_none());
     assert!(said(&line(&["related", "x", "--limit=3"])).is_none());
 }
+
+#[test]
+fn the_root_help_is_answered_and_a_hook_never_is() {
+    for flag in ["-h", "--help"] {
+        let Some(Said::Help { path }) = said(&line(&[flag])) else {
+            panic!("no help for {flag}");
+        };
+        let text = help(words(&path).unwrap(), &path);
+        assert!(text.contains("--root ROOT") && text.contains("{check,"), "{text}");
+    }
+    // the launcher runs `mem hook` before the parser: its lines are Python's, never usage text
+    assert!(said(&line(&["hook"])).is_none());
+    assert!(said(&line(&["hook", "bogus", "--host", "other"])).is_none());
+}

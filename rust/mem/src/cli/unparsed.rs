@@ -53,6 +53,10 @@ pub(super) fn said<S: AsRef<OsStr>>(args: &[S]) -> Option<Said> {
         .iter()
         .map(|word| word.as_ref().to_str())
         .collect::<Option<_>>()?;
+    if words.first() == Some(&"hook") {
+        // the launcher runs `mem hook` before the parser: a hook never answers with usage text or exit 2
+        return None;
+    }
     let (command, rest) = match words.as_slice() {
         ["--root", _, command, rest @ ..] => (command, rest),
         [joined, command, rest @ ..] if joined.starts_with("--root=") => (command, rest),
@@ -64,6 +68,9 @@ pub(super) fn said<S: AsRef<OsStr>>(args: &[S]) -> Option<Said> {
             ));
         }
     };
+    if matches!(*command, "-h" | "--help") {
+        return Some(Said::Help { path: String::new() });
+    }
     if find(NODES, command).is_none() {
         return (!is_option_like(command) && !command.is_empty()).then(|| invalid_command(command));
     }
