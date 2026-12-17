@@ -24,6 +24,7 @@ fn write_value(out: &mut String, value: &PyValue, level: usize) {
         PyValue::Null => out.push_str("null"),
         PyValue::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
         PyValue::Int(n) => out.push_str(&n.to_string()),
+        PyValue::Big(digits) => out.push_str(digits),
         PyValue::Float(f) if f.is_nan() => out.push_str("NaN"),
         PyValue::Float(f) if f.is_infinite() => {
             out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });

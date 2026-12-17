@@ -129,7 +129,8 @@ fn fresh_link(
         remotes: Vec::new(),
         aliases: Vec::new(),
         name: None,
-        bare: true,
+        others: Vec::new(),
+        place: usize::MAX,
         unlinked: false,
     })
 }
@@ -355,20 +356,14 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
         ..link
     };
     store_folder_files(&link.folder)?;
-    if !link.bare {
-        return defer_unported("a settings file with more than the link");
+    if !link.others.iter().all(settings::plain_setting) {
+        return defer_unported("a store settings file this port does not write back");
     }
     let present = files.iter().any(|rel| rel.as_slice() == [PROJECT_FILE]);
     let Some(project_file) = settings::read_local(&local, present) else {
         return defer_unported("a project settings file this port does not read");
     };
-    let settings = Settings {
-        entries: match &project_file {
-            Local::Readable { added, .. } => added.clone(),
-            _ => Vec::new(),
-        },
-        link_first: link.folder.join(PROJECT_FILE).exists(),
-    };
+    let settings = merged_settings(&link, &project_file)?;
     let text = preflight(&link, &files, &settings)?;
     writable(req, &project)?;
     Ok(Plan {
@@ -380,6 +375,21 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
         text,
         project_file,
     })
+}
+
+/// The settings the store's file holds once the project's are merged in.
+fn merged_settings(link: &Link, project_file: &Local) -> Result<Settings, Outcome> {
+    let added = match project_file {
+        Local::Readable { added, .. } => added.as_slice(),
+        _ => &[],
+    };
+    match settings::merged(&link.others, added) {
+        Some((entries, _)) => Ok(Settings {
+            entries,
+            place: link.place,
+        }),
+        None => defer_unported("settings values this port does not compare"),
+    }
 }
 
 const NOT_IN_A_PROJECT: &str =
@@ -404,15 +414,19 @@ fn report_lines(report: &Report, verb: &str) -> (String, String) {
     for (before, after) in &report.renamed {
         let _ = writeln!(out, "renamed\t{before}\t{after}");
     }
-    for (rel, added) in &report.merged {
+    let listed = |keys: &[String]| {
+        if keys.is_empty() {
+            "-".to_owned()
+        } else {
+            keys.join(", ")
+        }
+    };
+    for (rel, merge) in &report.merged {
         let _ = writeln!(
             out,
-            "merged\t{rel}\tkept from the store: -; added from yours: {}",
-            if added.is_empty() {
-                "-".to_owned()
-            } else {
-                added.join(", ")
-            }
+            "merged\t{rel}\tkept from the store: {}; added from yours: {}",
+            listed(&merge.kept),
+            listed(&merge.added)
         );
     }
     let mut err = String::new();
@@ -434,6 +448,14 @@ fn report_lines(report: &Report, verb: &str) -> (String, String) {
             "mem: {rel}: only lifetimes is read from a repository's settings; dropped: {}.",
             keys.join(", ")
         );
+    }
+    for (rel, merge) in &report.merged {
+        for (key, lost, kept) in &merge.dropped {
+            let _ = writeln!(
+                err,
+                "mem: {rel}: your value of {key} was dropped: {lost} (the store's {kept} was kept)."
+            );
+        }
     }
     (out, err)
 }

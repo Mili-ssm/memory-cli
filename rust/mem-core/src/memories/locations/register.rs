@@ -14,7 +14,7 @@ use crate::config::{Env, data_dir};
 use crate::files::resolve;
 use crate::memories::Unsupported;
 use crate::py::json::dump::dumps_indented;
-use crate::py::json::value::{Beyond, PyValue, parse_value};
+use crate::py::json::value::{Beyond, PyValue, parse_value_wide};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -120,7 +120,7 @@ fn load(env: &Env, project: &Path) -> Result<Option<Loaded>, Unsupported> {
     };
     let mut registry: Registry = Vec::new();
     if let Some(file) = &current {
-        match parse_value(file) {
+        match parse_value_wide(file) {
             Err(Beyond(why)) => return Err(Unsupported::new(why)),
             Ok(None) => return Ok(None),
             Ok(Some(value)) => match usable(value) {

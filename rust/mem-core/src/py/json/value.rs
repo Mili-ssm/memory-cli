@@ -14,6 +14,8 @@ use crate::py::repr::{repr, repr_float};
 pub struct Beyond(pub &'static str);
 
 const BIG_INT: Beyond = Beyond("an integer past 128 bits");
+/// The most digits a wide read holds: Python refuses more than `sys.get_int_max_str_digits()`, never set below 640.
+const WIDE_DIGITS: usize = 640;
 const SURROGATE: Beyond = Beyond("a lone surrogate escape");
 
 /// A JSON value as Python holds it.
@@ -22,6 +24,9 @@ pub enum PyValue {
     Null,
     Bool(bool),
     Int(i128),
+    /// An integer past 128 bits, as the decimal text Python prints: read by [`parse_value_wide`] and carried into the
+    /// project settings JSON text; every narrow reader still defers on it.
+    Big(String),
     Float(f64),
     Str(String),
     List(Vec<PyValue>),
@@ -33,8 +38,21 @@ pub enum PyValue {
 /// # Errors
 /// [`Beyond`] for a text Python may read and this model cannot hold, or whose refusal depends on a setting.
 pub fn parse_value(text: &str) -> Result<Option<PyValue>, Beyond> {
+    parse(text, false)
+}
+
+/// [`parse_value`] for a file this port rewrites whole (the registry): an integer past 128 bits (up to 640 digits,
+/// below every limit `PYTHONINTMAXSTRDIGITS` can set) is held as [`PyValue::Big`], so it is written back as read.
+///
+/// # Errors
+/// [`Beyond`] as [`parse_value`], and for an integer of more than 640 digits.
+pub fn parse_value_wide(text: &str) -> Result<Option<PyValue>, Beyond> {
+    parse(text, true)
+}
+
+fn parse(text: &str, wide: bool) -> Result<Option<PyValue>, Beyond> {
     match syntax::check(text) {
-        Check::Valid => build(text).map(Some),
+        Check::Valid => build_with(text, wide).map(Some),
         Check::Refused(_) => Ok(None),
         // a grammar error whose words the Python versions differ on is an error for all of them
         Check::Beyond(why) if why == TRAILING_COMMA || why == UNIT_AT_END => Ok(None),
@@ -47,9 +65,14 @@ pub fn parse_value(text: &str) -> Result<Option<PyValue>, Beyond> {
 /// # Errors
 /// [`Beyond`] for what the model does not hold.
 pub fn build(text: &str) -> Result<PyValue, Beyond> {
+    build_with(text, false)
+}
+
+fn build_with(text: &str, wide: bool) -> Result<PyValue, Beyond> {
     let mut read = Read {
         chars: text.chars().collect(),
         at: 0,
+        wide,
     };
     read.space();
     read.value()
@@ -58,6 +81,7 @@ pub fn build(text: &str) -> Result<PyValue, Beyond> {
 struct Read {
     chars: Vec<char>,
     at: usize,
+    wide: bool,
 }
 
 impl Read {
@@ -114,7 +138,13 @@ impl Read {
         if token.contains(['.', 'e', 'E']) {
             Ok(PyValue::Float(token.parse().expect("a checked number")))
         } else {
-            token.parse().map(PyValue::Int).map_err(|_| BIG_INT)
+            match token.parse() {
+                Ok(n) => Ok(PyValue::Int(n)),
+                Err(_) if self.wide && token.trim_start_matches('-').len() <= WIDE_DIGITS => {
+                    Ok(PyValue::Big(token))
+                }
+                Err(_) => Err(BIG_INT),
+            }
         }
     }
 
@@ -257,6 +287,7 @@ impl PyValue {
             PyValue::Null => false,
             PyValue::Bool(b) => *b,
             PyValue::Int(n) => *n != 0,
+            PyValue::Big(_) => true,
             PyValue::Float(f) => *f != 0.0,
             PyValue::Str(s) => !s.is_empty(),
             PyValue::List(items) => !items.is_empty(),
@@ -279,6 +310,7 @@ impl PyValue {
             PyValue::Null => out.push_str("null"),
             PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             PyValue::Int(n) => out.push_str(&n.to_string()),
+            PyValue::Big(digits) => out.push_str(digits),
             PyValue::Float(f) if f.is_nan() => out.push_str("NaN"),
             PyValue::Float(f) if f.is_infinite() => {
                 out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
@@ -338,6 +370,7 @@ impl PyValue {
             PyValue::Bool(true) => "True".to_owned(),
             PyValue::Bool(false) => "False".to_owned(),
             PyValue::Int(n) => n.to_string(),
+            PyValue::Big(digits) => digits.clone(),
             PyValue::Float(f) => repr_float(*f),
             PyValue::Str(text) => text.clone(),
             container => container.repr(),
@@ -347,7 +380,7 @@ impl PyValue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Beyond, Mode, PyValue, parse_value};
+    use super::{Beyond, Mode, PyValue, parse_value, parse_value_wide};
 
     fn read(text: &str) -> PyValue {
         parse_value(text).expect("held").expect("read")
@@ -393,6 +426,21 @@ mod tests {
         assert!(parse_value(&("[".repeat(600) + &"]".repeat(600))).is_err());
         assert_eq!(parse_value("{"), Ok(None));
         assert_eq!(parse_value("[1,]"), Ok(None));
+    }
+
+    #[test]
+    fn a_wide_read_holds_a_big_integer_as_its_digits() {
+        let big = "9".repeat(40);
+        let value = parse_value_wide(&format!("[{big}, -{big}]"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(value.dumps(Mode::Utf8), format!("[{big}, -{big}]"));
+        assert!(
+            value.truthy()
+                && matches!(&value, PyValue::List(items) if items[0] == PyValue::Big(big))
+        );
+        let past = parse_value_wide(&"9".repeat(641));
+        assert_eq!(past, Err(Beyond("an integer past 128 bits")));
     }
 
     #[test]

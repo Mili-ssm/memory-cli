@@ -620,12 +620,14 @@ def test_a_registry_python_cannot_read_is_not_rewritten_by_either(
     assert code == 0
 
 
-def test_a_registry_only_python_reads_is_left_to_python(commands, lone_commands, shared, tmp_path):
+def test_a_registry_with_an_integer_past_128_bits_is_read_natively(lone_commands, shared, tmp_path):
     def huge(registry: dict[str, Any], name: str) -> str:
-        registry[name]["weird"] = 10**42  # past the 128 bits the port writes back
+        registry[name]["weird"] = (
+            10**42
+        )  # past 128 bits: the wide registry reader keeps it as digits
         return json.dumps(registry, indent=2) + "\n"
 
-    handed_over(commands, lone_commands, shared, tmp_path, mutate=rewrite(huge, shared))
+    native(lone_commands, shared, tmp_path, mutate=rewrite(huge, shared))
 
 
 @pytest.mark.parametrize(

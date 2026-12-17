@@ -538,8 +538,8 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(
 
 
 @pytest.mark.parametrize("command", ["forget", "restore"])
-def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
-    command, lone, beside, machine, tmp_path
+def test_a_registry_with_an_integer_past_128_bits_is_written_back_as_python_writes_it(
+    command, lone, machine, tmp_path
 ):
     registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
     seed = seed_registry(registry)
@@ -548,7 +548,7 @@ def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_
         seed(work)
         restorable(command)(work)
 
-    defers((lone, beside, machine, tmp_path), [command, "live-lesson"], setup=setup)
+    compare(lone, machine, tmp_path, [Call([command, "live-lesson"])], setup)
 
 
 @pytest.mark.parametrize("command", ["forget", "refute"])
