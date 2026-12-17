@@ -30,10 +30,7 @@ struct Found {
 /// not be read, what each layer holds from the lowest, then the forget-after check). `None` where a problem is one
 /// only Python can word.
 fn load(layers: &[Layer]) -> Option<Found> {
-    if layers
-        .iter()
-        .any(|layer| layer.unworded || layer.carriage_return)
-    {
+    if layers.iter().any(|layer| layer.unworded) {
         return None;
     }
     let rows = merged(layers);
@@ -236,19 +233,19 @@ mod tests {
     }
 
     #[test]
-    fn a_crlf_file_reads_as_on_lf_and_a_lone_carriage_return_is_left_to_python() {
+    fn a_crlf_file_or_a_lone_carriage_return_reads_as_on_lf() {
         let world = world();
         let marker = world.store.join("mem-store.yaml");
-        std::fs::write(&marker, "lifetimes:\r\n  finding: 10\r\n").expect("written");
-        let out = printed(&world.env(), &world.project, Some(&world.store)).expect("answered");
-        assert!(
-            out.contains(&format!("finding\t10\t{}\n", marker.display())),
-            "{out}"
-        );
-        std::fs::write(&marker, "lifetimes:\r  finding: 10\r").expect("written");
-        assert_eq!(
-            printed(&world.env(), &world.project, Some(&world.store)),
-            None
-        );
+        for text in [
+            "lifetimes:\r\n  finding: 10\r\n",
+            "lifetimes:\r  finding: 10\r",
+        ] {
+            std::fs::write(&marker, text).expect("written");
+            let out = printed(&world.env(), &world.project, Some(&world.store)).expect("answered");
+            assert!(
+                out.contains(&format!("finding\t10\t{}\n", marker.display())),
+                "{out}"
+            );
+        }
     }
 }
