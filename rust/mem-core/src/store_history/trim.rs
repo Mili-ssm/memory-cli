@@ -32,7 +32,9 @@ const MICROS_A_DAY: i128 = 86_400_000_000;
 #[derive(Debug, PartialEq, Eq)]
 enum Age {
     Old,
-    /// Younger than the cutoff, blank, not JSON, undated or with a time `strptime` refuses.
+    /// Younger than the cutoff, blank, not JSON, undated or with a time `strptime` refuses. Accepted divergence: a
+    /// time in fullwidth digits, which Python's `strptime` reads and blanks when old, is kept here ([`TIME`] takes
+    /// ASCII digits only).
     Kept,
     /// A line whose JSON is out of the float range or nested past 128: only Python reads it.
     Unsure,

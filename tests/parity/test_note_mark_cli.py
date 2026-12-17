@@ -359,10 +359,7 @@ def test_a_disputed_field_that_is_no_list_of_entries_is_refused_where_python_wou
     [(code, out, err)] = execute(lone, machine, work, [Call(marks("dispute", "beta-note"))])
     assert (code, out) == (2, "")
     assert "beta-note" in err and "disputed" in err and "mem-py" not in err
-    # the terms list is made first on every dispute, as Python does; the store and the note stay as they were
-    assert {k: v for k, v in snapshot(work).items() if not k.startswith("home/config/")} == {
-        k: v for k, v in before.items() if not k.startswith("home/config/")
-    }
+    assert snapshot(work) == before
 
 
 USAGE_ERRORS = {

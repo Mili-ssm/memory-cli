@@ -308,6 +308,23 @@ def test_a_synthesis_log_line_only_pythons_json_reads_is_skipped(lone, machine, 
     assert code == 0 and out.startswith("s:topic-one\trestored")
 
 
+def test_a_logged_text_with_a_lone_surrogate_is_refused_where_python_crashes(
+    lone, machine, tmp_path
+):
+    """Python fails with a traceback when it encodes the text to write back; here a clear refusal, nothing written."""
+    line = '{"t": "2026-12-01T10:00:00Z", "action": "edit", "handle": "topic-one", "before": "a\\ud800b"}'
+    work = reset(machine, tmp_path / "lone")
+    logs(syntheses=[line])(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(["restore", "s:topic-one"])])
+    assert (code, out) == (1, "")
+    assert "lone surrogate" in err and "nothing was written" in err and "Traceback" not in err
+    # the write lock in the data folder is machine-local; the store stays as it was
+    assert {k: v for k, v in snapshot(work).items() if not k.startswith("home/data/")} == {
+        k: v for k, v in before.items() if not k.startswith("home/data/")
+    }
+
+
 UNWRITABLE = {
     "note": (["restore", "alpha-note"], NOTE_LOG, ("knowledge", "topic")),
     "synthesis": (["restore", "s:topic-one"], SYNTHESIS_LOG, ("syntheses",)),
