@@ -179,6 +179,7 @@ def test_the_covered_paths_are_stamped_as_python_stamps_them(paths, lone, machin
         "Plan 😀",
         "\uff30\uff2c\uff21\uff2e",
         "Straße İstanbul ǅ",
+        "Plan \u0131 \u00df \ufb01 e\u0301 \u0130",
     ],
 )
 def test_the_heading_is_squashed_and_gives_the_handle(heading, lone, machine, tmp_path):
@@ -186,7 +187,7 @@ def test_the_heading_is_squashed_and_gives_the_handle(heading, lone, machine, tm
     assert code == 0, err
 
 
-@pytest.mark.parametrize("heading", ["Añ", "Old", "OLD", "Ñandú"])
+@pytest.mark.parametrize("heading", ["Añ", "Old", "OLD", "Ñandú", "Pla\u0131 ß ﬁ é 😀", "Plan"])
 def test_a_file_with_accented_headings_takes_a_part_as_python_takes_it(
     heading, lone, machine, tmp_path
 ):
@@ -195,6 +196,7 @@ def test_a_file_with_accented_headings_takes_a_part_as_python_takes_it(
         + (
             "\n## Añ\n\nx\n\nCovers: README.md | updated 2026-01-02 at no-commit\n"
             "\n## Ñandú 日本語\n\nx\n\nCovers: README.md | updated 2026-01-02 at no-commit\n"
+            "\n## Pla\u0131 \u00df \ufb01 e\u0301 \U0001f600\n\nx\n\nCovers: README.md | updated 2026-01-02 at no-commit\n"
         ).encode()
     )
     setup = with_body(BODY, memory_file("syntheses/plans.md", file))
@@ -493,26 +495,9 @@ def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], Non
 DEFERRED = {
     "unknown-name": (add(name="notes"), {}, None),
     "name-in-capitals": (add(name="Plans"), {}, None),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
-    "heading-unvouched": (add(heading="Pla\u209d"), {}, None),
-    "text-missing": (add(body="nowhere.txt"), {}, None),
-    "text-directory": (add(body="src"), {}, None),
-    "text-not-utf8": (add(), {}, raw_body(b"caf\xe9\n")),
     "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
     "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
     "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
-    "file-with-an-unvouched-heading": (
-        add(),
-        {},
-        with_body(
-            BODY,
-            memory_file(
-                "syntheses/plans.md",
-                GOOD_FILE
-                + "\n## A\u209d\n\nx\n\nCovers: README.md | updated 2026-01-02 at no-commit\n".encode(),
-            ),
-        ),
-    ),
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
     "heading-dashes": (add(heading="--- !!"), {}, None),
@@ -749,6 +734,27 @@ def test_a_link_on_the_way_is_refused_in_pythons_words_and_nothing_is_written(
     code, out, err = seen[1]
     assert (code, out) == (2, "")
     assert err.startswith("mem: refused: ") and err.endswith(" is a symlink\n")
+
+
+# Python refuses with status 2 and `cannot read the body`: the binary keeps the status, the value and the lack of writes;
+# a file that is not UTF-8 is worded by the binary itself (Python prints the codec's words).
+UNREADABLE_TEXT = {
+    "text-missing": (add(body="nowhere.txt"), None, ["nowhere.txt"]),
+    "text-directory": (add(body="src"), None, ["src"]),
+    "text-not-utf8": (add(), raw_body(b"caf\xe9\n"), ["body.txt", "UTF-8"]),
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE_TEXT))
+def test_a_text_that_cannot_be_read_is_refused_with_status_2_and_no_write(
+    case, lone, machine, tmp_path
+):
+    args, setup, names = UNREADABLE_TEXT[case]
+    steps = [setup] if setup is not None else []
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args)], with_body(BODY, *steps), refused_naming=names
+    )
+    assert code == 2 and not out and "cannot read the body" in err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

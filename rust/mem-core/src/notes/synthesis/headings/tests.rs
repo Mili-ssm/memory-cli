@@ -1,6 +1,6 @@
 use super::*;
 
-/// Values of `document.section_handle` (Python 3.15).
+/// Values of `document.section_handle` (Python 3.12).
 #[test]
 fn a_handle_reads_non_ascii_letters_as_python_does() {
     for (heading, handle) in [
@@ -16,24 +16,20 @@ fn a_handle_reads_non_ascii_letters_as_python_does() {
         ("ΣΑΣ", ""),
         ("😀 ok", "ok"),
         ("Ａｂｃ", "abc"),
+        ("Re\u{209d}ume", "reume"),
+        ("\u{209d}", ""),
+        ("a\u{a7f1}b \u{93e}", "ab"),
+        ("x\u{1ccd6}y", "xy"),
     ] {
         assert_eq!(handle_of(heading), handle, "{heading}");
     }
 }
 
 #[test]
-fn a_heading_with_a_character_the_pythons_disagree_on_is_not_vouched() {
-    assert!(vouched("Año 日本語 😀"));
-    for heading in ["\u{209d}", "\u{a7f1}", "\u{1ccd6}"] {
-        assert!(!vouched(heading), "{heading}");
-    }
-}
-
-#[test]
-fn the_unicode_tables_are_the_ones_the_unvouched_sweep_read() {
+fn the_unicode_tables_are_the_ones_the_handles_were_checked_against() {
     assert_eq!(
         unicode_normalization::UNICODE_VERSION,
         (18, 0, 0),
-        "the NFKD tables changed: redo the UNVOUCHED sweep against Python 3.12 to 3.15, then update this version"
+        "the NFKD tables changed: check every character assigned in Unicode 15.0 against Python 3.12's NFKD, then update this version"
     );
 }

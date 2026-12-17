@@ -63,15 +63,24 @@ fn every_refusal_has_pythons_words() {
 }
 
 #[test]
-fn a_part_or_link_that_is_not_judged_gives_none() {
+fn a_combining_mark_is_judged_as_python_judges_it() {
+    // Expected value from `change_references` of `syntheses/edit.py` on the same part.
+    let part = format!("One \u{301}.\n\nSources: [n]({N})");
+    assert_eq!(
+        text(add(&part, 1, N)),
+        format!("One \u{301}. [n]({N})\n\nSources: [n]({N})")
+    );
+}
+
+#[test]
+fn a_percent_escape_into_a_hash_is_still_handed_over() {
+    // Python applies these; this port does not read the escape yet (post-parity list), so it hands over.
     for part in [
         format!("One.[m](../knowledge/q/m%23.md)\n\nSources: [n]({N})"),
-        format!("One \u{301}.\n\nSources: [n]({N})"),
+        format!("One.\n\nSources: [n]({N}), [x](../knowledge/q/m%23.md)"),
     ] {
         assert_eq!(add(&part, 1, N), None, "{part:?}");
     }
-    let escaped = format!("One.\n\nSources: [n]({N}), [x](../knowledge/q/m%23.md)");
-    assert_eq!(add(&escaped, 1, N), None);
 }
 
 // Expected values of the duplicate check come from `change_references` of `syntheses/edit.py` on the same parts.

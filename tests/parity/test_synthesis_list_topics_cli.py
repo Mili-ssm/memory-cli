@@ -320,25 +320,32 @@ def test_the_topics_of_a_synthesis_with_a_byte_order_mark_are_replaced_as_python
 
 
 @pytest.mark.parametrize(
+    "setup",
+    [
+        write_in(
+            "syntheses/bad.md",
+            synthesis_text("[net]", "## Summary\n\nx\n\n## Re\u209dume\n\ny\n"),
+        ),
+        write_in(
+            "syntheses/bad.md",
+            "---\ntitle: T\ntopics: [net]\rcreated: x\nupdated: x\n---\n\n## Summary\n",
+        ),
+    ],
+    ids=["a-letter-newer-than-some-pythons", "a-lone-carriage-return-in-the-frontmatter"],
+)
+def test_a_synthesis_the_pythons_read_alike_enough_is_listed_natively(
+    setup, lone, machine, tmp_path
+):
+    _, _, err = run_one(lone, machine, tmp_path, LIST, setup=setup)
+    assert "hand-over" not in err
+
+
+@pytest.mark.parametrize(
     ("name", "setup"),
     [
         (
-            "a character the pythons disagree on",
-            write_in(
-                "syntheses/bad.md",
-                synthesis_text("[net]", "## Summary\n\nx\n\n## Re\u209dume\n\ny\n"),
-            ),
-        ),
-        (
             "a yaml error this port cannot word",
             write_in("syntheses/bad.md", "---\na: &x [*x]\n---\n"),
-        ),
-        (
-            "a lone carriage return in the frontmatter",
-            write_in(
-                "syntheses/bad.md",
-                "---\ntitle: T\ntopics: [net]\rcreated: x\nupdated: x\n---\n\n## Summary\n",
-            ),
         ),
     ],
     ids=lambda v: v if isinstance(v, str) else "",

@@ -318,6 +318,19 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
+def test_a_note_with_a_byte_order_mark_is_marked_and_keeps_its_mark(lone, machine, tmp_path):
+    """Python reads past the mark and writes it back; an editor on Windows adds one, so it must not be refused."""
+    rel = "knowledge/cache/beta-note.md"
+    note = b"\xef\xbb\xbf" + knowledge("Beta holds", sections="x\n").encode()
+    code, out, err = marked(
+        (lone, machine, tmp_path), marks("confirm", "beta-note"), stored(rel, note)
+    )
+    assert (code, out, err) == (0, "beta-note\tconfirmed\n", "")
+    written = (store_of(tmp_path / "m") / rel).read_bytes()
+    assert written.startswith(b"\xef\xbb\xbf---\n"), "the mark was dropped"
+    assert b"confirmed: " in written
+
+
 def test_a_soft_term_the_owner_approved_is_written(lone, machine, tmp_path):
     args = [*marks("dispute", fact="a zebra"), "--owner-approved"]
     assert marked((lone, machine, tmp_path), args, forbidden("soft: zebra\n"))[0] == 0
@@ -376,13 +389,6 @@ DEFERRED = {
         "setup": stored(
             "knowledge/cache/beta-note.md",
             knowledge("Beta holds", sections="x\n", extra="disputed: [1, 2]\n"),
-        ),
-    },
-    "note-with-a-bom": {
-        "args": marks("confirm", "beta-note"),
-        "setup": stored(
-            "knowledge/cache/beta-note.md",
-            b"\xef\xbb\xbf" + knowledge("Beta holds", sections="x\n").encode(),
         ),
     },
 }

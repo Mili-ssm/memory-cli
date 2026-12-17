@@ -112,10 +112,28 @@ fn a_part_is_cleaned_or_refused() {
         );
     }
     assert_eq!(clean_part("é", "t").expect("accent").handle, "e");
-    assert!(matches!(
-        clean_part("\u{209d}", "t"),
-        Err(Refusal::Unjudged(_))
-    ));
+    // Python drops what NFKD leaves outside ASCII: Han and emoji give no handle, the others fold.
+    for (heading, handle) in [
+        ("日本語", ""),
+        ("😀 x", "x"),
+        ("e\u{301}", "e"),
+        ("\u{131}", ""),
+        ("\u{130}", "i"),
+        ("\u{df}", ""),
+        ("\u{fb01}x", "fix"),
+        ("\u{ff21}\u{ff22}\u{ff23}\u{ff11}", "abc1"),
+    ] {
+        match clean_part(heading, "t") {
+            Ok(part) => assert_eq!(part.handle, handle, "{heading:?}"),
+            Err(refusal) => {
+                assert_eq!(handle, "", "{heading:?}");
+                assert_eq!(
+                    refusal,
+                    Refusal::Python("the heading has no letters or digits".to_owned())
+                );
+            }
+        }
+    }
     assert!(clean_part("h", "```\n## in code\n```").is_ok());
 }
 
@@ -196,18 +214,16 @@ fn a_file_python_refuses_is_refused_in_its_words() {
 }
 
 #[test]
-fn a_file_this_port_reads_differently_is_unjudged() {
+fn a_heading_without_a_handle_is_refused_as_python_refuses_it() {
     let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
     let block = built(None);
     let text =
-        format!("{good}\n## \u{209d}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n");
-    {
-        assert!(
-            matches!(
-                merged("plans.md", &text, "part", &block, "2026-12-08"),
-                Err(Refusal::Unjudged(_))
-            ),
-            "{text:?}"
-        );
-    }
+        format!("{good}\n## 日本語\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n");
+    assert_eq!(
+        merged("plans.md", &text, "part", &block, "2026-12-08").err(),
+        Some(Refusal::Python(
+            "plans.md: the heading `日本語` (line 13) has an empty or repeated handle".to_owned()
+        )),
+        "{text:?}"
+    );
 }

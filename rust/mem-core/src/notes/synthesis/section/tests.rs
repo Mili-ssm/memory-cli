@@ -27,13 +27,30 @@ fn the_sections_of_a_file_are_read_with_their_text() {
             ("basics", "Old.\n\nSources: experience 2026-11-30")
         ]
     );
-    for odd in [
-        FILE.replace('\n', "\r\n"),
-        format!("{FILE}\n## \u{209d}\n"),
-        FILE.replace("## Summary", "## Intro"),
-    ] {
-        assert!(parse(&odd).is_err(), "{odd:?}");
-    }
+    // Expected values come from `load_one` of `syntheses/document.py` on the same files: a CR stays in the text,
+    // a heading without a handle is a section with the handle "", and a file not opening with the summary is refused.
+    let crlf = FILE.replace('\n', "\r\n");
+    let seen: Vec<(String, String)> = parse(&crlf)
+        .expect("loads")
+        .sections
+        .iter()
+        .map(|s| (s.handle.clone(), s.text.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("summary".to_owned(), "\r\nWhat.\r\n\r".to_owned()),
+            (
+                "basics".to_owned(),
+                "\r\nOld.\r\n\r\nSources: experience 2026-11-30\r".to_owned()
+            )
+        ]
+    );
+    let han = format!("{FILE}\n## 日本語\n");
+    let doc = parse(&han).expect("loads");
+    let last = doc.sections.last().expect("section");
+    assert_eq!((last.handle.as_str(), last.text.as_str()), ("", ""));
+    assert!(parse(&FILE.replace("## Summary", "## Intro")).is_err());
     let accented = format!("{FILE}\n## Résumé\n");
     let doc = parse(&accented).expect("a heading with an accent is read");
     assert_eq!(doc.sections.last().expect("section").handle, "resume");
@@ -98,8 +115,14 @@ fn an_add_python_refuses_is_worded_and_one_this_port_does_not_judge_is_not() {
             .handle,
         "ruta-critica"
     );
+    // Python drops the letters ASCII folding leaves out: `syntheses/edit.py` gives the handle "ruta".
+    assert_eq!(
+        add(FILE, ("Ruta \u{131}", "T"), TODAY, &yes)
+            .expect("added")
+            .handle,
+        "ruta"
+    );
     for (heading, text) in [
-        ("Ruta \u{209d}", "T"),
         ("H", "### Inner\n"),
         ("H", "##Inner\n"),
         ("H", "```\n## Inner\n```\n"),
@@ -235,10 +258,16 @@ fn a_rename_python_refuses_is_worded() {
         words("one", "日本語"),
         "the heading has no letters or digits"
     );
-    assert!(matches!(
-        renamed(THREE, ("s", "one"), "\u{209d}", TODAY),
-        Err(Refused::Unjudged(_))
-    ));
+    assert_eq!(
+        words("one", "\u{131}"),
+        "the heading has no letters or digits"
+    );
+    assert_eq!(
+        renamed(THREE, ("s", "one"), "\u{130}\u{df}\u{fb01}", TODAY)
+            .expect("folded")
+            .handle,
+        "ifi"
+    );
 }
 
 #[test]

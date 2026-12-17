@@ -348,6 +348,7 @@ def test_a_repeated_heading_is_refused(rig):
 
 UNICODE_QUEUES = QUEUES.replace("## Last", "## Año nuevo").replace("## Cited", "## Résumé") + (
     "\n## Ñandú ü\n\nText.\n\n## \uff37\uff29\uff24\uff25 😀\n\nText.\n"
+    "\n## Pla\u0131 \u00df \ufb01 e\u0301 \u0130\n\nText.\n"
 )
 
 
@@ -356,6 +357,10 @@ UNICODE_QUEUES = QUEUES.replace("## Last", "## Año nuevo").replace("## Cited", 
     [
         ("日本語", "the heading has no letters or digits"),
         ("😀", "the heading has no letters or digits"),
+        ("\u0131", "the heading has no letters or digits"),
+        ("\u00df", "the heading has no letters or digits"),
+        ("\u0301", "the heading has no letters or digits"),
+        ("PLA\u0131 \u00df FI \u00c9 I", "a section with the handle 'pla-fi-e-i' already exists"),
         ("RESUME", "a section with the handle 'resume' already exists"),
         ("résumé", "a section with the handle 'resume' already exists"),
         ("NANDU U", "a section with the handle 'nandu-u' already exists"),
@@ -368,7 +373,7 @@ def test_a_heading_is_judged_by_its_handle_as_python_judges_it(heading, message,
     assert message in err
 
 
-@pytest.mark.parametrize("target", ["resume", "ano-nuevo", "nandu-u", "wide"])
+@pytest.mark.parametrize("target", ["resume", "ano-nuevo", "nandu-u", "wide", "pla-fi-e-i"])
 def test_a_synthesis_with_unicode_headings_is_changed_as_python_changes_it(target, rig):
     setup = stored("syntheses/queues.md", UNICODE_QUEUES)
     run_one(rig, rename(f"s:queues#{target}", "Último"), setup=setup)
@@ -591,15 +596,6 @@ LEFT = {
         stored("knowledge/cache/lru.md", LONE_CR_HEAD),
     ),
     "detach-broken-yaml": (detach("broken-note"), None),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD, so it stays Python's
-    "heading-with-a-character-the-pythons-disagree-on": (
-        rename("s:queues#basics", "Ba\u209dic"),
-        None,
-    ),
-    "synthesis-with-such-a-heading": (
-        rename(),
-        stored("syntheses/queues.md", QUEUES.replace("## Last", "## La\u209dt")),
-    ),
     "remove-approved": (["synthesis", "remove", "s:queues#basics", "--owner-approved"], None),
     "detach-approved": (["synthesis", "detach", "lru", "--owner-approved"], None),
     "rename-no-heading": (["synthesis", "rename", "s:queues#basics"], None),

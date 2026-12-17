@@ -24,7 +24,7 @@ from parity.usage_parity import assert_same_outcomes
 from support import process_mode
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 MEM_NAME = "mem.exe" if os.name == "nt" else "mem"  # Windows starts a program by its suffix
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
@@ -279,6 +279,29 @@ def _masked(files: dict[str, Any], mask: re.Pattern[bytes] | None) -> dict[str, 
     }
 
 
+def assert_refused_alike(rust: Sequence[Run], python: Sequence[Run], names: Sequence[str]) -> None:
+    """What a refusal keeps when the binary words it itself: status, empty stdout, a `mem: ` message with the values."""
+    assert names, "a refusal that names nothing proves nothing: give the values it must name"
+    assert len(rust) == len(python)
+    for (code, out, err), (py_code, py_out, py_err) in zip(rust, python, strict=True):
+        assert (code, out) == (py_code, py_out), (rust, python)
+        assert py_err.startswith("mem: "), python
+        assert err.startswith("mem: ") and "mem-py" not in err, rust
+        assert all(name in err for name in names), (names, rust)
+
+
+def assert_outcomes(
+    lines: Sequence[Sequence[str]],
+    rust: Sequence[Run],
+    python: Sequence[Run],
+    refused_naming: Sequence[str] | None,
+) -> None:
+    if refused_naming is None:
+        assert_same_outcomes(lines, rust, python)
+    else:
+        assert_refused_alike(rust, python, refused_naming)
+
+
 def compare(  # ruff: ignore[too-many-arguments]
     native: list[str],
     machine: Machine,
@@ -288,8 +311,11 @@ def compare(  # ruff: ignore[too-many-arguments]
     *,
     mask: re.Pattern[str] | None = None,
     mask_files: re.Pattern[bytes] | None = None,
+    refused_naming: Sequence[str] | None = None,
 ) -> list[Run]:
-    """`mask`: text of the output (both streams) that differs by chance, such as a temporary file's random name.
+    """`refused_naming`: Python refuses each call and the binary refuses it in its own words: the same exit status,
+    stdout and files, a `mem: ` line on stderr that hands nothing over and names every one of these values.
+    `mask`: text of the output (both streams) that differs by chance, such as a temporary file's random name.
     `mask_files`: bytes of the files that differ by chance, such as a wall-clock value (each match becomes `*`)."""
     outcomes = []
     for command in ([str(LAUNCHER)], native):
@@ -305,7 +331,7 @@ def compare(  # ruff: ignore[too-many-arguments]
         outcomes.append((results, _masked(snapshot(work), mask_files), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
     # a line argparse refuses or helps keeps its properties, not its bytes (`usage_parity`)
-    assert_same_outcomes([call.args for call in calls], rs_results, py_results)
+    assert_outcomes([call.args for call in calls], rs_results, py_results, refused_naming)
     assert rs_files == py_files, {  # the files that differ, so a CI log on another OS says which
         name: (rs_files.get(name), py_files.get(name))
         for name in sorted(set(rs_files) | set(py_files))

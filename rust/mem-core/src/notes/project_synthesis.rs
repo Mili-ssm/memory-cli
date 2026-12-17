@@ -51,13 +51,21 @@ pub struct Request<'a> {
     pub today: &'a str,
 }
 
-/// `common._memory_body` of a file: UTF-8 text with every line end read as `\n`; `None` for what Python refuses.
-fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String> {
+/// `common._memory_body`: UTF-8 text with every line end read as `\n`. `Ok(None)` is standard input this port does
+/// not read (a hand-over); `Err` is the message Python's refusal carries for a file that cannot be read.
+fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<Option<String>, String> {
     if source == "-" {
-        return stdin();
+        return Ok(stdin());
     }
-    let bytes = std::fs::read(source).ok()?;
-    Some(py::universal_newlines(&String::from_utf8(bytes).ok()?))
+    let bytes = std::fs::read(source)
+        .map_err(|error| files::io_error(Path::new(source), &error).message)?;
+    let text = String::from_utf8(bytes).map_err(|error| {
+        format!(
+            "{source} is not UTF-8 text (invalid byte at offset {})",
+            error.utf8_error().valid_up_to()
+        )
+    })?;
+    Ok(Some(py::universal_newlines(&text)))
 }
 
 /// The project's memory folder and the working tree its paths are in.
@@ -231,8 +239,16 @@ fn add_located(call: &Request, located: &Located) -> Result<Outcome, Outcome> {
     let Located {
         memory, top, head, ..
     } = located;
-    let Some(body) = read_body(call.body_file, call.stdin) else {
-        return defer_unported("a text Python reads differently or refuses");
+    let body = match read_body(call.body_file, call.stdin) {
+        Ok(Some(body)) => body,
+        Ok(None) => return defer_unported("a standard input this port does not read"),
+        Err(why) => {
+            return Ok(done(
+                String::new(),
+                format!("mem: cannot read the body: {why}\n"),
+                2,
+            ));
+        }
     };
     let paths = covered_paths(top, call.paths)?;
     screen_refusing(

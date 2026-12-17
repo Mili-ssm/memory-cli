@@ -381,19 +381,6 @@ DEFERRED = {
     "one-word": (["synthesis", "attach", "lru"], {}),
     "three-words": (attach("lru", "s:queues#basics", "extra"), {}),
     "dash-note": (attach("-lru"), {}),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
-    "unvouched-character-in-the-synthesis": (
-        attach(),
-        {"setup": synthesis_is(QUEUES + "\n## Re\u209dume\n\ntext\n")},
-    ),
-    "unvouched-character-in-the-section": (
-        attach("lru", "s:queues#ruta"),
-        {
-            "setup": synthesis_is(
-                QUEUES + "\n## Ruta cr\u209dtica\n\ntext\n\nSources: experience 2026-12-01\n"
-            )
-        },
-    ),
     "log-is-a-folder": (attach(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (attach(), {"setup": log_is_a_link}),
 }
@@ -467,6 +454,38 @@ def test_a_refusal_after_the_note_is_read_is_worded_as_python_words_it(
 def test_a_sandboxed_attach_writes_what_python_writes(lone, machine, tmp_path):
     code, _, _ = attached((lone, machine, tmp_path), attach(), env={"MEM_SANDBOX": "1"})
     assert code == 0
+
+
+# U+209D is unassigned in Unicode 15.0 (Python 3.12 drops it from a handle) but has an NFKD in Unicode 18: the binary
+# gives every OS the handle of Python 3.12. `compare` holds the files and streams equal to Python's.
+NEWER_LETTER = {
+    "in-the-synthesis": (
+        attach(),
+        {"setup": synthesis_is(QUEUES + "\n## Re\u209dume\n\ntext\n")},
+        None,
+    ),
+    "in-the-section": (
+        attach("lru", "s:queues#ruta-crtica"),
+        {
+            "setup": synthesis_is(
+                QUEUES + "\n## Ruta cr\u209dtica\n\ntext\n\nSources: experience 2026-12-01\n"
+            )
+        },
+        "part of s:queues#ruta-crtica\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(NEWER_LETTER))
+def test_a_heading_with_a_letter_newer_than_some_pythons_is_attached_natively(
+    case, lone, machine, tmp_path
+):
+    args, options, shown = NEWER_LETTER[case]
+    setup = options.pop("setup")
+    code, out, err = attached((lone, machine, tmp_path), args, setup, **options)
+    assert (code, err) == (0, "")
+    if shown:
+        assert out.endswith(shown), out
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

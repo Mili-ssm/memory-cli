@@ -4,7 +4,6 @@
 //! other escapes are read as Python reads them. Any other part gives `None` and the command that asked hands the
 //! call to Python.
 
-use super::chars::all_known;
 use super::references::{self, RefSpan};
 use super::verdict::judged;
 use crate::py;
@@ -19,9 +18,6 @@ const DIGEST_LENGTH: usize = 10;
 
 /// The parse of a text this port reads as Python does: every character known and no escape it cannot decode.
 fn read(text: &str) -> Option<references::Found> {
-    if !all_known(text) {
-        return None;
-    }
     let found = references::parse(text);
     (!found.undecodable).then_some(found)
 }
