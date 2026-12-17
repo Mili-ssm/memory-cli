@@ -108,7 +108,10 @@ fn the_root_help_is_answered_and_a_hook_never_is() {
             panic!("no help for {flag}");
         };
         let text = help(words(&path).unwrap(), &path);
-        assert!(text.contains("--root ROOT") && text.contains("{check,"), "{text}");
+        assert!(
+            text.contains("--root ROOT") && text.contains("{check,"),
+            "{text}"
+        );
     }
     // the launcher runs `mem hook` before the parser: its lines are Python's, never usage text
     assert!(said(&line(&["hook"])).is_none());

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import yaml_canon
-from parity.usage_parity import handed_over
+from parity.usage_parity import assert_same_outcomes, handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -335,7 +335,8 @@ def defers(rig, args, setup=None, **options):
     calls = [Call(args, **options)]
     python = outcome([str(LAUNCHER)], machine, tmp_path / "m", calls, setup)
     relayed = outcome(beside, machine, tmp_path / "m", calls, setup)
-    assert relayed == python
+    assert_same_outcomes([args], relayed[0], python[0])
+    assert relayed[1:] == python[1:]
     work = reset(machine, tmp_path / "m")
     if setup is not None:
         setup(work)

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
-from parity.usage_parity import handed_over
+from parity.usage_parity import assert_same_outcomes, handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -144,7 +144,7 @@ def outcome(command, machine, tmp_path, calls, setup):
 def compare(lone, machine, tmp_path, calls, setup=None):
     py = outcome([str(LAUNCHER)], machine, tmp_path, calls, setup)
     rs = outcome(lone, machine, tmp_path, calls, setup)
-    assert rs[0] == py[0]
+    assert_same_outcomes([c.args for c in calls], rs[0], py[0])
     assert rs[1] == py[1]
     assert rs[2] == py[2]
     return py[0]

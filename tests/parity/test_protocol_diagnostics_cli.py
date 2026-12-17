@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core import protocol
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import LAUNCHER
 
 if TYPE_CHECKING:
@@ -656,11 +657,12 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
         commands["python"], tmp_path / "python", args, setup, _fill(env, tmp_path / "python")
     )
     beside = run(commands["rust"], tmp_path / "rust", args, setup, _fill(env, tmp_path / "rust"))
-    assert settled(beside) == settled(python)
-    code, out, err, before, after = run(
+    assert_same_outcome(list(args), settled(beside)[:3], settled(python)[:3])
+    assert settled(beside)[3:] == settled(python)[3:]
+    code, _, err, before, after = run(
         commands["lone"], tmp_path / "lone", args, setup, _fill(env, tmp_path / "lone")
     )
-    assert code != 0 and not out and "mem-py" in err
+    assert handed_over(list(args), code, err)
     assert before == after
 
 
@@ -743,7 +745,9 @@ PROTOCOL_DEFERRED: dict[str, tuple[tuple[str, ...], dict[str, str | None]]] = {
 def test_protocol_what_the_binary_cannot_match_is_python_s(case, commands, tmp_path):
     args, env = PROTOCOL_DEFERRED[case]
     python = protocol_run(commands["python"], tmp_path / "python", args, env)
-    assert settled(protocol_run(commands["rust"], tmp_path / "rust", args, env)) == settled(python)
-    code, out, err, before, after = protocol_run(commands["lone"], tmp_path / "lone", args, env)
-    assert code != 0 and not out and "mem-py" in err
+    beside = settled(protocol_run(commands["rust"], tmp_path / "rust", args, env))
+    assert_same_outcome(list(args), beside[:3], settled(python)[:3])
+    assert beside[3:] == settled(python)[3:]
+    code, _, err, before, after = protocol_run(commands["lone"], tmp_path / "lone", args, env)
+    assert handed_over(list(args), code, err)
     assert before == after

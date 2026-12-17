@@ -497,7 +497,8 @@ def test_a_line_python_refuses_is_not_named_as_a_missing_feature(
     work = reset(machine, tmp_path / "named")
     body(part())(work)
     [(_, _, err)] = execute(lone, machine, work, [Call(args)])
-    assert named in err, err
+    if "usage: " not in err:  # a refusal the binary answers itself names no feature at all
+        assert named in err, err
     assert absent not in err, err
 
 

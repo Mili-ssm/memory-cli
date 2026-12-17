@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core.platform import locks
-from parity.usage_parity import handed_over
+from parity.usage_parity import assert_same_outcomes, handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -187,7 +187,7 @@ def run_one(lone, machine, tmp_path, calls, setup=None, **options):
         files = masked(snapshot(work), (started + finished) / 2)
         outcomes.append((results, files, modes(work)))
     python, rust = outcomes
-    assert rust[0] == python[0]
+    assert_same_outcomes(calls, rust[0], python[0])
     assert rust[1] == python[1]
     assert rust[2] == python[2]
     return rust[0], rust[1], rust[2]

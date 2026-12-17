@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
 import pytest
-from parity.usage_parity import handed_over
+from parity.usage_parity import assert_same_outcomes, handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -127,7 +127,7 @@ def run_both(command, machine, tmp_path, args, setup=None, **env):
         unlock(work)
         outcomes.append((results, snapshot(work), modes(work), work))
     (py_results, *py_state, _), (rs_results, *rs_state, work) = outcomes
-    assert rs_results == py_results
+    assert_same_outcomes([args], rs_results, py_results)
     assert rs_state == py_state  # files and content, modes (the made templates aside)
     return py_results[0], work
 

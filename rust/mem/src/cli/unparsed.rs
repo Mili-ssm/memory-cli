@@ -69,7 +69,9 @@ pub(super) fn said<S: AsRef<OsStr>>(args: &[S]) -> Option<Said> {
         }
     };
     if matches!(*command, "-h" | "--help") {
-        return Some(Said::Help { path: String::new() });
+        return Some(Said::Help {
+            path: String::new(),
+        });
     }
     if find(NODES, command).is_none() {
         return (!is_option_like(command) && !command.is_empty()).then(|| invalid_command(command));

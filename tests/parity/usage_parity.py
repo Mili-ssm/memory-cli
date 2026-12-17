@@ -19,6 +19,10 @@ OPTION_LINE = re.compile(r"^ {2}(-[^\s,]+(?:, -[^\s,]+)*)", re.MULTILINE)
 
 def parser_exit(args: Sequence[str]) -> int | None:
     """The status Python's parser exits with for `args` (2 for a usage error, 0 for help), `None` when it accepts them."""
+    if (
+        args and args[0] == "hook"
+    ):  # the launcher runs `mem hook` before the parser: its lines are never usage text
+        return None
     sink = io.StringIO()
     with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
         try:

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from memory_cli.commands import read
 from parity import corpus
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 
 pytestmark = pytest.mark.slow
@@ -204,4 +205,5 @@ def test_other_calls_run_through_python(args, env, prepare, mem_binary, tmp_path
             timeout=120,
         )
         results.append(((done.returncode, done.stdout, done.stderr), snapshot(root)))
-    assert results[0] == results[1]
+    assert_same_outcome(["--root", str(root), "index", *args], results[0][0], results[1][0])
+    assert results[0][1] == results[1][1]
