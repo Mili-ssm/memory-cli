@@ -249,6 +249,20 @@ def test_the_settings_of_each_child_set_when_a_memory_is_forgotten(lone, beside,
     }
 
 
+def test_a_lone_carriage_return_in_a_child_file_reads_as_a_line_break(
+    lone, beside, machine, tmp_path
+):
+    def lone_return(work: Path) -> None:
+        put(
+            work / "home" / "proj" / "cr" / ".memory" / "mem-project.yaml",
+            "lifetimes:\r  forget_after: 5\r",
+        )
+
+    setup = together(child("cr", ("a", "active", ago(10), NOON)), lone_return)
+    [(_, out, _)] = several((lone, beside, machine, tmp_path), setup)
+    assert "forgotten 1" in out
+
+
 def test_the_user_settings_apply_below_the_child_file(lone, beside, machine, tmp_path):
     ended = ("c", "active", ago(10), NOON)
 
@@ -338,20 +352,9 @@ def test_outside_a_project_is_refused_in_python_words(lone, machine, tmp_path):
 # --- what stays with Python ---------------------------------------------------------------------------------------
 
 
-def _lone_return(work: Path) -> None:
-    put(
-        work / "home" / "proj" / "cr" / ".memory" / "mem-project.yaml",
-        "lifetimes:\r  forget_after: 5\r",
-    )
-
-
 DEFERRED = {
     # Python records the link it finds by remote in the registry on the way
     "link-found-by-remote": (CHILDREN, linked_child("svc", flagged=False)),
-    "settings-with-a-lone-carriage-return": (
-        CHILDREN,
-        together(child("cr", ("a", "active", ago(10), NOON)), _lone_return),
-    ),
     "unreadable-registry": (
         CHILDREN,
         lambda work: put(work / "home" / "data" / "projects.json", "not json"),

@@ -78,10 +78,7 @@ pub(in crate::memories) fn load_for(
     scope: Scope,
 ) -> Option<Lifetimes> {
     let layers: Vec<_> = layers(env, store, folder, scope).collect();
-    if layers
-        .iter()
-        .any(|layer| layer.unworded || layer.carriage_return)
-    {
+    if layers.iter().any(|layer| layer.unworded) {
         return None;
     }
     let rows = merged(&layers);
@@ -145,7 +142,10 @@ mod tests {
             "lifetimes:\r  state: 1\r",
         )
         .expect("written");
-        assert!(load_for(&env, Some(store.path()), None, Scope::Global).is_none());
+        assert!(
+            load_for(&env, Some(store.path()), None, Scope::Global)
+                .is_some_and(|found| found.is_clean())
+        );
     }
 
     #[test]

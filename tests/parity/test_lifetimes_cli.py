@@ -125,6 +125,9 @@ NATIVE: dict[str, tuple[Callable[[Path], None], str, list[str], dict[str, str]]]
         [],
         {},
     ),
+    "yaml-error-after-a-first-document": (put(STORE, "a: 1\n---\nb: [\n"), "project", [], {}),
+    "a-key-that-is-a-list": (put(USER, "lifetimes:\n  ? [a]\n  : 3\n"), "project", [], {}),
+    "lone-carriage-return": (put(USER, b"lifetimes:\r  state: 3\r"), "project", [], {}),
     "crlf-file": (put(USER, b"lifetimes:\r\n  state: 3\r\n"), "project", [], {}),
     "crlf-file-with-problems": (put(STORE, BAD.replace("\n", "\r\n").encode()), "project", [], {}),
     "crlf-invalid-yaml": (put(STORE, b"lifetimes: {state: 3\r\n"), "project", [], {}),
@@ -208,13 +211,6 @@ def test_the_tables_show_the_layers_and_each_problem_once(lone, machine, tmp_pat
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = {
-    "yaml-error-libyaml-does-not-word-alone": (
-        put(STORE, "a: 1\n---\nb: [\n"),
-        ["lifetimes"],
-        {},
-    ),
-    "a-key-that-is-a-list": (put(USER, "lifetimes:\n  ? [a]\n  : 3\n"), ["lifetimes"], {}),
-    "a-lone-carriage-return": (put(USER, b"lifetimes:\r  state: 3\r"), ["lifetimes"], {}),
     "abbreviated-command-option": (put(STORE, GOOD), ["lifetimes", "--he"], {}),
     "stray-word": (put(STORE, GOOD), ["lifetimes", "now"], {}),
     "double-dash": (put(STORE, GOOD), ["lifetimes", "--"], {}),

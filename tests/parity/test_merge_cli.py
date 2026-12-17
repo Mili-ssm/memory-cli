@@ -515,19 +515,10 @@ def test_the_problems_are_not_printed_when_the_claims_are_refused_first(lone, ma
     assert code == 2 and "lifetimes" not in err
 
 
-def test_a_lone_carriage_return_in_the_settings_hands_the_merge_to_python(
-    lone, beside, machine, tmp_path
-):
-    calls = [Call(["merge", "keep", "drop"])]
-
+def test_a_lone_carriage_return_in_the_settings_is_read_as_a_line_break(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "proj" / ".memory" / "mem-project.yaml").write_bytes(
             b"lifetimes:\r  lesson: 0\r"
         )
 
-    compare(beside, machine, tmp_path / "beside", calls, setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, calls)
-    assert "mem-py" in err and code != 0 and snapshot(work) == before
+    compare(lone, machine, tmp_path, [Call(["merge", "keep", "drop"])], setup)

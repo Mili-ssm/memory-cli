@@ -11,7 +11,7 @@ use crate::config::{Env, config_dir};
 use crate::memories::{KINDS, Scope};
 use crate::platform::safe_io::{SafeIoError, read_bounded};
 use crate::yaml::python::str_of;
-use crate::yaml::{Profile, Value, load, pyyaml_error};
+use crate::yaml::{Profile, Value, load, pyyaml_load_error};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -60,8 +60,6 @@ pub(in crate::memories) struct Layer {
     /// A problem whose text names a Python exception this port cannot name (a YAML error, an I/O error), or a
     /// name that is not text: the layer has a problem, but only Python can word it.
     pub unworded: bool,
-    /// The text holds a carriage return that is not part of a CRLF: the callers that word what they print leave it to Python.
-    pub carriage_return: bool,
 }
 
 impl Layer {
@@ -72,7 +70,6 @@ impl Layer {
             read_problem: None,
             problems: Vec::new(),
             unworded: false,
-            carriage_return: false,
         }
     }
 
@@ -145,14 +142,20 @@ fn entry(key: &str, value: &Value) -> Result<(&'static str, Option<i64>), String
 
 /// `parse`: the entries of the `lifetimes:` mapping of one settings text, and a problem for each thing skipped.
 fn parse(text: &str, name: String) -> Layer {
-    let Ok(doc) = load(text, Profile::Safe) else {
-        return match pyyaml_error(text) {
-            Some((class, _)) => Layer {
+    let doc = match load(text, Profile::Safe) {
+        Ok(doc) => doc,
+        Err(error) => {
+            let class = match pyyaml_load_error(text) {
+                Some((class, _)) => class,
+                // PyYAML cannot build a mapping with a list or a mapping for a key
+                None if error.to_string() == "found unhashable key" => "ConstructorError",
+                None => return Layer::unworded(name),
+            };
+            return Layer {
                 problems: vec![format!("{name}: not valid YAML ({class})")],
                 ..Layer::empty(name)
-            },
-            None => Layer::unworded(name),
-        };
+            };
+        }
     };
     let mut layer = Layer::empty(name);
     let table = match &doc {
@@ -210,12 +213,8 @@ fn read_layer(path: &Path) -> Layer {
     };
     match read_small(path) {
         Read::Text(text) => {
-            // libyaml reads CRLF as LF; a lone CR is a break it words differently, left to Python
-            let lone = text.replace("\r\n", "").contains('\r');
-            Layer {
-                carriage_return: lone,
-                ..parse(&text.replace("\r\n", "\n"), name)
-            }
+            // libyaml reads CRLF and a lone CR as the line break LF
+            parse(&text.replace("\r\n", "\n").replace('\r', "\n"), name)
         }
         Read::Missing => Layer::empty(name),
         Read::Problem(Some(why)) => Layer {
@@ -348,6 +347,13 @@ mod tests {
     }
 
     #[test]
+    fn a_list_for_a_key_is_one_constructor_error_and_no_entry() {
+        let layer = parsed("lifetimes:\n  state: 3\n  ? [a]\n  : 3\n");
+        assert!(layer.entries.is_empty() && !layer.unworded);
+        assert_eq!(layer.problems, ["f: not valid YAML (ConstructorError)"]);
+    }
+
+    #[test]
     fn a_bad_entry_does_not_hide_the_valid_ones() {
         let layer = parsed("lifetimes:\n  bogus: 3\n  forget_after: 9\n");
         assert!(layer.problem());
@@ -383,8 +389,8 @@ mod tests {
 
     #[test]
     fn what_only_python_can_word_is_marked() {
-        // a key that is a list or a map, and a YAML error libyaml does not vouch for (a second document)
-        for text in ["lifetimes:\n  [a]: 3\n", "a: 1\n---\nb: [\n"] {
+        // a key that is a list or a map, and a YAML error libyaml does not vouch for (an anchor before it)
+        for text in ["a: &x 1\nb: [\n"] {
             assert!(parsed(text).unworded, "{text:?}");
         }
     }
