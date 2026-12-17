@@ -417,7 +417,10 @@ MIXED_NATIVE = {
         [SHOW, "m:plain", "--project", "child"],
         {"setup": "child"},
     ),
-    "registered-project-bare-memory-name": ([SHOW, "kept", "--project", "child"], {"setup": "child"}),
+    "registered-project-bare-memory-name": (
+        [SHOW, "kept", "--project", "child"],
+        {"setup": "child"},
+    ),
     "registered-project-bare-name-of-a-local-memory": (
         [SHOW, "plain", "--project", "child"],
         {"setup": "child"},
@@ -591,7 +594,10 @@ NO_STORE = {
     "named-project": ([SHOW, "m:kept", "--project", "child"], {"setup": CHILD}),
     "named-project-missing-memory": ([SHOW, "m:plain", "--project", "child"], {"setup": CHILD}),
     "named-project-bare-name": ([SHOW, "kept", "--project", "child"], {"setup": CHILD}),
-    "named-project-bare-name-of-a-local-memory": ([SHOW, "plain", "--project", "child"], {"setup": CHILD}),
+    "named-project-bare-name-of-a-local-memory": (
+        [SHOW, "plain", "--project", "child"],
+        {"setup": CHILD},
+    ),
     "named-project-handles-and-project-handle": (
         [SHOW, "p:plans", "m:kept", "--project", "child"],
         {"setup": CHILD},

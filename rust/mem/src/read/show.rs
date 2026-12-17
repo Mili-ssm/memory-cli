@@ -3,13 +3,13 @@
 //! `mem show` (alias `read`) for notes, memory handles (`m:...`), syntheses (`s:...`) and project handles (`p:...`),
 //! alone or mixed, native. The binary handles the call only when it can print exactly what the Python engine prints;
 //! any other call goes to `mem-py` unchanged: `--ranges` without `--outline` (argparse words the usage error), a
-//! memory handle, or a bare word that names no note, with `--project NAME` of a registered or linked project, a
-//! protocol-pinned session. A bare word that names no note is shown as the memory it finds (`_is_memory_arg`), else
+//! project named by a store link (slug or alias), a protocol-pinned session. A bare word that names no note is
+//! shown as the memory it finds (`_is_memory_arg`), else
 //! as a missing note.
 //!
 //! With no store folder (none set, or a path that is no folder) Python shows `m:`/`p:` handles and bare names that
 //! find a memory (`mem._memories_need_no_store`) and refuses every other call with the no-store message, before
-//! anything is shown: both are native. Handed over there: `--project NAME`, a sandboxed refusal, a synthesis handle.
+//! anything is shown: both are native. Handed over there: a sandboxed refusal, a synthesis handle.
 //!
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
