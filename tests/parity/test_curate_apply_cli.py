@@ -403,6 +403,7 @@ def test_a_file_python_reports_on_goes_to_python(case, lone, beside, machine, tm
         ["curate", "apply", "--safe", "--global"],
         ["curate", "apply", "--safe", "--help"],
     ],
+    ids=["word-twice", "dash-led-value", "global", "help"],
 )
 def test_any_other_option_form_goes_to_python(args, lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), args, stdin="merge m:a1 m:a2\n")
