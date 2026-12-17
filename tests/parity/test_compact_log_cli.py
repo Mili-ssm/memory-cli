@@ -297,7 +297,9 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
 
 
 @POSIX
-def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(commands, tmp_path):
+def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(
+    commands, tmp_path
+):
     _, _, _, files = native(
         commands, tmp_path, hooks.summary(hooks.block("exists.md")), gone_cwd=True
     )

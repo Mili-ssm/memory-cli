@@ -193,7 +193,9 @@ def test_a_gone_current_folder_does_not_matter_when_the_payload_names_a_folder(c
     assert python[1]
 
 
-@pytest.mark.parametrize("stdin", [b'{"agent_type": "Plan"}', b"not json", b""], ids=["no-cwd", "text", "empty"])
+@pytest.mark.parametrize(
+    "stdin", [b'{"agent_type": "Plan"}', b"not json", b""], ids=["no-cwd", "text", "empty"]
+)
 def test_a_gone_current_folder_and_no_folder_in_the_payload_is_a_hook_line_and_nothing_else(
     stdin, commands, tmp_path
 ):

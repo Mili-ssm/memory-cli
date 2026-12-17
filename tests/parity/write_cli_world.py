@@ -279,6 +279,20 @@ def _masked(files: dict[str, Any], mask: re.Pattern[bytes] | None) -> dict[str, 
     }
 
 
+def assert_same_results(
+    calls: list[Call], rust: list[Run], python: list[Run], refused_naming: str | None
+) -> None:
+    """The calls end the same way. A line argparse refuses or helps keeps its properties, not its bytes
+    (`usage_parity`); with `refused_naming` each call is refused by both with the same exit code and stdout, and
+    Rust's message holds that text."""
+    if refused_naming is None:
+        assert_same_outcomes([call.args for call in calls], rust, python)
+        return
+    for (rs_code, rs_out, rs_err), (py_code, py_out, py_err) in zip(rust, python, strict=True):
+        assert (rs_code, rs_out) == (py_code, py_out) and py_code != 0, (rust, python)
+        assert py_err and refused_naming in rs_err, (rust, python)
+
+
 def compare(  # ruff: ignore[too-many-arguments]
     native: list[str],
     machine: Machine,
@@ -307,15 +321,7 @@ def compare(  # ruff: ignore[too-many-arguments]
         assert_real_stamps(markers, restore_markers(work))
         outcomes.append((results, _masked(snapshot(work), mask_files), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
-    if refused_naming is None:
-        # a line argparse refuses or helps keeps its properties, not its bytes (`usage_parity`)
-        assert_same_outcomes([call.args for call in calls], rs_results, py_results)
-    else:
-        for (rs_code, rs_out, rs_err), (py_code, py_out, py_err) in zip(
-            rs_results, py_results, strict=True
-        ):
-            assert (rs_code, rs_out) == (py_code, py_out) and py_code != 0, (rs_results, py_results)
-            assert py_err and refused_naming in rs_err, (rs_results, py_results)
+    assert_same_results(calls, rs_results, py_results, refused_naming)
     assert rs_files == py_files, {  # the files that differ, so a CI log on another OS says which
         name: (rs_files.get(name), py_files.get(name))
         for name in sorted(set(rs_files) | set(py_files))

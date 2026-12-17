@@ -174,7 +174,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         }
         Native::SessionEnv => {
             if std::env::current_dir().is_err() {
-                return gone_folder("session-env");
+                gone_folder("session-env");
+                return Ok(0);
             }
             if session_env::needs_python(&env) {
                 return cli::unported("a hook state this port leaves to Python"); // before the first write, and standard input is never read
@@ -204,7 +205,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             }
             let raw = input::read_stdin(input::DEADLINE);
             if payload::folder_is_gone(&payload::decode(&raw)) {
-                return gone_folder("post-compact");
+                gone_folder("post-compact");
+                return Ok(0);
             }
             match post_compact::output(&env, &raw) {
                 Ok(output) => output,
@@ -223,7 +225,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             }
             let raw = input::read_stdin(input::DEADLINE);
             if payload::folder_is_gone(&payload::decode(&raw)) {
-                return gone_folder("subagent-start");
+                gone_folder("subagent-start");
+                return Ok(0);
             }
             if subagent_start::may_recurse(&raw) {
                 return hand_over(raw);
@@ -238,11 +241,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 /// A hook that needs the current folder and finds it gone: Python fails inside the hook with a raw `FileNotFoundError`;
 /// here the same answer (a line on stderr, exit 0 as every hook, nothing written) names the cause.
-fn gone_folder(event: &str) -> Handled {
+fn gone_folder(event: &str) {
     text_mode::write_stderr(&format!(
         "memory: hook: {event}: the current folder no longer exists, so nothing was done\n"
     ));
-    Ok(0)
 }
 
 /// The payload is read, so Python takes it from `main` as a child with the bytes on its stdin, and with the argv as
