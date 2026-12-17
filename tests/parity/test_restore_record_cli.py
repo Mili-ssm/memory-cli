@@ -300,20 +300,12 @@ def test_a_synthesis_edited_after_a_group_gets_its_own_entry_back(lone, machine,
 
 
 GROUP = {"group": "g1", "after": "0" * 64}
-DEFERRED = {
-    "log-line-only-python-reads": (
-        ["restore", "s:topic-one"],
-        logs(syntheses=['{"before": NaN}', entry("topic-one", "edit", OLD_SYNTHESIS)]),
-    ),
-}
 
 
-@pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
-):
-    args, setup = DEFERRED[case]
-    defers((lone, beside, machine, tmp_path), args, setup)
+def test_a_synthesis_log_line_only_pythons_json_reads_is_skipped(lone, machine, tmp_path):
+    setup = logs(syntheses=['{"before": NaN}', entry("topic-one", "edit", OLD_SYNTHESIS)])
+    code, out, _ = run_one(lone, machine, tmp_path, ["restore", "s:topic-one"], setup)
+    assert code == 0 and out.startswith("s:topic-one\trestored")
 
 
 UNWRITABLE = {

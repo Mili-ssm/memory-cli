@@ -371,10 +371,13 @@ DEFERRED = {
     "member-with-an-origin-that-is-no-text": stored_log(
         line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), **{"from": 3})
     ),
-    "log-line-only-python-reads": stored_log(
-        '{"before": NaN}\n', line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]))
-    ),
 }
+
+
+def test_a_log_line_only_pythons_json_reads_is_skipped(lone, machine, tmp_path):
+    setup = stored_log('{"before": NaN}\n', line(TOKEN, "old\n", sha(STORE_FILES[TOKEN])))
+    [(code, _, err)] = outcomes((lone, machine, tmp_path), [restore("retry-with-a-token")], setup)
+    assert (code, err) == (0, "")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

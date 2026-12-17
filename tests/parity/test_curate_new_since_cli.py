@@ -4,8 +4,7 @@ time is after the epoch and after the local midnight that follows the last pass 
 Each case runs through `mem-py` and the lone Rust binary on a fresh copy of one machine; stdout, stderr and files are
 compared. The file times are set by `setup`, so the counts do not depend on the day the test runs. A note whose text is
 what `mem synthesis integrate` last wrote (the digests of the store's `.curation-log`) is not counted. What the binary
-leaves to Python (a log line only Python's json reads, a log that is not UTF-8, an undo marker naming its entry as a
-float) is checked to be left before any write.
+leaves to Python (an undo marker that is `true`, Windows file times) is checked to be left before any write.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.curate_world import GLOBAL_QUEUE, PROJECT_QUEUE, build
+from parity.odd_input_refusal import refused_naming
 from parity.write_cli_world import Call, compare, execute, reset, snapshot
 
 if TYPE_CHECKING:
@@ -309,11 +309,6 @@ def bytes_log(content: bytes):
 @pytest.mark.parametrize(
     "setup",
     [
-        pytest.param(logged('{"handle": "a.md", "x": NaN}'), id="nan-in-a-line"),
-        pytest.param(logged('{"handle": "a.md", "x": "\\ud800"}'), id="lone-surrogate"),
-        pytest.param(
-            logged('{"action": "restore", "handle": "a.md", "undone": 1.0}'), id="undone-float"
-        ),
         pytest.param(
             logged('{"action": "restore", "handle": "a.md", "undone": true}'), id="undone-true"
         ),
@@ -336,32 +331,33 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 @pytest.mark.parametrize(
     "setup",
     [
+        pytest.param(logged('{"handle": "a.md", "x": NaN}'), id="nan-in-a-line"),
+        pytest.param(logged('{"handle": "a.md", "x": "\\ud800"}'), id="lone-surrogate"),
+        pytest.param(
+            logged('{"action": "restore", "handle": "a.md", "undone": 1.0}'), id="undone-float"
+        ),
+    ],
+)
+def test_a_log_line_only_pythons_json_reads_is_read_natively(setup, lone, machine, tmp_path):
+    [(code, _, err)] = compare(
+        lone, machine, tmp_path, [Call(["curate", "--new-since", "0"])], setup
+    )
+    assert (code, err) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
         pytest.param(bytes_log(b"\xff\xfe\n"), id="not-utf8"),
         pytest.param(
             logged('{"action": "restore", "handle": "a.md", "undone": [1]}'), id="undone-list"
         ),
     ],
 )
-def test_a_log_that_crashes_python_is_left_to_it_before_any_write(
-    setup, lone, beside, machine, tmp_path
-):
-    """Python ends in a traceback, whose paths differ by binary: only the code and the hand-over are compared."""
-    call = Call(["curate", "--new-since", "0"])
-    [(code, out, err)] = execute(
-        beside, machine, reset_with(machine, tmp_path / "beside", setup), [call]
+def test_a_log_that_crashes_python_is_refused_naming_it(setup, lone, beside, machine, tmp_path):
+    refused_naming(
+        (lone, beside, machine, tmp_path), ["curate", "--new-since", "0"], setup, ".curation-log"
     )
-    assert code == 1 and not out and "Traceback" in err
-    work = reset_with(machine, tmp_path / "lone", setup)
-    before = snapshot(work)
-    [(lone_code, _, lone_err)] = execute(lone, machine, work, [call])
-    assert snapshot(work) == before
-    assert "mem-py" in lone_err and lone_code != 0
-
-
-def reset_with(machine: Machine, folder: Path, setup) -> Path:
-    work = reset(machine, folder)
-    setup(work)
-    return work
 
 
 MEMORY = "memories/g-same-1.md"
