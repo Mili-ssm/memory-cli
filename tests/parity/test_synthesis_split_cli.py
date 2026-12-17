@@ -20,7 +20,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.usage_parity import handed_over
+from parity.usage_parity import handed_over, parser_exit
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -470,5 +470,8 @@ def test_an_undo_python_refuses_is_not_named_as_a_missing_feature(
     defers((lone, beside, machine, tmp_path), args)
     work = reset(machine, tmp_path / "named")
     [(_, _, err)] = execute(lone, machine, work, [Call(args)])
-    assert named in err, err
-    assert "undoing a split" not in err
+    if (
+        parser_exit(args) is None
+    ):  # a line argparse refuses is answered natively, with no hand-over to name
+        assert named in err, err
+        assert "undoing a split" not in err

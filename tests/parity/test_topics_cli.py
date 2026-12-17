@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.usage_parity import assert_same_outcome
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
@@ -269,8 +269,7 @@ def test_a_call_python_must_answer_is_handed_over_before_any_write(name, command
     root = build(tmp_path / "lone", make)
     before = snapshot(root)
     code, _, err, _ = run(commands["lone"], root, tmp_path / "lone-data", args, env)
-    assert code != 0
-    assert "mem-py" in err
+    assert handed_over(["topics", *args], code, err)
     assert snapshot(root) == before
     assert not (tmp_path / "lone-data").exists()
 
