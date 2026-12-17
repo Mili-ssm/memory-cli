@@ -299,7 +299,6 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
         (SYNC, {"MEM_HOST": "codex"}),
         ([*PRE, "--host", "codex"], {}),
         (PRE, {"MEM_HOST": "codex"}),
-        (["hook", "session-start-sync", "--host", "other"], {}),
     ],
 )
 def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
@@ -310,6 +309,24 @@ def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
     assert_nothing_started(folder)
+
+
+@POSIX
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["hook", "session-start-sync", "--host", "other"],
+        ["hook", "pre-compact", "--host=other"],
+        ["hook", "session-end", "--host", "other"],
+    ],
+    ids=["session-start-sync", "pre-compact", "session-end"],
+)
+def test_a_bad_host_is_refused_natively_and_starts_nothing(args, rig):
+    done = both(rig, args, "{}", child=False, CLAUDE_PLUGIN_OPTION_STORE="/s")
+    assert (done.code, done.out) == (0, b"")
+    assert done.err == b"memory: hook: --host takes claude or codex\n".replace(
+        b"\n", os.linesep.encode()
+    )
 
 
 @POSIX
@@ -581,7 +598,6 @@ def test_session_end_refuses_the_protocols_python_refuses_and_starts_nothing(val
     [
         ([*END, "--host", "codex"], {}),
         (END, {"MEM_HOST": "codex"}),
-        ([*END, "--host", "other"], {}),
         ([*END, "--tail"], {}),
         ([*END, "--tail", "--claude", "/c", "--auto"], {}),
     ],

@@ -415,20 +415,11 @@ DEFERRED = {
     "session-env": ["session-env"],
     "session-index-codex": ["session-index", "--host", "codex"],
     "session-index-codex-other-argument": ["session-index", "--host=codex", "x"],
-    "session-index-status-with-bad-host": ["session-index", "status", "--host", "x"],
     "session-start-sync-codex": ["session-start-sync", "--host", "codex"],
     "pre-compact-codex": ["pre-compact", "--host", "codex"],
     "session-end-codex": ["session-end", "--host", "codex"],
     "session-end-tail": ["session-end", "--tail"],
     "subagent-start-codex": ["subagent-start", "--host", "codex"],
-    "subagent-start-bad-host": ["subagent-start", "--host", "x"],
-    "unknown-event": ["no-such-event"],
-    "no-event": [],
-    "option-instead-of-event": ["--host", "codex"],
-    "bad-host": ["offload-policy", "--host", "other"],
-    "bad-host-joined": ["offload-policy", "--host=Claude"],
-    "host-without-value": ["offload-policy", "--host"],
-    "empty-host": ["offload-policy", "--host="],
 }
 
 
@@ -442,6 +433,47 @@ def test_a_call_that_is_not_native_goes_whole_to_python(case, commands, tmp_path
     assert lone[0] != 0
     assert "mem-py" in lone[2]
     assert lone[1] == b""
+
+
+# `dispatch.run`'s two usage refusals: `memory: hook: <text>` on stderr and exit 0, decided before any stdin is read
+# and before anything is written (the usage log belongs to `mem.main`, which a hook never reaches).
+HOST = "memory: hook: --host takes claude or codex\n".replace("\n", os.linesep)
+REFUSED = {
+    "session-index-status-with-bad-host": (["session-index", "status", "--host", "x"], HOST),
+    "subagent-start-bad-host": (["subagent-start", "--host", "x"], HOST),
+    "unknown-event": (
+        ["no-such-event"],
+        "memory: hook: unknown event 'no-such-event'\n".replace("\n", os.linesep),
+    ),
+    "unknown-event-with-quote": (
+        ["it's"],
+        'memory: hook: unknown event "it\'s"\n'.replace("\n", os.linesep),
+    ),
+    "unknown-event-non-ascii": (
+        ["é\t"],
+        "memory: hook: unknown event 'é\\t'\n".replace("\n", os.linesep),
+    ),
+    "empty-event": ([""], "memory: hook: unknown event ''\n".replace("\n", os.linesep)),
+    "no-event": ([], "memory: hook: unknown event ''\n".replace("\n", os.linesep)),
+    "option-instead-of-event": (
+        ["--host", "codex"],
+        "memory: hook: unknown event ''\n".replace("\n", os.linesep),
+    ),
+    "bad-host": (["offload-policy", "--host", "other"], HOST),
+    "bad-host-joined": (["offload-policy", "--host=Claude"], HOST),
+    "host-without-value": (["offload-policy", "--host"], HOST),
+    "empty-host": (["offload-policy", "--host="], HOST),
+    "bad-host-before-unknown-event": (["no-such-event", "--host", "x"], HOST),
+}
+
+
+@pytest.mark.parametrize("case", REFUSED, ids=list(REFUSED))
+def test_a_bad_host_or_event_is_refused_natively_with_nothing_written(case, commands, tmp_path):
+    args, message = REFUSED[case]
+    native_refusal = compare(commands, tmp_path, args, stdin=b"{}")
+    assert native_refusal[:3] == (0, b"", message)
+    machine(tmp_path / "before", {})
+    assert native_refusal[3] == snapshot(tmp_path / "before")
 
 
 JUDGED = {

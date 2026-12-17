@@ -2,9 +2,11 @@
 //! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (not its `--tail`) on the Claude host (`session_index`,
 //! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` on both (`post_compact`).
 //!
+//! A bad `--host` and an unknown or missing event are Python's usage refusals, answered here (`refusal`).
+//!
 //! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
 //! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
-//! there: every other event, an unknown or missing event, a bad `--host`, an argument that is not text, and a
+//! there: a known event this port leaves (the Codex host forms, `session-end --tail`), an argument that is not text, and a
 //! `session-env` or `session-index` that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
 //! the bytes read with `stdin::keep`, and `main` gives them to `mem-py` on its standard input with the
 //! original argv.
@@ -28,11 +30,24 @@ mod subagent_start;
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
+use mem_core::platform::text_mode;
+use mem_core::py::repr;
 use std::ffi::OsString;
 use std::io::Write;
 use std::time::Instant;
 
 const HOSTS: [&str; 2] = ["claude", "codex"];
+/// The events `hooks/registry.py` has a handler for, native or not.
+const EVENTS: [&str; 8] = [
+    "offload-policy",
+    "post-compact",
+    "pre-compact",
+    "session-end",
+    "session-env",
+    "session-index",
+    "session-start-sync",
+    "subagent-start",
+];
 
 /// What the binary runs by itself.
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +93,17 @@ fn positional<'a>(words: &[&'a str]) -> Vec<&'a str> {
         }
     }
     rest
+}
+
+/// The text of `dispatch.run`'s two usage refusals (printed as `memory: hook: <text>`, exit 0), `None` when the call
+/// names a known event and a good `--host`. The event is empty when missing or an option, as in Python.
+fn refusal(words: &[&str], env: &Env) -> Option<String> {
+    if codex_host(words, env).is_none() {
+        return Some("--host takes claude or codex".to_owned());
+    }
+    let event = words.first().filter(|word| !word.starts_with('-')).copied();
+    let event = event.unwrap_or("");
+    (!EVENTS.contains(&event)).then(|| format!("unknown event {}", repr(event)))
 }
 
 /// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
@@ -133,6 +159,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         .or_unported("a hook argument that is not text")?;
     let started = Instant::now();
     let env = Env::from_process();
+    if let Some(message) = refusal(&words, &env) {
+        text_mode::write_stderr(&format!("memory: hook: {message}\n")); // a hook never fails the host: exit 0
+        return Ok(0);
+    }
     let native = plan(&words, &env).or_unported(cli::UNPARSED)?;
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
@@ -206,7 +236,7 @@ fn hand_over(raw: Vec<u8>) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Native, plan, positional};
+    use super::{Native, plan, positional, refusal};
     use mem_core::config::Env;
 
     fn env(pairs: &[(&str, &str)]) -> Env {
@@ -309,6 +339,24 @@ mod tests {
             &["session-index", "status", "--host", "x"],
         ] {
             assert_eq!(plan(words, &none), None, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_host_or_event_is_refused_with_pythons_text_and_the_host_first() {
+        let none = Env::default();
+        let host = Some("--host takes claude or codex".to_owned());
+        let unknown = |event: &str| Some(format!("unknown event {event}"));
+        for (words, expected) in [
+            (&["offload-policy", "--host", "x"][..], host.clone()),
+            (&["no-such-event", "--host="], host),
+            (&["it's"], unknown("\"it's\"")),
+            (&[], unknown("''")),
+            (&["--host", "codex"], unknown("''")),
+            (&["pre-compact", "--host", "codex"], None),
+            (&["session-end", "--tail"], None),
+        ] {
+            assert_eq!(refusal(words, &none), expected, "{words:?}");
         }
     }
 
