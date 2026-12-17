@@ -40,7 +40,7 @@ pub(super) fn needs_python(env: &Env) -> bool {
 /// Windows always goes to Python: the parity suite skips there (Python spells the default store with
 /// `WindowsPath`), so no run would check a native answer.
 fn needs_python_on(windows: bool, env: &Env) -> bool {
-    windows || default_store_unservable(env) || std::env::current_dir().is_err()
+    windows || default_store_unservable(env)
 }
 
 /// No store option and a default store that is missing (`mem init` runs) or that Python prints differently.

@@ -6,7 +6,7 @@
 //! check here is bounded text work that ends in milliseconds, so the limit is not kept.
 //!
 //! Handed over before standard input is read (`needs_python`): Windows (its paths compare as Python's `PureWindowsPath`
-//! does, which this port does not) and a current folder that is gone. After the read, an input Python reads differently
+//! does, which this port does not). A current folder that is gone is answered before (`hook::gone_folder`). After the read, an input Python reads differently
 //! (`OnlyPython` JSON, a project folder spelled differently, a character class only Python knows) is forwarded to
 //! `mem-py` as a child with the bytes on its stdin, before anything is written.
 
@@ -19,14 +19,10 @@ use std::time::Instant;
 /// Why the call goes to Python after standard input is read.
 pub(in crate::hooks) struct Forward;
 
-/// Whether the call goes to Python before standard input is read.
-pub(in crate::hooks) fn needs_python(windows: bool, current_dir_gone: bool) -> bool {
-    windows || current_dir_gone
-}
-
-/// [`needs_python`] for this machine.
+/// Whether the call goes to Python before standard input is read: a gone current folder is not one reason
+/// (the hooks that need it answer it themselves, `hook::gone_folder`).
 pub(in crate::hooks) fn needs_python_here() -> bool {
-    needs_python(WINDOWS, std::env::current_dir().is_err())
+    WINDOWS || std::env::current_dir().is_err()
 }
 
 /// What the hook prints for the raw input; appends the log line. `Err` writes nothing.
@@ -38,7 +34,8 @@ pub(super) fn output(env: &Env, raw: &[u8]) -> Result<Vec<u8>, Forward> {
 pub(in crate::hooks) fn output_for_text(env: &Env, text: &str) -> Result<Vec<u8>, Forward> {
     let started = Instant::now();
     let payload = payload::object(text).map_err(|_| Forward)?;
-    let current = std::env::current_dir().map_err(|_| Forward)?;
+    // gone: the callers have seen that the payload names an existing folder (`payload::folder_is_gone`)
+    let current = std::env::current_dir().unwrap_or_default();
     let cwd = payload::project_folder(payload.as_ref(), &current).ok_or(Forward)?;
     let data = payload.unwrap_or_default();
     let text = compact_log::check(&data, env, &cwd, started, true).map_err(|_| Forward)?;
@@ -47,15 +44,4 @@ pub(in crate::hooks) fn output_for_text(env: &Env, text: &str) -> Result<Vec<u8>
     } else {
         format!("{text}\n").into_bytes()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::needs_python;
-
-    #[test]
-    fn windows_and_a_gone_folder_go_to_python_first() {
-        assert!(needs_python(true, false) && needs_python(false, true));
-        assert!(!needs_python(false, false));
-    }
 }

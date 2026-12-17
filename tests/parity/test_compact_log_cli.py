@@ -297,6 +297,24 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
 
 
 @POSIX
+def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(commands, tmp_path):
+    _, _, _, files = native(
+        commands, tmp_path, hooks.summary(hooks.block("exists.md")), gone_cwd=True
+    )
+    assert any(name.endswith("log.jsonl") for name in files)
+
+
+@POSIX
+def test_a_gone_current_folder_and_no_project_in_the_payload_is_silent_and_logs_nothing(
+    commands, tmp_path
+):
+    data = hooks.summary(hooks.block("exists.md"))
+    _, out, err, files = native(commands, tmp_path, data, cwd="/nowhere", gone_cwd=True)
+    assert (out, err) == (b"", "")
+    assert files == hooks.untouched(tmp_path / "fresh")
+
+
+@POSIX
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
     data, kw, _ = DEFERRED[case]

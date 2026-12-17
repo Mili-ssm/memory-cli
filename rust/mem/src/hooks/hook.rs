@@ -30,7 +30,7 @@ mod subagent_start;
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
-use mem_core::platform::text_mode;
+use mem_core::platform::{WINDOWS, text_mode};
 use mem_core::py::repr;
 use std::ffi::OsString;
 use std::io::Write;
@@ -173,6 +173,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 .map(|()| 0);
         }
         Native::SessionEnv => {
+            if std::env::current_dir().is_err() {
+                return gone_folder("session-env");
+            }
             if session_env::needs_python(&env) {
                 return cli::unported("a hook state this port leaves to Python"); // before the first write, and standard input is never read
             }
@@ -196,10 +199,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 .map(|()| 0);
         }
         Native::PostCompact => {
-            if post_compact::needs_python_here() {
+            if WINDOWS {
                 return cli::unported("a hook state this port leaves to Python"); // before standard input is read
             }
             let raw = input::read_stdin(input::DEADLINE);
+            if payload::folder_is_gone(&payload::decode(&raw)) {
+                return gone_folder("post-compact");
+            }
             match post_compact::output(&env, &raw) {
                 Ok(output) => output,
                 Err(post_compact::Forward) => return hand_over(raw),
@@ -216,6 +222,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 return cli::unported("a hook state this port leaves to Python"); // before standard input is read
             }
             let raw = input::read_stdin(input::DEADLINE);
+            if payload::folder_is_gone(&payload::decode(&raw)) {
+                return gone_folder("subagent-start");
+            }
             if subagent_start::may_recurse(&raw) {
                 return hand_over(raw);
             }
@@ -224,6 +233,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let mut stdout = std::io::stdout().lock();
     let _ = stdout.write_all(&output).and_then(|()| stdout.flush()); // a closed pipe changes no exit code
+    Ok(0)
+}
+
+/// A hook that needs the current folder and finds it gone: Python fails inside the hook with a raw `FileNotFoundError`;
+/// here the same answer (a line on stderr, exit 0 as every hook, nothing written) names the cause.
+fn gone_folder(event: &str) -> Handled {
+    text_mode::write_stderr(&format!(
+        "memory: hook: {event}: the current folder no longer exists, so nothing was done\n"
+    ));
     Ok(0)
 }
 

@@ -241,6 +241,26 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(
 
 
 @POSIX
+def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(
+    post_commands, tmp_path
+):
+    native(post_commands, tmp_path, summary(block("exists.md")), gone_cwd=True)
+
+
+@POSIX
+def test_a_gone_current_folder_and_no_project_in_the_payload_is_a_hook_line_and_nothing_else(
+    post_commands, tmp_path
+):
+    data = summary(block("exists.md"))
+    python = side(post_commands["python"], tmp_path / "python", data, cwd="/nowhere", gone_cwd=True)
+    lone = side(post_commands["lone"], tmp_path / "lone", data, cwd="/nowhere", gone_cwd=True)
+    assert lone[:2] == python[:2] == (0, b"")  # a hook never fails the host
+    assert lone[2].startswith("memory: hook: post-compact: ")
+    assert python[2].startswith("memory: hook: post-compact: ")
+    assert lone[3] == python[3] == untouched(tmp_path / "fresh")
+
+
+@POSIX
 @pytest.mark.parametrize("case", BAD_HOST, ids=list(BAD_HOST))
 def test_a_bad_host_is_refused_natively_before_stdin_with_nothing_written(
     case, post_commands, tmp_path
