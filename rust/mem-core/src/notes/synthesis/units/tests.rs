@@ -42,6 +42,11 @@ fn the_fingerprint_and_units_are_the_ones_python_computes() {
             vec!["Plain text only.".to_owned()],
         ),
         (String::new(), "e3b0c44298", Vec::new()),
+        (
+            "A\u{301}.".to_owned(),
+            "851d4a2cbc",
+            vec!["A\u{301}.".to_owned()],
+        ),
     ];
     for (text, print, units) in cases {
         assert_eq!(fingerprint(&text).as_deref(), Some(print), "{text:?}");
@@ -54,11 +59,10 @@ fn the_fingerprint_and_units_are_the_ones_python_computes() {
 }
 
 #[test]
-fn a_part_the_parser_does_not_read_as_python_does_is_not_judged() {
-    for text in ["A\u{301}.", "Fact.[a](../knowledge/q/n%23.md)"] {
-        assert_eq!(fingerprint(text), None, "{text:?}");
-        assert_eq!(unit_texts(text), None, "{text:?}");
-    }
+fn a_percent_escape_into_a_hash_is_not_judged() {
+    let text = "Fact.[a](../knowledge/q/n%23.md)";
+    assert_eq!(fingerprint(text), None);
+    assert_eq!(unit_texts(text), None);
 }
 
 #[test]

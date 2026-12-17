@@ -333,7 +333,9 @@ def test_the_topics_of_a_synthesis_with_a_byte_order_mark_are_replaced_as_python
     ],
     ids=["a-letter-newer-than-some-pythons", "a-lone-carriage-return-in-the-frontmatter"],
 )
-def test_a_synthesis_the_pythons_read_alike_enough_is_listed_natively(setup, lone, machine, tmp_path):
+def test_a_synthesis_the_pythons_read_alike_enough_is_listed_natively(
+    setup, lone, machine, tmp_path
+):
     _, _, err = run_one(lone, machine, tmp_path, LIST, setup=setup)
     assert "hand-over" not in err
 

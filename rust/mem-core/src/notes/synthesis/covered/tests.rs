@@ -38,7 +38,7 @@ fn a_file_python_skips_with_an_error_is_not_judged() {
         file(HEAD, "no heading\n"),
         file(HEAD, "```\n## Summary\n"),
         file(HEAD, "##\tSummary\n"),
-        file(HEAD, "## S\u{209d}mmary\n"),
+        file(HEAD, "## S\u{131}mmary\n"),
         file(
             "title: ''\ntopics: [a]\ncreated: x\nupdated: x\n",
             "## Summary\n",
@@ -131,18 +131,29 @@ fn a_file_python_loads_with_an_error_is_skipped_when_the_error_is_certain() {
 }
 
 #[test]
-fn a_file_this_reader_cannot_judge_stops_the_folder() {
-    for text in [
-        file(HEAD, "## S\u{209d}mmary\n"),
-        file(
-            "title: T\r\ntopics: [a]\rcreated: x\nupdated: x\n",
-            "## Summary\n",
-        ),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("x.md"), &text).unwrap();
-        assert_eq!(covered_by(dir.path()), Err(Unjudged), "{text:?}");
-    }
+fn a_heading_of_a_letter_ascii_folding_drops_is_not_the_summary() {
+    // `section_handle` of `syntheses/document.py` leaves "S\u{131}mmary" as "smmary": Python loads it with an error.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("x.md"), file(HEAD, "## S\u{131}mmary\n")).unwrap();
+    assert_eq!(covered_by(dir.path()), Ok(Vec::new()));
+}
+
+#[test]
+fn a_lone_carriage_return_in_the_frontmatter_is_a_line_break() {
+    // `load` of `syntheses/document.py` on the same text gives the topics `a` and no error.
+    let dir = tempfile::tempdir().unwrap();
+    let text = file(
+        "title: T\r\ntopics: [a]\rcreated: x\nupdated: x\n",
+        "## Summary\n",
+    );
+    std::fs::write(dir.path().join("x.md"), text).unwrap();
+    assert_eq!(
+        covered_by(dir.path()),
+        Ok(vec![Covering {
+            handle: "x".to_owned(),
+            topics: vec!["a".to_owned()],
+        }])
+    );
 }
 
 #[test]

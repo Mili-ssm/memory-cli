@@ -505,7 +505,9 @@ def test_a_heading_with_a_letter_the_pythons_spell_differently_gets_this_builds_
     [(code, out, err)] = execute(lone, machine, work, [Call(CANDIDATES)])
     assert (code, err) == (0, "")
     sections = [part["section"] for syn in json.loads(out) for part in syn["parts"]]
-    assert "vaco" not in sections and any(name.startswith("vac") and name != "vaco" for name in sections)
+    assert "vaco" not in sections and any(
+        name.startswith("vac") and name != "vaco" for name in sections
+    )
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

@@ -413,19 +413,12 @@ def log_is_a_link(work: Path) -> None:
 DEFERRED_ADD = {
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
-    "unvouched-character-in-the-heading": (add("s:queues", "Hot p\u209dth"), part(), {}),
     "missing-section-option": (
         ["synthesis", "add", "s:queues", "--body-file", "body.md"],
         part(),
         {},
     ),
     "help": (["synthesis", "add", "--help"], part(), {}),
-    "unvouched-character-in-another-heading": (
-        add(),
-        part(),
-        {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Re\u209dume\n\ntext\n")},
-    ),
     "log-is-a-folder": (add(), part(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (add(), part(), {"setup": log_is_a_link}),
 }
@@ -687,13 +680,29 @@ REFUSED_APPEND_NATIVELY = {
 }
 
 
-ACCENTED_QUEUES = QUEUES + "\n## Résumé\n\ntext\n\n## Ñandú 日本語\n\ntext\n"
+ACCENTED_QUEUES = (
+    QUEUES
+    + "\n## Résumé\n\ntext\n\n## Ñandú 日本語\n\ntext\n"
+    + "\n## Pla\u0131 \u00df \ufb01 e\u0301 \u0130 \uff21 \U0001f600\n\ntext\n"
+)
 
 
 @pytest.mark.parametrize(
     "args",
-    [add("s:queues", "Año nuevo"), append("s:queues#resume"), append("s:queues#nandu")],
-    ids=["add", "append-an-accented-section", "append-a-han-section"],
+    [
+        add("s:queues", "Año nuevo"),
+        append("s:queues#resume"),
+        append("s:queues#nandu"),
+        add("s:queues", "Hot p\u0131th \u00df \ufb01 e\u0301 \u0130"),
+        append("s:queues#pla-fi-e-i-a"),
+    ],
+    ids=[
+        "add",
+        "append-an-accented-section",
+        "append-a-han-section",
+        "add-dotless-i-sharp-s-ligature-combining-mark",
+        "append-a-section-of-folded-letters",
+    ],
 )
 def test_a_synthesis_with_accented_headings_is_extended_as_python_extends_it(
     args, lone, machine, tmp_path
@@ -1113,8 +1122,8 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     )
     work = reset(machine, tmp_path / "work")
     before = snapshot(work)
-    # a text only Python can read: a combining accent (U+0301) next to a bracket, whose class the port does not know
-    text = part("x" * (1 << 20) + "\u0301 [see] it")
+    # a text only Python takes: a level-three heading, which the port leaves to it after reading the input
+    text = "### Inner\n\n" + part("x" * (1 << 20))
     out = tmp_path / "out"
     calls = [Call(DASH_ADD, env={"STUB_OUT": str(out), **UTF8}, stdin=text)]
     [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)
