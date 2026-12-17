@@ -345,21 +345,28 @@ def defers(rig, args, **options):
     assert handed_over(args, code, err)
 
 
-def test_a_disputed_field_that_is_no_list_of_entries_is_refused_where_python_would_keep_its_strays(
-    lone, machine, tmp_path
+STRAY_DISPUTES = {
+    "non-string": "[1, 2]",
+    "nested-list": "[[a, b], [c]]",
+    "mapping-with-non-text": "[{date: 2026-01-01, fact: 3, zeta: null}, {b: 1, a: [x]}]",
+    "empty-string": "['']",
+    "mixed-with-valid": f"[x, {DISPUTE[1:-1]}, 4.5, true]",
+}
+
+
+@pytest.mark.parametrize("field", STRAY_DISPUTES.values(), ids=STRAY_DISPUTES.keys())
+def test_a_dispute_is_written_beside_stray_entries_as_python_writes_it(
+    field, lone, machine, tmp_path
 ):
-    """Python writes the new dispute beside the stray items, leaving a note `mem check` fails; here nothing is written."""
-    setup = stored(
-        "knowledge/cache/beta-note.md",
-        knowledge("Beta holds", sections="x\n", extra="disputed: [1, 2]\n"),
+    code, out, err = marked(
+        (lone, machine, tmp_path),
+        marks("dispute", "beta-note"),
+        stored(
+            "knowledge/cache/beta-note.md",
+            knowledge("Beta holds", sections="x\n", extra=f"disputed: {field}\n"),
+        ),
     )
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, out, err)] = execute(lone, machine, work, [Call(marks("dispute", "beta-note"))])
-    assert (code, out) == (2, "")
-    assert "beta-note" in err and "disputed" in err and "mem-py" not in err
-    assert snapshot(work) == before
+    assert (code, out, err) == (0, "beta-note\tdisputed\n", "")
 
 
 USAGE_ERRORS = {

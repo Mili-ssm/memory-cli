@@ -130,41 +130,12 @@ fn text_field(key: &str, value: &str) -> (Value, Value) {
     (Value::Str(key.to_owned()), Value::Str(value.to_owned()))
 }
 
-/// The entries of a `disputed` field already there. A list that holds anything but text pairs is refused: Python
-/// would keep the stray entries beside the new one, and the note would then fail `mem check`.
-fn disputes_of(rel: &str, meta: &Value) -> Result<Vec<Value>, Outcome> {
+/// The entries of a `disputed` field already there, whatever they hold: Python keeps them beside the new one
+/// (`disputed if isinstance(disputed, list) else []`), and `yaml.safe_dump` sorts the keys of each mapping.
+fn disputes_of(meta: &Value) -> Vec<Value> {
     match get(meta, "disputed") {
-        Some(Value::List(items)) => {
-            let plain = items.iter().all(|item| match item {
-                Value::Map(pairs) => pairs
-                    .iter()
-                    .all(|(key, value)| matches!((key, value), (Value::Str(_), Value::Str(_)))),
-                _ => false,
-            });
-            if plain {
-                Ok(items.iter().map(sorted).collect())
-            } else {
-                Err(refusal(&format!(
-                    "{rel}: its disputed field holds entries that are not date, fact, source and quote texts; correct it with mem note edit first"
-                )))
-            }
-        }
-        // `disputed if isinstance(disputed, list) else []`
-        _ => Ok(Vec::new()),
-    }
-}
-
-/// Why [`decide`] gives no plan.
-enum Stop {
-    /// An answer Python gives too (a refusal, or a hand-over): it makes the forbidden-terms list first.
-    Python(Outcome),
-    /// A refusal only the native command makes, where Python would write: nothing at all is written.
-    Declined(Outcome),
-}
-
-impl From<Outcome> for Stop {
-    fn from(outcome: Outcome) -> Self {
-        Self::Python(outcome)
+        Some(Value::List(items)) => items.iter().map(sorted).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -175,35 +146,33 @@ fn mark_text(
     verb: Verb,
     marks: Option<&Marks>,
     today: &str,
-) -> Result<String, Stop> {
+) -> Result<String, Outcome> {
     let Some((fact, source, quote)) = marks else {
         // `if not snap.meta.get("disputed")`
         return match get(&snap.meta, "disputed") {
-            None | Some(Value::Null) => Err(not_disputed(&snap.rel).into()),
-            Some(Value::List(items)) if items.is_empty() => Err(not_disputed(&snap.rel).into()),
-            Some(Value::Map(pairs)) if pairs.is_empty() => Err(not_disputed(&snap.rel).into()),
-            Some(Value::Str(text)) if text.is_empty() => Err(not_disputed(&snap.rel).into()),
+            None | Some(Value::Null) => Err(not_disputed(&snap.rel)),
+            Some(Value::List(items)) if items.is_empty() => Err(not_disputed(&snap.rel)),
+            Some(Value::Map(pairs)) if pairs.is_empty() => Err(not_disputed(&snap.rel)),
+            Some(Value::Str(text)) if text.is_empty() => Err(not_disputed(&snap.rel)),
             Some(Value::List(_) | Value::Map(_) | Value::Str(_)) => {
-                set(&snap.text, "disputed", None).map_err(Stop::from)
+                set(&snap.text, "disputed", None)
             }
-            Some(_) => {
-                defer_unported("a disputed field Python reads in its own way").map_err(Stop::from)
-            }
+            Some(_) => defer_unported("a disputed field Python reads in its own way"),
         };
     };
     if verb == Verb::Confirm {
         let host = netloc(source).ok().flatten().unwrap_or_default();
         let line = format!("- {today} confirmed: {fact} \"{quote}\" ([{host}]({source}))");
-        return with_evidence(&snap.text, &line).map_err(Stop::from);
+        return with_evidence(&snap.text, &line);
     }
-    let mut disputes = disputes_of(&snap.rel, &snap.meta).map_err(Stop::Declined)?;
+    let mut disputes = disputes_of(&snap.meta);
     disputes.push(Value::Map(vec![
         text_field("date", today),
         text_field("fact", fact),
         text_field("quote", quote),
         text_field("source", source),
     ]));
-    set(&snap.text, "disputed", Some(&Value::List(disputes))).map_err(Stop::from)
+    set(&snap.text, "disputed", Some(&Value::List(disputes)))
 }
 
 fn not_disputed(rel: &str) -> Outcome {
@@ -219,19 +188,18 @@ struct Plan {
 }
 
 /// The decisions: the plan the write follows, or the answer (a refusal, or a hand-over to Python).
-fn decide(call: &Request, store: &Path, marks: Option<&Marks>) -> Result<Plan, Stop> {
+fn decide(call: &Request, store: &Path, marks: Option<&Marks>) -> Result<Plan, Outcome> {
     let Ok(root) = files::real_path(store) else {
-        return defer_unported("a store Python resolves differently").map_err(Stop::from);
+        return defer_unported("a store Python resolves differently");
     };
     if files::stat_raises(&root) {
-        return defer_byte_exact("a stat Python raises on").map_err(Stop::from);
+        return defer_byte_exact("a stat Python raises on");
     }
     let (path, rel) = note_edit::locate(&root, call.note)?;
     if !rel.starts_with("knowledge/") {
         return Err(refusal(&format!(
             "{rel} is not a knowledge note: only a knowledge note carries evidence and can be disputed"
-        ))
-        .into());
+        )));
     }
     let snap = note_edit::snapshot(&root, &path, &rel)?;
     let mut new = mark_text(&snap, call.verb, marks, call.today)?;
@@ -299,19 +267,16 @@ pub fn mark_note(call: &Request) -> Outcome {
         None => None,
     };
     let decision = decide(call, store, marks.as_ref());
-    // Python makes the forbidden-terms list in its scan, before it looks at the note; a refusal of ours alone writes
-    // nothing, the list included.
-    if !matches!(
-        decision,
-        Err(Stop::Python(Outcome::Defer(_)) | Stop::Declined(_))
-    ) && let Some(screened) = screened
+    // Python makes the forbidden-terms list in its scan, before it looks at the note.
+    if !matches!(decision, Err(Outcome::Defer(_)))
+        && let Some(screened) = screened
         && let Err(outcome) = screened.make_list()
     {
         return outcome;
     }
     match decision {
         Ok(plan) => write_and_report(call, &plan),
-        Err(Stop::Python(outcome) | Stop::Declined(outcome)) => outcome,
+        Err(outcome) => outcome,
     }
 }
 
