@@ -389,13 +389,6 @@ def test_a_synthesis_with_a_unicode_heading_is_read_as_python_reads_it(
 # What stays Python's: the binary writes nothing and hands the call over.
 DEFERRED = {
     "control-character": (new(title="two\nlines"), {}, None, None),
-    # U+209D: a letter newer than Unicode 17.0 (category Cn in Python 3.14 and 3.15); the Pythons this port answers for disagree on its NFKD
-    "synthesis-with-a-heading-the-pythons-disagree-on": (
-        new(),
-        {},
-        write_in("syntheses/other.md", synthesis_text("[loose]", "## Re\u209dume\n\ntext\n")),
-        None,
-    ),
     "missing-option": (new()[:-2], {}, None, None),
     "equals-form": (["synthesis", "new", "--title=a"], {}, None, None),
     "help": (["synthesis", "new", "--help"], {}, None, None),
@@ -416,6 +409,15 @@ def test_an_abbreviated_option_is_written_as_python_writes_it(lone, machine, tmp
     args = [w.replace("--title", "--tit") for w in new()]
     code, _, err = run_one(lone, machine, tmp_path, args)
     assert code == 0, err
+
+
+def test_another_synthesis_with_a_letter_newer_than_some_pythons_is_read_natively(
+    lone, machine, tmp_path
+):
+    """U+209D has an NFKD in Unicode 18 and none in some Pythons: the binary reads one handle on every OS."""
+    setup = write_in("syntheses/other.md", synthesis_text("[loose]", "## Re\u209dume\n\ntext\n"))
+    _, _, err = run_one(lone, machine, tmp_path, new(), setup=setup)
+    assert "hand-over" not in err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

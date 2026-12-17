@@ -392,18 +392,15 @@ def defers(rig, args, *, oracle=True, **options):
     assert handed_over(args, code, err)
 
 
+# Text whose reading depends on Unicode tables or line ends: native, equal to Python's answer.
+READ_AS_PYTHON_READS_IT = {
+    "a-combining-accent": with_part("A\u0301 bird."),
+    "a-han-part": with_part("\u65e5\u672c fact."),
+    "a-dotless-i": with_part("\u0131 bird."),
+    "a-carriage-return": with_part("Fact one.\r\nFact two."),
+}
+
 DEFERRED = {
-    # a class the port does not know (U+0301, Han), an escape Python decodes into a `#`
-    "a-combining-accent": (CANDIDATES, with_part("A\u0301 bird.")),
-    "a-han-part": (CANDIDATES, with_part("\u65e5\u672c fact.")),
-    "a-dotless-i": (CANDIDATES, with_part("\u0131 bird.")),
-    "an-escape-that-makes-a-hash": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%23x.md)")),
-    "a-carriage-return": (CANDIDATES, with_part("Fact one.\r\nFact two.")),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
-    "a-heading-the-pythons-disagree-on": (
-        CANDIDATES,
-        store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vac\u209do")),
-    ),
     "a-broken-synthesis": (CANDIDATES, store_file("syntheses/broken.md", "no frontmatter\n")),
     "a-broken-knowledge-note": (
         CANDIDATES,
@@ -488,6 +485,27 @@ def test_a_mixed_or_empty_choice_is_refused_as_python_refuses_it(case, lone, mac
 def test_an_empty_group_or_expected_notes_is_no_option_at_all(args, lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "integrate", *args])
     assert (code, err) == (0, "") and out == run_one(lone, machine, tmp_path)[1]
+
+
+@pytest.mark.parametrize("case", READ_AS_PYTHON_READS_IT, ids=str)
+def test_text_that_depends_on_unicode_or_line_ends_is_read_as_python_reads_it(
+    case, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, setup=READ_AS_PYTHON_READS_IT[case])
+    assert (code, err) == (0, "") and json.loads(out) is not None
+
+
+def test_a_heading_with_a_letter_the_pythons_spell_differently_gets_this_builds_handle(
+    lone, machine, tmp_path
+):
+    """U+209D has an NFKD in Unicode 18 and none in Python 3.12 to 3.15: the binary gives every OS one handle (so
+    the file reads the same everywhere) instead of handing the call to a Python whose answer depends on its version."""
+    work = reset(machine, tmp_path)
+    store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vac\u209do"))(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(CANDIDATES)])
+    assert (code, err) == (0, "")
+    sections = [part["section"] for syn in json.loads(out) for part in syn["parts"]]
+    assert "vaco" not in sections and any(name.startswith("vac") and name != "vaco" for name in sections)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

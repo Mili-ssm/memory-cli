@@ -3,7 +3,7 @@
 //! [`accepts`] only whether there is none. A part this port cannot judge is `Unjudged`: the command hands the call
 //! to Python.
 
-use super::chars::{all_known, is_word};
+use super::chars::is_word;
 use super::code::without_code;
 use super::covered::Unjudged;
 use super::references;
@@ -223,10 +223,6 @@ pub(super) fn problems(
     let line = lines[last];
     let closed = line.starts_with(SOURCES);
     let linked = lines[..last].iter().any(|l| l.contains('['));
-    let bracket_unread = linked || (!closed && line.contains('['));
-    if !text.is_ascii() && (bracket_unread || (closed && !line.is_ascii())) && !all_known(text) {
-        return Err(Unjudged);
-    }
     let mut out = shown_numbers(text);
     if !closed {
         out.push(NO_SOURCES.to_owned());

@@ -47,7 +47,7 @@ pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
 pub use self::detach::{DetachRequest, detach_note};
 pub(in crate::notes) use self::guard::plain_shrink;
-pub(in crate::notes) use self::headings::{handle_of, headings, vouched};
+pub(in crate::notes) use self::headings::{handle_of, headings};
 pub(in crate::notes) use self::join::{
     append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
     with_section,
@@ -68,7 +68,7 @@ pub(in crate::notes) use self::units::{
 };
 pub(in crate::notes) use self::verdict::{
     Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
-    load_one_with_carriage_returns, part_is_clean, summary_is_clean,
+    part_is_clean, summary_is_clean,
 };
 
 use self::covered::covered_by;

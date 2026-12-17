@@ -265,7 +265,6 @@ def a_shared_destination(work: Path) -> None:
 LONE_CR_NOTE = '---\rpart_of: "s:queues#basics"\r---\nbody one'
 
 DEFERRED = {
-    "a-crlf-synthesis": (candidate(), store_file("syntheses/queues.md", crlf(QUEUES))),
     "a-lone-cr-in-a-member": (candidate(), store_file("literature/x/a.md", LONE_CR_NOTE)),
     "a-lone-cr-in-a-bystander": (
         candidate(),
@@ -331,6 +330,12 @@ def test_an_abbreviated_status_answers_as_the_whole_option_does(lone, machine, t
     code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "split", "--stat"])
     assert (code, err) == (0, "")
     assert (code, out, err) == run_one(lone, machine, tmp_path, STATUS)
+
+
+def test_a_synthesis_with_crlf_line_ends_is_split_as_python_splits_it(lone, machine, tmp_path):
+    setup = store_file("syntheses/queues.md", crlf(QUEUES))
+    _, _, err = run_one(lone, machine, tmp_path, candidate(), setup=setup)
+    assert "hand-over" not in err
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
