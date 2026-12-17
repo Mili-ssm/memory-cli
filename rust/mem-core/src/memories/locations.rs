@@ -234,11 +234,8 @@ impl<'a> Locations<'a> {
         };
         let registry_usable = self.registry().is_ok();
         let here = resolve(project).to_string_lossy().into_owned();
-        let mut held = registry.iter().filter(|e| e.raw_path == here);
-        let entry = held.next();
-        if held.next().is_some() {
-            return Err(python("a path registered under two names"));
-        }
+        // `_flagged` and `_write_flag` both take the first entry that holds the path
+        let entry = registry.iter().find(|e| e.raw_path == here);
         let flagged = entry.and_then(Entry::slug);
         let wanted = self.env.get_exact("MEM_PROJECT_ID");
         let remotes = if wanted.is_some_and(|w| !w.is_empty()) || flagged.is_some() || live {
