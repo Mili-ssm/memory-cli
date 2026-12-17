@@ -9,7 +9,7 @@
 use crate::cli::{self, Parsed};
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, Command};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::notes::{self, Stop};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
@@ -50,9 +50,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if !config::is_store(&root) {
-        return cli::unported("a folder without the store marker");
-    }
     match notes::check_scoped(&root, &paths) {
         Ok(problems) => {
             let out = problems.iter().fold(String::new(), |mut out, problem| {
