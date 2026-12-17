@@ -479,7 +479,10 @@ def test_a_link_to_nothing_where_the_note_goes_is_refused_before_any_write(
     args, setup, name = LINK_TO_NOTHING[case]
     work = reset(machine, tmp_path / "lone")
     setup(work)
-    in_store = lambda: {k: v for k, v in snapshot(work).items() if k.startswith("home/store/")}  # noqa: E731
+
+    def in_store() -> dict:
+        return {k: v for k, v in snapshot(work).items() if k.startswith("home/store/")}
+
     before = in_store()
     [(code, out, err)] = execute(lone, machine, work, [Call(args)])
     assert (code, out) == (1, "")

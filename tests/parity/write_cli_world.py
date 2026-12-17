@@ -289,6 +289,18 @@ def assert_refused_alike(rust: Sequence[Run], python: Sequence[Run], names: Sequ
         assert all(name in err for name in names), (names, rust)
 
 
+def assert_outcomes(
+    lines: Sequence[Sequence[str]],
+    rust: Sequence[Run],
+    python: Sequence[Run],
+    refused_naming: Sequence[str] | None,
+) -> None:
+    if refused_naming is None:
+        assert_same_outcomes(lines, rust, python)
+    else:
+        assert_refused_alike(rust, python, refused_naming)
+
+
 def compare(  # ruff: ignore[too-many-arguments]
     native: list[str],
     machine: Machine,
@@ -318,10 +330,7 @@ def compare(  # ruff: ignore[too-many-arguments]
         outcomes.append((results, _masked(snapshot(work), mask_files), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
     # a line argparse refuses or helps keeps its properties, not its bytes (`usage_parity`)
-    if refused_naming is None:
-        assert_same_outcomes([call.args for call in calls], rs_results, py_results)
-    else:
-        assert_refused_alike(rs_results, py_results, refused_naming)
+    assert_outcomes([call.args for call in calls], rs_results, py_results, refused_naming)
     assert rs_files == py_files, {  # the files that differ, so a CI log on another OS says which
         name: (rs_files.get(name), py_files.get(name))
         for name in sorted(set(rs_files) | set(py_files))
