@@ -712,15 +712,13 @@ def test_the_problems_in_the_settings_are_printed_before_the_answer(case, lone, 
     assert err.startswith("mem: ")
 
 
-def test_a_lone_carriage_return_in_the_settings_hands_the_call_to_python(
-    lone, beside, machine, tmp_path
-):
+def test_a_lone_carriage_return_in_the_settings_is_read_as_a_line_break(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         folder = work / "home" / "proj" / ".memory"
         folder.mkdir()
         (folder / "mem-project.yaml").write_bytes(b"lifetimes:\r  lesson: 0\r")
 
-    deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
+    compare(lone, machine, tmp_path, [Call([*LESSON, "x y"])], setup)
 
 
 def test_a_project_inside_a_read_only_store_is_refused(lone, machine, tmp_path):

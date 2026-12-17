@@ -3,6 +3,7 @@
 
 use super::fields::is_part_of;
 use super::{Context, Problem, key_line};
+use crate::files;
 use crate::notes::meta::get;
 use crate::notes::resolve::handle;
 use crate::notes::synthesis;
@@ -55,11 +56,11 @@ fn readable(note: &Note) -> Option<&Value> {
 }
 
 /// Rule 15 for a synthesis that loads cleanly: `part_of` names an existing section, every topic is known, no
-/// section handle repeats. The `Sources:` rules and the summary rule find nothing here: a part or summary that
-/// would give a problem, or a note that names a successor while a synthesis has parts, is left to Python.
+/// section handle repeats, each part ends with a valid `Sources:` line, the summary holds no reference and no
+/// reference or source names a superseded note.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a synthesis that does not load cleanly or whose sections hold a problem.
+/// [`Stop::Unsupported`] for a synthesis or a section this port cannot judge as Python does.
 pub(super) fn syntheses(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
     let mut loaded = Vec::new();
     for entry in synthesis::entries(context.root).map_err(|_| Stop::Unsupported)? {
@@ -87,13 +88,29 @@ pub(super) fn syntheses(context: &Context, out: &mut Vec<Problem>) -> Result<(),
             ));
         }
     }
-    let names_successor = context.notes.iter().any(|note| {
-        readable(note).is_some_and(|meta| matches!(get(meta, "superseded_by"), Some(Value::Str(_))))
-    });
+    let superseded = superseded_notes(context);
     for found in &loaded {
-        synthesis_problems(context, found, names_successor, out)?;
+        synthesis_problems(context, found, &superseded, out)?;
     }
     Ok(())
+}
+
+/// The notes that name a successor, by the file they resolve to (`rule_syntheses` `superseded`).
+fn superseded_notes(context: &Context) -> Vec<synthesis::Superseded> {
+    context
+        .notes
+        .iter()
+        .filter_map(|note| {
+            let Some(Value::Str(successor)) = readable(note).and_then(|m| get(m, "superseded_by"))
+            else {
+                return None;
+            };
+            Some((
+                files::resolve(&context.root.join(&note.rel)),
+                successor.clone(),
+            ))
+        })
+        .collect()
 }
 
 /// `_part_of_problem`'s text for a `part_of` that names no synthesis section.
@@ -115,7 +132,7 @@ fn part_of_message(part: &str, loaded: &[synthesis::Loaded]) -> Option<String> {
 fn synthesis_problems(
     context: &Context,
     found: &synthesis::Loaded,
-    names_successor: bool,
+    superseded: &[synthesis::Superseded],
     out: &mut Vec<Problem>,
 ) -> Result<(), Stop> {
     if let Some(topics) = context.topics {
@@ -140,13 +157,12 @@ fn synthesis_problems(
             ));
         }
         seen.push(&section.handle);
-        let clean = if synthesis::is_summary(&section.handle) {
-            synthesis::summary_is_clean(&section.text)
-        } else {
-            !names_successor && synthesis::part_is_clean(context.root, &section.text)
-        };
-        if !clean {
-            return Err(Stop::Unsupported);
+        for message in synthesis::section_messages(context.root, section, superseded)? {
+            out.push(Problem::new(
+                &found.rel,
+                section.line,
+                format!("section \"{}\": {message}", section.heading),
+            ));
         }
     }
     Ok(())

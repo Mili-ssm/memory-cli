@@ -45,6 +45,9 @@ const NOTE_OPTIONS: [&str; 5] = [
     "--level",
 ];
 
+const NOTE_OPTIONS_TOGETHER: &str =
+    "--note-slug, --note-claim, --note-body-file, --confidence and --level go together";
+
 /// What the words after `synthesis` ask for.
 enum Call<'a> {
     New(NewWords<'a>),
@@ -68,6 +71,9 @@ enum Call<'a> {
         target: &'a str,
         file: &'a str,
     },
+    /// `add` with some of the five note options, not all: Python's usage error, after the sandbox and the store.
+    /// The files are the `*_file` options the sandbox judges first.
+    NoteOptionsRefused(Vec<(&'static str, &'a str)>),
 }
 
 /// The options of `new` by name and whether the owner approved.
@@ -267,32 +273,49 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
     }))
 }
 
-/// The hand-over for words `parse` did not read, for `add` with note options: all five given a value is a section
-/// added together with its note (not ported); some of them is a refusal Python words after it opens the store (so
-/// not decided here); an `append` or any other verb has no note options (argparse refuses), so the classifier's
-/// answer stays.
-fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
-    if held.kind != Kind::Unported || rest.first().is_none_or(|verb| verb != "add") {
-        return held;
-    }
-    let filled = NOTE_OPTIONS
+/// The value `option` last has among `rest`, when it has one.
+fn last_value<'a>(rest: &'a [OsString], option: &str) -> Option<&'a OsString> {
+    let at = rest.iter().rposition(|word| word == option)?;
+    rest.get(at + 1)
+}
+
+/// How many of the five note options of an `add` carry a value (Python tests their truth).
+fn filled_note_options(rest: &[OsString]) -> usize {
+    NOTE_OPTIONS
         .iter()
-        .filter(|option| {
-            let at = rest.iter().rposition(|word| word == *option);
-            at.and_then(|at| rest.get(at + 1))
-                .is_some_and(|value| !value.is_empty())
-        })
-        .count();
-    match filled {
-        0 => held,
-        n if n == NOTE_OPTIONS.len() => {
-            Deferral::new(Kind::Unported, "a section added together with its note")
-        }
-        _ => Deferral::new(
-            Kind::Unported,
-            "a refusal Python words: the note options go together",
-        ),
+        .filter(|option| last_value(rest, option).is_some_and(|value| !value.is_empty()))
+        .count()
+}
+
+/// Whether the words are an `add` that argparse reads, with some of the note options and not all: the refusal
+/// `_synthesis_one_call` gives, answered here once the sandbox and the store have had their say.
+fn note_options_refusal<'a>(rest: &'a [OsString], held: &Deferral) -> Option<Call<'a>> {
+    if held.kind != Kind::Unported || rest.first().is_none_or(|verb| verb != "add") {
+        return None;
     }
+    if !(1..NOTE_OPTIONS.len()).contains(&filled_note_options(rest)) {
+        return None;
+    }
+    let mut files = Vec::new();
+    for (key, option) in [
+        ("body_file", "--body-file"),
+        ("note_body_file", "--note-body-file"),
+    ] {
+        if let Some(value) = last_value(rest, option) {
+            files.push((key, value.to_str()?));
+        }
+    }
+    Some(Call::NoteOptionsRefused(files))
+}
+
+/// The hand-over for words `parse` did not read, for `add` with all five note options given a value: a section
+/// added together with its note (not ported). Any other verb or line keeps the classifier's answer.
+fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
+    let all = filled_note_options(rest) == NOTE_OPTIONS.len();
+    if held.kind == Kind::Unported && rest.first().is_some_and(|verb| verb == "add") && all {
+        return Deferral::new(Kind::Unported, "a section added together with its note");
+    }
+    held
 }
 
 /// The files the call names, for the sandbox.
@@ -305,6 +328,7 @@ fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
             .collect(),
         Call::Part(words) => vec![("body_file", words.body_file)],
         Call::Refs { file, .. } => vec![("file", file)],
+        Call::NoteOptionsRefused(files) => files.clone(),
         _ => Vec::new(),
     }
 }
@@ -316,6 +340,13 @@ fn store_for(call: &Call, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, 
     } else {
         cli::writable_store_folder(root_arg, env, "synthesis")
     }
+}
+
+/// The call the words ask for, including the `add` that Python refuses for its note options.
+fn read_call(rest: &[OsString]) -> Result<Call<'_>, Deferral> {
+    parse(rest)
+        .or_unparsed(&["synthesis"], rest)
+        .or_else(|held| note_options_refusal(rest, &held).ok_or_else(|| left_to_python(rest, held)))
 }
 
 /// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
@@ -331,18 +362,18 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     {
         return cli::not_mine();
     }
-    let call = parse(rest)
-        .or_unparsed(&["synthesis"], rest)
-        .map_err(|held| left_to_python(rest, held))?;
+    let call = read_call(rest)?;
     let env = Env::from_process();
-    let files = sandbox_files(&call);
-    if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
+    if let Err(done) = cli::sandbox_gate(&env, "synthesis", &sandbox_files(&call)) {
         return done;
     }
     let root = match store_for(&call, root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
+    if matches!(call, Call::NoteOptionsRefused(_)) {
+        return Ok(cli::usage_refusal(NOTE_OPTIONS_TOGETHER));
+    }
     if let Call::List(topic) = call {
         return cli::answer(list_syntheses(&root, topic));
     }
@@ -369,7 +400,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             topics,
             today: &today,
         }),
-        Call::List(_) => return cli::not_mine(),
+        Call::List(_) | Call::NoteOptionsRefused(_) => return cli::not_mine(),
         Call::Refs { target, file } => change_refs(&RefsRequest {
             env: &env,
             store: Some(&root),
@@ -427,7 +458,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, NOTE_OPTIONS, left_to_python, parse};
+    use super::{Call, NOTE_OPTIONS, left_to_python, note_options_refusal, parse};
     use crate::cli::argv;
     use mem_core::memories::{Deferral, Kind};
     use mem_core::notes::{Lifted, Verb};
@@ -445,6 +476,11 @@ mod tests {
     const ADD: [&str; 6] = ["add", "s:a", "--section", "H", "--body-file", "b.md"];
     const APPEND: [&str; 4] = ["append", "s:a#h", "--body-file", "b.md"];
 
+    fn call_all(with: &dyn Fn(&[&str]) -> Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+        let all: Vec<&str> = NOTE_OPTIONS.iter().flat_map(|note| [*note, "x"]).collect();
+        with(&all)
+    }
+
     #[test]
     fn an_origin_alone_is_read_and_the_note_options_are_named_in_the_hand_over() {
         let with = |more: &[&str]| argv(&[&ADD[..], more].concat());
@@ -452,8 +488,7 @@ mod tests {
         assert!(parse(&with(&["--origin", "dream"])).is_none());
         assert!(parse(&with(&["--origin"])).is_none());
         let unported = || Deferral::new(Kind::Unported, "generic");
-        let all: Vec<&str> = NOTE_OPTIONS.iter().flat_map(|note| [*note, "x"]).collect();
-        let call = with(&all);
+        let call = call_all(&with);
         assert!(parse(&call).is_none());
         assert_eq!(
             left_to_python(&call, unported()).why,
@@ -462,12 +497,15 @@ mod tests {
         for note in NOTE_OPTIONS {
             let call = with(&[note, "x"]);
             assert!(parse(&call).is_none(), "{note}");
-            assert_eq!(
-                left_to_python(&call, unported()).why,
-                "a refusal Python words: the note options go together",
+            assert!(
+                matches!(
+                    note_options_refusal(&call, &unported()),
+                    Some(Call::NoteOptionsRefused(_))
+                ),
                 "{note}"
             );
         }
+        assert!(note_options_refusal(&call_all(&with), &unported()).is_none());
         let refused = Deferral::new(Kind::ByteExact, "usage");
         assert_eq!(
             left_to_python(&with(&["--level", "x"]), refused.clone()),

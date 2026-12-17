@@ -19,7 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
@@ -411,7 +411,6 @@ def log_is_a_link(work: Path) -> None:
 
 
 DEFERRED_ADD = {
-    "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "unvouched-character-in-the-heading": (add("s:queues", "Hot p\u209dth"), part(), {}),
@@ -473,21 +472,44 @@ def test_an_empty_origin_is_python_s_usage_error(lone, beside, machine, tmp_path
     defers((lone, beside, machine, tmp_path), args, part())
 
 
-REFUSED_NOTE = "a refusal Python words: the note options go together"
+NOTE_OPTIONS_REFUSED = {
+    "note-slug-alone": add("s:queues", "H", "--note-slug", "n"),
+    "level-alone": add("s:queues", "H", "--level", "basic"),
+    "text-from-standard-input": [
+        "synthesis",
+        "add",
+        "s:queues",
+        "--section",
+        "Hot path",
+        "--body-file",
+        "-",
+        "--note-slug",
+        "n",
+    ],
+}
+
+
+@pytest.mark.parametrize("case", list(NOTE_OPTIONS_REFUSED))
+def test_some_of_the_note_options_are_a_usage_error_as_python_gives_it(
+    case, lone, machine, tmp_path
+):
+    """Python refuses before it reads the text or writes: exit 2, the message on stderr, nothing left behind."""
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(NOTE_OPTIONS_REFUSED[case], stdin=part())], body(part())
+    )
+    assert (code, out) == (2, "") and "go together" in err
 
 
 @pytest.mark.parametrize(
     "case",
     [
-        (add("s:queues", "H", "--note-slug", "n"), REFUSED_NOTE, "a section added together"),
-        (add("s:queues", "H", "--level", "basic"), REFUSED_NOTE, "a section added together"),
         (
             ["synthesis", "append", "s:queues#basics", "--body-file", "body x.md", "--level", "x"],
             "hand-over (byte-exact): an option argparse refuses",
             "the note options go",
         ),
     ],
-    ids=["partial-note", "level-alone", "append-has-no-note-options"],
+    ids=["append-has-no-note-options"],
 )
 def test_a_line_python_refuses_is_not_named_as_a_missing_feature(
     case, lone, beside, machine, tmp_path
@@ -1038,7 +1060,7 @@ def test_a_text_on_standard_input_is_written_as_python_does(case, lone, machine,
     assert out.startswith("s:queues#")
 
 
-FORWARDED = {
+FORWARDED: dict[str, tuple[list[str], str, dict[str, Any]]] = {
     "accents-without-utf8-vouched": (
         DASH_ADD,
         part("Línea."),
@@ -1047,7 +1069,6 @@ FORWARDED = {
     "other-input-codec": (DASH_ADD, part(), {"env": {"PYTHONIOENCODING": "utf-16"}}),
     "no-store": (DASH_ADD, part(), {"env": {"MEM_STORE": "/nonexistent-store-12d2b3"}}),
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
-    "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
 }
 FORWARDED.update(FORWARDED_ON_WINDOWS)
 

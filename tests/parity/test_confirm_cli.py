@@ -1136,16 +1136,11 @@ def test_the_problems_in_the_settings_are_printed_before_the_answer(case, lone, 
     assert err.startswith("mem: ")
 
 
-def test_a_lone_carriage_return_in_the_settings_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_lone_carriage_return_in_the_settings_is_read_as_a_line_break(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / PROJECT_SETTINGS).write_bytes(b"lifetimes:\r  finding: 0\r")
 
-    compare(beside, machine, tmp_path / "beside", [Call(["confirm", "live-lesson"])], setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(_, _, err)] = execute(lone, machine, work, [Call(["confirm", "live-lesson"])])
-    assert "mem-py" in err and snapshot(work) == before
+    compare(lone, machine, tmp_path, [Call(["confirm", "live-lesson"])], setup)
 
 
 def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, machine, tmp_path):

@@ -40,7 +40,22 @@ pub fn pyyaml_problem(text: &str) -> Option<(&'static str, usize)> {
     Some((refusal.problem, refusal.line))
 }
 
+/// [`pyyaml_error`] for a text `yaml.safe_load` reads whole: a second document that follows a first one that parsed is
+/// the `ComposerError` PyYAML raises before it reads on, whatever the second document holds.
+#[must_use]
+pub fn pyyaml_load_error(text: &str) -> Option<(&'static str, String)> {
+    let refusal = refusal_of(text, true)?;
+    Some((
+        refusal.class,
+        refusal.context.unwrap_or(refusal.problem).to_owned(),
+    ))
+}
+
 fn refusal(text: &str) -> Option<Refusal> {
+    refusal_of(text, false)
+}
+
+fn refusal_of(text: &str, single_document: bool) -> Option<Refusal> {
     let mut input = text.as_bytes();
     let mut parser = Parser::new();
     parser.set_input_string(&mut input);
@@ -49,7 +64,17 @@ fn refusal(text: &str) -> Option<Refusal> {
         let error = match parser.parse() {
             Ok(event) => {
                 match event.data {
-                    EventData::DocumentStart { .. } => documents += 1,
+                    EventData::DocumentStart { .. } => {
+                        documents += 1;
+                        if documents > 1 && single_document {
+                            return Some(Refusal {
+                                class: "ComposerError",
+                                context: Some("expected a single document in the stream"),
+                                problem: "but found another document",
+                                line: usize::try_from(event.start_mark.line).ok()?,
+                            });
+                        }
+                    }
                     EventData::StreamEnd
                     | EventData::Alias { .. }
                     | EventData::Scalar {
@@ -132,5 +157,20 @@ mod tests {
         assert_eq!(first("a: &x 1\nb: [\n"), None);
         assert_eq!(first("a: *x\nb: [\n"), None);
         assert_eq!(first("a: 1\n---\nb: [\n"), None);
+    }
+
+    #[test]
+    fn a_second_document_is_a_composer_error_for_a_text_read_whole() {
+        assert_eq!(
+            super::pyyaml_load_error("a: 1\n---\nb: [\n"),
+            Some((
+                "ComposerError",
+                "expected a single document in the stream".to_owned()
+            ))
+        );
+        assert_eq!(
+            super::pyyaml_load_error("a: [\n---\nb: 1\n").map(|e| e.0),
+            Some("ParserError")
+        );
     }
 }

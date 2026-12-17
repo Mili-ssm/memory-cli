@@ -6,12 +6,12 @@ use crate::notes::discover::read_text;
 use crate::py;
 use std::path::Path;
 
-const REQUIREMENTS: &str = "docs/requirements.md";
+pub(in crate::notes) const REQUIREMENTS: &str = "docs/requirements.md";
 /// Cells of a concrete requirement row: ID, Requirement, Serves, Rests on, Revisit when, Review by.
-const REQUIREMENT_CELLS: usize = 6;
+pub(in crate::notes) const REQUIREMENT_CELLS: usize = 6;
 
 /// `fullmatch(r"<prefix>-[0-9]+")`.
-fn is_id(cell: &str, prefix: &str) -> bool {
+pub(in crate::notes) fn is_id(cell: &str, prefix: &str) -> bool {
     cell.strip_prefix(prefix)
         .and_then(|rest| rest.strip_prefix('-'))
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
@@ -46,36 +46,55 @@ fn split_cells(line: &str) -> Vec<&str> {
     cells
 }
 
-/// The `due_requirements` lines for the day `today` (days since the epoch), in file order. The file being absent or
-/// unreadable is no line.
-pub(super) fn due_lines(root: &Path, today: i64) -> Vec<String> {
+/// A table row of `docs/requirements.md` whose first cell is an `I-n` or `C-n` id (`_requirement_rows`).
+pub(in crate::notes) struct Row<'a> {
+    pub line: usize,
+    pub cells: Vec<&'a str>,
+}
+
+/// The text of `docs/requirements.md`; empty for a file that is absent or cannot be read (`_requirement_rows` is
+/// `None` then, and no rule finds a row).
+pub(in crate::notes) fn text_of(root: &Path) -> String {
     let path = root.join(REQUIREMENTS);
     if !crate::files::is_file(&path) {
-        return Vec::new();
+        return String::new();
     }
-    let Ok(text) = read_text(&path) else {
-        return Vec::new();
-    };
-    let mut lines = Vec::new();
+    read_text(&path).unwrap_or_default()
+}
+
+/// The rows of the file `text`, in file order (`_requirement_rows`).
+pub(in crate::notes) fn rows(text: &str) -> Vec<Row<'_>> {
+    let mut found = Vec::new();
     for (index, line) in text.split('\n').enumerate() {
         if !line.trim_start_matches(py::is_space).starts_with('|') {
             continue;
         }
         let cells = split_cells(line);
-        if !is_id(cells[0], "C") || cells.len() != REQUIREMENT_CELLS {
-            continue;
-        }
-        if iso_days(cells[5]).is_some_and(|due| due <= today) {
-            lines.push(format!(
-                "{REQUIREMENTS}:{}: {} due for review since {}: {}",
-                index + 1,
-                cells[0],
-                cells[5],
-                cells[1]
-            ));
+        if is_id(cells[0], "I") || is_id(cells[0], "C") {
+            found.push(Row {
+                line: index + 1,
+                cells,
+            });
         }
     }
-    lines
+    found
+}
+
+/// The `due_requirements` lines for the day `today` (days since the epoch), in file order. The file being absent or
+/// unreadable is no line.
+pub(super) fn due_lines(root: &Path, today: i64) -> Vec<String> {
+    let text = text_of(root);
+    rows(&text)
+        .iter()
+        .filter(|row| is_id(row.cells[0], "C") && row.cells.len() == REQUIREMENT_CELLS)
+        .filter(|row| iso_days(row.cells[5]).is_some_and(|due| due <= today))
+        .map(|row| {
+            format!(
+                "{REQUIREMENTS}:{}: {} due for review since {}: {}",
+                row.line, row.cells[0], row.cells[5], row.cells[1]
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]

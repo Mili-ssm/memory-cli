@@ -1,4 +1,4 @@
-use super::{has_invalid, is_summary, load, summary_is_clean};
+use super::{has_invalid, is_summary, load};
 use crate::notes::Stop;
 
 const HEAD: &str =
@@ -37,14 +37,6 @@ fn a_file_that_does_not_load_cleanly_is_left_to_python() {
     assert!(matches!(load(root.path()), Err(Stop::Unsupported)));
     let none = tempfile::tempdir().expect("temp dir");
     assert!(load(none.path()).expect("no folder").is_empty());
-}
-
-#[test]
-fn a_summary_is_clean_without_a_reference_or_code() {
-    assert!(summary_is_clean(""));
-    assert!(summary_is_clean("Plain words."));
-    assert!(!summary_is_clean("A `code` word."));
-    assert!(!summary_is_clean("It. [n](../knowledge/a/b.md)"));
 }
 
 #[test]

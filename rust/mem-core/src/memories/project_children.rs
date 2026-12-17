@@ -109,10 +109,7 @@ fn unprintable() -> Outcome {
 /// settings files Python words with an exception only it can name are its to read.
 fn forget_after(call: &ProjectsChildrenCall<'_>, folder: &Path) -> Result<Option<i64>, Outcome> {
     let layers: Vec<_> = layers(call.env, call.store, Some(folder), Scope::Project).collect();
-    if layers
-        .iter()
-        .any(|layer| layer.unworded || layer.carriage_return)
-    {
+    if layers.iter().any(|layer| layer.unworded) {
         return Err(Outcome::unported("a settings problem only Python can word"));
     }
     let rows = merged(&layers);
