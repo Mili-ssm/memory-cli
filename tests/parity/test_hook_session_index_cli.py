@@ -615,17 +615,24 @@ def test_a_sweep_with_no_interpreter_is_handed_over_before_anything_is_read(
         (["--host=codex"], {}),
         ([], {"MEM_HOST": "codex"}),
         (["--host", "claude"], {"MEM_HOST": "codex"}),
-        (["--host", "nope"], {}),
     ],
-    ids=["codex", "codex-joined", "env-codex", "claude-flag-codex-env", "bad-host"],
+    ids=["codex", "codex-joined", "env-codex", "claude-flag-codex-env"],
 )
-def test_the_codex_host_and_a_bad_host_are_handed_over(args, env, commands, shared, tmp_path):
+def test_the_codex_host_is_handed_over(args, env, commands, shared, tmp_path):
     before = files_of(shared.home / "state" / "agent-memory")
     out = side(
         commands["lone"], shared, tmp_path / "run", args, stdin=payload(shared), warm=False, env=env
     )
     assert out[0] != 0
     assert out[3] == before
+
+
+def test_a_bad_host_is_refused_natively_with_nothing_written(commands, shared, tmp_path):
+    kw = {"stdin": payload(shared), "warm": False}
+    python = side(commands["python"], shared, tmp_path / "python", ["--host", "nope"], **kw)
+    assert python[:3] == (0, b"", "memory: hook: --host takes claude or codex\n")
+    lone = side(commands["lone"], shared, tmp_path / "lone", ["--host", "nope"], **kw)
+    assert lone == python
 
 
 def test_standard_input_left_open_costs_the_two_second_deadline(commands, shared, tmp_path):
