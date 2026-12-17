@@ -16,8 +16,8 @@ import sysconfig
 from pathlib import Path
 
 import pytest
-from parity.usage_parity import assert_same_outcome
 from parity import search_store
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 
 pytestmark = pytest.mark.slow

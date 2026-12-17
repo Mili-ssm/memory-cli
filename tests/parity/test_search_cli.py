@@ -21,8 +21,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from parity.usage_parity import assert_same_outcome
 from parity import matching_store, memory_search_store, search_store
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 from support import process_mode
 

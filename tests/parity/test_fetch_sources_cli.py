@@ -38,6 +38,7 @@ from parity.fetch_sources_world import (
     put,
     tree,
 )
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
@@ -360,7 +361,8 @@ def same(commands, tmp_path, case: Case):
         extra = case.env | (fake_tool(base, case.tool) if case.tool else {})
         outcome = run(commands[name], base, case.args, extra, root_arg=case.root_arg)
         seen[name] = (outcome, tree(base / "hub"), fake_log(base))
-    assert seen["lone"] == seen["python"]
+    assert_same_outcome(["fetch-sources", *case.args], seen["lone"][0], seen["python"][0])
+    assert seen["lone"][1:] == seen["python"][1:]
     return seen["python"]
 
 

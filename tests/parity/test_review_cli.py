@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 from support.paths import FIXTURE, PACKAGE
 
@@ -312,7 +313,7 @@ def same(commands, where, args, via, *, env=None):
         name: run(commands[name], root, tmp_path / f"data-{name}", args, env or {})
         for name in ("python", via)
     }
-    assert results[via] == results["python"]
+    assert_same_outcome(["review", *args], results[via], results["python"])
     return results["python"]
 
 
