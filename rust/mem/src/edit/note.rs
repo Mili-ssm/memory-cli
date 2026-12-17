@@ -2,16 +2,15 @@
 //!
 //! `mem [--root ROOT] note edit NOTE [--section HEADING --body-file PATH] [--claim TEXT] [--topics A,B] [--shrink]
 //! [--owner-approved]`, read as the two below read theirs (a body file `-` reads standard input; a call with neither
-//! `--section` nor `--claim` nor `--topics`, or with only one of `--section` and `--body-file`: Python words those
-//! with argparse).
+//! `--section` nor `--claim` nor `--topics`, or with only one of `--section` and `--body-file`, is Python's usage error,
+//! printed once the store is resolved).
 //!
 //! `mem [--root ROOT] note confirm NOTE --fact TEXT --source URL --quote TEXT [--owner-approved]` and
 //! `mem [--root ROOT] note dispute NOTE (--fact TEXT --source URL --quote TEXT | --clear) [--owner-approved]`: one
 //! word for the note, each option at most once, spelled in full, with its value in the next word (a text that does
-//! not start with a dash), the options and the note in any order. `--help` and `-h`, a missing or a repeated
-//! option, `--clear` with texts, an abbreviation, a `=` form and every refusal of Python's that this port does not
-//! word go to `mem-py` unchanged (`mem_core::notes::mark_note`): the decision is made before the first write. The
-//! text of an argparse usage error is Python's on every system.
+//! not start with a dash), the options and the note in any order. A missing option, or `--clear` with texts, is Python's
+//! usage error. `--help` and `-h`, a repeated option, an abbreviation, a `=` form and every refusal of Python's that this port does not
+//! word go to `mem-py` unchanged (`mem_core::notes::mark_note`): the decision is made before the first write.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -30,10 +29,20 @@ struct Words<'a> {
     approved: bool,
 }
 
-/// The call: a verdict on a note, or an edit of it.
+/// The call: a verdict on a note, or an edit of it; or the usage error Python's `cmd_note*` raises for its options.
 enum Call<'a> {
     Mark(Words<'a>),
     Edit(EditWords<'a>),
+    Refused(&'static str, Option<&'a str>),
+}
+
+/// A call read by hand: its words, or the refusal of Python's own option checks (a usage error, said once the
+/// store is resolved).
+#[derive(Debug, PartialEq, Eq)]
+enum Read<'a, T> {
+    Words(T),
+    /// The message, and the `--body-file` value given (the sandbox checks it before any usage error).
+    Refused(&'static str, Option<&'a str>),
 }
 
 /// The words and options of a `note edit` call.
@@ -56,7 +65,7 @@ fn value<'a>(given: &mut std::slice::Iter<'a, OsString>, slot: &mut Option<&'a s
 }
 
 /// The call as `note edit` reads it; `None` for any other shape.
-fn parse_edit(rest: &[OsString]) -> Option<EditWords<'_>> {
+fn parse_edit(rest: &[OsString]) -> Option<Read<'_, EditWords<'_>>> {
     let (mut section, mut body_file, mut claim, mut topics) = (None, None, None, None);
     let (mut note, mut approved, mut shrink) = (None, false, false);
     let mut given = rest.iter();
@@ -82,27 +91,37 @@ fn parse_edit(rest: &[OsString]) -> Option<EditWords<'_>> {
             _ => (note.replace(text).is_none()).then_some(())?,
         }
     }
+    let note = note?; // argparse words a missing note first
     if section.is_none() && claim.is_none() && topics.is_none() {
-        return None;
+        return Some(Read::Refused(
+            "note edit needs --section, --claim or --topics",
+            body_file,
+        ));
     }
     // an empty body file is no body
     let section = match (section, body_file) {
         (Some(heading), Some(file)) if !file.is_empty() => Some((heading, file)),
         (None, None) => None,
+        (Some(_), None) | (None, Some(_)) => {
+            return Some(Read::Refused(
+                "--section and --body-file go together",
+                body_file,
+            ));
+        }
         _ => return None,
     };
-    Some(EditWords {
-        note: note?,
+    Some(Read::Words(EditWords {
+        note,
         section,
         claim,
         topics,
         shrink,
         approved,
-    })
+    }))
 }
 
 /// The call as `note confirm | dispute` reads it; `None` for any other shape.
-fn parse(rest: &[OsString]) -> Option<Words<'_>> {
+fn parse(rest: &[OsString]) -> Option<Read<'_, Words<'_>>> {
     let (verb, rest) = rest.split_first()?;
     let verb = match verb.to_str()? {
         "confirm" => MarkVerb::Confirm,
@@ -126,17 +145,30 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
             _ => (note.replace(text).is_none()).then_some(())?,
         }
     }
+    let note = note?; // argparse words a missing note first
     let texts = match (fact, source, quote, clear) {
         (Some(f), Some(s), Some(q), false) => Some((f, s, q)),
         (None, None, None, true) => None,
-        _ => return None,
+        (_, _, _, true) => return Some(Read::Refused("--clear goes alone", None)),
+        _ if verb == MarkVerb::Dispute => {
+            return Some(Read::Refused(
+                "note dispute needs --fact, --source and --quote (or --clear)",
+                None,
+            ));
+        }
+        _ => {
+            return Some(Read::Refused(
+                "note confirm needs --fact, --source and --quote",
+                None,
+            ));
+        }
     };
-    Some(Words {
+    Some(Read::Words(Words {
         verb,
-        note: note?,
+        note,
         texts,
         approved,
-    })
+    }))
 }
 
 /// Runs `mem note confirm | dispute` and returns its exit code; `None` when the call is not one this binary
@@ -144,9 +176,15 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["note"]).or_not_mine()?;
     let call = if rest.first().and_then(|word| word.to_str()) == Some("edit") {
-        Call::Edit(parse_edit(&rest[1..]).or_unparsed(&["note"], rest)?)
+        match parse_edit(&rest[1..]).or_unparsed(&["note"], rest)? {
+            Read::Words(words) => Call::Edit(words),
+            Read::Refused(message, file) => Call::Refused(message, file),
+        }
     } else {
-        Call::Mark(parse(rest).or_unparsed(&["note"], rest)?)
+        match parse(rest).or_unparsed(&["note"], rest)? {
+            Read::Words(words) => Call::Mark(words),
+            Read::Refused(message, file) => Call::Refused(message, file),
+        }
     };
     let env = Env::from_process();
     // the sandbox's file rule comes first, as in Python's `_dispatch`: a body file outside the session's folders
@@ -154,7 +192,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Call::Edit(EditWords {
             section: Some((_, file)),
             ..
-        }) => vec![("body_file", *file)],
+        })
+        | Call::Refused(_, Some(file)) => vec![("body_file", *file)],
         _ => Vec::new(),
     };
     if let Err(done) = cli::sandbox_gate(&env, "note", &body_file) {
@@ -167,6 +206,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let cwd = std::env::current_dir().ok();
     let today = config::today(&env);
     let words = match call {
+        Call::Refused(message, _) => return Ok(cli::usage_refusal(message)),
         Call::Mark(words) => words,
         Call::Edit(edit) => {
             return cli::answer(edit_note(&EditRequest {
@@ -201,7 +241,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, parse_edit};
+    use super::{Read, parse, parse_edit};
     use crate::cli::argv;
 
     #[test]
@@ -225,12 +265,14 @@ mod tests {
             &["dispute", "--owner-approved", "--clear", "n"],
         ] {
             let call = argv(call);
-            assert!(parse(&call).is_some(), "{call:?}");
+            assert!(matches!(parse(&call), Some(Read::Words(_))), "{call:?}");
         }
         let call = argv(&[
             "dispute", "n", "--fact", "", "--source", "b", "--quote", "c",
         ]);
-        let words = parse(&call).expect("native");
+        let Some(Read::Words(words)) = parse(&call) else {
+            panic!("native");
+        };
         assert_eq!(words.texts, Some(("", "b", "c")));
         assert_eq!(words.note, "n");
     }
@@ -240,9 +282,7 @@ mod tests {
         for call in [
             &[][..],
             &["edit", "n"],
-            &["confirm", "n"],
             &["confirm", "n", "--clear"],
-            &["confirm", "n", "--fact", "a", "--source", "b"],
             &[
                 "confirm", "n", "--fact", "a", "--source", "b", "--quote", "-c",
             ],
@@ -255,9 +295,6 @@ mod tests {
             &["confirm", "--fact", "a", "--source", "b", "--quote", "c"],
             &["confirm", "n", "--fact=a", "--source", "b", "--quote", "c"],
             &["confirm", "n", "--fa", "a", "--source", "b", "--quote", "c"],
-            &[
-                "dispute", "n", "--clear", "--fact", "a", "--source", "b", "--quote", "c",
-            ],
             &["dispute", "n", "--clear", "--clear"],
             &["dispute", "n", "-h"],
         ] {
@@ -275,13 +312,14 @@ mod tests {
             &["n", "--section", "H", "--body-file", "-"],
         ] {
             let call = argv(call);
-            assert!(parse_edit(&call).is_some(), "{call:?}");
+            assert!(
+                matches!(parse_edit(&call), Some(Read::Words(_))),
+                "{call:?}"
+            );
         }
         for call in [
             &[][..],
-            &["n"],
-            &["n", "--section", "H"],
-            &["n", "--body-file", "f", "--claim", "c"],
+            &["--claim", "c"],
             &["n", "--section", "H", "--body-file", ""],
             &[
                 "n",
@@ -300,6 +338,40 @@ mod tests {
         ] {
             let call = argv(call);
             assert!(parse_edit(&call).is_none(), "{call:?}");
+        }
+    }
+
+    #[test]
+    fn options_that_do_not_fit_are_the_usage_errors_python_raises() {
+        let refused = |call: &[&str]| match parse(&argv(call)) {
+            Some(Read::Refused(message, _)) => message,
+            other => panic!("{call:?}: {other:?}"),
+        };
+        assert_eq!(
+            refused(&["confirm", "n"]),
+            "note confirm needs --fact, --source and --quote"
+        );
+        assert_eq!(
+            refused(&["dispute", "n", "--fact", "a", "--source", "b"]),
+            "note dispute needs --fact, --source and --quote (or --clear)"
+        );
+        assert_eq!(
+            refused(&["dispute", "n", "--clear", "--quote", "c"]),
+            "--clear goes alone"
+        );
+        let refused_edit = |call: &[&str]| match parse_edit(&argv(call)) {
+            Some(Read::Refused(message, _)) => message,
+            other => panic!("{call:?}: {other:?}"),
+        };
+        assert_eq!(
+            refused_edit(&["n"]),
+            "note edit needs --section, --claim or --topics"
+        );
+        for call in [
+            &["n", "--section", "H"][..],
+            &["n", "--body-file", "f", "--claim", "c"],
+        ] {
+            assert_eq!(refused_edit(call), "--section and --body-file go together");
         }
     }
 }

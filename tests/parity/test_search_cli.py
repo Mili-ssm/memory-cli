@@ -82,8 +82,11 @@ DEFERRED = {
     "query-before-dashes": ["retry", "--", "cache"],
     "bad-limit": ["--limit", "0"],
     "bad-offset": ["--offset", "x"],
-    "links-with-offset": ["--links", "--offset", "1"],
     "bad-scope": ["--scope", "bogus"],
+}
+# Usage errors of the command itself: answered natively (a lone binary has no `mem-py` to hand them to).
+NATIVE_USAGE_ERRORS = {
+    "links-with-offset": ["--links", "--offset", "1"],
     "empty-word-also": ["--also", "!!!"],
 }
 
@@ -338,6 +341,16 @@ def test_a_project_asked_for_that_is_a_parent_is_answered_natively(args, lone_co
     section = out.split("-- memories (project: top) --")[1].splitlines()[1:3]
     marked = {line.split("\t")[0]: "from repository" in line for line in section}
     assert marked == {"m:tracked-one": True, "m:loose-two": False}
+
+
+@pytest.mark.parametrize("name", list(NATIVE_USAGE_ERRORS))
+def test_usage_errors_of_the_command_are_answered_natively(
+    name, lone_commands, clean_machine, tmp_path
+):
+    code, _, _, _ = same_output(
+        lone_commands, clean_machine, tmp_path, ["cache queue", *NATIVE_USAGE_ERRORS[name]]
+    )
+    assert code == 2
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

@@ -29,6 +29,17 @@ pub(crate) fn answer(args: &[OsString]) -> Option<i32> {
     }
 }
 
+/// A refusal of the command's own checks (`mem.py` `_dispatch`: `common.UsageError` becomes `parser.error`, which
+/// speaks for the root parser): the root usage line, `mem: error: <message>`, and the exit status 2. The layout of
+/// the usage line is this binary's, as for every usage error.
+pub(crate) fn refusal(message: &str) -> i32 {
+    text_mode::write_stderr(&format!(
+        "{}mem: error: {message}\n",
+        usage("").unwrap_or_default()
+    ));
+    2
+}
+
 fn prog(path: &str) -> String {
     if path.is_empty() {
         "mem".to_owned()

@@ -42,10 +42,30 @@ def _text(stream: str | bytes) -> str:
     return stream if isinstance(stream, str) else stream.decode("utf-8", errors="replace")
 
 
+def is_command_refusal(python: Result) -> bool:
+    """Python's command, not its parser, refused the line with a usage error (`mem.py` turns `common.UsageError` into
+    `parser.error`): exit 2, nothing on stdout, the usage line and `error: <message>` on stderr."""
+    err = _text(python[2])
+    return (
+        python[0] == EXIT_USAGE
+        and not python[1]
+        and err.startswith("usage: ")
+        and ": error: " in err
+    )
+
+
 def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> None:
     """Python's parser refuses or helps `args`: the binary keeps the exit status and the empty stream, and a help
-    lists at least the options Python's lists. Any other line is compared byte for byte."""
+    lists at least the options Python's lists. A usage error of the command itself (`is_command_refusal`) keeps the
+    status, the empty stdout and the message. Any other line is compared byte for byte."""
     expected = parser_exit(args)
+    if expected is None and is_command_refusal(python):
+        assert rust[0] == EXIT_USAGE, rust
+        assert not rust[1], rust
+        assert is_usage_error(_text(rust[2]), "mem"), rust
+        assert same_meaning(_text(rust[2]), _text(python[2])), (rust, python)
+        assert tuple(rust[3:]) == tuple(python[3:]), (rust, python)  # what the call left behind
+        return
     if expected is None:
         assert rust == python, (rust, python)
         return
@@ -57,7 +77,23 @@ def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> No
         assert option_names(_text(python[1])) <= option_names(out), (rust, python)
     else:
         assert not out and not python[1], (rust, python)  # an error: stdout empty
-        assert err.startswith("usage: ") and ": error: " in err, rust
+        assert is_usage_error(err, error_prog(_text(python[2])) or ""), (rust, python)
+
+
+ROOT_USAGE = re.compile(r"usage: mem(?:\s|$)")
+
+
+def error_prog(err: str) -> str | None:
+    """The program named before `: error: ` (`mem` for the root parser, `mem triage` for a subparser), `None` when
+    `err` holds no usage error."""
+    head, found, _ = err.rpartition(": error: ")
+    return head.splitlines()[-1] if found and head else None
+
+
+def is_usage_error(err: str, prog: str) -> bool:
+    """Whether `err` opens with `usage: mem` (the layout after that differs by Python version) and names `prog`
+    before `: error: `."""
+    return ROOT_USAGE.match(err) is not None and error_prog(err) == prog
 
 
 def error_message(err: str) -> str:
