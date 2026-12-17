@@ -132,11 +132,23 @@ fn the_problems_of_a_part_are_worded_in_the_order_python_gives_them() {
 }
 
 #[test]
-fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
+fn a_combining_mark_is_judged_as_python_judges_it() {
+    // Expected values from `validate_section` of `syntheses/document.py` on the same parts.
     for text in [
         "A \u{301} [b](c.md).\n\nSources: experience 2026-12-01\n",
-        "A \u{301} [3].\n",
         "A.\n\nSources: experience 2026-12-01 \u{301}\n",
+    ] {
+        assert_eq!(said(text), Vec::<String>::new(), "{text:?}");
+    }
+    let found = said("A \u{301} [3].\n");
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("[3] is how `mem show` prints a reference, not text to store"));
+}
+
+#[test]
+fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
+    // A percent escape into `#` and a text of blank lines only are still Python's to word.
+    for text in [
         "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
     ] {
         assert!(problems(text, &stored).is_err(), "{text:?}");

@@ -1,6 +1,7 @@
 //! The headings of a synthesis file as `syntheses/document.py` `_scan` reads them: the `## ` lines after the
 //! frontmatter, outside fenced code, and the handle a heading gives.
 
+use super::chars::is_assigned;
 use crate::py;
 use unicode_normalization::UnicodeNormalization;
 
@@ -20,29 +21,17 @@ fn fence_marker(line: &str) -> Option<char> {
         .then_some(marker)
 }
 
-/// The code points on which the Unicode tables of this build (`unicode-normalization`, Unicode 18) and those of Python
-/// 3.12 to 3.15 (Unicode 15.0 to 17.0) disagree about the ASCII letters or digits their NFKD holds (subscript
-/// letters, a Latin letter and segmented capitals added to Unicode after one of the two). A heading with one of them
-/// has the handle Python's version decides: [`vouched`] is false and the caller hands the call over. Sorted;
-/// found on 2026-12-14 by comparing this build's NFKD of every code point with Python 3.12, 3.13, 3.14 and 3.15; redo
-/// it when `unicode-normalization` or the supported Pythons change.
-const UNVOUCHED: [(u32, u32); 3] = [(0x209d, 0x209f), (0xa7f1, 0xa7f1), (0x1ccd6, 0x1ccf9)];
-
-/// Whether the handle of `heading` is the same in every Python this port answers for (see [`UNVOUCHED`]).
-pub(in crate::notes) fn vouched(heading: &str) -> bool {
-    heading.chars().all(|c| {
-        let n = u32::from(c);
-        !UNVOUCHED
-            .iter()
-            .any(|&(first, last)| (first..=last).contains(&n))
-    })
-}
-
 /// `section_handle`: NFKD, the characters that are not ASCII dropped (`encode("ascii", "ignore")`), lower case, runs of
-/// anything but `a-z0-9` as one hyphen. Exact for a [`vouched`] heading.
+/// anything but `a-z0-9` as one hyphen. A character unassigned in Unicode 15.0 (Python 3.12's tables, which wrote the
+/// existing stores) drops out before NFKD, whatever the newer tables of this build say, so every OS reads one handle.
 pub(in crate::notes) fn handle_of(heading: &str) -> String {
     let mut handle = String::new();
-    for c in heading.nfkd().filter(char::is_ascii) {
+    for c in heading
+        .chars()
+        .filter(|&c| is_assigned(c))
+        .nfkd()
+        .filter(char::is_ascii)
+    {
         let c = c.to_ascii_lowercase();
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
             handle.push(c);

@@ -149,6 +149,24 @@ def test_a_part_of_a_file_with_carriage_returns_or_a_bom_is_listed_as_python_lis
     assert (code, err) == (0, "") and STALE in out
 
 
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Where \u0131 lives",
+        "Wh\u00e8re \u00df \ufb01 \u0130",
+        "Where e\u0301 \U0001f600",
+        "\u65e5\u672c",
+    ],
+    ids=["dotless-i", "sharp-s-ligature-turkish-i", "combining-mark-emoji", "han-only"],
+)
+def test_a_heading_of_other_scripts_is_listed_as_python_lists_it(
+    heading, lone, machine, head, tmp_path
+):
+    setup = both(put("organization", synthesis_text((heading, stamp(head)))), change)
+    code, _, err = native(lone, machine, tmp_path, ["--project"], setup)
+    assert code == 0, err
+
+
 def test_the_global_queue_has_no_synthesis_block(lone, machine, head, tmp_path):
     setup = both(put("organization", synthesis_text(("Where it lives", stamp(head)))), change)
     _, out, _ = native(lone, machine, tmp_path, ["--global"], setup)
@@ -298,10 +316,6 @@ HANDED_OVER = {
         lambda data: data.replace(b"title: ", b"x: 1\rtitle: ")
     ),
     "invalid-utf8": part_bytes(lambda data: data.replace(b"Text of", b"Text \xff of")),
-    # U+A7F1: a letter whose handle differs between the Pythons this port answers for
-    "unvouched-heading": put(
-        "organization", synthesis_text(("Where \ua7f1 lives", stamp("0123456789ab")))
-    ),
     "linked-folder": links,
 }
 

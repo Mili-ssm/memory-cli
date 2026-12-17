@@ -503,7 +503,7 @@ impl Parser<'_> {
     }
 }
 
-/// `units._parse` for the references: those of the body of a `text` whose characters [`super::chars::is_known`], whether one is an
+/// `units._parse` for the references: those of the body of a `text`, whether one is an
 /// orphan, and the spans of the units. The body is everything before a closing `Sources:` line.
 pub(super) fn parse(text: &str) -> Found {
     let lines: Vec<&str> = text.split('\n').collect();

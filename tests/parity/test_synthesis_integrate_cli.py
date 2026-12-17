@@ -281,7 +281,15 @@ def run_one(lone, machine, tmp_path, setup, extra=(), *, busy=False, args=None):
     return rust[0][0], rust[1]
 
 
-@pytest.mark.parametrize("extra", ["## Résumé\n\nText.\n", "## 日本語 😀\n\nText.\n"])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "## Résumé\n\nText.\n",
+        "## 日本語 😀\n\nText.\n",
+        "## Pla\u0131 \u00df \ufb01 e\u0301 \u0130 \uff21\n\nText.\n",
+        "## \u0131\n\nText.\n",
+    ],
+)
 def test_a_synthesis_with_a_unicode_heading_is_integrated_as_python_integrates_it(
     extra, lone, machine, tmp_path
 ):
@@ -776,11 +784,6 @@ DEFERRED = {
     "rows-file-not-utf8": write_rows(raw=b"\xff\xfe"),
     "claim-with-code": together(
         write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("`code` runs."))
-    ),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
-    "synthesis-with-a-heading-the-pythons-disagree-on": together(
-        write_rows(row("n1")),
-        store_file("syntheses/queues.md", QUEUES + "## Re\u209dume\n\nText.\n"),
     ),
 }
 

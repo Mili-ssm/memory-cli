@@ -503,15 +503,23 @@ UNICODE_PARTS = synthesis(
     ("Ñandú ü", stamp("src", "no-commit")),
     ("日本語 plan", stamp("src", "no-commit")),
     ("😀 ok", stamp("src", "no-commit")),
+    ("Pla\u0131 \u00df \ufb01 e\u0301 \u0130", stamp("src", "no-commit")),
 )
 
 
-@pytest.mark.parametrize("args", [LIST, confirm("p:plans#part"), confirm("p:plans#ano-nuevo")])
+@pytest.mark.parametrize(
+    "args",
+    [LIST, confirm("p:plans#part"), confirm("p:plans#ano-nuevo"), confirm("p:plans#pla-fi-e-i")],
+)
 def test_a_file_with_unicode_headings_is_read_as_python_reads_it(args, lone, machine, tmp_path):
     run_one(lone, machine, tmp_path, args, memory_file("plans.md", UNICODE_PARTS))
 
 
-@pytest.mark.parametrize("heading", ["日本語", "😀"], ids=["han-only", "emoji-only"])
+@pytest.mark.parametrize(
+    "heading",
+    ["日本語", "😀", "\u0131", "\u00df", "\u0301"],
+    ids=["han-only", "emoji-only", "dotless-i-only", "sharp-s-only", "combining-mark-only"],
+)
 def test_a_file_with_a_heading_that_has_no_handle_is_worded_as_python_words_it(
     heading, lone, machine, tmp_path
 ):
@@ -544,11 +552,6 @@ DEFERRED = {
         LIST,
         memory_file("plans.md", GOOD.replace(b"title: ", b"x: 1\rtitle: ")),
     ),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
-    "list-unvouched-heading": (
-        LIST,
-        memory_file("plans.md", synthesis(("A\u209d", stamp("src", "no-commit")))),
-    ),
     "list-bad-yaml": (LIST, memory_file("plans.md", b"---\ntitle: [\n---\n")),
     "confirm-lone-cr-in-the-frontmatter": (
         confirm("p:plans#part"),
@@ -558,13 +561,6 @@ DEFERRED = {
         LIST,
         memory_file(
             "plans.md", synthesis(("Part", "Covers: src | updated 2026-01-0\u0662 at no-commit"))
-        ),
-    ),
-    "confirm-unvouched-heading": (
-        confirm("p:plans#part"),
-        memory_file(
-            "plans.md",
-            synthesis(("Part", stamp("src", "no-commit")), ("A\u209d", stamp("src", "no-commit"))),
         ),
     ),
 }

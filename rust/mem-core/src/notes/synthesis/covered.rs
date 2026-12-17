@@ -5,7 +5,7 @@
 //! the command goes to Python.
 
 use super::super::meta::get;
-use super::headings::{handle_of, headings, vouched};
+use super::headings::{handle_of, headings};
 use crate::files;
 use crate::frontmatter;
 use crate::py;
@@ -72,10 +72,7 @@ pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
     let Some(parts) = frontmatter::split(text) else {
         return Ok(Some("ValueError: no YAML frontmatter".to_owned()));
     };
-    let head = parts.head();
-    if head.contains('\r') {
-        return Err(Unjudged);
-    }
+    let head = yaml_text(&parts.head());
     let Ok(meta) = yaml::load(&head, Profile::Safe) else {
         let (class, line) = yaml::pyyaml_error(&head).ok_or(Unjudged)?;
         return Ok(Some(format!("{class}: {line}")));
@@ -98,7 +95,7 @@ pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
             return Ok(Some(format!("ValueError: {key} must be an ISO date")));
         }
     }
-    let summary_first = starts_with_summary(text, parts.end())?;
+    let summary_first = starts_with_summary(text, parts.end());
     Ok((!summary_first).then(|| "ValueError: the first section must be `## Summary`".to_owned()))
 }
 
@@ -120,6 +117,11 @@ fn is_date(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Str(_) | Value::Date(_)))
 }
 
+/// The frontmatter as YAML reads its line ends: CRLF and a lone CR are line breaks (as in libyaml), on every OS.
+fn yaml_text(head: &str) -> String {
+    head.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
     front_of(text).map(|(_, topics)| topics)
 }
@@ -127,11 +129,7 @@ pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
 /// The title (`_meta_title`: stripped) and the topics of a synthesis that loads cleanly.
 pub(super) fn front_of(text: &str) -> Result<(String, Vec<String>), Unjudged> {
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
-    let head = parts.head();
-    if head.contains('\r') {
-        return Err(Unjudged);
-    }
-    let meta = yaml::load(&head, Profile::Safe).map_err(|_| Unjudged)?;
+    let meta = yaml::load(&yaml_text(&parts.head()), Profile::Safe).map_err(|_| Unjudged)?;
     let Some(Value::List(listed)) = get(&meta, "topics") else {
         return Err(Unjudged);
     };
@@ -147,7 +145,7 @@ pub(super) fn front_of(text: &str) -> Result<(String, Vec<String>), Unjudged> {
         && is_date(get(&meta, "created"))
         && is_date(get(&meta, "updated"));
     match topics {
-        Some(topics) if valid && starts_with_summary(text, parts.end())? => {
+        Some(topics) if valid && starts_with_summary(text, parts.end()) => {
             let Some(Value::Str(title)) = get(&meta, "title") else {
                 return Err(Unjudged);
             };
@@ -160,7 +158,7 @@ pub(super) fn front_of(text: &str) -> Result<(String, Vec<String>), Unjudged> {
 /// `_meta_date(meta, "updated")` of a synthesis that loads: the text, or the day in ISO form.
 pub(super) fn updated_of(text: &str) -> Option<String> {
     let parts = frontmatter::split(text)?;
-    let meta = yaml::load(&parts.head(), Profile::Safe).ok()?;
+    let meta = yaml::load(&yaml_text(&parts.head()), Profile::Safe).ok()?;
     match get(&meta, "updated")? {
         Value::Str(text) | Value::Date(text) => Some(text.clone()),
         _ => None,
@@ -168,14 +166,13 @@ pub(super) fn updated_of(text: &str) -> Option<String> {
 }
 
 /// Whether the first `## ` heading after the frontmatter (outside code) is `Summary`. `Err` when that heading
-/// is not ASCII: Python folds its accents, which this port does not.
-fn starts_with_summary(text: &str, front_end: usize) -> Result<bool, Unjudged> {
+/// is `Summary`.
+fn starts_with_summary(text: &str, front_end: usize) -> bool {
     let skipped = text[..front_end].matches('\n').count();
     let lines: Vec<&str> = text.split('\n').collect();
     match headings(&lines, skipped).first() {
-        Some((_, heading)) if vouched(heading) => Ok(handle_of(heading) == "summary"),
-        Some(_) => Err(Unjudged),
-        None => Ok(false),
+        Some((_, heading)) => handle_of(heading) == "summary",
+        None => false,
     }
 }
 

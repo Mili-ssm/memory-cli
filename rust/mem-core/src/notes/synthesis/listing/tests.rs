@@ -79,7 +79,7 @@ fn a_topic_keeps_its_descendants_and_a_topic_without_a_tree_only_itself() {
 }
 
 #[test]
-fn a_broken_file_is_skipped_with_its_error_and_one_this_port_cannot_judge_is_handed_over() {
+fn a_broken_file_is_skipped_with_its_error() {
     let dir = store(&[]);
     assert_eq!(stdout(list_syntheses(dir.path(), None)), "");
     std::fs::write(dir.path().join("syntheses/x.md"), "no frontmatter").expect("write");
@@ -102,8 +102,13 @@ fn a_broken_file_is_skipped_with_its_error_and_one_this_port_cannot_judge_is_han
         "---\ntitle: T\rx: 1\n---\n",
     )
     .expect("write");
-    assert!(matches!(
-        list_syntheses(dir.path(), None),
-        Outcome::Defer(_)
-    ));
+    // A lone CR is a YAML line break: `title: T` and `x: 1` are two fields and `topics` is missing.
+    let Outcome::Done { stderr, code, .. } = list_syntheses(dir.path(), None) else {
+        panic!("answered");
+    };
+    assert_eq!(code, 0);
+    assert!(
+        stderr.ends_with("x.md: ValueError: topics must be a list of topic ids\n"),
+        "{stderr}"
+    );
 }

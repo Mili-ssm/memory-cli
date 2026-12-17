@@ -3,7 +3,6 @@
 //! references already there. The part is one this port reads as Python does (characters it knows, no escape Python
 //! decodes into a `#`, a NUL or a `\`): any other part gives `None`.
 
-use super::chars::all_known;
 use super::references;
 use super::section::sources_line;
 use super::sources::{is_relative, links};
@@ -97,9 +96,6 @@ struct Editor<'a> {
 
 impl<'a> Editor<'a> {
     fn new(base: &'a Path, text: &'a str) -> Option<Self> {
-        if !all_known(text) {
-            return None;
-        }
         let found = references::parse(text);
         if found.undecodable {
             return None;

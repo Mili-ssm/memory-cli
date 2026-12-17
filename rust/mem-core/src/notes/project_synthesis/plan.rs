@@ -5,7 +5,7 @@
 //! frontmatter, a heading with an accent), is `Err` with the reason, and the command hands the call over before it
 //! writes.
 
-use super::super::synthesis::{bumped, handle_of, headings, vouched};
+use super::super::synthesis::{bumped, handle_of, headings};
 use crate::frontmatter;
 use crate::py;
 use crate::yaml::{self, Profile, Value};
@@ -103,9 +103,6 @@ pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, Refusal> 
     let heading = py::squash(heading);
     if heading.starts_with('#') {
         return refuse("the heading must not start with `#`: the tool writes the `## `");
-    }
-    if !vouched(&heading) {
-        return Err("a heading with a character Python's Unicode may read differently".into());
     }
     let handle = handle_of(&heading);
     if handle.is_empty() {
@@ -275,9 +272,6 @@ fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
                 "{file}: the part `{heading}` (line {}) does not end with a stamp",
                 at + 1
             ));
-        }
-        if !vouched(heading) {
-            return Err("a heading with a character Python's Unicode may read differently".into());
         }
         let handle = handle_of(heading);
         if handle.is_empty() || handles.iter().any(|(_, seen)| *seen == handle) {

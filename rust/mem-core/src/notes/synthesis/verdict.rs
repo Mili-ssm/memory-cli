@@ -2,7 +2,7 @@
 //! `syntheses.document.load`): the files that load cleanly, and whether a part or the summary has no problem.
 //!
 //! Only a file Python loads without error and this port reads as Python does is given back; any other (a parse
-//! error Python words itself, a name or text that is not UTF-8, a carriage return, a heading with an accent) is
+//! error Python words itself, a name or text that is not UTF-8) is
 //! [`Stop::Unsupported`], and the command that asked goes to Python.
 
 use super::covered::{broken_reason, front_of, is_markdown, updated_of};
@@ -35,7 +35,7 @@ pub(in crate::notes) struct Loaded {
 }
 
 fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
-    read_text(path).and_then(|text| parse_text(name, &text, false))
+    read_text(path).and_then(|text| parse_text(name, &text))
 }
 
 fn read_text(path: &Path) -> Result<String, Stop> {
@@ -43,16 +43,11 @@ fn read_text(path: &Path) -> Result<String, Stop> {
     String::from_utf8(bytes).map_err(|_| Stop::Unsupported)
 }
 
-/// The synthesis of a file that loads; `carriage_returns` lets the file hold them (see [`entries`]).
-fn parse_text(name: &str, text: &str, carriage_returns: bool) -> Result<Loaded, Stop> {
+/// The synthesis of a file that loads.
+fn parse_text(name: &str, text: &str) -> Result<Loaded, Stop> {
     let (title, topics) = front_of(text).map_err(|_| Stop::Unsupported)?;
     let updated = updated_of(text).ok_or(Stop::Unsupported)?;
-    let doc = if carriage_returns {
-        section::parse_with_carriage_returns(text)
-    } else {
-        section::parse(text)
-    }
-    .map_err(|_| Stop::Unsupported)?;
+    let doc = section::parse(text).map_err(|_| Stop::Unsupported)?;
     let sections = doc
         .sections
         .into_iter()
@@ -82,33 +77,13 @@ pub(in crate::notes) fn load_one(
     root: &Path,
     handle: &str,
 ) -> Result<Option<(Loaded, String)>, Stop> {
-    load_one_as(root, handle, false)
-}
-
-/// [`load_one`] for a file that may hold carriage returns, read as Python reads it (see [`entries`]): for a caller
-/// that takes the handles and the sections' text as stored, and only through the units parser.
-///
-/// # Errors
-/// [`Stop::Unsupported`] as for [`load_one`].
-pub(in crate::notes) fn load_one_with_carriage_returns(
-    root: &Path,
-    handle: &str,
-) -> Result<Option<(Loaded, String)>, Stop> {
-    load_one_as(root, handle, true)
-}
-
-fn load_one_as(
-    root: &Path,
-    handle: &str,
-    carriage_returns: bool,
-) -> Result<Option<(Loaded, String)>, Stop> {
     let name = format!("{handle}.md");
     let path = root.join("syntheses").join(&name);
     if !files::is_file(&path) {
         return Ok(None);
     }
     let text = read_text(&path)?;
-    Ok(Some((parse_text(&name, &text, carriage_returns)?, text)))
+    Ok(Some((parse_text(&name, &text)?, text)))
 }
 
 /// `document.load(root / "syntheses")`: the syntheses sorted by handle; none for a folder that is not there.
@@ -146,7 +121,7 @@ pub(in crate::notes) enum Entry {
 }
 
 /// `document.load(root / "syntheses")` for a caller that skips the files with an error or says so (`mem synthesis
-/// list`): the entries sorted by handle, a file with carriage returns read as Python reads it. The sections' text is
+/// list`): the entries sorted by handle. The sections' text is
 /// as stored, so a caller must not judge it.
 ///
 /// # Errors
@@ -174,7 +149,7 @@ pub(in crate::notes) fn entries(root: &Path) -> Result<Vec<Entry>, Stop> {
                         error,
                     }
                 }
-                None => Entry::Loaded(parse_text(name, &text, true)?),
+                None => Entry::Loaded(parse_text(name, &text)?),
             };
             found.push((handle, loaded));
         }

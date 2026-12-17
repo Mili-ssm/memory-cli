@@ -7,7 +7,7 @@
 //! before it writes.
 
 use super::covered::{Unjudged, topics_of};
-use super::headings::{handle_of, headings, vouched};
+use super::headings::{handle_of, headings};
 use crate::frontmatter;
 use crate::py;
 use crate::py::repr::repr_str;
@@ -59,27 +59,15 @@ pub(super) struct Doc<'a> {
     pub sections: Vec<Section>,
 }
 
-/// `load_one` and `_sections_of`: the sections of a file that loads. `Unjudged` for a file Python reads
-/// differently or refuses: one with a carriage return or a heading with an accent.
+/// `load_one` and `_sections_of`: the sections of a file that loads. Python reads the bytes and splits at `\n` only,
+/// so a carriage return stays in the lines and the sections' text and is dropped from a line's end for the heading
+/// and fence tests. `Unjudged` for a file Python refuses.
 pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
-    if text.contains('\r') {
-        return Err(Unjudged);
-    }
-    parse_with_carriage_returns(text)
-}
-
-/// [`parse`] for a file that may hold carriage returns, which Python keeps in the lines and the sections' text (it
-/// splits at `\n` only and drops a line's trailing `\r` for the heading and fence tests): for a caller that reads
-/// the handles and headings, not what stands in a section's text.
-pub(super) fn parse_with_carriage_returns(text: &str) -> Result<Doc<'_>, Unjudged> {
     topics_of(text)?;
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
     let first = text[..parts.end()].matches('\n').count();
     let lines: Vec<&str> = text.split('\n').collect();
     let found = headings(&lines, first);
-    if found.iter().any(|(_, heading)| !vouched(heading)) {
-        return Err(Unjudged);
-    }
     let sections = found
         .iter()
         .enumerate()
@@ -176,11 +164,8 @@ pub(super) fn add(
     if !py::strip(body).is_empty() {
         check(body)?; // `_synthesis_require_valid_section`: a blank text has no problem, only the empty-text refusal
     }
-    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let heading = py::squash(heading);
-    if !vouched(&heading) {
-        return Err("a heading with a character Python's Unicode may read differently".into());
-    }
     let handle = handle_of(&heading);
     if handle.is_empty() {
         return refuse("the heading has no letters or digits");
@@ -365,7 +350,7 @@ pub(super) fn append(
     today: &str,
     check: Check,
 ) -> Result<Edited, Refused> {
-    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let target = target_of(&doc, name, handle)?;
     let new = appended(&target.text, body, handle == SUMMARY, check)?;
     Ok(replaced(&doc, target, &new, (handle, today)))
@@ -433,12 +418,9 @@ pub(super) fn renamed(
     heading: &str,
     today: &str,
 ) -> Result<Edited, Refused> {
-    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let at = lone_section(&doc, name, handle)?;
     let heading = py::squash(heading);
-    if !vouched(&heading) {
-        return Err("a heading with a character Python's Unicode may read differently".into());
-    }
     let new = handle_of(&heading);
     if new.is_empty() {
         return refuse("the heading has no letters or digits");
@@ -469,7 +451,7 @@ pub(super) fn without(
     (name, handle): (&str, &str),
     today: &str,
 ) -> Result<String, Refused> {
-    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let at = lone_section(&doc, name, handle)?;
     let target = &doc.sections[at];
     let mut lines = doc.lines.clone();

@@ -157,7 +157,7 @@ fn failed(message: &str) -> Outcome {
 
 /// `_long_note`: the warning for a section that grew past the limit, empty otherwise.
 fn long_note(handle: &str, section: &str, file: &str) -> String {
-    let Ok(doc) = section::parse_with_carriage_returns(file) else {
+    let Ok(doc) = section::parse(file) else {
         return String::new();
     };
     let words = doc
