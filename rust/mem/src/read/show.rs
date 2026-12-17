@@ -3,13 +3,13 @@
 //! `mem show` (alias `read`) for notes, memory handles (`m:...`), syntheses (`s:...`) and project handles (`p:...`),
 //! alone or mixed, native. The binary handles the call only when it can print exactly what the Python engine prints;
 //! any other call goes to `mem-py` unchanged: `--ranges` without `--outline` (argparse words the usage error), a
-//! memory handle, or a bare word that names no note, with `--project NAME` of a registered or linked project, a
-//! protocol-pinned session. A bare word that names no note is shown as the memory it finds (`_is_memory_arg`), else
+//! project named by a store link (slug or alias), a protocol-pinned session. A bare word that names no note is
+//! shown as the memory it finds (`_is_memory_arg`), else
 //! as a missing note.
 //!
 //! With no store folder (none set, or a path that is no folder) Python shows `m:`/`p:` handles and bare names that
 //! find a memory (`mem._memories_need_no_store`) and refuses every other call with the no-store message, before
-//! anything is shown: both are native. Handed over there: `--project NAME`, a sandboxed refusal, a synthesis handle.
+//! anything is shown: both are native. Handed over there: a sandboxed refusal, a synthesis handle.
 //!
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
@@ -192,7 +192,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(code);
     }
     let Some(root) = store else {
-        return show_memories_only(&env, &paths, &sections, &mode);
+        return show_memories_only(&env, &paths, project.as_deref(), (&sections, &mode));
     };
     let with_prefix = |prefix: &str| paths.iter().filter(|p| p.starts_with(prefix)).count();
     let whole = |prefix: &str| with_prefix(prefix) == paths.len();
@@ -222,11 +222,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 /// a bare name that finds a memory (Python then shows them), else the refusal Python prints, before anything
 /// is shown. `named` is the store path that is no folder, if one is set.
 fn gate_without_store(request: &Request, named: Option<&Path>, env: &Env) -> Result<(), Handled> {
-    if request.project.is_some() {
-        return Err(cli::unported(
-            "a memory looked up in a project without a store",
-        ));
-    }
     let handle = |path: &String| path.starts_with("m:") || path.starts_with("p:");
     let mut all_found = true;
     if !request.paths.iter().all(handle) {
@@ -237,6 +232,7 @@ fn gate_without_store(request: &Request, named: Option<&Path>, env: &Env) -> Res
             sandboxed: sandbox::active(env),
             cwd: &cwd,
             store: None,
+            project: request.project.as_deref(),
             today: &today,
             args: &request.paths,
             sections: &request.sections,
@@ -274,8 +270,13 @@ fn gate_without_store(request: &Request, named: Option<&Path>, env: &Env) -> Res
 }
 
 /// Shows the memories of a call with no store folder, after [`gate_without_store`].
-fn show_memories_only(env: &Env, paths: &[String], sections: &[String], mode: &Mode) -> Handled {
-    if paths.iter().all(|p| p.starts_with("m:")) {
+fn show_memories_only(
+    env: &Env,
+    paths: &[String],
+    project: Option<&str>,
+    (sections, mode): (&[String], &Mode),
+) -> Handled {
+    if project.is_none() && paths.iter().all(|p| p.starts_with("m:")) {
         return show_handles(None, env, paths, sections, mode);
     }
     let flags = Flags {
@@ -285,7 +286,7 @@ fn show_memories_only(env: &Env, paths: &[String], sections: &[String], mode: &M
     let call = Mixed {
         root: None,
         env,
-        project: None,
+        project,
         sections,
         mode,
         flags,
@@ -343,9 +344,6 @@ fn bare_memories(
     if words.is_empty() {
         return Ok(vec![false; paths.len()]);
     }
-    if project.is_some() {
-        return cli::unported("a memory name looked up in a registered project (--project NAME)");
-    }
     let cwd = cli::current_dir()?;
     let today = config::today(env);
     let found = memories_found(&ShowCall {
@@ -353,6 +351,7 @@ fn bare_memories(
         sandboxed: sandbox::active(env),
         cwd: &cwd,
         store: Some(root),
+        project,
         today: &today,
         args: &words,
         sections: &[],
@@ -441,9 +440,6 @@ fn synthesis_part(call: &Mixed, arg: &str) -> Result<Part, Deferral> {
 
 /// `_show_memory_handle` of one `m:` argument.
 fn memory_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Part, Deferral> {
-    if call.project.is_some() {
-        return cli::unported("a memory handle read from a registered project (--project NAME)");
-    }
     let today = config::today(call.env);
     let args = [arg.to_owned()];
     let shown = show_memories(&ShowCall {
@@ -451,6 +447,7 @@ fn memory_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Part, Deferral> {
         sandboxed: sandbox::active(call.env),
         cwd,
         store: call.root,
+        project: call.project,
         today: &today,
         args: &args,
         sections: call.sections,
@@ -584,6 +581,7 @@ fn show_handles(
         sandboxed: sandbox::active(env),
         cwd: &cwd,
         store: root,
+        project: None,
         today: &today,
         args: handles,
         sections,

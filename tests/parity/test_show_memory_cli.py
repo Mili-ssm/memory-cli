@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import json
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -409,6 +410,38 @@ MIXED_NATIVE = {
         [SHOW, "knowledge/d/n.md", "--project", "child"],
         {"setup": "child"},
     ),
+    # only the named project is looked in, and its handles are not logged
+    "registered-project-memory": ([SHOW, "m:kept", "--project", "child"], {"setup": "child"}),
+    "registered-project-memory-prefix": ([SHOW, "m:ke", "--project", "child"], {"setup": "child"}),
+    "registered-project-missing-memory": (
+        [SHOW, "m:plain", "--project", "child"],
+        {"setup": "child"},
+    ),
+    "registered-project-bare-memory-name": (
+        [SHOW, "kept", "--project", "child"],
+        {"setup": "child"},
+    ),
+    "registered-project-bare-name-of-a-local-memory": (
+        [SHOW, "plain", "--project", "child"],
+        {"setup": "child"},
+    ),
+    "registered-project-memory-and-note": (
+        [SHOW, "m:kept", "knowledge/d/n.md", "--project", "child"],
+        {"setup": "child"},
+    ),
+    "registered-project-memory-with-section": (
+        [SHOW, "m:kept", "--project", "child", "--section", "Conclusion"],
+        {"setup": "child"},
+    ),
+    # a named project that is a parent of this one keeps a parent's `from repository` mark
+    "registered-parent-memory": (
+        [SHOW, "m:tracked", "--project", "ws"],
+        {"setup": "parent", "where": NESTED},
+    ),
+    "registered-parent-bare-memory-name": (
+        [SHOW, "tracked", "--project", "ws"],
+        {"setup": "parent", "where": NESTED},
+    ),
 }
 
 
@@ -419,6 +452,9 @@ MIXED_EXPECTED = {
     "unknown-project": (2, "no project named other"),
     "three-kinds": (0, "== p:plans#first-plan"),
     "project-empty-part": (2, ""),
+    "registered-project-memory": (0, "== m:kept (project)"),
+    "registered-project-missing-memory": (1, ""),
+    "registered-parent-memory": (0, "from repository"),
     "empty-project-synthesis": (0, ""),
     "empty-project-handle": (0, ""),
     "empty-project-memory": (0, ""),
@@ -431,12 +467,21 @@ def test_mixed_handles_and_project_forms_are_shown_as_python_shows_them(
     case, lone, machine, tmp_path
 ):
     args, options = MIXED_NATIVE[case]
-    setup = CHILD if options.get("setup") == "child" else None
+    setup = {"child": CHILD, "parent": register_workspace}.get(options.get("setup", ""))
     call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
     want_code, want_text = MIXED_EXPECTED.get(case, (None, ""))
     assert want_code is None or code == want_code
     assert want_text in out + err
+
+
+def register_workspace(work: Path) -> None:
+    """Setup: the workspace that holds the nested project is in the registry as `ws`."""
+    registry = work / "home" / "data" / "projects.json"
+    known = json.loads(registry.read_text(encoding="utf-8")) if registry.exists() else {}
+    known["ws"] = {"path": str(work / "home" / "ws"), "seen": "2026-12-01"}
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 # --- what stays with Python -------------------------------------------------------------------------------------
@@ -464,15 +509,8 @@ def with_broken_files(work: Path) -> None:
 
 
 DEFERRED = {
-    "bare-memory-name-with-project": ([SHOW, "plain", "--project", "child"], {"setup": CHILD}),
-    # only the named project holds it: looking in this project's memories would call it a missing note
-    "bare-name-of-a-registered-project-memory": (
-        [SHOW, "kept", "--project", "child"],
-        {"setup": CHILD},
-    ),
     "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
     "ranges-alone-synthesis": ([SHOW, "s:tiny", "--ranges"], {}),
-    "registered-project-memory": ([SHOW, "m:plain", "--project", "child"], {"setup": CHILD}),
     "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
     "synthesis-with-a-link": ([SHOW, "s:linked"], {}),
     "synthesis-with-a-link-and-memory": ([SHOW, "s:linked", "m:plain"], {}),
@@ -552,6 +590,19 @@ NO_STORE = {
     "root-that-is-no-folder-refuses-a-note": (["--root", "NOWHERE", SHOW, "a/b.md"], {}),
     "sandboxed-note-path": ([SHOW, "a/b.md"], {"env": {"MEM_SANDBOX": "1"}}),
     "root-that-is-no-folder-bare-name": (["--root", "NOWHERE", SHOW, "plain"], {}),
+    # `--project NAME` looks the handle up in that project alone
+    "named-project": ([SHOW, "m:kept", "--project", "child"], {"setup": CHILD}),
+    "named-project-missing-memory": ([SHOW, "m:plain", "--project", "child"], {"setup": CHILD}),
+    "named-project-bare-name": ([SHOW, "kept", "--project", "child"], {"setup": CHILD}),
+    "named-project-bare-name-of-a-local-memory": (
+        [SHOW, "plain", "--project", "child"],
+        {"setup": CHILD},
+    ),
+    "named-project-handles-and-project-handle": (
+        [SHOW, "p:plans", "m:kept", "--project", "child"],
+        {"setup": CHILD},
+    ),
+    "unknown-project": ([SHOW, "m:plain", "--project", "other"], {}),
 }
 
 # what each case was written to show; the comparison with Python proves the rest
@@ -566,6 +617,11 @@ NO_STORE_EXPECTED = {
     "missing": (1, "", "mem: no memory m:nope"),
     "project-handle": (0, "p:plans#first-plan\tunknown", ""),
     "root-that-is-no-folder": (0, "== m:plain (project)", ""),
+    "named-project": (0, "== m:kept (project)", ""),
+    "named-project-bare-name": (0, "== m:kept (project)", ""),
+    "named-project-missing-memory": (1, "", "mem: no memory m:plain"),
+    "named-project-bare-name-of-a-local-memory": (2, "", "mem: no store is set"),
+    "unknown-project": (2, "", "no project named other"),
     "root-that-is-no-folder-refuses-a-note": (2, "", "the store folder does not exist"),
     "sandboxed-note-path": (2, "", "mem: no store is set"),
 }
@@ -585,7 +641,7 @@ def test_memories_are_shown_as_python_shows_them_in_a_world_without_a_store(
         env=options.get("env", {}),
         where=options.get("where", "project"),
     )
-    [(code, out, err)] = compare(lone, world, tmp_path, [call])
+    [(code, out, err)] = compare(lone, world, tmp_path, [call], options.get("setup"))
     want_code, want_out, want_err = NO_STORE_EXPECTED.get(case, (None, "", ""))
     assert want_code is None or code == want_code
     assert want_out in out
@@ -593,8 +649,6 @@ def test_memories_are_shown_as_python_shows_them_in_a_world_without_a_store(
 
 
 NO_STORE_DEFERRED = {
-    # `--project NAME` looks the handle up in another project's records
-    "named-project": ([SHOW, "m:plain", "--project", "child"], {}),
     # a memory name ending `.md` passes Python's gate, then is read as a note path with no store (a traceback)
     "memory-name-ending-md": ([SHOW, "dotted.md"], {}),
 }

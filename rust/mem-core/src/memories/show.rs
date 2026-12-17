@@ -7,7 +7,9 @@
 //! is printed.
 
 use super::Memory;
-use super::search::{Bases, Request, load_lists, marks_of, shown_error, shown_path};
+use super::search::{
+    Bases, Request, load_lists, load_named_list, marks_of, shown_error, shown_path,
+};
 use super::sightings::{Tally, tallies};
 use crate::config::{self, Env};
 use crate::py::{squash, strip};
@@ -27,6 +29,8 @@ pub struct Call<'a> {
     pub cwd: &'a Path,
     /// The store folder `--root` names; `None` without one (Python then shows memories only).
     pub store: Option<&'a Path>,
+    /// `--project NAME`: the registered project the handles are looked up in, alone.
+    pub project: Option<&'a str>,
     /// An ISO date.
     pub today: &'a str,
     /// The arguments: `m:` handles, or bare handles of memories that exist.
@@ -231,7 +235,11 @@ fn loaded_lists(call: &Call) -> Result<super::search::Lists, String> {
         others: &[],
         clock: Instant::now,
     };
-    let loaded = load_lists(&request).map_err(|e| e.0.into_owned())?;
+    let loaded = match call.project {
+        Some(name) => load_named_list(&request, name),
+        None => load_lists(&request),
+    }
+    .map_err(|e| e.0.into_owned())?;
     if loaded.dropped.is_empty() {
         Ok(loaded)
     } else {
@@ -304,7 +312,9 @@ pub fn show(call: &Call) -> Result<Shown, String> {
             continue;
         }
         let parent = label.starts_with("parent:");
-        let repository = parent && repository_mark(memory).ok_or("a parent record's folder")?;
+        // a named project that is a parent of this one keeps a parent's marks, without a parent's label
+        let marked = parent || !loaded.parents_asked.is_empty();
+        let repository = marked && repository_mark(memory).ok_or("a parent record's folder")?;
         let text = block(
             memory,
             call.sections,
@@ -313,7 +323,10 @@ pub fn show(call: &Call) -> Result<Shown, String> {
         )
         .ok_or("a version date Python reads differently")?;
         blocks.push(text);
-        shown.opened.push(format!("m:{}", memory.handle));
+        // another project's handle is not logged: it could name a different memory here
+        if call.project.is_none() {
+            shown.opened.push(format!("m:{}", memory.handle));
+        }
     }
     shown.stderr = err.iter().flat_map(|line| [line.as_str(), "\n"]).collect();
     if !blocks.is_empty() {
