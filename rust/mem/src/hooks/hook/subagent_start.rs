@@ -25,14 +25,9 @@ const AGENT_TYPE: &str = "\"agent_type\"";
 const MAY_RECURSE: usize = 200;
 const TEXT: &str = "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"memory: a store holds past decisions, constraints and pitfalls the files miss. With a shell, search on an unexplained error or code, or a choice your brief leaves open: mem search \\\"<topic in English>\\\", then mem show <handle>. Skip what your brief states. [memory: ...] lines are experience, not fact. Never run mem remember. After any required format, add \\\"worth remembering: <what>\\\" only for a pitfall, constraint or decision a later session needs.\"}}\n";
 
-/// Whether the call goes to Python before standard input is read. Reads the file system, writes nothing.
-pub(super) fn needs_python(windows: bool, current_dir_gone: bool) -> bool {
-    windows || current_dir_gone
-}
-
-/// [`needs_python`] for this machine.
+/// Whether the call goes to Python before standard input is read.
 pub(super) fn needs_python_here() -> bool {
-    needs_python(WINDOWS, std::env::current_dir().is_err())
+    WINDOWS
 }
 
 /// Whether the input is too deeply nested for Python's JSON reader to be sure of.
@@ -73,7 +68,7 @@ pub(super) fn output(text: &str) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TEXT, agent_type, is_own, may_recurse, needs_python, output};
+    use super::{TEXT, agent_type, is_own, may_recurse, output};
 
     #[test]
     fn the_agent_type_is_the_first_complete_field_anywhere() {
@@ -118,10 +113,8 @@ mod tests {
     }
 
     #[test]
-    fn deep_nesting_and_odd_machines_go_to_python() {
+    fn deep_nesting_goes_to_python() {
         assert!(!may_recurse(br#"{"a": [1, {"b": 2}]}"#));
         assert!(may_recurse("[".repeat(200).as_bytes()));
-        assert!(needs_python(true, false) && needs_python(false, true));
-        assert!(!needs_python(false, false));
     }
 }

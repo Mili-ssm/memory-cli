@@ -34,6 +34,29 @@ pub(in crate::hooks) fn project_folder(
     folder_named(named, current)
 }
 
+/// Whether the hook has no folder to work in: the current folder is gone and the payload names no existing one
+/// (`cwd_of` reads the current folder only then). A payload only Python reads is not decided here.
+pub(in crate::hooks) fn folder_is_gone(text: &str) -> bool {
+    if std::env::current_dir().is_ok() {
+        return false;
+    }
+    let Ok(payload) = object(text) else {
+        return false;
+    };
+    named_folder_is_gone(
+        payload
+            .as_ref()
+            .and_then(|map| map.get("cwd"))
+            .and_then(Value::as_str),
+    )
+}
+
+/// [`folder_is_gone`] for the `cwd` text already taken from the payload.
+pub(in crate::hooks) fn named_folder_is_gone(named: Option<&str>) -> bool {
+    std::env::current_dir().is_err()
+        && !named.is_some_and(|value| !value.is_empty() && Path::new(value).is_dir())
+}
+
 /// [`project_folder`] for the `cwd` text already taken from the payload.
 pub(in crate::hooks) fn folder_named(named: Option<&str>, current: &Path) -> Option<PathBuf> {
     let named = named

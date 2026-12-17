@@ -377,7 +377,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "equals-form": (HOOKS["strong-and-possible"], {"args": ("signal", "--hook=1")}, True),
     "double-dash": (HOOKS["strong-and-possible"], {"args": ("signal", "--")}, True),
     "root-is-an-option": (HOOKS["strong-and-possible"], {"args": ("--root", "-x", *HOOK)}, True),
-    "gone-cwd": (HOOKS["strong-and-possible"], {"gone_cwd": True}, True),
     "cwd-with-a-trailing-slash": (hook_input(STRONG_BRIEF, cwd="<proj>/"), {}, False),
     "cwd-with-a-dot": (hook_input(STRONG_BRIEF, cwd="<proj>/./sub"), {}, False),
     "unknown-word-class-beside-handle": (
@@ -448,6 +447,27 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     assert not any(name.endswith("log.jsonl") for name in files)
     make_world(tmp_path / "fresh")
     assert files == world.snapshot(tmp_path / "fresh")
+
+
+@POSIX
+def test_a_gone_current_folder_does_not_matter_when_the_payload_names_the_project(
+    commands, tmp_path
+):
+    data = HOOKS["strong-and-possible"]
+    expected = native(commands, tmp_path, data, gone_cwd=True)
+    assert expected[1]  # the signal is printed, not silently lost
+
+
+@POSIX
+def test_a_gone_current_folder_and_no_project_in_the_payload_is_a_line_and_nothing_else(
+    commands, tmp_path
+):
+    data = hook_input(STRONG_BRIEF, cwd="/nowhere")
+    python = side(commands["python"], tmp_path / "python", data, gone_cwd=True)
+    lone = side(commands["lone"], tmp_path / "lone", data, gone_cwd=True)
+    assert lone[:2] == python[:2] == (0, b"")  # Python says nothing; the hook never fails the host
+    assert "signal" in lone[2] and "no longer exists" in lone[2]
+    assert lone[3] == python[3]
 
 
 @POSIX

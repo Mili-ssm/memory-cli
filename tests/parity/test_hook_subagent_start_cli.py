@@ -167,7 +167,6 @@ PRE_STDIN = {
     "codex-host": {"args": ["--host", "codex"]},
     "codex-host-joined": {"args": ["--host=codex"]},
     "codex-by-environment": {"env": {"MEM_HOST": "codex"}},
-    "gone-cwd": {"gone_cwd": True},
 }
 
 PREFLIGHT = {
@@ -185,6 +184,27 @@ def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin(
     python = side(commands["python"], tmp_path / "python", stdin, env=env)
     assert python[0] in {2, 78}
     assert side(commands["lone"], tmp_path / "lone", stdin, env=env) == python
+
+
+def test_a_gone_current_folder_does_not_matter_when_the_payload_names_a_folder(commands, tmp_path):
+    stdin = INPUTS["plain-agent"]
+    python = side(commands["python"], tmp_path / "python", stdin, gone_cwd=True)
+    assert side(commands["lone"], tmp_path / "lone", stdin, gone_cwd=True) == python
+    assert python[1]
+
+
+@pytest.mark.parametrize(
+    "stdin", [b'{"agent_type": "Plan"}', b"not json", b""], ids=["no-cwd", "text", "empty"]
+)
+def test_a_gone_current_folder_and_no_folder_in_the_payload_is_a_hook_line_and_nothing_else(
+    stdin, commands, tmp_path
+):
+    python = side(commands["python"], tmp_path / "python", stdin, gone_cwd=True)
+    lone = side(commands["lone"], tmp_path / "lone", stdin, gone_cwd=True)
+    assert lone[:2] == python[:2] == (0, b"")
+    assert lone[2].startswith(b"memory: hook: subagent-start: ")
+    assert python[2].startswith(b"memory: hook: subagent-start: ")
+    assert lone[3] == python[3]
 
 
 @pytest.mark.parametrize("case", PRE_STDIN, ids=list(PRE_STDIN))
