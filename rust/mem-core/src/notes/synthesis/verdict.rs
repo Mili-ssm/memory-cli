@@ -6,10 +6,7 @@
 //! [`Stop::Unsupported`], and the command that asked goes to Python.
 
 use super::covered::{broken_reason, front_of, is_markdown, updated_of};
-use super::part::note_path;
-use super::references;
 use super::section::{self, SUMMARY};
-use super::sources;
 use crate::files;
 use crate::notes::Stop;
 use std::path::Path;
@@ -211,22 +208,6 @@ pub(in crate::notes) fn has_invalid(root: &Path) -> bool {
 /// Whether text with no code, no carriage return and only ASCII is one this port judges as Python does.
 pub(super) fn judged(text: &str) -> bool {
     text.is_ascii() && !text.contains(['`', '\r']) && !text.contains("~~~")
-}
-
-/// `document.summary_problems` finds none: the summary holds no reference. `false` also for a text not judged.
-#[must_use]
-pub(in crate::notes) fn summary_is_clean(text: &str) -> bool {
-    if !judged(text) {
-        return false;
-    }
-    let found = references::parse(text);
-    found.targets.is_empty() && !found.unjudged
-}
-
-/// `document.validate_section` finds none for the part. `false` also for a text not judged.
-#[must_use]
-pub(in crate::notes) fn part_is_clean(root: &Path, text: &str) -> bool {
-    sources::accepts(text, &|target| note_path(root, target))
 }
 
 /// Whether the section is the summary.

@@ -1,4 +1,4 @@
-use super::{State, Target, accepts, problems};
+use super::{NO_SOURCES, State, Target, accepts, problems};
 use std::path::PathBuf;
 
 /// A target as `part.rs` resolves it: without its anchor.
@@ -138,12 +138,16 @@ fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
         "A \u{301} [3].\n",
         "A.\n\nSources: experience 2026-12-01 \u{301}\n",
         "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
-        "  \n",
     ] {
         assert!(problems(text, &stored).is_err(), "{text:?}");
     }
     let unresolved = |_: &str| None;
     assert!(problems("A.\n\nSources: [n](../knowledge/a/b.md)\n", &unresolved).is_err());
+}
+
+#[test]
+fn a_part_with_only_blank_lines_lacks_its_sources_line() {
+    assert_eq!(problems("  \n", &stored).expect("judged"), [NO_SOURCES]);
 }
 
 #[test]

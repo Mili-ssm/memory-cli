@@ -216,10 +216,9 @@ pub(super) fn problems(
     resolve: &dyn Fn(&str) -> Option<Target>,
 ) -> Result<Vec<String>, Unjudged> {
     let lines: Vec<&str> = text.split('\n').collect();
-    let last = lines
-        .iter()
-        .rposition(|line| !py::strip(line).is_empty())
-        .ok_or(Unjudged)?;
+    let Some(last) = lines.iter().rposition(|line| !py::strip(line).is_empty()) else {
+        return Ok(vec![NO_SOURCES.to_owned()]);
+    };
     let line = lines[last];
     let closed = line.starts_with(SOURCES);
     let linked = lines[..last].iter().any(|l| l.contains('['));

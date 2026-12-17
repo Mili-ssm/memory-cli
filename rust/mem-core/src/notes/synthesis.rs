@@ -24,6 +24,7 @@ mod code;
 mod conserve;
 mod covered;
 mod detach;
+mod findings;
 mod guard;
 mod headings;
 mod join;
@@ -46,6 +47,7 @@ mod verdict;
 pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
 pub use self::detach::{DetachRequest, detach_note};
+pub(in crate::notes) use self::findings::{Superseded, section_messages};
 pub(in crate::notes) use self::guard::plain_shrink;
 pub(in crate::notes) use self::headings::{handle_of, headings, vouched};
 pub(in crate::notes) use self::join::{
@@ -68,7 +70,7 @@ pub(in crate::notes) use self::units::{
 };
 pub(in crate::notes) use self::verdict::{
     Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
-    load_one_with_carriage_returns, part_is_clean, summary_is_clean,
+    load_one_with_carriage_returns,
 };
 
 use self::covered::covered_by;
