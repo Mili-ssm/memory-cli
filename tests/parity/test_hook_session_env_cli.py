@@ -498,6 +498,10 @@ def test_a_bad_host_is_refused_natively_and_writes_nothing(commands, tmp_path):
     python = side(commands["python"], tmp_path / "python", args, env=env)
     lone = side(commands["lone"], tmp_path / "lone", args, env=env)
     assert lone == python
-    assert python[:3] == (0, b"", "memory: hook: --host takes claude or codex\n")
+    assert python[:3] == (
+        0,
+        b"",
+        "memory: hook: --host takes claude or codex\n".replace("\n", os.linesep),
+    )
     machine(tmp_path / "before", {})
     assert lone[3] == snapshot(tmp_path / "before")

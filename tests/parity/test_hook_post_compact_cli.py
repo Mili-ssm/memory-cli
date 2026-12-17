@@ -247,7 +247,11 @@ def test_a_bad_host_is_refused_natively_before_stdin_with_nothing_written(
 ):
     data, kw = summary("x"), {"args": BAD_HOST[case]}
     expected = side(post_commands["python"], tmp_path / "python", data, **kw)
-    assert expected[:3] == (0, b"", "memory: hook: --host takes claude or codex\n")
+    assert expected[:3] == (
+        0,
+        b"",
+        "memory: hook: --host takes claude or codex\n".replace("\n", os.linesep),
+    )
     assert side(post_commands["lone"], tmp_path / "lone", data, **kw) == expected
     held = side(post_commands["lone"], tmp_path / "held", data, hold=True, **kw)
     assert held[:3] == expected[:3]

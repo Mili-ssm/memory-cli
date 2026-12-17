@@ -630,7 +630,11 @@ def test_the_codex_host_is_handed_over(args, env, commands, shared, tmp_path):
 def test_a_bad_host_is_refused_natively_with_nothing_written(commands, shared, tmp_path):
     kw = {"stdin": payload(shared), "warm": False}
     python = side(commands["python"], shared, tmp_path / "python", ["--host", "nope"], **kw)
-    assert python[:3] == (0, b"", "memory: hook: --host takes claude or codex\n")
+    assert python[:3] == (
+        0,
+        b"",
+        "memory: hook: --host takes claude or codex\n".replace("\n", os.linesep),
+    )
     lone = side(commands["lone"], shared, tmp_path / "lone", ["--host", "nope"], **kw)
     assert lone == python
 

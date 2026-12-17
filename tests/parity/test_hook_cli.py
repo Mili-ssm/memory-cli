@@ -437,16 +437,28 @@ def test_a_call_that_is_not_native_goes_whole_to_python(case, commands, tmp_path
 
 # `dispatch.run`'s two usage refusals: `memory: hook: <text>` on stderr and exit 0, decided before any stdin is read
 # and before anything is written (the usage log belongs to `mem.main`, which a hook never reaches).
-HOST = "memory: hook: --host takes claude or codex\n"
+HOST = "memory: hook: --host takes claude or codex\n".replace("\n", os.linesep)
 REFUSED = {
     "session-index-status-with-bad-host": (["session-index", "status", "--host", "x"], HOST),
     "subagent-start-bad-host": (["subagent-start", "--host", "x"], HOST),
-    "unknown-event": (["no-such-event"], "memory: hook: unknown event 'no-such-event'\n"),
-    "unknown-event-with-quote": (["it's"], 'memory: hook: unknown event "it\'s"\n'),
-    "unknown-event-non-ascii": (["é\t"], "memory: hook: unknown event 'é\\t'\n"),
-    "empty-event": ([""], "memory: hook: unknown event ''\n"),
-    "no-event": ([], "memory: hook: unknown event ''\n"),
-    "option-instead-of-event": (["--host", "codex"], "memory: hook: unknown event ''\n"),
+    "unknown-event": (
+        ["no-such-event"],
+        "memory: hook: unknown event 'no-such-event'\n".replace("\n", os.linesep),
+    ),
+    "unknown-event-with-quote": (
+        ["it's"],
+        'memory: hook: unknown event "it\'s"\n'.replace("\n", os.linesep),
+    ),
+    "unknown-event-non-ascii": (
+        ["é\t"],
+        "memory: hook: unknown event 'é\\t'\n".replace("\n", os.linesep),
+    ),
+    "empty-event": ([""], "memory: hook: unknown event ''\n".replace("\n", os.linesep)),
+    "no-event": ([], "memory: hook: unknown event ''\n".replace("\n", os.linesep)),
+    "option-instead-of-event": (
+        ["--host", "codex"],
+        "memory: hook: unknown event ''\n".replace("\n", os.linesep),
+    ),
     "bad-host": (["offload-policy", "--host", "other"], HOST),
     "bad-host-joined": (["offload-policy", "--host=Claude"], HOST),
     "host-without-value": (["offload-policy", "--host"], HOST),

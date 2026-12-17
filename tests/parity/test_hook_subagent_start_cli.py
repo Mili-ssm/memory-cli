@@ -208,7 +208,11 @@ BAD_HOSTS = {"bad-host": ["--host", "other"], "host-without-value": ["--host"]}
 def test_a_bad_host_is_refused_natively_before_stdin(case, commands, tmp_path):
     stdin = INPUTS["plain-agent"]
     python = side(commands["python"], tmp_path / "python", stdin, args=BAD_HOSTS[case])
-    assert python[:3] == (0, b"", b"memory: hook: --host takes claude or codex\n")
+    assert python[:3] == (
+        0,
+        b"",
+        b"memory: hook: --host takes claude or codex\n".replace(b"\n", os.linesep.encode()),
+    )
     assert python[3] == []
     assert side(commands["lone"], tmp_path / "lone", stdin, args=BAD_HOSTS[case]) == python
 

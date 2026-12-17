@@ -324,7 +324,9 @@ def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
 def test_a_bad_host_is_refused_natively_and_starts_nothing(args, rig):
     done = both(rig, args, "{}", child=False, CLAUDE_PLUGIN_OPTION_STORE="/s")
     assert (done.code, done.out) == (0, b"")
-    assert done.err == b"memory: hook: --host takes claude or codex\n"
+    assert done.err == b"memory: hook: --host takes claude or codex\n".replace(
+        b"\n", os.linesep.encode()
+    )
 
 
 @POSIX
