@@ -259,7 +259,8 @@ def test_a_lone_carriage_return_in_a_child_file_reads_as_a_line_break(
         )
 
     setup = together(child("cr", ("a", "active", ago(10), NOON)), lone_return)
-    [(_, out, _)] = several((lone, beside, machine, tmp_path), setup)
+    # one child: native on every OS (`several` hands more than one to Python on Windows)
+    [(_, out, _)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
     assert "forgotten 1" in out
 
 
