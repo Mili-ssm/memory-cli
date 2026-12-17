@@ -486,7 +486,7 @@ DEFERRED = {
     "git-store-without-git-on-the-path": (
         LINK,
         git_store,
-        {"env": {"MEM_PROJECT": "ROOT/home/proj", "PATH": "/nonexistent-bin"}},
+        {"env": {"MEM_PROJECT": "ROOT/home/proj", "PATH": "ROOT/nobin"}},
     ),
 }
 
