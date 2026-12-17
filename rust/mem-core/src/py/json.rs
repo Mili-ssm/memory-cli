@@ -32,6 +32,101 @@ pub fn parse(text: &str) -> Result<Option<Value>, OnlyPython> {
     }
 }
 
+/// Stand-in floats for what `json.loads` reads as `nan`, `inf` and `-inf`: a number no log field names, which equals
+/// nothing (as `nan` does) and is no integer, a text or a list.
+const NAN_STAND_IN: &str = "1.5e-300";
+const INF_STAND_IN: &str = "1.7e300";
+
+/// [`parse`], reading too what only Python's `json` reads and a sane reader tolerates: `NaN`, `Infinity` and
+/// `-Infinity` become stand-in floats and a lone surrogate escape becomes U+FFFD. A number out of the float range
+/// and nesting past 128 stay [`OnlyPython`] (Python reads them, a log never holds them).
+///
+/// # Errors
+/// [`OnlyPython`] for those two.
+pub fn parse_wide(text: &str) -> Result<Option<Value>, OnlyPython> {
+    match parse(text) {
+        Err(OnlyPython) => match serde_json::from_str(&widen(text)) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                let said = error.to_string();
+                if said.contains("out of range") || said.contains("recursion limit") {
+                    Err(OnlyPython)
+                } else {
+                    Ok(None)
+                }
+            }
+        },
+        done => done,
+    }
+}
+
+/// `text` with its non-standard constants and lone surrogate escapes replaced; only outside or inside strings as each
+/// belongs.
+fn widen(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut in_string) = (0, false);
+    while at < chars.len() {
+        let c = chars[at];
+        let rest: String = chars[at..].iter().take(9).collect();
+        if in_string {
+            if c == '\\' && chars.get(at + 1) == Some(&'u') {
+                let unit = hex_unit(&chars, at + 2);
+                let low_follows = chars.get(at + 6) == Some(&'\\')
+                    && chars.get(at + 7) == Some(&'u')
+                    && hex_unit(&chars, at + 8).is_some_and(|u| (0xdc00..0xe000).contains(&u));
+                match unit {
+                    Some(u) if (0xd800..0xdc00).contains(&u) && low_follows => {
+                        out.extend(&chars[at..at + 12]);
+                        at += 12;
+                    }
+                    Some(u) if (0xd800..0xe000).contains(&u) => {
+                        out.push_str("\\ufffd");
+                        at += 6;
+                    }
+                    _ => {
+                        out.extend(&chars[at..(at + 2).min(chars.len())]);
+                        at += 2;
+                    }
+                }
+                continue;
+            }
+            if c == '\\' {
+                out.extend(&chars[at..(at + 2).min(chars.len())]);
+                at += 2;
+                continue;
+            }
+            in_string = c != '"';
+        } else if c == '"' {
+            in_string = true;
+        } else if rest.starts_with("NaN") {
+            out.push_str(NAN_STAND_IN);
+            at += 3;
+            continue;
+        } else if rest.starts_with("-Infinity") {
+            out.push('-');
+            out.push_str(INF_STAND_IN);
+            at += 9;
+            continue;
+        } else if rest.starts_with("Infinity") {
+            out.push_str(INF_STAND_IN);
+            at += 8;
+            continue;
+        }
+        out.push(c);
+        at += 1;
+    }
+    out
+}
+
+/// The UTF-16 unit of the four hex digits at `at`, if they are four.
+fn hex_unit(chars: &[char], at: usize) -> Option<u32> {
+    let digits: String = chars.get(at..at + 4)?.iter().collect();
+    u32::from_str_radix(&digits, 16)
+        .ok()
+        .filter(|_| digits.chars().all(|d| d.is_ascii_hexdigit()))
+}
+
 /// `jobs.read_json`-style reading of one file: its text when it is UTF-8, else nothing (Python's `read_text` fails).
 #[must_use]
 pub fn read_text(path: &std::path::Path) -> Option<String> {

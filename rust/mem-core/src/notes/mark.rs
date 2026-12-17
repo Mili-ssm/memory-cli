@@ -130,8 +130,9 @@ fn text_field(key: &str, value: &str) -> (Value, Value) {
     (Value::Str(key.to_owned()), Value::Str(value.to_owned()))
 }
 
-/// The entries of a `disputed` field already there; any other shape than a list of text pairs is Python's.
-fn disputes_of(meta: &Value) -> Result<Vec<Value>, Outcome> {
+/// The entries of a `disputed` field already there. A list that holds anything but text pairs is refused: Python
+/// would keep the stray entries beside the new one, and the note would then fail `mem check`.
+fn disputes_of(rel: &str, meta: &Value) -> Result<Vec<Value>, Outcome> {
     match get(meta, "disputed") {
         Some(Value::List(items)) => {
             let plain = items.iter().all(|item| match item {
@@ -143,7 +144,9 @@ fn disputes_of(meta: &Value) -> Result<Vec<Value>, Outcome> {
             if plain {
                 Ok(items.iter().map(sorted).collect())
             } else {
-                defer_unported("a disputed field Python writes in its own way")
+                Err(refusal(&format!(
+                    "{rel}: its disputed field holds entries that are not date, fact, source and quote texts; correct it with mem note edit first"
+                )))
             }
         }
         // `disputed if isinstance(disputed, list) else []`
@@ -177,7 +180,7 @@ fn mark_text(
         let line = format!("- {today} confirmed: {fact} \"{quote}\" ([{host}]({source}))");
         return with_evidence(&snap.text, &line);
     }
-    let mut disputes = disputes_of(&snap.meta)?;
+    let mut disputes = disputes_of(&snap.rel, &snap.meta)?;
     disputes.push(Value::Map(vec![
         text_field("date", today),
         text_field("fact", fact),

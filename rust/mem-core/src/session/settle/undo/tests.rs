@@ -91,7 +91,7 @@ fn an_unknown_or_undone_settling_is_refused() {
 }
 
 #[test]
-fn a_decision_other_than_the_three_is_left_to_python() {
+fn a_decision_other_than_the_three_is_refused_as_not_the_one_logged() {
     let folder = tempfile::tempdir().unwrap();
     settled(folder.path(), &["a"]);
     let log = folder.path().join(".settle-log");
@@ -99,7 +99,11 @@ fn a_decision_other_than_the_three_is_left_to_python() {
         .unwrap()
         .replace("merge", "hold");
     std::fs::write(log, text).unwrap();
-    assert!(matches!(plan(folder.path(), "1"), Err(Outcome::Defer(_))));
+    assert!(
+        refusal(plan(folder.path(), "1"))
+            .1
+            .contains("is not the one settling 1 wrote")
+    );
 }
 
 #[test]

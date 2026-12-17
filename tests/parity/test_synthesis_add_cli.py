@@ -22,6 +22,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
@@ -426,7 +427,6 @@ DEFERRED_ADD = {
         {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Re\u209dume\n\ntext\n")},
     ),
     "log-is-a-folder": (add(), part(), {"setup": log_is_a_folder, "oracle": False}),
-    "log-is-a-link": (add(), part(), {"setup": log_is_a_link}),
 }
 
 
@@ -544,6 +544,12 @@ def test_a_section_added_with_its_note_names_why_it_is_left_to_python(
     body(part())(work)
     [(_, _, err)] = execute(lone, machine, work, [Call(args)])
     assert "hand-over (unported): a section added together with its note" in err
+
+
+def test_a_curation_log_that_is_a_link_is_refused_before_any_write(lone, beside, machine, tmp_path):
+    """Python writes the part and then fails on the log; a store file is a plain file on every system."""
+    setup = together(body(part()), log_is_a_link)
+    refused_naming((lone, beside, machine, tmp_path), add(), setup, ".curation-log")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED_ADD))

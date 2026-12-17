@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import parity.write_cli_world as world
 import pytest
+from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
@@ -395,7 +396,6 @@ DEFERRED = {
         },
     ),
     "log-is-a-folder": (attach(), {"setup": log_is_a_folder, "oracle": False}),
-    "log-is-a-link": (attach(), {"setup": log_is_a_link}),
 }
 
 
@@ -467,6 +467,11 @@ def test_a_refusal_after_the_note_is_read_is_worded_as_python_words_it(
 def test_a_sandboxed_attach_writes_what_python_writes(lone, machine, tmp_path):
     code, _, _ = attached((lone, machine, tmp_path), attach(), env={"MEM_SANDBOX": "1"})
     assert code == 0
+
+
+def test_a_curation_log_that_is_a_link_is_refused_before_any_write(lone, beside, machine, tmp_path):
+    """Python attaches the note and then fails on the log; a store file is a plain file on every system."""
+    refused_naming((lone, beside, machine, tmp_path), attach(), log_is_a_link, ".curation-log")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

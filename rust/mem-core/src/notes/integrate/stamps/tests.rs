@@ -1,4 +1,4 @@
-use super::{Stamps, entry_keys, integrate_stamps, stamps_of};
+use super::{BadLog, Stamps, entry_keys, integrate_stamps, stamps_of};
 use crate::platform::file_journal::sha256_hex;
 
 fn entry(action: &str, handle: &str, before: &str, after: &str) -> String {
@@ -55,24 +55,52 @@ fn lines_that_are_no_entry_are_skipped_and_carriage_returns_read_as_line_ends() 
 }
 
 #[test]
-fn what_only_python_reads_goes_to_python() {
+fn a_log_python_reads_and_this_port_tolerates_gives_the_same_stamps() {
+    let integrate = entry("integrate", "a.md", "b", "d");
+    let undone = |marker: &str| {
+        let text = format!(
+            "\n{integrate}\n{{\"action\": \"restore\", \"handle\": \"a.md\", \"undone\": {marker}}}\n"
+        );
+        digest_of(&text, "a.md")
+    };
+    let before = Some(sha256_hex(b"b"));
+    // a float names the line of its whole value, as `1.0 == 1` in Python's lookup; any other float names none
+    assert_eq!(undone("1.0"), before);
+    assert_eq!(undone("0.5"), Some("d".to_owned()));
     for text in [
-        "{\"handle\": \"a\", \"x\": NaN}\n",
-        "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": 1.0}\n",
-        "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": [1]}\n",
-        "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": true}\n",
+        "{\"handle\": \"a.md\", \"x\": NaN}\n",
+        "{\"handle\": \"a.md\", \"x\": \"\\ud800\"}\n",
     ] {
-        assert!(stamps_of(text).is_err(), "{text}");
+        assert!(stamps_of(text).is_ok(), "{text}");
     }
 }
 
 #[test]
-fn a_missing_or_unreadable_log_has_no_stamps_and_a_log_that_is_not_utf8_goes_to_python() {
+fn what_only_python_reads_goes_to_python_and_what_crashes_it_is_refused() {
+    for text in [
+        "{\"handle\": \"a\", \"x\": 1e999}\n",
+        "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": true}\n",
+    ] {
+        assert!(matches!(stamps_of(text), Err(BadLog::Python(_))), "{text}");
+    }
+    for text in [
+        "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": [1]}\n",
+        "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": {}}\n",
+    ] {
+        assert!(matches!(stamps_of(text), Err(BadLog::Broken(_))), "{text}");
+    }
+}
+
+#[test]
+fn a_missing_or_unreadable_log_has_no_stamps_and_a_log_that_is_not_utf8_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(integrate_stamps(dir.path()), Ok(Stamps::default()));
     std::fs::create_dir(dir.path().join(".curation-log")).unwrap();
     assert_eq!(integrate_stamps(dir.path()), Ok(Stamps::default()));
     std::fs::remove_dir(dir.path().join(".curation-log")).unwrap();
     std::fs::write(dir.path().join(".curation-log"), b"\xff\n").unwrap();
-    assert!(integrate_stamps(dir.path()).is_err());
+    assert!(matches!(
+        integrate_stamps(dir.path()),
+        Err(BadLog::Broken(_))
+    ));
 }

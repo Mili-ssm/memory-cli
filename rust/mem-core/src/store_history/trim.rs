@@ -14,8 +14,10 @@ use super::point::LOCK_WAIT;
 use crate::platform::locks;
 use crate::platform::safe_io::replace_file;
 use crate::py::{dates, json};
+use regex::Regex;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// `TRIM_DAYS`.
@@ -32,7 +34,7 @@ enum Age {
     Old,
     /// Younger than the cutoff, blank, not JSON, undated or with a time `strptime` refuses.
     Kept,
-    /// A line only Python's `json` or `strptime` can judge.
+    /// A line whose JSON is out of the float range or nested past 128: only Python reads it.
     Unsure,
 }
 
@@ -65,49 +67,40 @@ fn lines_of(path: &Path) -> Option<Vec<String>> {
     )
 }
 
-/// Microseconds since the epoch of a `%Y-%m-%dT%H:%M:%SZ` time of canonical shape; `Err(())` for a shape this port
-/// does not read as `strptime` does, `Ok(None)` for one `strptime` refuses (a month 13, a second 60, year 0).
-fn micros(text: &str) -> Result<Option<i128>, ()> {
-    let Some(first) = text.chars().next() else {
-        return Ok(None);
-    };
-    // `%Y` starts with four digits (any Unicode digit): a text that cannot start so is refused
-    if first.is_ascii() && !first.is_ascii_digit() {
-        return Ok(None);
-    }
-    let bytes = text.as_bytes();
-    let canonical = bytes.len() == 20
-        && b"nnnn-nn-nnTnn:nn:nnZ"
-            .iter()
-            .zip(bytes)
-            .all(|(want, got)| match want {
-                b'n' => got.is_ascii_digit(),
-                _ => want == got,
-            });
-    if !canonical {
-        return Err(());
-    }
-    let part = |from: usize, to: usize| text[from..to].parse::<i64>().unwrap_or(0);
-    let (year, month, day) = (part(0, 4), part(5, 7), part(8, 10));
-    let (hour, minute, second) = (part(11, 13), part(14, 16), part(17, 19));
-    let Some(days) = dates::epoch_day(year, month, day).filter(|_| year >= 1) else {
-        return Ok(None);
-    };
-    if hour > 23 || minute > 59 || second > 59 {
-        return Ok(None);
+/// `strptime("%Y-%m-%dT%H:%M:%SZ")` as Python's own pattern reads it: one or two digits for the month to the second,
+/// `T` and `Z` in either case. ASCII digits only: a time spelled with other digits is read as no time here (the entry
+/// is kept, never blanked).
+static TIME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        "^([0-9]{4})-(1[0-2]|0[1-9]|[1-9])-(3[01]|[12][0-9]|0[1-9]|[1-9]| [1-9])[Tt]\
+         (2[0-3]|[01][0-9]|[0-9]):([0-5][0-9]|[0-9]):(6[01]|[0-5][0-9]|[0-9])[Zz]$",
+    )
+    .expect("a valid pattern")
+});
+
+/// Microseconds since the epoch of a time `strptime` reads; `None` for one it refuses (a month 13, a second 60,
+/// year 0, any other shape).
+fn micros(text: &str) -> Option<i128> {
+    let found = TIME.captures(text)?;
+    let part = |at: usize| found[at].trim().parse::<i64>().unwrap_or(0);
+    let (year, month, day) = (part(1), part(2), part(3));
+    let (hour, minute, second) = (part(4), part(5), part(6));
+    let days = dates::epoch_day(year, month, day).filter(|_| year >= 1)?;
+    if second > 59 {
+        return None;
     }
     let seconds = i128::from(days) * 86_400
         + i128::from(hour) * 3_600
         + i128::from(minute) * 60
         + i128::from(second);
-    Ok(Some(seconds * 1_000_000))
+    Some(seconds * 1_000_000)
 }
 
 fn age(line: &str, cutoff: i128) -> Age {
     if line.trim().is_empty() {
         return Age::Kept;
     }
-    let value = match json::parse(line) {
+    let value = match json::parse_wide(line) {
         Ok(Some(value)) => value,
         Ok(None) => return Age::Kept,
         Err(json::OnlyPython) => return Age::Unsure,
@@ -116,9 +109,8 @@ fn age(line: &str, cutoff: i128) -> Age {
         return Age::Kept;
     };
     match micros(time) {
-        Err(()) => Age::Unsure,
-        Ok(Some(when)) if when < cutoff => Age::Old,
-        Ok(_) => Age::Kept,
+        Some(when) if when < cutoff => Age::Old,
+        _ => Age::Kept,
     }
 }
 
@@ -209,8 +201,10 @@ mod tests {
             ("0000-01-01T00:00:00Z", Age::Kept),
             ("yesterday", Age::Kept),
             ("", Age::Kept),
-            ("2020-1-1T0:0:0Z", Age::Unsure),
-            ("2020-01-01t00:00:00z", Age::Unsure),
+            ("2020-1-1T0:0:0Z", Age::Old),
+            ("2020-01-01t00:00:00z", Age::Old),
+            ("2020-01-01 00:00:00Z", Age::Kept),
+            ("2020-01-01T00:00:00", Age::Kept),
         ];
         let other = [
             ("", Age::Kept),
@@ -219,8 +213,10 @@ mod tests {
             ("[1]", Age::Kept),
             ("{}", Age::Kept),
             ("{\"t\": 5}", Age::Kept),
-            ("{\"t\": \"\\ud800\"}", Age::Unsure),
-            ("{\"t\": NaN}", Age::Unsure),
+            ("{\"t\": \"\\ud800\"}", Age::Kept),
+            ("{\"t\": NaN}", Age::Kept),
+            ("{\"t\": 1e999}", Age::Unsure),
+            ("{\"t\": \"2020-01-01T00:00:00Z\", \"x\": NaN}", Age::Old),
         ];
         for (time, want) in cases.drain(..) {
             assert_eq!(age(&line(time), at), want, "{time}");
@@ -228,7 +224,7 @@ mod tests {
         for (text, want) in other {
             assert_eq!(age(text, at), want, "{text}");
         }
-        assert_eq!(micros("1970-01-01T00:00:01Z"), Ok(Some(1_000_000)));
+        assert_eq!(micros("1970-01-01T00:00:01Z"), Some(1_000_000));
     }
 
     #[test]
@@ -262,7 +258,7 @@ mod tests {
         let log = store.path().join(".curation-log");
         std::fs::write(&log, "{}\r\n").expect("write");
         assert_eq!(unread(store.path(), NOW), None);
-        std::fs::write(&log, "{\"t\": NaN}\n").expect("write");
+        std::fs::write(&log, "{\"t\": 1e999}\n").expect("write");
         assert!(unread(store.path(), NOW).is_some());
         std::fs::write(&log, "{}\n").expect("write");
         assert_eq!(unread(store.path(), NOW), None);
@@ -301,7 +297,7 @@ mod tests {
         let store = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(store.path().join(".git")).expect("mkdir");
         let log = store.path().join(".curation-log");
-        let text = format!("{}\n{{\"t\": NaN}}\n", line("2020-01-01T00:00:00Z"));
+        let text = format!("{}\n{{\"t\": 1e999}}\n", line("2020-01-01T00:00:00Z"));
         std::fs::write(&log, &text).expect("write");
         trim_logs_locked(store.path(), NOW);
         assert_eq!(std::fs::read_to_string(&log).expect("read"), text);

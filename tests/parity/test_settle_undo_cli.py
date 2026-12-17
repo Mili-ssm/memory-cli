@@ -416,6 +416,9 @@ ANSWERED = {
     "log-line-only-python-reads": append_log(
         '{"seq": 7, "date": NaN, "x": Infinity, "y": 1e999}\n'
     ),
+    "decision-hold": replace_in_log('"decision": "merge"', '"decision": "hold"'),
+    "decision-not-text": replace_in_log('"decision": "merge"', '"decision": 5'),
+    "curation-log-with-nan": append_log('{"handle": "x", "before": NaN}\n', CURATION),
     "undone-on-a-nan-date": append_log('{"undo": 1, "date": NaN}\n'),
     "undone-by-a-truth-value": append_log('{"undo": true, "date": [1e16, null, true]}\n'),
     "undo-is-a-huge-int": append_log('{"undo": 18446744073709551615, "date": "2026-12-01"}\n'),
@@ -444,20 +447,8 @@ DEFERRED = {
             b'{"seq": true, "decision": "merge"}\n' + (memories(work) / LOG).read_bytes()
         ),
     ),
-    "decision-hold": ([*UNDO, "1"], replace_in_log('"decision": "merge"', '"decision": "hold"')),
-    "decision-not-text": ([*UNDO, "1"], replace_in_log('"decision": "merge"', '"decision": 5')),
     "files-a-list": ([*UNDO, "4"], append_log(entry_with(4, files=[1]))),
     "hashes-not-text": ([*UNDO, "4"], append_log(entry_with(4, files={"judged-m": {"after": 1}}))),
-    "handle-outside-the-folder": (
-        [*UNDO, "4"],
-        append_log(
-            entry_with(4, files={"../new-m": {"before": "a", "after": "b"}}),
-        ),
-    ),
-    "curation-log-only-python-reads": (
-        [*UNDO, "1"],
-        append_log('{"handle": "x", "before": NaN}\n', CURATION),
-    ),
     "curation-log-not-utf8": (
         [*UNDO, "1"],
         lambda work: (memories(work) / CURATION).write_bytes(b"\xff\n"),
@@ -513,6 +504,19 @@ NUMBERS = [
 def test_a_number_int_reads_is_answered_natively(number, lone, machine, tmp_path):
     results, _ = run_one(lone, machine, tmp_path, [[*UNDO, number]])
     assert results[0][0] in {0, 2}
+
+
+def test_a_settling_that_names_a_record_outside_the_folder_is_refused_as_it_is_not_looked_at(rig):
+    """Python joins the handle to the folder and may read a file elsewhere; here it is refused, naming the handle."""
+    lone, _, machine, tmp_path = rig
+    setup = append_log(entry_with(4, files={"../new-m": {"before": "a", "after": "b"}}))
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call([*UNDO, "4"])])
+    assert (code, out) == (2, "")
+    assert "../new-m" in err and "outside" in err and "mem-py" not in err
+    assert snapshot(work) == before
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

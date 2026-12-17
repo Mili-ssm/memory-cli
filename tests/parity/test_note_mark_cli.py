@@ -345,6 +345,23 @@ def defers(rig, args, **options):
     assert handed_over(args, code, err)
 
 
+def test_a_disputed_field_that_is_no_list_of_entries_is_refused_where_python_would_keep_its_strays(
+    lone, machine, tmp_path
+):
+    """Python writes the new dispute beside the stray items, leaving a note `mem check` fails; here nothing is written."""
+    setup = stored(
+        "knowledge/cache/beta-note.md",
+        knowledge("Beta holds", sections="x\n", extra="disputed: [1, 2]\n"),
+    )
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(marks("dispute", "beta-note"))])
+    assert (code, out) == (2, "")
+    assert "beta-note" in err and "disputed" in err and "mem-py" not in err
+    assert snapshot(work) == before
+
+
 USAGE_ERRORS = {
     # Python's own checks of the options (`_note_mark_require_options`): its usage error, the words kept, nothing written
     "no-options": ["note", "confirm", "alpha-note"],
@@ -371,13 +388,6 @@ DEFERRED = {
     "source-with-a-space": {"args": marks("confirm", source="https://example.org/a b")},
     "source-not-ascii": {"args": marks("confirm", source="https://exämple.org/x")},
     "source-with-a-bracket": {"args": marks("confirm", source="https://[::1]/x")},
-    "disputed-not-plain": {
-        "args": marks("dispute", "beta-note"),
-        "setup": stored(
-            "knowledge/cache/beta-note.md",
-            knowledge("Beta holds", sections="x\n", extra="disputed: [1, 2]\n"),
-        ),
-    },
     "note-with-a-bom": {
         "args": marks("confirm", "beta-note"),
         "setup": stored(

@@ -11,12 +11,13 @@
 //! change it). `--new-since EPOCH` counts the files written since a time: the global memories and the notes of the
 //! store whose file time is after the epoch and after the local midnight that follows the last pass over the global
 //! folder, except a note whose current text is what `mem synthesis integrate` last wrote (the digests of the store's
-//! `.curation-log`, `mem_core::notes::integrate_stamps`). What `--new-since` still leaves to `mem-py`: an integrate
-//! log with a line only Python's json reads, that is not UTF-8 or that holds an undo marker naming its entry as a
-//! float, list, object, truth value or zero in a form Python reads differently, a state file of the data folder only Python's json reads, a last pass day at the end of the date range
+//! `.curation-log`, `mem_core::notes::integrate_stamps`). A log that is not UTF-8 or whose undo marker
+//! names its entry as a list or an object is refused (Python ends in a traceback), naming the log. What `--new-since`
+//! still leaves to `mem-py`: an integrate log with a number past the float range or an undo marker naming its entry as
+//! a truth value or zero, a state file of the data folder only Python's json reads, a last pass day at the end of the date range
 //! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. A `--done`
 //! commit leaves to `mem-py` what `history commit` does (no git, a name that is not text, a store path pathlib prints
-//! differently, a sync Python must answer) and a curation log line only Python's `json` or `strptime` reads. So do the rest
+//! differently, a sync Python must answer) and a curation log with a number past the float range. So do the rest
 //! of the command (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) and a queue
 //! this port does not word like Python.
 
@@ -30,8 +31,8 @@ use mem_core::memories::{
     memory_files, parse_actions,
 };
 use mem_core::notes::{
-    AttachRequest, Stamps, attach_note, check, curate_notes, discover_notes, integrate_stamps,
-    judge_attach, project_curation_block,
+    AttachRequest, BadLog, Stamps, attach_note, check, curate_notes, discover_notes,
+    integrate_stamps, judge_attach, project_curation_block,
 };
 use mem_core::platform::file_journal::sha256_hex;
 use mem_core::platform::sandbox;
@@ -259,7 +260,11 @@ fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
     let stamps = match store {
         Some(store) => match integrate_stamps(store) {
             Ok(stamps) => stamps,
-            Err(why) => return cli::unported(why),
+            Err(BadLog::Python(why)) => return cli::unported(why),
+            Err(BadLog::Broken(what)) => {
+                let message = format!("mem: {}: {what}\n", store.join(".curation-log").display());
+                return Ok(cli::finish(b"", message.as_bytes(), 1));
+            }
         },
         None => Stamps::default(),
     };

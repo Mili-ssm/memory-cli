@@ -22,7 +22,7 @@ use super::discover::{note_files, read_note, read_text};
 use super::index::{check_index, check_index_after, listing_paths, render_pending};
 use super::meta::get;
 use super::resolve::{Resolved, handle, resolve_note};
-use super::synthesis::log_is_usable;
+use super::synthesis::{linked_log_refusal, log_is_usable};
 use crate::files::{self, Win32Error};
 use crate::memories::{
     Outcome, defer_byte_exact, defer_unported, done, moved_group_line, writable_store,
@@ -303,6 +303,9 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
     }
     let listings = held_listings(&root)?;
     let index_refusal = index_after(&root, (&old_rel, &new_rel), &edits, &originals, &new)?;
+    if let Some(refusal) = linked_log_refusal(&root.join(CURATION_LOG), 1) {
+        return Err(refusal);
+    }
     if !log_is_usable(&root.join(CURATION_LOG)) {
         return defer_unported("a curation log Python cannot append to");
     }

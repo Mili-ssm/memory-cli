@@ -123,7 +123,7 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
     for line in &lines {
         let mut entry = None;
         if !strip(line).is_empty() {
-            match json::parse(line) {
+            match json::parse_wide(line) {
                 Err(_) => return Err("a log line only Python's json reads"),
                 Ok(None) => skipped += 1,
                 Ok(Some(Value::Object(map))) => {
@@ -174,7 +174,7 @@ pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<GroupMember>,
     let lines: Vec<&str> = text.split('\n').collect();
     let mut parsed: Vec<Option<Map<String, Value>>> = Vec::with_capacity(lines.len());
     for line in &lines {
-        parsed.push(match json::parse(line) {
+        parsed.push(match json::parse_wide(line) {
             Err(_) => return Err("a log line only Python's json reads"),
             Ok(Some(Value::Object(map))) => Some(map),
             Ok(_) => None,
@@ -301,7 +301,8 @@ mod tests {
         assert!(last_entry(&marker("true"), "a").is_err());
         assert!(last_entry(&marker("-0"), "a").is_err());
         assert!(last_entry(&marker("1.5"), "a").is_ok());
-        assert!(last_entry("{\"handle\": \"a\", \"before\": NaN}\n", "a").is_err());
+        assert!(last_entry("{\"handle\": \"a\", \"before\": 1e999}\n", "a").is_err());
+        assert!(last_entry("{\"handle\": \"a\", \"before\": NaN}\n", "a").is_ok());
         let odd = "{\"t\": 5, \"action\": \"x\", \"handle\": \"a\", \"before\": \"b\"}\n";
         assert!(last_entry(odd, "a").is_err());
         assert_eq!(last_entry("\n \n", "a"), Ok(None));
@@ -345,6 +346,7 @@ mod tests {
         let nameless = "{\"group\": \"g\", \"before\": \"b\"}\n";
         assert!(group_members(nameless, "g").is_err());
         assert_eq!(group_members(nameless, "h").unwrap().len(), 0);
-        assert!(group_members("{\"before\": NaN}\n", "g").is_err());
+        assert!(group_members("{\"before\": 1e999}\n", "g").is_err());
+        assert!(group_members("{\"before\": NaN}\n", "g").is_ok());
     }
 }
