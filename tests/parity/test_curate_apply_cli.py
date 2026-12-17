@@ -334,6 +334,13 @@ def test_the_store_outside_a_project_applies_as_python_does(lone, machine, tmp_p
     )
 
 
+@pytest.mark.parametrize("word", ["--from=-", "--fr=-", "--fr"])
+def test_the_equals_and_abbreviated_forms_read_standard_input(word, lone, machine, tmp_path):
+    args = [*SAFE, word] if word.endswith("-") else [*SAFE, word, "-"]
+    code, out, _ = run_one(lone, machine, tmp_path, args, stdin="merge m:a1 m:a2\n")
+    assert (code, out.splitlines()[0]) == (0, "applied\tmerge m:a1 m:a2")
+
+
 def test_each_merge_writes_its_logs_and_the_usage_line(lone, machine, tmp_path):
     run_one(
         lone,
@@ -392,11 +399,11 @@ def test_a_file_python_reports_on_goes_to_python(case, lone, beside, machine, tm
     "args",
     [
         ["curate", "apply", "apply", "--safe"],
-        ["curate", "apply", "--safe", "--from=-"],
         ["curate", "apply", "--safe", "--from", "-x"],
         ["curate", "apply", "--safe", "--global"],
         ["curate", "apply", "--safe", "--help"],
     ],
+    ids=["word-twice", "dash-led-value", "global", "help"],
 )
 def test_any_other_option_form_goes_to_python(args, lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), args, stdin="merge m:a1 m:a2\n")

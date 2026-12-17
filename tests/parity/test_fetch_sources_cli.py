@@ -135,6 +135,7 @@ def without_marker(root: Path) -> None:
 
 # name -> (mutation of a fresh copy of the valid hub, arguments); every one of these runs natively.
 NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
+    "abbreviated-flag": (offline, [A, "--text"]),
     "no-notes-to-fetch": (lambda r: None, [KNOWLEDGE]),
     "not-literature-and-unknown-and-empty": (offline, [KNOWLEDGE, "nope.md", "", A]),
     "non-http-urls": (offline, []),
@@ -290,7 +291,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "unknown-option": (offline, ["--bogus"], {}),
     "flag-before-the-path": (offline, ["--text-only", A], {}),
     "flag-between-paths": (offline, [A, "--text-only", B], {}),
-    "abbreviation": (offline, [A, "--text"], {}),
     "equals-form": (offline, [A, "--text-only=1"], {}),
     "double-dash": (offline, ["--text-only", "--", A], {}),
     "dash-led-path": (offline, ["-x", "--text-only"], {}),

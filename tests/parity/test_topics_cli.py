@@ -87,6 +87,7 @@ def broken_note(root: Path) -> None:
 
 # name -> (builds the store, arguments after `topics`); every one of these runs natively.
 NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
+    "end-of-options": (store, ["--", "alpha"]),
     "nested-counts": (store, []),
     "empty-id-is-no-id": (store, [""]),
     "domain": (store, ["alpha"]),
@@ -157,7 +158,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "non-text-topic-id": (lambda r: store(r, "computing: {}\n3: {}\n"), [], {}),
     "unknown-option": (store, ["--bogus"], {}),
     "two-ids": (store, ["alpha", "beta"], {}),
-    "end-of-options": (store, ["--", "alpha"], {}),
     "abbreviated-help": (store, ["--he"], {}),
     "negative-number-id": (store, ["-1"], {}),
 }

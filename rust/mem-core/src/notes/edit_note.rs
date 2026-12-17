@@ -39,19 +39,33 @@ pub struct Request<'a> {
     pub today: &'a str,
     /// The id of the group the log entries share (`uuid.uuid4().hex`); `None` when it cannot be made.
     pub new_group: &'a dyn Fn() -> Option<String>,
+    /// Standard input as `sys.stdin.read()` gives it (BOM removed, CR LF read as LF), for a body file `-`; `None`
+    /// when it cannot be read as Python does (a terminal, bytes Python decodes another way).
+    pub stdin: &'a dyn Fn() -> Option<String>,
 }
 
-/// `common._read_body` of a file: the text with every line end read as `\n`, ending in one; the refusal when it is
-/// no body, `Defer` when the file cannot be read.
-fn read_body(source: &str) -> Result<String, Outcome> {
-    let Ok(bytes) = std::fs::read(source) else {
-        return defer_unported("a body file Python words the read error of");
+/// `common._read_body` of a file, or of standard input for `-`: the text with every line end read as `\n`, ending in
+/// one; the refusal when it is no body, `Defer` when the file cannot be read.
+fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<String, Outcome> {
+    let text = if source == "-" {
+        // the stdin closure hands over Python's text: byte order mark removed, CR LF turned into LF, a lone CR kept
+        let Some(text) = stdin() else {
+            return defer_unported(
+                "a standard input Python reads differently or this port cannot read",
+            );
+        };
+        text
+    } else {
+        let Ok(bytes) = std::fs::read(source) else {
+            return defer_unported("a body file Python words the read error of");
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            return Err(refusal("cannot read the body: file is not valid UTF-8"));
+        };
+        let text = py::universal_newlines(&text);
+        text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Err(refusal("cannot read the body: file is not valid UTF-8"));
-    };
-    let body = py::universal_newlines(&text);
-    let mut body = body.strip_prefix('\u{feff}').unwrap_or(&body).to_owned();
+    let mut body = text;
     if py::strip(&body).is_empty() {
         return Err(refusal("the body is empty"));
     }
@@ -286,7 +300,7 @@ pub fn edit_note(call: &Request) -> Outcome {
         Err(outcome) => return outcome,
     };
     let body = match call.section {
-        Some((_, file)) => match read_body(file) {
+        Some((_, file)) => match read_body(file, call.stdin) {
             Ok(body) => Some(body),
             Err(outcome) => return outcome,
         },

@@ -13,7 +13,7 @@
 #[cfg(test)]
 use super::options::Value;
 use super::options::{NODES, Node, Opt, Repeat, Takes};
-use super::unparsed::{Resolved, find, is_option_like, resolve, split_equals};
+use super::unparsed::{Resolved, find, is_negative_number, is_option_like, resolve, split_equals};
 use std::ffi::OsString;
 
 /// `args` (without the program name) with the spellings above rewritten; equal to `args` when nothing applies.
@@ -40,7 +40,7 @@ fn root(args: &[OsString], out: &mut Vec<OsString>) -> usize {
         None => (word, None),
     };
     // `--r` .. `--root`: `--help` and `-h` share no prefix with them beyond `--`
-    if name.len() < 3 || name == "--root" || !"--root".starts_with(name) {
+    if name.len() < 3 || !"--root".starts_with(name) {
         return 0;
     }
     match (explicit, args.get(1)) {
@@ -125,8 +125,13 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                 vec![long.into()]
             }
             // `--more=x` is `--more x`; `--read=x` is not `--read x` (a word after it is not another value)
+            // `-` (standard input) and a whole negative number read as values after a space too, so those `=` values
+            // are written that way; any other dash-led value would be an option there, and stays as written
             (Takes::One | Takes::Optional, Some(value))
-                if !value.is_empty() && !value.starts_with('-') =>
+                if !value.is_empty()
+                    && (!value.starts_with('-')
+                        || value == "-"
+                        || (opt.takes == Takes::One && is_negative_number(value))) =>
             {
                 vec![long.into(), value.into()]
             }
@@ -315,6 +320,14 @@ mod tests {
         assert_eq!(canon(&["remember", "--for="]), ["remember", "--for", ""]);
         assert_eq!(canon(&["remember", "--cla="]), ["remember", "--claim", ""]);
         same(&["remember", "--for=-1d"]);
+        assert_eq!(
+            canon(&["remember", "--for=-5"]),
+            ["remember", "--for", "-5"]
+        );
+        assert_eq!(
+            canon(&["curate", "apply", "--from=-"]),
+            ["curate", "apply", "--from", "-"]
+        );
     }
 
     #[test]

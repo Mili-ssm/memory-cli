@@ -127,7 +127,6 @@ def defers(rig, args, set_name="queue", **options):
 
 
 DEFERRED = {
-    "apply-option-form": (["curate", "apply", "--safe", "--from=-"], {}),
     "both-scopes": (["curate", "--project", "--global"], {}),
     "all": (["curate", "--all"], {}),
     "help": (["curate", "--help"], {}),
