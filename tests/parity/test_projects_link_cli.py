@@ -6,7 +6,7 @@ folder of the machine (the `mem-project.yaml` files as the canonical form of wha
 emitter is not byte-for-byte PyYAML's; `projects.json` as bytes). The native cases run a binary with no `mem-py` beside
 it, so a deferral fails them; the deferral cases show the binary changes nothing and hands the call over. The settings
 file of the project (`mem-project.yaml`) is merged natively when it brings only whole-number `lifetimes`; its cases
-compare the file as bytes. Not native: a git store, settings Python writes that this port does not (another value, text
+compare the file as bytes. Not native: settings Python writes that this port does not (another value, text
 it cannot parse), settings in the store, a link Python resolves by writing, a name that is not printable ASCII, unreadable store projects, `=` forms, abbreviations and `--help`.
 Refusals of Python's (a store it refuses, no project, a symlink, a tracked `.memory/`, a name or link too large) are
 answered natively.
@@ -348,12 +348,6 @@ def test_a_registry_flag_naming_a_folder_the_store_lacks_is_refused_as_python_re
     assert code == 1 and "linked to old (the registry) but the store holds no folder" in err
 
 
-def test_a_registry_flag_naming_a_folder_the_store_lacks_in_a_git_store_goes_to_python(
-    lone, beside, machine, tmp_path
-):
-    defers((lone, beside, machine, tmp_path), LINK, together(flagged("old"), git_store))
-
-
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 
@@ -368,9 +362,12 @@ def defers(rig, args, setup=None, **options):
     work = reset(machine, tmp_path / "m")
     if setup is not None:
         setup(work)
-    before = seen(work)
+    before, routing = seen(work), routing_of(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert seen(work) == before, "the binary wrote before it deferred"
+    assert routing_of(work) == routing, (
+        "the binary changed the clone of the store before it deferred"
+    )
     assert handed_over(args, code, err)
 
 
@@ -378,6 +375,15 @@ def git_store(work: Path) -> None:
     subprocess.run(
         ["git", "-C", str(store_of(work)), "init", "-q"], check=True, capture_output=True
     )
+
+
+def config_locked(work: Path) -> None:
+    put(store_of(work) / ".git" / "config.lock", "")
+
+
+def non_utf8_attributes(work: Path) -> None:
+    git_store(work)
+    put(store_of(work) / ".git" / "info" / "attributes", b"\xff\xfe\n")
 
 
 def symlinked_file(work: Path) -> None:
@@ -453,7 +459,6 @@ DEFERRED = {
     "extra-word": ([*LINK, "extra"], None, {}),
     "unicode-name": ([*LINK, "--name", "café"], None, {}),
     "empty-alias": ([*LINK, "--alias", ""], None, {}),
-    "git-store": (LINK, git_store, {}),
     # `1 == 1.0` in Python: the port does not compare numbers of different types
     "store-and-project-settings-of-different-number-types": (
         LINK,
@@ -475,6 +480,14 @@ DEFERRED = {
         {},
     ),
     "unreadable-store-project": (LINK, broken_link, {}),
+    # Python's `read_text` raises on the attributes: its answer is its own
+    "git-store-with-attributes-that-are-not-utf8": (LINK, non_utf8_attributes, {}),
+    # nothing tells the port whether Python could register the driver
+    "git-store-without-git-on-the-path": (
+        LINK,
+        git_store,
+        {"env": {"MEM_PROJECT": "ROOT/home/proj", "PATH": "ROOT/nobin"}},
+    ),
 }
 
 
@@ -580,6 +593,82 @@ def test_a_store_file_with_settings_is_merged_and_kept_as_python_does(
     assert call[0][0] in {0, 2}, call
 
 
+def attributes_of(lines: list[str]) -> Callable[[Path], None]:
+    """Setup: the store clone's attributes file with these lines."""
+
+    def setup(work: Path) -> None:
+        put(store_of(work) / ".git" / "info" / "attributes", "".join(f"{ln}\n" for ln in lines))
+
+    return setup
+
+
+def routing_of(work: Path) -> dict[str, str | None]:
+    """What the link registers in the store clone: the attributes and the driver name exactly, the driver down to
+    the call it names (it holds the running binary's path, the interpreter's for Python)."""
+
+    def value(*args: str) -> str | None:
+        done = subprocess.run(
+            ["git", "-C", str(store_of(work)), "config", "--local", "--get", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    driver = value("merge.mem-memory.driver")
+    attributes = store_of(work) / ".git" / "info" / "attributes"
+    tail = None
+    if driver is not None:
+        # the prefix differs on purpose (Rust registers its own binary, Python its interpreter): compare the tail
+        assert "history merge-file" in driver, driver
+        tail = driver[driver.find("history merge-file") :]
+    return {
+        "attributes": attributes.read_bytes().decode("utf-8", "surrogateescape")
+        if attributes.is_file()
+        else None,
+        "name": value("merge.mem-memory.name"),
+        "driver": tail,
+    }
+
+
+MEMORIES = "memories/*.md merge=mem-memory"
+PROJECTS = "projects/*/*.md merge=mem-memory"
+
+GIT_STORES = {
+    "plain": (git_store, None),
+    "attributes-of-the-memories-only": (together(git_store, attributes_of([MEMORIES])), None),
+    "attributes-with-other-lines": (
+        together(git_store, attributes_of(["*.md text", PROJECTS])),
+        None,
+    ),
+    "projects-already-routed": (together(git_store, attributes_of([MEMORIES, PROJECTS])), None),
+    "files-move": (together(git_store, local(**{"a.md": MEMORY.format("A")})), None),
+    "link-exists": (together(git_store, FLAGGED), None),
+    # Python raises from `_linked_record` after the driver without `.memory/`, from the guard before it with
+    # `.memory/`: either way the driver is registered first, and the refusal follows
+    # git cannot lock the clone's configuration: the driver is not set, Python suppresses it and refuses
+    "config-locked": (together(git_store, config_locked), 2),
+    "unreachable-without-memories": (together(git_store, flagged("old")), 1),
+    "unreachable-with-memories": (together(git_store, flagged("old"), local(**{"a.md": "a\n"})), 1),
+}
+
+
+@pytest.mark.parametrize("case", sorted(GIT_STORES))
+def test_a_git_store_gets_its_merge_driver_as_python_sets_it(case, lone, machine, tmp_path):
+    setup, code = GIT_STORES[case]
+    calls = [Call(LINK)]
+    work = tmp_path / "m"
+    python = outcome([str(LAUNCHER)], machine, work, calls, setup)
+    python_routing = routing_of(work)
+    native = outcome(lone, machine, work, calls, setup)
+    assert native == python
+    assert routing_of(work) == python_routing
+    if code is None:
+        assert python[0][0][0] == 0, python[0]
+    else:
+        assert python[0][0][0] == code
+
+
 def test_a_sandboxed_link_is_answered_as_python_answers(lone, machine, tmp_path):
     run(lone, machine, tmp_path, LINK, env={"MEM_SANDBOX": "1"})
 
@@ -635,4 +724,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup, options = DEFERRED[case]
+    # `ROOT` is the machine's folder, which `environment` moves to each copy
+    env = {k: v.replace("ROOT", str(machine.root)) for k, v in options.get("env", {}).items()}
+    options = {**options, "env": env} if env else options
     defers((lone, beside, machine, tmp_path), args, setup, **options)

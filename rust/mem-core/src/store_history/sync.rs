@@ -279,6 +279,82 @@ fn attributes_path(git_dir: &Path) -> PathBuf {
     git_dir.join("info").join("attributes")
 }
 
+/// `ensure_merge_driver`: register `mem history merge-file` as the git merge driver of the store's global and
+/// linked projects' memories. Both places are local to a clone, so every sync rewrites them.
+fn register_driver(runner: &dyn Runner, git_dir: &Path, driver: &str) -> Result<(), &'static str> {
+    let name = format!("merge.{DRIVER}.name");
+    let key = format!("merge.{DRIVER}.driver");
+    text(runner, &["config", &name, DRIVER_NAME]).map_err(word)?;
+    text(runner, &["config", &key, driver]).map_err(word)?;
+    let path = attributes_path(git_dir);
+    let have = match fs::read(&path) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| "other")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Err("other"),
+    };
+    let mut lines = py::splitlines(&have);
+    let missing: Vec<&str> = ATTRIBUTES
+        .into_iter()
+        .filter(|line| !lines.contains(line))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    lines.extend(missing);
+    let data = format!("{}\n", lines.join("\n"));
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(|_| "other")?;
+    }
+    safe_io::replace_file(&path, data.as_bytes(), None).map_err(|_| "other")
+}
+
+/// What `covers_projects` finds in a store's clone.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Routing {
+    /// No `.git` entry: `is_repo` is false, nothing to route.
+    NotARepo,
+    /// The attributes file routes `projects/*/*.md` to the merge driver.
+    Covered,
+    /// A clone whose attributes lack it (or cannot be read as a file).
+    Missing,
+    /// An attributes file that is not UTF-8: Python's `read_text` raises, its answer is its own.
+    Unreadable,
+}
+
+/// `history_sync.covers_projects` behind `is_repo`.
+#[must_use]
+pub fn projects_routing(store: &Path) -> Routing {
+    let git_dir = store.join(".git");
+    if !git_dir.exists() {
+        return Routing::NotARepo;
+    }
+    match fs::read(attributes_path(&git_dir)) {
+        Err(_) => Routing::Missing,
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Err(_) => Routing::Unreadable,
+            Ok(have) if py::splitlines(&have).contains(&ATTRIBUTES[1]) => Routing::Covered,
+            Ok(_) => Routing::Missing,
+        },
+    }
+}
+
+/// Whether [`route_projects`] has what it needs (git on `PATH`, a binary path that is text).
+#[must_use]
+pub fn can_route(store: &Path) -> bool {
+    Process::new(store.to_path_buf()).is_some() && running_driver().is_some()
+}
+
+/// `_merge_driver_ready` after the check: try to register the driver (a failure of git or of the file is
+/// suppressed, as Python does) and say whether the clone now routes `projects/*/*.md` to it. `None` without git
+/// or a binary path that is not text: nothing was tried.
+#[must_use]
+pub fn route_projects(store: &Path) -> Option<bool> {
+    let runner = Process::new(store.to_path_buf())?;
+    let driver = running_driver()?;
+    let _ = register_driver(&runner, &store.join(".git"), &driver);
+    Some(projects_routing(store) == Routing::Covered)
+}
+
 /// What [`start`] found.
 pub enum Start<'a> {
     /// No sync: not a listed store.
@@ -496,33 +572,9 @@ impl Sync<'_> {
         outcome.or_else(|| self.push_step(runner))
     }
 
-    /// `ensure_merge_driver`: register `mem history merge-file` as the git merge driver of the store's global and
-    /// linked projects' memories. Both places are local to a clone, so every sync rewrites them.
+    /// `ensure_merge_driver` on this sync's clone.
     fn ensure_driver(&self, runner: &dyn Runner, driver: &str) -> Result<(), &'static str> {
-        let name = format!("merge.{DRIVER}.name");
-        let key = format!("merge.{DRIVER}.driver");
-        text(runner, &["config", &name, DRIVER_NAME]).map_err(word)?;
-        text(runner, &["config", &key, driver]).map_err(word)?;
-        let path = attributes_path(&self.git_dir);
-        let have = match fs::read(&path) {
-            Ok(bytes) => String::from_utf8(bytes).map_err(|_| "other")?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(_) => return Err("other"),
-        };
-        let mut lines = py::splitlines(&have);
-        let missing: Vec<&str> = ATTRIBUTES
-            .into_iter()
-            .filter(|line| !lines.contains(line))
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        lines.extend(missing);
-        let data = format!("{}\n", lines.join("\n"));
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(|_| "other")?;
-        }
-        safe_io::replace_file(&path, data.as_bytes(), None).map_err(|_| "other")
+        register_driver(runner, &self.git_dir, driver)
     }
 
     fn count(runner: &dyn Runner, span: &str) -> Result<u64, &'static str> {
