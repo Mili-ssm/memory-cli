@@ -148,9 +148,8 @@ fn a_combining_mark_is_judged_as_python_judges_it() {
 #[test]
 fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
     // A percent escape into `#` is still Python's to word (a blank part is judged since A4).
-    for text in ["A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n"] {
-        assert!(problems(text, &stored).is_err(), "{text:?}");
-    }
+    let escaped = "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n";
+    assert!(problems(escaped, &stored).is_err(), "{escaped:?}");
     let unresolved = |_: &str| None;
     assert!(problems("A.\n\nSources: [n](../knowledge/a/b.md)\n", &unresolved).is_err());
 }
