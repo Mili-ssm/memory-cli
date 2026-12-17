@@ -264,6 +264,29 @@ fn a_registry_that_cannot_be_used_is_left_to_python_and_a_doubled_path_reads_the
 }
 
 #[test]
+fn the_first_entry_of_the_file_decides_whatever_the_names_sort_to() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    let path = serde_json::to_string(&super::resolve(&m.project).display().to_string()).unwrap();
+    // `z` comes first in the file but sorts last; `big` holds an integer past the model of `PyValue`,
+    // which sends the file through the serde reader
+    for pad in [
+        "",
+        r#", "big": 123456789012345678901234567890123456789012345678901234567890"#,
+    ] {
+        let text = format!(
+            r#"{{"z": {{"path": {path}, "link": "demo"{pad}}}, "a": {{"path": {path}, "link": "ghost"}}}}"#
+        );
+        fs::write(m.data.join("projects.json"), text).unwrap();
+        assert_eq!(
+            folder(&m, &[], Some(&["x.org/a"])),
+            Ok(slug_folder(&m, "demo")),
+            "pad {pad:?}"
+        );
+    }
+}
+
+#[test]
 fn a_store_that_is_not_a_folder_holds_no_link() {
     let m = machine();
     let gone: &Path = &m.store;
