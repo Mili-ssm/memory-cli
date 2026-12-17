@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import sys
 from typing import TYPE_CHECKING
 
 import parity.write_cli_world as world
@@ -226,14 +227,43 @@ def test_section_edits_write_the_text_python_writes(case, lone, machine, tmp_pat
         ("\ufeffA byte order mark.\n", 0),
         ("", 2),
         ("---\nx\n", 2),
+        pytest.param(
+            "a\rb\n",
+            0,
+            id="lone-cr",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="the binary hands a lone CR over there"
+            ),
+        ),
     ],
-    ids=["text", "crlf", "bom", "empty", "fence"],
+    ids=["text", "crlf", "bom", "empty", "fence", "lone-cr"],
 )
 def test_a_section_body_can_come_from_standard_input(text, status, lone, machine, tmp_path):
     args = ["beta-note", "--section", "Applies when", "--body-file", "-", "--shrink"]
     call = Call(["note", "edit", *args], stdin=text)
     [(code, _, _)] = compare(lone, machine, tmp_path, [call])
     assert code == status
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            b"a\rb\n",
+            id="lone-cr",
+            marks=pytest.mark.skipif(
+                sys.platform != "win32", reason="native elsewhere: the case above"
+            ),
+        ),
+        pytest.param(b"a \xff b\n", id="not-utf-8"),
+    ],
+)
+def test_a_standard_input_the_binary_cannot_vouch_for_is_handed_to_python_with_its_bytes(
+    text, beside, machine, tmp_path
+):
+    """Python's answer (a body or its refusal) is the binary's: the hand-over forwards the bytes it read."""
+    args = ["beta-note", "--section", "Applies when", "--body-file", "-", "--shrink"]
+    compare(beside, machine, tmp_path, [Call(["note", "edit", *args], stdin=text)])
 
 
 def test_the_claim_is_replaced_with_white_space_collapsed(lone, machine, tmp_path):

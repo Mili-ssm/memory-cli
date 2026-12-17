@@ -91,7 +91,7 @@ class Call:
     args: list[str]
     env: dict[str, str] = field(default_factory=dict)
     where: str = "project"
-    stdin: str | None = None
+    stdin: str | bytes | None = None
 
 
 WHERE = {
@@ -179,7 +179,7 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
             [*command, *call.args],
             # Bytes both ways: text mode would write `\r\n` for each `\n` on Windows (and reshape the byte count a
             # `PYTHONIOENCODING` case decodes) and would crash its reader thread on a stream that is not UTF-8.
-            input=None if call.stdin is None else call.stdin.encode("utf-8"),
+            input=call.stdin.encode("utf-8") if isinstance(call.stdin, str) else call.stdin,
             capture_output=True,
             env=environment(machine, work, call.env),
             cwd=work / "home" / WHERE.get(call.where, call.where),

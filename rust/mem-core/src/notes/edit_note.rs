@@ -48,7 +48,7 @@ pub struct Request<'a> {
 /// one; the refusal when it is no body, `Defer` when the file cannot be read.
 fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<String, Outcome> {
     let text = if source == "-" {
-        // text mode of the input already read the line ends and took the byte order mark off
+        // the stdin closure hands over Python's text: byte order mark removed, CR LF turned into LF, a lone CR kept
         let Some(text) = stdin() else {
             return defer_unported(
                 "a standard input Python reads differently or this port cannot read",

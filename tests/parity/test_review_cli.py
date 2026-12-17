@@ -125,7 +125,6 @@ NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
     "all-three": (all_three, ["--today", "2021-06-01"]),
     "abbreviated-option": (all_three, ["--tod", "2021-06-01"]),
     "equals-form": (all_three, ["--today=2021-06-01"]),
-    "all-three-equals": (all_three, ["--today=2021-06-01"]),
     "before-everything": (all_three, ["--today", "2019-12-31"]),
     "requirement-on-its-day": (all_three, ["--today", "2020-03-04"]),
     "retest-on-the-limit": (all_three, ["--today", "2020-12-31"]),
