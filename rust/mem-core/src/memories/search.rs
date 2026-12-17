@@ -249,12 +249,12 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
     })
 }
 
+/// The lists of the projects asked for and the labels of those that keep a parent's marks.
+type Asked = (Vec<(String, Vec<Memory>)>, Vec<String>);
+
 /// The records of the projects asked for, labelled `project: NAME`, and the labels of those that are a parent of
 /// this project: their records keep the parent's marks in Python (`mark_if_parent`).
-fn load_asked(
-    folders: &Folders,
-    request: &Request,
-) -> Result<(Vec<(String, Vec<Memory>)>, Vec<String>), Unsupported> {
+fn load_asked(folders: &Folders, request: &Request) -> Result<Asked, Unsupported> {
     let mut asked = Vec::new();
     let mut marked = Vec::new();
     let mut parents = None;
@@ -267,7 +267,7 @@ fn load_asked(
                 .ok_or_else(|| Unsupported::new("a working folder that cannot be read"))?;
             let parent = other.folder.parent().map(resolve);
             let parents = parents.get_or_insert_with(|| folders.parents(cwd));
-            let all = parents.as_ref().map_err(|e| e.clone())?;
+            let all = parents.as_ref().map_err(Clone::clone)?;
             if parent.is_some_and(|p| all.contains(&p)) {
                 marked.push(label.clone());
             }

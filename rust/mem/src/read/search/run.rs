@@ -240,7 +240,10 @@ impl Search<'_> {
                 // the marks are those of a parent or child project's repository
                 let is_other = kind == "parent"
                     || kind == "child"
-                    || loaded.parents_asked.iter().any(|label| label == scope.label);
+                    || loaded
+                        .parents_asked
+                        .iter()
+                        .any(|label| label == scope.label);
                 marked.push(is_other && self.repository_mark(memory)?);
             }
             if options.detail == Detail::Paths {
