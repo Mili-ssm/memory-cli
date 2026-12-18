@@ -85,3 +85,32 @@ pub(crate) fn type_name(value: &Value) -> &'static str {
 pub(crate) fn python_bool(flag: bool) -> &'static str {
     if flag { "True" } else { "False" }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::run;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    /// A session killed at its timeout still gives what it wrote, read as a session with no result and no cost: the
+    /// caller then stops spending (`NO_COST`).
+    #[test]
+    fn a_session_past_its_timeout_is_killed_and_read_without_a_result() {
+        let dir = tempfile::tempdir().expect("a temp folder");
+        let log = dir.path().join("session.jsonl");
+        let env = HashMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        let cmd = ["sh", "-c", "echo '{\"type\":\"system\"}'; sleep 30"].map(str::to_owned);
+        let started = Instant::now();
+        let parsed = run(&cmd, dir.path(), &env, Duration::from_millis(500), &log)
+            .expect("the partial stream is read");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the session was not killed"
+        );
+        assert!(!parsed.has_result && !parsed.cost_known);
+        assert_eq!(
+            std::fs::read_to_string(&log).expect("the log"),
+            "{\"type\":\"system\"}\n"
+        );
+    }
+}

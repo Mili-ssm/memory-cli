@@ -91,7 +91,7 @@ class World(dw.World):
 
 
 def writer(
-    *, answer: str = "done", synthesis: bool = True, extra: str = "", **step: object
+    *, answer: str = "done", synthesis: bool = True, extra: str = "", text: str = SYNTHESIS, **step: object
 ) -> dict:
     """The writer session: writes `syntheses/<topic>.md` (the topic is in its prompt) and answers `answer`."""
     py = (
@@ -99,7 +99,7 @@ def writer(
         "topic = re.search(r'^Topic: (.+)$', argv[argv.index('-p') + 1], re.M).group(1)\n"
         "store = os.environ['MEM_STORE']\n"
         f"if {synthesis!r}:\n"
-        f"    open(os.path.join(store, 'syntheses', topic + '.md'), 'w').write({SYNTHESIS!r}.replace('TOPIC', topic))\n"
+        f"    open(os.path.join(store, 'syntheses', topic + '.md'), 'w').write({text!r}.replace('TOPIC', topic))\n"
         f"{extra}"
     )
     return {"py": py, "result": answer, **step}

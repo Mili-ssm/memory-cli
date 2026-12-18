@@ -228,8 +228,7 @@ impl Loop<'_> {
         let units = self.work.join(format!("units-{n}.md"));
         let text = read_text(&self.synthesis())?;
         let parts = match parts_of(&text) {
-            Ok(parts) if !parts.is_empty() => parts,
-            Ok(_) => return Err(Halt::Stop("the synthesis has no parts to check".to_owned())),
+            Ok(parts) => parts,
             Err(Unjudged) => {
                 return Err(Halt::Stop(
                     "the synthesis cannot be read: its frontmatter has a YAML tag this build does not judge".to_owned(),

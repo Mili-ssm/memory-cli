@@ -250,6 +250,32 @@ def test_several_topics_run_in_order(tmp_path, tools):
     assert len(pair.rs.fake.calls) == 4
 
 
+def test_a_synthesis_with_broken_frontmatter_is_checked_with_no_parts(tmp_path, tools):
+    text = sw.SYNTHESIS.replace("title: TOPIC", "title: [TOPIC")
+    pair = compare(tmp_path, tools, "--topic", "demo", steps=[sw.writer(text=text), sw.checker()])
+    assert pair.rs_out.code == 0 and len(pair.rs.fake.calls) == 2
+
+
+def test_a_synthesis_no_one_can_judge_fails_its_topic_before_the_checker(tmp_path, tools):
+    """Accepted difference: PyYAML builds a set from the tag; this build refuses before any session starts."""
+    _, rs = sw.both(tmp_path, tools)
+    text = sw.SYNTHESIS.replace("topics: [notes]", "topics: !!set {notes}")
+    rs.fake.plan(sw.writer(text=text), sw.checker())
+    out = rs.start("--topic", "demo")
+    assert out.code == 1 and len(rs.fake.calls) == 1
+    assert "cannot be read" in out.out and (rs.store / "syntheses" / "demo.md").is_file()
+
+
+def test_a_repeated_heading_changed_by_the_fixer_stops_the_topic_and_names_the_part(tmp_path, tools):
+    """Accepted difference: Python puts nothing back for a repeated heading and goes on."""
+    _, rs = sw.both(tmp_path, tools)
+    text = sw.SYNTHESIS + "\n## Beta\n\nBeta text one. Again.\n\nSources: experience 2026-11-17\n"
+    rs.fake.plan(sw.writer(text=text), sw.checker(sw.ONE_CLAIM), sw.fixer(also_beta=True))
+    out = rs.start("--topic", "demo")
+    assert out.code == 1 and len(rs.fake.calls) == 3
+    assert "part beta" in out.out and "repeated heading" in out.out
+
+
 def test_the_same_topic_twice_raises_as_python_does(tmp_path, tools):
     pair = compare(
         tmp_path, tools,
