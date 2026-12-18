@@ -4,7 +4,7 @@
 use super::contrast::{self, Web};
 use super::memory;
 use super::report::{self, State};
-use super::text::{escaped, head};
+use super::text::{head, shown};
 use crate::driver::mem_child::Mem;
 use crate::driver::session::{answer_text, python_bool, run_until};
 use crate::driver::{Step, jobs, os};
@@ -113,7 +113,7 @@ impl Run {
     }
 
     pub(super) fn log(&self, text: &str) -> Step<()> {
-        jobs::append_log(&self.folder, &escaped(text))
+        jobs::append_log(&self.folder, &shown(text))
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {
@@ -316,12 +316,14 @@ pub(super) fn start(
         }
     };
     let text = report::text(plan.question, &run, &state);
-    let written = fs::write(run.folder.join("report.txt"), &text);
-    if let Err(error) = written {
-        return crashed(&mem_core::files::io_error(
-            &run.folder.join("report.txt"),
-            &error,
-        ));
+    for (name, content) in [
+        ("answers.txt", report::answers(&state)),
+        ("report.txt", text.clone()),
+    ] {
+        let path = run.folder.join(name);
+        if let Err(error) = fs::write(&path, content) {
+            return crashed(&mem_core::files::io_error(&path, &error));
+        }
     }
     text_mode::write_stdout(&format!("{text}\n"));
     code

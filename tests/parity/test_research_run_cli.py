@@ -403,24 +403,50 @@ def test_the_environment_of_the_sessions_has_no_mem_or_plugin_variable_and_no_me
     assert pair.rs.fake.calls[0]["env"].keys() <= {"HOME", *rw.FLAGS}
 
 
-def test_a_control_character_a_model_wrote_is_shown_escaped(tmp_path, tools):
-    """Wanted difference from Python, which prints the text as it is: Rust shows each control character but a line
-    feed and a tab as an escape, in the report, the report file and the log, so a model cannot move the cursor."""
-    step = rw.need(answer="clean\x1b[2Jtext\x07more\n(second line)")
+def test_text_a_model_wrote_is_one_escaped_line_under_a_label(tmp_path, tools):
+    """Wanted difference from Python, which prints the text as it is: Rust shows each control character, invisible
+    one and bidirectional one as an escape, in the report, the report file and the log, on one line (a model cannot
+    move the cursor, hide a word or add a line that looks like the tool's own), under a label that says the text is
+    data. The whole answer is kept, escaped, in `answers.txt`."""
+    answer = "clean\x1b[2Jtext\x07more\n(second line) zero\u200bwidth tag\U000e0041 end"
     py, rs = rw.both(tmp_path, tools)
     outs = []
     for each in (py, rs):
-        each.fake.plan(step)
+        each.fake.plan(rw.need(answer=answer))
         outs.append(each.ask("--depth", "memory"))
     assert outs[0].code == outs[1].code == 0
-    assert "\x1b" in outs[0].out and "\x07" in outs[0].out
-    assert "\x1b" not in outs[1].out and "\x07" not in outs[1].out
-    assert "  clean\\x1b[2Jtext\\x07more\n(second line)" in outs[1].out.replace(
-        "\n  (second", "\n(second"
+    assert "\x1b" in outs[0].out and "\u200b" in outs[0].out and rw.LABEL not in outs[0].out
+    shown = "  clean\\x1b[2Jtext\\x07more (second line) zero\\u200bwidth tag\\U000e0041 end\n"
+    folder = rs.run_folders()[0]
+    for text in (outs[1].out, (folder / "report.txt").read_text(encoding="utf-8")):
+        assert f"{rw.LABEL}\nFrom memory" in text and shown in text
+        assert not {"\x1b", "\x07", "\u200b", "\U000e0041"} & set(text)
+    assert shown.strip() in (folder / "answers.txt").read_text(encoding="utf-8").replace(
+        "more\n(second", "more (second"
     )
-    report = (rs.run_folders()[0] / "report.txt").read_text(encoding="utf-8")
-    assert "\x1b" not in report and "\\x1b" in report
     assert_answered_by_rust(py, rs)
+
+
+def test_a_long_answer_is_cut_with_a_mark_and_kept_whole_in_the_run_folder(tmp_path, tools):
+    """A cut of the memory answer is never silent: `…` ends the line and `answers.txt` holds all of it."""
+    py, rs = rw.both(tmp_path, tools)
+    short = (
+        "A fair answer of a few sentences (alpha). " * 30
+    )  # about 1,260 characters: under the cap
+    long = "word " * 400 + "THE-END"
+    ended = []
+    for text in (short, long):
+        for each in (py, rs):
+            each.fake.count_file.unlink(missing_ok=True)
+            each.fake.plan(rw.need(answer=text))
+        before = set(rs.run_folders())
+        outs = [each.ask("--depth", "memory") for each in (py, rs)]
+        assert outs[0].code == outs[1].code == 0
+        (folder,) = set(rs.run_folders()) - before
+        ended.append((outs[1].out, (folder / "answers.txt").read_text(encoding="utf-8")))
+    assert short.strip() in ended[0][0] and "…" not in ended[0][0]
+    assert "…" in ended[1][0] and "THE-END" not in ended[1][0]
+    assert "THE-END" in ended[1][1]
 
 
 # ---- the interrupt ----

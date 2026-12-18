@@ -3,7 +3,7 @@
 //! nothing else. It answers with rows; a program reads each page itself.
 
 use super::run::{Context, Flow, Halt, Run};
-use super::text::render;
+use super::text::{render, shown};
 use crate::driver::session::type_name;
 use crate::driver::{Step, os};
 use mem_core::headless::{self, Session};
@@ -261,7 +261,7 @@ pub(super) fn step(
             format!("data must be str, not {}", type_name(&done.parsed.answer)),
         )));
     };
-    write(&folder.join("reply.txt"), answer)?;
+    write(&folder.join("reply.txt"), &shown(answer))?;
     run.log(&format!(
         "web: {} searches, {} urls",
         seen.queries.len(),

@@ -28,6 +28,7 @@ pub mod rows;
 pub mod text;
 mod url;
 
+pub use chars::unfit;
 pub use finding::finding_problem;
 pub use gate::{
     Chosen, Cleared, Dropped, ListState, Note, Notice, Origin, Question, Scope, Terms, WebInput,

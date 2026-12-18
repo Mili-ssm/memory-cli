@@ -7,7 +7,7 @@ use super::notes::{contrast_notes, without_experience};
 use super::report::State;
 use super::run::{Context, Flow, Halt, Run};
 use super::text::head;
-use super::verdict::{self, apply, dumps_utf8, entry_json, report_json};
+use super::verdict::{self, apply, entry_json, report_json};
 use super::web;
 use crate::driver::{Step, os};
 use mem_core::config::Env;
@@ -80,7 +80,7 @@ fn check_json(checked: &mem_core::research::Checked) -> String {
         .iter()
         .map(|(url, page)| (url.clone(), PyValue::Int(page.chars().count() as i128)))
         .collect();
-    dumps_utf8(&PyValue::Dict(vec![
+    web::dumps_ascii(&PyValue::Dict(vec![
         (
             "entries".to_owned(),
             PyValue::List(checked.entries().iter().map(entry_json).collect()),
@@ -225,7 +225,7 @@ fn judge_and_apply(
     let report = apply(ctx, &verdicts, checked, input)?;
     write(
         &run.folder.join("apply.json"),
-        &dumps_utf8(&report_json(&report)),
+        &web::dumps_ascii(&report_json(&report)),
     )?;
     state.dropped.extend(
         report

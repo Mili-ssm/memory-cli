@@ -13,7 +13,8 @@ pub(super) fn ignorable(c: char) -> bool {
 }
 
 /// A control character (tab and line feed included), a default-ignorable one, or a line or paragraph separator.
-fn unfit(c: char) -> bool {
+#[must_use]
+pub fn unfit(c: char) -> bool {
     c.is_control() || ignorable(c) || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
