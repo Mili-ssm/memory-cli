@@ -46,10 +46,12 @@ mod verdict;
 
 pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
+pub use self::covered::Unjudged;
+pub(crate) use self::covered::{broken_reason, frontmatter_refused};
 pub use self::detach::{DetachRequest, detach_note};
 pub(in crate::notes) use self::findings::{Superseded, section_messages};
 pub(in crate::notes) use self::guard::plain_shrink;
-pub(in crate::notes) use self::headings::{handle_of, headings};
+pub(crate) use self::headings::{handle_of, headings};
 pub(in crate::notes) use self::join::{
     append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
     with_section,
@@ -60,15 +62,17 @@ pub(in crate::notes) use self::link::{Unlinked, section_ref};
 pub use self::listing::list_syntheses;
 pub use self::part::{Lifted, NoteRequest, PartRequest, Verb, write_part};
 pub(in crate::notes) use self::part::{linked_log_refusal, log_is_usable};
+pub(crate) use self::references::{Found, RefSpan, is_ref, parse as parse_body, unquoted_file};
 pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};
 pub use self::safe_attach::judge_attach;
 pub(in crate::notes) use self::section::bumped;
+pub(crate) use self::section::sources_line;
 pub(in crate::notes) use self::shown::shown_file;
+pub(crate) use self::sources::{is_relative, links};
 pub use self::structure::{Action as SectionAction, SectionRequest, restructure_section};
-pub(in crate::notes) use self::units::{
-    fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
-};
+pub(in crate::notes) use self::units::{fingerprint, is_current, note_fingerprint, unit_texts};
+pub(crate) use self::units::{short_digest, without_references};
 pub(in crate::notes) use self::verdict::{
     Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
 };

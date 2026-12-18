@@ -360,6 +360,7 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
         Err(outcome) => return Ok(outcome),
     };
     let text = synthesis_text(&path, handle)?;
+    lf(&text, &format!("{handle}.md"))?;
     let doc = section::parse(&text).map_err(|_| unported("a file Python reads differently"))?;
     let (by_part, malformed) = proposals(&raw)?;
     if by_part.is_empty() && malformed.is_empty() {

@@ -5,7 +5,7 @@ process behind the `--claude` flag or `CLAUDE_CODE_EXECPATH`, which no engine-si
 Call number `n` plays step `n` of the plan, then the `default` step once the steps run out; with no `default`, a
 call past the steps fails (exit 1, stderr names the step), so a test that forgot to plan an answer fails. A step is a dict:
 `result` (the final text, default "done" for a planned step), `error` (the result event is an error), `cost` (`total_cost_usd`,
-default 0.03), `events` (stream-json lines printed before the result), `copy` and `write` ({file: source path} and
+default 0.03), `usage` (`modelUsage`, default empty: {model: {"costUSD": ...}}), `events` (stream-json lines printed before the result), `copy` and `write` ({file: source path} and
 {file: text}, written in the session's folder), `py` (Python run in that folder after them, with `argv` and `os`,
 `json`, `shutil`, `sys` in scope: the session's own work, such as answering from a file it reads), `stderr`
 (text), `silent` (no output, exit 0), `exit` (a return code other than 0 right after the files: no result) and
@@ -57,7 +57,7 @@ if step.get("exit"):
 for e in step.get("events", []):
     print(json.dumps(e))
 print(json.dumps({"type": "result", "is_error": step.get("error", False), "result": step.get("result", "done"),
-                  "total_cost_usd": step.get("cost", 0.03), "modelUsage": {}}))
+                  "total_cost_usd": step.get("cost", 0.03), "modelUsage": step.get("usage", {})}))
 """
 
 

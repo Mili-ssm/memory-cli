@@ -52,10 +52,6 @@ fn bare(text: &str) -> Result<String, Refused> {
     without_all_references(text).map_or_else(unjudged, Ok)
 }
 
-fn target_of<'a>(text: &'a str, r: &RefSpan) -> &'a str {
-    &text[r.label_end + 2..r.end - 1]
-}
-
 /// `document.source_numbers`: the place (from 1) of each note on the part's `Sources:` line, by its key.
 fn source_numbers(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
@@ -111,7 +107,7 @@ fn shown(unit: &str, numbers: &[String]) -> Result<String, Refused> {
         let label = &unit[r.start + 1..r.label_end];
         let seen = match numbers
             .iter()
-            .position(|key| *key == note_key(target_of(unit, r)))
+            .position(|key| *key == note_key(r.target(unit)))
         {
             None => format!("[{}]", if label.is_empty() { "note" } else { label }),
             Some(at) if r.trailing => format!("[{}]", at + 1),
@@ -212,11 +208,7 @@ fn guard_references(old: &str, new: &str) -> Result<(), Refused> {
 
 /// The file part of a reference target.
 fn file_part(text: &str, r: &RefSpan) -> String {
-    target_of(text, r)
-        .split('#')
-        .next()
-        .unwrap_or("")
-        .to_owned()
+    r.target(text).split('#').next().unwrap_or("").to_owned()
 }
 
 /// `_sentences`: the sentences of at least six words, white space collapsed and lower-cased.

@@ -5,13 +5,15 @@
 //! Reads `src/` as text, with `std` only. Every file or folder of `src/driver/` that is not a shared module is an
 //! entry. Rules it cannot see: a path through an alias (`use crate::driver as d; d::settle`), a glob
 //! (`driver::*`), a `super::super::super` path from a deeper folder, and a process started through a re-exported
-//! name other than `Command`.
+//! name other than `Command`, an `include!` of a `.rs` file from outside `src/driver/`. `clap::Command` (full
+//! path, or imported from clap in a file that does not import `std::process::Command` too) is not a process; an
+//! `include!` of a file that is not `.rs` is a breach, because the code it holds is not read.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The shared modules of `src/driver/`: the kit. Every other file or folder there is a driver entry.
-const SHARED: &[&str] = &["codex", "env", "jobs", "mem_child", "session"];
+const SHARED: &[&str] = &["codex", "env", "jobs", "mem_child", "paths", "session"];
 
 /// The entries an entry may use besides itself (`auto` runs synthesize, integrate and split in process).
 const MAY_USE: &[(&str, &[&str])] = &[("auto", &["synthesize", "integrate", "split"])];
@@ -110,10 +112,54 @@ fn names_after<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
     names
 }
 
-fn names_module(text: &str, module: &str) -> bool {
-    ["driver::", "super::super::"]
+/// Whether the file at `path` names the driver module `module`: through `driver::`, through `super::super::` from a
+/// folder of an entry, or through `super::` from the file of an entry that sits in `driver/` itself.
+fn names_module(path: &str, text: &str, module: &str) -> bool {
+    let beside_entries = path.matches('/').count() == 1;
+    let prefixes: &[&str] = if beside_entries {
+        &["driver::", "super::super::", "super::"]
+    } else {
+        &["driver::", "super::super::"]
+    };
+    prefixes
         .iter()
         .any(|prefix| names_after(text, prefix).contains(&module))
+}
+
+/// Whether `text` imports clap's `Command`: `use clap::Command`, or `Command` in a `use clap::{...}` list.
+fn imports_clap_command(text: &str) -> bool {
+    names_after(text, "use clap::").contains(&"Command")
+}
+
+/// Whether `text` also imports `std::process::Command`, in any scope: a bare `Command` may then be the process.
+fn imports_process_command(text: &str) -> bool {
+    names_after(text, "use std::process::").contains(&"Command")
+}
+
+/// The uses of `token` in `text` that can start a process: a `Command` path through clap, or a bare `Command` in a
+/// file that imports clap's, is the argument parser.
+fn uses_of(text: &str, token: &str) -> usize {
+    let bare_is_clap = token.starts_with("Command")
+        && imports_clap_command(text)
+        && !imports_process_command(text);
+    text.match_indices(token)
+        .filter(|(at, _)| {
+            let through_clap = text[..*at].ends_with("clap::");
+            !(through_clap || bare_is_clap && !text[..*at].ends_with("::"))
+        })
+        .count()
+}
+
+/// Whether `text` has an `include!` of a file that is not `.rs`: the check reads only `.rs` files, so the code it
+/// holds would escape both rules.
+fn includes_unread_file(text: &str) -> bool {
+    text.match_indices("include!(").any(|(at, _)| {
+        let rest = &text[at + "include!(".len()..];
+        !rest.trim_start().starts_with('"')
+            || rest
+                .split_once(')')
+                .is_none_or(|(argument, _)| !argument.trim_end().ends_with(".rs\""))
+    })
 }
 
 /// The breaches of both rules in `files`.
@@ -132,13 +178,13 @@ fn violations(files: &[(String, String)]) -> Vec<String> {
                 .find(|e| e.0 == entry)
                 .map_or(&[][..], |e| e.1);
             for other in &entries {
-                if *other != entry && !allowed.contains(other) && names_module(text, other) {
+                if *other != entry && !allowed.contains(other) && names_module(path, text, other) {
                     found.push(format!("{path}: driver {entry} uses driver {other}"));
                 }
             }
         }
         for (token, home) in ONLY_IN {
-            let uses = text.matches(token).count();
+            let uses = uses_of(text, token);
             let allowed = EXCEPTIONS
                 .iter()
                 .find(|e| e.0 == *token && e.1 == path)
@@ -151,6 +197,11 @@ fn violations(files: &[(String, String)]) -> Vec<String> {
             } else {
                 format!("{path}: `{token}` used {uses} times, {allowed} allowed")
             });
+        }
+        if includes_unread_file(text) {
+            found.push(format!(
+                "{path}: `include!` of a file that is not .rs is not read"
+            ));
         }
     }
     found
@@ -202,6 +253,26 @@ fn the_check_names_a_breach_of_either_rule() {
             "use std::process::Command as Cmd;\nCmd::new(\"x\")",
         ),
         file("driver/new_entry/run.rs", "use crate::driver::settle::run;"),
+        file(
+            "driver/research/parser.rs",
+            "use clap::Command;\nCommand::new(\"x\"); clap::Command::new(\"y\");",
+        ),
+        file(
+            "driver/research/grouped.rs",
+            "use clap::{Arg, Command};\nCommand::new(\"x\");",
+        ),
+        file("driver/research/full.rs", "clap::Command::new(\"y\")"),
+        file(
+            "driver/research/both.rs",
+            "use clap::Command;\nCommand::new(\"p\"); std::process::Command::new(\"q\");",
+        ),
+        file(
+            "driver/research/scoped.rs",
+            "use clap::Command;\nfn run() { use std::process::Command; Command::new(\"x\"); }",
+        ),
+        file("driver/settle.rs", "use super::synthesize::topics;"),
+        file("driver/settle/inc.rs", "include!(\"kit.inc\");"),
+        file("driver/settle/part.rs", "include!(\"part.rs\");"),
         file("driver/mem_child.rs", "Command::new(exe)"),
         file(
             "driver/settle/self_check.rs",
@@ -222,6 +293,10 @@ fn the_check_names_a_breach_of_either_rule() {
             "driver/research/run.rs: `Command::new` belongs in driver/mem_child.rs",
             "driver/research/alias.rs: `Command as` belongs in driver/mem_child.rs",
             "driver/new_entry/run.rs: driver new_entry uses driver settle",
+            "driver/research/both.rs: `Command::new` belongs in driver/mem_child.rs",
+            "driver/research/scoped.rs: `Command::new` belongs in driver/mem_child.rs",
+            "driver/settle.rs: driver settle uses driver synthesize",
+            "driver/settle/inc.rs: `include!` of a file that is not .rs is not read",
             "driver/settle/self_check.rs: `Command::new` used 2 times, 1 allowed",
             "driver.rs: `Command::new` used 2 times, 1 allowed",
         ]
@@ -235,7 +310,7 @@ fn every_exception_still_matches_a_use() {
         let found = files
             .iter()
             .find(|(p, _)| p == path)
-            .map_or(0, |(_, text)| text.matches(token).count());
+            .map_or(0, |(_, text)| uses_of(text, token));
         assert_eq!(
             found, *uses,
             "the exception for {token} in {path} ({why}) allows {uses} uses: update or remove it"

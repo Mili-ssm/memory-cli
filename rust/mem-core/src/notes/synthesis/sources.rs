@@ -37,7 +37,7 @@ const SOURCES: &str = "Sources:";
 const UNJUDGED: &str = "a part this port does not judge";
 
 /// `[label](target)` as `document._LINK` finds it: the byte range of each match and its target.
-pub(super) fn links(line: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+pub(crate) fn links(line: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(open) = line[at..].find('[').map(|n| n + at) {
@@ -62,7 +62,7 @@ fn link_at(line: &str, open: usize) -> Option<(usize, &str)> {
 }
 
 /// `units._relative`: not an anchor, a `mailto:` or a link with a scheme.
-pub(super) fn is_relative(target: &str) -> bool {
+pub(crate) fn is_relative(target: &str) -> bool {
     if target.starts_with('#') || target.starts_with("mailto:") {
         return false;
     }
@@ -210,11 +210,6 @@ fn no_nul(file: &str) -> Result<(), Refused> {
     Ok(())
 }
 
-/// The target of the reference `span` of `text`.
-fn target_of<'a>(text: &'a str, span: &references::RefSpan) -> &'a str {
-    &text[span.label_end + 2..span.end - 1]
-}
-
 /// `document._unlisted_problems` and `_orphan_problems` for a part with `[` in its body: the references on no
 /// `Sources:` line and those with no sentence. `Unjudged` for a target this port cannot resolve, or one that a second unquoting would change.
 fn reference_problems(
@@ -228,7 +223,7 @@ fn reference_problems(
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for span in &every {
-        let file = references::unquoted_file(target_of(text, span));
+        let file = references::unquoted_file(span.target(text));
         if seen.contains(&file) {
             continue;
         }
@@ -247,7 +242,7 @@ fn reference_problems(
         .iter()
         .filter(|span| found.orphan_starts.contains(&span.start))
     {
-        let file = references::unquoted_file(target_of(text, span));
+        let file = references::unquoted_file(span.target(text));
         if !seen.contains(&file) {
             out.push(format!(
                 "reference {file} has no sentence before it on its line: a reference stands after the sentence it supports, on the same line"

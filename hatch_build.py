@@ -15,8 +15,8 @@ from pathlib import Path
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
-# the `[[bin]]` targets of the `mem` crate: `mem-settle` replaces the Python console script
-BINARIES = ("mem", "mem-settle")
+# the `[[bin]]` targets of the `mem` crate: `mem-settle` and `mem-synthesize` replace the Python console scripts
+BINARIES = ("mem", "mem-settle", "mem-synthesize")
 
 MACOS_DEPLOYMENT_TARGET = (
     "11.0"  # the oldest macOS on Apple silicon; also the floor for the x86_64 wheel

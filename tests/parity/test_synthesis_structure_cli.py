@@ -825,6 +825,22 @@ def test_refs_refuses_before_any_change_as_python_does(args, setup, rig):
     assert code != 0 and err.startswith("mem: ") and not out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [UNITS.replace("\n", "\r\n"), UNITS.replace("Caches evict", "Caches\revict")],
+    ids=["crlf", "lone-cr-in-a-part"],
+)
+def test_refs_refuses_a_synthesis_with_carriage_returns(text, rig):
+    args, proposals = refs(f"facts | 2 | add {ARC}")
+
+    def setup(work: Path) -> None:
+        proposals(work)
+        stored("syntheses/units.md", text)(work)
+
+    _, err = refused(rig, args, setup=setup)
+    assert err == "mem: units.md has CRLF line ends: convert it to LF first\n"
+
+
 def test_a_proposal_that_would_break_the_part_is_refused_alone(rig):
     # a part whose only listed note is removed from the Sources line by nothing: the checks refuse nothing here, so
     # the shape that breaks it is a reference to a note the part lists but the store lacks

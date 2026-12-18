@@ -42,7 +42,7 @@ RUST_ONLY_MODE = "rust-only"  # `rust` with no `mem-py` beside the binary
 RUST_BINARIES = hatch_binaries.read()  # `hatch_build.BINARIES`
 # Driver binaries that are written and tested but not registered (not in `BINARIES`, `NATIVE_ENTRIES` or the wheel):
 # the harness builds and lays them out, and only `mem_command(entry, native=True)` reaches one; every other caller
-# still gets Python for that entry. A binary leaves this list when its last pull request registers it. None now.
+# still gets Python for that entry. A binary leaves this list when its last pull request registers it. Now: none.
 UNROUTED_BINARIES: tuple[str, ...] = ()
 STARTS_LOG = (
     "starts.log"  # the Python starts of the Windows driver install (`support.driver_install`)
@@ -231,6 +231,9 @@ def _lay_out(folder: str, binaries: dict[str, Path], launcher: Path | None) -> N
         driver_install.create(Path(folder) / "venv", Path(folder) / STARTS_LOG)
     for name, binary in binaries.items():
         shutil.copy2(binary, _binary_path(folder, name))
+    if os.name == "nt" and len(binaries) > 1 and "mem" in binaries:
+        # the drivers look for `mem` beside them, where an install has it
+        shutil.copy2(binaries["mem"], Path(folder, "venv", "Scripts"))
     if launcher:
         shutil.copy2(launcher, folder)
 

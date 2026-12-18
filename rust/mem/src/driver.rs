@@ -12,8 +12,10 @@ mod codex;
 mod env;
 mod jobs;
 mod mem_child;
+mod paths;
 mod session;
 pub mod settle;
+pub mod synthesize;
 
 use crate::{fallback, installation};
 use mem_core::config::Env;
@@ -29,6 +31,15 @@ pub(crate) type Step<T> = Result<T, PyError>;
 /// An I/O error on `path` as the `OSError` Python raises for it.
 pub(crate) fn os(path: &Path) -> impl Fn(std::io::Error) -> PyError + '_ {
     move |error| io_error(path, &error)
+}
+
+/// The exit code of a refusal: a form or a store the driver does not take.
+pub(crate) const EXIT_USAGE: i32 = 2;
+
+/// `<name>: <message>` on stderr, and the exit code of a refusal.
+pub(crate) fn refuse(name: &str, message: &str) -> i32 {
+    mem_core::platform::text_mode::write_stderr(&format!("{name}: {message}\n"));
+    EXIT_USAGE
 }
 
 const EXIT_FAILURE: i32 = 1;
