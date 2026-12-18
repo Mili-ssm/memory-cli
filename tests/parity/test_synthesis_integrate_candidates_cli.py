@@ -423,6 +423,19 @@ BROKEN_STORES = {
         CANDIDATES,
         store_file("knowledge/queue/n1.md", note("A claim").replace("[queue]", "")),
     ),
+    # Python iterates whatever YAML gives: a number refuses (`TypeError`), a map gives its keys, a list its items
+    **{
+        f"a-note-with-topics-{name}": (
+            CANDIDATES,
+            store_file("knowledge/queue/n1.md", note("A claim").replace("[queue]", value)),
+        )
+        for name, value in {
+            "an-int": "1",
+            "a-float": "1.5",
+            "a-map": "{queue: x, 1: y}",
+            "a-nested-list": "[[queue]]",
+        }.items()
+    },
 }
 
 
