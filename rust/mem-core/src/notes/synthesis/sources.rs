@@ -210,11 +210,6 @@ fn no_nul(file: &str) -> Result<(), Refused> {
     Ok(())
 }
 
-/// The target of the reference `span` of `text`.
-fn target_of<'a>(text: &'a str, span: &references::RefSpan) -> &'a str {
-    &text[span.label_end + 2..span.end - 1]
-}
-
 /// `document._unlisted_problems` and `_orphan_problems` for a part with `[` in its body: the references on no
 /// `Sources:` line and those with no sentence. `Unjudged` for a target this port cannot resolve, or one that a second unquoting would change.
 fn reference_problems(
@@ -228,7 +223,7 @@ fn reference_problems(
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for span in &every {
-        let file = references::unquoted_file(target_of(text, span));
+        let file = references::unquoted_file(span.target(text));
         if seen.contains(&file) {
             continue;
         }
@@ -247,7 +242,7 @@ fn reference_problems(
         .iter()
         .filter(|span| found.orphan_starts.contains(&span.start))
     {
-        let file = references::unquoted_file(target_of(text, span));
+        let file = references::unquoted_file(span.target(text));
         if !seen.contains(&file) {
             out.push(format!(
                 "reference {file} has no sentence before it on its line: a reference stands after the sentence it supports, on the same line"

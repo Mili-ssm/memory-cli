@@ -7,7 +7,7 @@ use crate::py::json::value::{PyValue, parse_value_state};
 use std::collections::BTreeMap;
 
 /// The done list: a JSON object of objects of objects of fingerprints.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Done(Vec<(String, PyValue)>);
 
 /// Why a file is no done list.
@@ -38,7 +38,7 @@ fn is_done_shape(stores: &[(String, PyValue)]) -> bool {
     })
 }
 
-/// `load_done`'s reading of a file's text (a missing file is [`Done::default`]).
+/// `load_done`'s reading of a file's text (a file that is not there is [`Done::absent`]).
 ///
 /// # Errors
 /// [`Unreadable`] when Python gives `({}, False)`, or when this model cannot hold what Python reads.
@@ -70,6 +70,13 @@ fn entry<'a>(pairs: &'a mut Vec<(String, PyValue)>, key: &str) -> &'a mut Vec<(S
 }
 
 impl Done {
+    /// The list of a file that is really not there. Only this and [`parse_done`] make a `Done`, so a file that could
+    /// not be read is never saved over (`save_done` refuses it).
+    #[must_use]
+    pub const fn absent() -> Self {
+        Self(Vec::new())
+    }
+
     /// The file `save_done` writes: the list with the part entries of one synthesis merged in, as
     /// `json.dumps(data, indent=1, sort_keys=True) + "\n"`.
     #[must_use]

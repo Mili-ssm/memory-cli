@@ -18,11 +18,6 @@ pub struct Unit {
     pub refs: Vec<String>,
 }
 
-/// The target of a reference link `[label](target)`.
-fn target_of<'a>(text: &'a str, r: &RefSpan) -> &'a str {
-    &text[r.label_end + 2..r.end - 1]
-}
-
 fn owned_by(found: &Found, (a, b): (usize, usize)) -> Vec<&RefSpan> {
     found
         .refs
@@ -43,10 +38,7 @@ pub fn units(text: &str) -> Vec<Unit> {
             let refs = owned_by(&found, span);
             Unit {
                 n: at + 1,
-                refs: refs
-                    .iter()
-                    .map(|r| unquoted_file(target_of(text, r)))
-                    .collect(),
+                refs: refs.iter().map(|r| unquoted_file(r.target(text))).collect(),
                 plain: without_references(text, span, refs),
             }
         })

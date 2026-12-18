@@ -9,7 +9,9 @@ use mem_core::synthesize::done::{Done, parse_done};
 use mem_core::synthesize::report::{
     NoteState, RefKind, Report, parse_report, ref_lines, scope_text,
 };
-use mem_core::synthesize::sections::{changed_outside, parts_of, resolve_parts, split_parts};
+use mem_core::synthesize::sections::{
+    Number, changed_outside, load_error, parts_of, resolve_parts, split_parts,
+};
 use mem_core::synthesize::select::{Selected, input_notes, input_units, select};
 use mem_core::synthesize::summary::{Session, summary};
 use mem_core::synthesize::table::MemCheck;
@@ -44,9 +46,20 @@ fn text(v: &Value) -> &str {
     v.as_str().expect("a string")
 }
 
-/// An integer as the golden holds it: past 63 bits it is `{"big": true}` (the port saturates).
-fn num(n: i128) -> Value {
-    i64::try_from(n).map_or_else(|_| json!({"big": true}), Value::from)
+/// An integer as the golden holds it: past 63 bits it is `{"big": "<digits>"}`.
+fn num(n: &Number) -> Value {
+    n.as_str()
+        .parse::<i64>()
+        .map_or_else(|_| json!({"big": n.as_str()}), Value::from)
+}
+
+/// The number the golden holds.
+fn number_of(v: &Value) -> Number {
+    let digits = v["big"].as_str().map_or_else(
+        || v.as_i64().expect("an integer").to_string(),
+        str::to_owned,
+    );
+    Number::parse(&digits).expect("digits")
 }
 
 type Save = (String, String, Vec<(String, String)>);
@@ -71,13 +84,13 @@ fn report_json(r: &Report) -> Value {
         })
         .collect();
     json!({
-        "checked": num(r.checked),
-        "unsupported": num(r.unsupported),
+        "checked": num(&r.checked),
+        "unsupported": num(&r.unsupported),
         "notes": notes,
         "claims": r.claims.iter().map(|c| json!({"part": c.part, "start": c.start, "kind": c.kind, "note": c.note, "fix": c.fix})).collect::<Vec<_>>(),
         "parts": strings(&r.parts),
         "refs": r.refs.iter().map(|x| json!({
-            "part": x.part, "number": num(x.number),
+            "part": x.part, "number": num(&x.number),
             "kind": if x.kind == RefKind::Missing { "missing" } else { "wrong" },
             "current": x.current, "target": x.target,
         })).collect::<Vec<_>>(),
@@ -134,12 +147,28 @@ fn selected_json(chosen: &[Selected]) -> Value {
     )
 }
 
+/// Corpus texts whose load error the port cannot word (`load_error` is `Err(Unjudged)`), by place in the corpus.
+/// 22: an undefined alias (`ComposerError`); 23: a Python tag (`ConstructorError`); 27: an impossible date
+/// (`ValueError`). PyYAML certainly refuses all three, so `parts_of` still answers (no parts) and only the
+/// wording is lost: the driver words the refusal itself. 34: `!!binary` with bad data, a tag PyYAML builds a value
+/// from, which this loader does not: see `UNJUDGED`.
+const UNWORDED: [usize; 4] = [22, 23, 27, 34];
+
+/// Corpus texts the port cannot judge at all (`parts_of` is `Err(Unjudged)`): frontmatter with a tag PyYAML builds
+/// a value from (`!!binary`, `!!set`, `!!omap`, `!!pairs`). The driver refuses the synthesis as unreadable and
+/// writes nothing; nothing ordinary (CRLF, a lone CR, accents, code fences, links, bad YAML or dates) is here.
+const UNJUDGED: [usize; 1] = [34];
+
 #[test]
 fn syntheses_give_the_parts_units_and_input_files_python_gives() {
     let resolve = |t: &str| format!("/R/{t}");
-    let mut unjudged = Vec::new();
+    let (mut unworded, mut unjudged) = (Vec::new(), Vec::new());
     for (at, case) in list("syntheses").iter().enumerate() {
         let input = text(&case["text"]);
+        match load_error(input) {
+            Ok(error) => assert_eq!(json!(error), case["error"], "case {at}"),
+            Err(_) => unworded.push(at),
+        }
         let Ok(parts) = parts_of(input) else {
             unjudged.push(at);
             continue;
@@ -153,19 +182,11 @@ fn syntheses_give_the_parts_units_and_input_files_python_gives() {
             continue;
         };
         let done = BTreeMap::from([(first.handle.clone(), first.fingerprint.clone())]);
-        let later: Vec<&str> = select(&parts, &done)
-            .iter()
-            .map(|p| p.handle.clone())
-            .collect::<Vec<_>>()
-            .iter()
-            .map(|_| "")
-            .collect();
         let handles: Vec<String> = select(&parts, &done)
             .into_iter()
             .map(|p| p.handle)
             .collect();
         assert_eq!(json!(handles), case["select_done"], "case {at}");
-        let _ = later;
         for (key, picked) in [
             ("input_last", &chosen[chosen.len() - 1..]),
             ("input_all", &chosen[..]),
@@ -182,10 +203,8 @@ fn syntheses_give_the_parts_units_and_input_files_python_gives() {
             );
         }
     }
-    assert!(
-        unjudged.len() <= 3,
-        "texts the port leaves to Python: {unjudged:?}"
-    );
+    assert_eq!(unworded, UNWORDED, "load errors the port cannot word");
+    assert_eq!(unjudged, UNJUDGED, "texts the port cannot judge");
 }
 
 #[test]
@@ -218,8 +237,21 @@ fn part_checks_follow_python() {
             .map(|p| text(p).to_owned())
             .collect();
         let got = changed_outside(text(&case["before"]), text(&case["after"]), &allowed);
-        assert_eq!(json!(got), case["out"], "{allowed:?}");
+        if case["repeated"] == json!(false) {
+            assert_eq!(json!(got), case["out"], "{case}");
+            continue;
+        }
+        // Python keeps the last text of a repeated handle; the port also sees a change among the earlier ones.
+        let python: Vec<String> = serde_json::from_value(case["out"].clone()).unwrap();
+        assert!(python.iter().all(|h| got.contains(h)), "{case}");
     }
+    let (before, after) = ("## a\nx\n## a\ny\n", "## a\nx2\n## a\ny\n");
+    assert_eq!(changed_outside(before, after, &[]), ["a"]);
+    let allowed = ["a".to_owned()];
+    assert_eq!(
+        changed_outside(before, after, &allowed),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -229,7 +261,7 @@ fn answers_parse_as_python_parses_them() {
         let found: Vec<Value> = got
             .found
             .iter()
-            .map(|(p, n, t)| json!([p, num(*n), t]))
+            .map(|(p, n, t)| json!([p, num(n), t]))
             .collect();
         let expected = json!([found, got.unreadable, got.repeated, got.nothing]);
         assert_eq!(expected, case["out"], "{:?}", case["text"]);
@@ -265,7 +297,7 @@ fn the_done_list_reads_and_saves_as_python_does() {
         }
     }
     assert_eq!(
-        Done::default().saved("s", "a", &[]),
+        Done::absent().saved("s", "a", &[]),
         "{\n \"s\": {\n  \"a\": {}\n }\n}\n"
     );
 }
@@ -409,14 +441,14 @@ fn proposals_and_summaries_follow_python() {
         })
         .collect();
     for run in case["runs"].as_array().unwrap() {
-        let found: Vec<(String, i128, String)> = run["found"]
+        let found: Vec<(String, Number, String)> = run["found"]
             .as_array()
             .unwrap()
             .iter()
             .map(|f| {
                 (
                     text(&f[0]).to_owned(),
-                    i128::from(f[1].as_i64().unwrap()),
+                    number_of(&f[1]),
                     text(&f[2]).to_owned(),
                 )
             })
@@ -453,15 +485,18 @@ fn proposals_and_summaries_follow_python() {
             has_result: s["has_result"] == json!(true),
             error: s["error"] == json!(true),
         });
-        let out = &case["out"];
-        assert_eq!(json!(got.ok), out["ok"]);
+        let costs: serde_json::Map<String, Value> = got
+            .costs
+            .iter()
+            .map(|(k, v)| (k.clone(), json!(v)))
+            .collect();
         assert_eq!(
-            (json!(got.role), json!(got.cost), json!(got.writes)),
-            (
-                out["role"].clone(),
-                out["cost"].clone(),
-                out["writes"].clone()
-            )
+            json!({
+                "role": got.role, "model": got.model, "costs": costs, "cost": got.cost, "wall": got.wall,
+                "writes": got.writes, "write_errors": got.write_errors, "denied": got.denied,
+                "tool_errors": got.tool_errors, "ok": got.ok,
+            }),
+            case["out"]
         );
     }
 }

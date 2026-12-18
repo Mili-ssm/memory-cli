@@ -46,6 +46,13 @@ pub(crate) struct RefSpan {
     pub trailing: bool,
 }
 
+impl RefSpan {
+    /// The target of this reference link in `text`: `[label](target)` with `label_end` at the `]`.
+    pub(crate) fn target<'a>(&self, text: &'a str) -> &'a str {
+        &text[self.label_end + 2..self.end - 1]
+    }
+}
+
 /// `[label](target)` at `open` (`units._REF_LINK`): where it ends and its target.
 pub(super) fn link_at(raw: &str, open: usize) -> Option<(usize, &str)> {
     let close = open + raw[open..].find(']')?;

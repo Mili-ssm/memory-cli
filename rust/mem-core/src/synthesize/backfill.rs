@@ -1,6 +1,7 @@
 //! The backfill's rows and table, and the lines it proposes (`backfill.py` `_backfill_row`, `backfill_table`,
 //! `_unit_text`, `_proposals`).
 
+use super::sections::Number;
 use super::select::Selected;
 use super::table::{MemCheck, aligned};
 use crate::py;
@@ -97,15 +98,11 @@ pub fn backfill_table(rows: &[BackfillRow]) -> String {
 }
 
 /// `_unit_text`: the plain text of unit `number` of `part`, `?` when the part or the unit is not there.
-fn unit_text<'a>(chosen: &'a [Selected], part: &str, number: i128) -> &'a str {
+fn unit_text<'a>(chosen: &'a [Selected], part: &str, number: &Number) -> &'a str {
     chosen
         .iter()
         .find(|p| p.handle == part)
-        .and_then(|p| {
-            p.units
-                .iter()
-                .find(|u| i128::try_from(u.n).is_ok_and(|n| n == number))
-        })
+        .and_then(|p| p.units.iter().find(|u| number.place() == Some(u.n)))
         .map_or("?", |u| &u.plain)
 }
 
@@ -123,12 +120,16 @@ pub struct Proposals {
 /// `_proposals`: the proposal lines of the answer's `(part, number, target)` entries, and the `none` ones counted
 /// and logged with the text of their unit.
 #[must_use]
-pub fn proposals(handle: &str, chosen: &[Selected], found: &[(String, i128, String)]) -> Proposals {
+pub fn proposals(
+    handle: &str,
+    chosen: &[Selected],
+    found: &[(String, Number, String)],
+) -> Proposals {
     let mut out = Proposals::default();
     for (part, number, target) in found {
         if target == "none" {
             out.none += 1;
-            let text = py::squash(unit_text(chosen, part, *number));
+            let text = py::squash(unit_text(chosen, part, number));
             out.logs
                 .push(format!("{handle}: none: {part} | {number} | {text}"));
         } else {

@@ -2,7 +2,7 @@
 //! checker wrote; the caller reads the file.
 
 use super::pipe::fields;
-use super::sections::{is_digit, number, section_handle};
+use super::sections::{Number, is_digit, section_handle};
 use crate::py;
 
 /// One unsupported claim (`CLAIM_LINE`), the part as a handle.
@@ -26,7 +26,7 @@ pub enum RefKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefRow {
     pub part: String,
-    pub number: i128,
+    pub number: Number,
     pub kind: RefKind,
     /// The wrong target; none for a missing one.
     pub current: Option<String>,
@@ -44,8 +44,8 @@ pub enum NoteState {
 /// The checker's report (`parse_report`'s dict).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
-    pub checked: i128,
-    pub unsupported: i128,
+    pub checked: Number,
+    pub unsupported: Number,
     /// Note path from `knowledge/` on to its state, in order of first appearance, the last state of a repeat.
     pub notes: Vec<(String, NoteState)>,
     pub claims: Vec<Claim>,
@@ -97,7 +97,7 @@ fn ref_row(s: &str) -> Option<RefRow> {
     // `(?P<target>[^|\n]*?)\s*$`
     (!tail.contains('|')).then(|| RefRow {
         part: reported_handle(part),
-        number: number(digits),
+        number: Number::of(digits),
         kind,
         current,
         target: target(tail),
@@ -194,7 +194,7 @@ fn digits(s: &str) -> Option<(&str, &str)> {
 
 /// `COUNTS.fullmatch(line)`: `COUNTS: checked=N unsupported=M` with an optional `used=U unused=V`; the numbers
 /// of the first two.
-fn counts(line: &str) -> Option<(i128, i128)> {
+fn counts(line: &str) -> Option<(Number, Number)> {
     let (checked, rest) = digits(line.strip_prefix("COUNTS: checked=")?)?;
     let (unsupported, rest) = digits(rest.strip_prefix(" unsupported=")?)?;
     let blank = |s: &str| s.chars().all(py::is_space);
@@ -203,7 +203,8 @@ fn counts(line: &str) -> Option<(i128, i128)> {
         let (_, rest) = digits(rest.strip_prefix(" unused=")?)?;
         Some(rest)
     };
-    (blank(rest) || used().is_some_and(blank)).then(|| (number(checked), number(unsupported)))
+    (blank(rest) || used().is_some_and(blank))
+        .then(|| (Number::of(checked), Number::of(unsupported)))
 }
 
 /// `parse_report(path)` for the text of the file the checker wrote (read in text mode: `\r\n` and `\r` are `\n`): its last `COUNTS` line, the `PARTS` line, the claim lines,
@@ -226,7 +227,7 @@ pub fn parse_report(text: &str) -> Option<Report> {
     if claims.is_empty() && (!refs.is_empty() || ref_malformed > 0) {
         // A checker that counted its reference problems as unsupported lists no claim: nothing is there to fix or
         // delete, and the delete-only step must not run for it.
-        unsupported = 0;
+        unsupported = Number::of("0");
     }
     Some(Report {
         checked,

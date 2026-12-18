@@ -46,7 +46,8 @@ mod verdict;
 
 pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
-pub(crate) use self::covered::broken_reason;
+pub use self::covered::Unjudged;
+pub(crate) use self::covered::{broken_reason, frontmatter_refused};
 pub use self::detach::{DetachRequest, detach_note};
 pub(in crate::notes) use self::findings::{Superseded, section_messages};
 pub(in crate::notes) use self::guard::plain_shrink;

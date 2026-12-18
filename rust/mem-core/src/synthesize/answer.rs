@@ -1,13 +1,13 @@
 //! The reference session's answer (`references.py` `parse_answer`): `<part> | <number> | <path or none>` lines.
 
-use super::sections::{is_digit, number};
+use super::sections::{Number, is_digit};
 use crate::py;
 
 /// What the answer says (`references.Answer`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     /// (part, number, target or `none`), in order of first appearance without repeats.
-    pub found: Vec<(String, i128, String)>,
+    pub found: Vec<(String, Number, String)>,
     pub unreadable: usize,
     /// Readable lines dropped as repeats: found + unreadable + repeated = the non-blank, non-fence lines.
     pub repeated: usize,
@@ -91,7 +91,7 @@ pub fn parse_answer(answer: &str) -> Answer {
         readable += 1;
         let entry = (
             part.rsplit('#').next().unwrap_or("").to_owned(),
-            number(digits),
+            Number::of(digits),
             target,
         );
         if !found.contains(&entry) {

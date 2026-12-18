@@ -117,11 +117,6 @@ fn reference_key(target: &str) -> Option<String> {
     exact_key(&unquote(target.split('#').next().unwrap_or("")))
 }
 
-/// The target of a reference link in `text`: `[label](target)` with `label_end` at the `]`.
-fn target_of<'a>(text: &'a str, r: &RefSpan) -> &'a str {
-    &text[r.label_end + 2..r.end - 1]
-}
-
 /// `units.note_fingerprint`: the stamp of one note in a part. `u:` plus a hash of the sorted units that cite the
 /// note and the table rows, each as plain text with white space collapsed; the whole-part fingerprint for a note no
 /// unit cites. `target` is the note as a reference names it. `None` for a part not judged.
@@ -131,7 +126,7 @@ pub(in crate::notes) fn note_fingerprint(text: &str, target: &str) -> Option<Str
     let keys = found
         .refs
         .iter()
-        .map(|r| Some((r.start, reference_key(target_of(text, r))?)))
+        .map(|r| Some((r.start, reference_key(r.target(text))?)))
         .collect::<Option<HashMap<usize, String>>>()?;
     let owned = |(a, b): (usize, usize)| -> Vec<&RefSpan> {
         found

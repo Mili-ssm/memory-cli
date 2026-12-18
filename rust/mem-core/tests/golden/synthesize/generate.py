@@ -7,6 +7,7 @@ from the repository root writes the file; `--check` only compares.
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -67,6 +68,8 @@ REPORTS = [
     + "w" * 4000
     + "\nCOUNTS: checked=1 unsupported=1\n",
     "```\nCOUNTS: checked=1 unsupported=1\nPARTS: z\n```\nCOUNTS: checked=0 unsupported=0\n",
+    f"REF: alpha | 12345678901234567890 | missing | {A}\nREF: beta | 1234567890123456789012345678901234567890 | wrong {B} | {A}\nCOUNTS: checked=12345678901234567890123456789012345678901234567890 unsupported=1\n",
+    f"REF: alpha | 0000000000000000000000000000000000000000007 | missing | {A}\nREF: a | \u0661\u0662\u0663 | wrong {B} | none\nCOUNTS: checked=1 unsupported=1\n",
     "p | s | k | n | f | with | pipes\nREF: [a] | 1 | missing | (b)\nCOUNTS: checked=1 unsupported=1\n",
     "part | start | kind | note | fix\n  indented | start | kind | note | fix\nCOUNTS: checked=1 unsupported=2\n",
 ]
@@ -89,6 +92,7 @@ ANSWERS = [
     f"alpha | 1 | {A}\u2028beta | 2 | none\x0bgamma | 3 | x",
     "a#b#c | 1 | x\ns:s:t | 1 | y\nz`z | 1 | w\n",
     "alpha | 99999999999999999999999999999999999999999999 | x\n",
+    "alpha | 12345678901234567890 | x\nalpha | 1234567890123456789012345678901234567890 | none\nalpha | 0012 | y\nalpha | 12 | y\n",
     "alpha " + "x" * 3000 + " | 1 | x\n" + "y" * 8000,
     "\t\talpha\t|\t4\t|\tfoo.\n",
     "Nothing else\nalpha | 1 | x\n",
@@ -154,6 +158,31 @@ SYNTHESES = [
     "## Summary\n",
     "---\ntitle: T\n---\n## Summary\n",
     doc("## A\n\ntext\n\n## A\n\nagain\n\n## a\n\nthird\n"),
+    "---\rtitle: T\rtopics: [t]\rcreated: 2026-01-01\rupdated: 2026-01-02\r---\r\r## Summary\r\rS.\r",
+    "---\ntitle: T\rtopics: [t]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n",
+    "---\ntitle: T\ntopics: [t]\ncreated: 2026-01-01\r\nupdated: 2026-01-02\r\n---\n\n## Summary\n\nS.\n",
+    "---\ntitle: T\ntopics: [t]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n\nS.\n\n## A\n\nfoo\rbar. [l](../a.md)\n\nSources: [l](../a.md)\n",
+    "---\ntitle: @x\n---\n\n## Summary\n",
+    "---\ntitle: {a\n---\n\n## Summary\n",
+    "---\ntitle: *x\n---\n\n## Summary\n",
+    "---\ntitle: !!python/object:os.system x\n---\n\n## Summary\n",
+    "---\ntitle: &a T\ntopics: *a\n---\n\n## Summary\n",
+    "---\ntitle: T\ntitle: U\n---\n\n## Summary\n",
+    "---\n- a\n- b\n---\n\n## Summary\n",
+    "---\ntitle: T\ntopics: [t]\ncreated: 2026-02-30\nupdated: 2026-01-02\n---\n\n## Summary\n",
+    "---\ntitle: '\u00e9\n  x'\ntopics: [t]\n---\n\n## Summary\n",
+    "---\na: b: c\n---\n\n## Summary\n",
+    "---\ntitle: %x\n---\n\n## Summary\n",
+    "---\ntitle: |\n  x\n y\n---\n\n## Summary\n",
+    "---\n? a\n? b\n---\n\n## Summary\n",
+    '---\ntitle: T\ntopics: ["a", b,]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n',
+    "---\ntitle: !!binary x\n---\n\n## Summary\n",
+    '---\ntitle: "\\q"\n---\n\n## Summary\n',
+    "---\ntitle: T\ntopics: [t\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n",
+    '---\ntitle: "T\ntopics: [t]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n',
+    "---\ntitle: T\n\ttopics: [t]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n",
+    "---\ntitle: Caf\u00e9\ntopics: [t]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n\nS.\n",
+    "---\ntitle: T\ntopics: [t]\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\n## Summary\n\nS.\n\n## Code\n\n```\nx: [\n```\n\n[l](../a.md)\n",
     doc("##  Spaced   heading  \n\ntext.\n\nSources: experience 2026-01-01\n\n", "##\tTab\n\nx\n"),
 ]
 
@@ -168,6 +197,16 @@ SPLIT_PAIRS = [
     (12, 0),
     (0, 12),
     (14, 16),
+]
+# Pairs the guard sees through `read_text`: a lone CR that hides a new heading, and a rewrite of line ends only.
+GUARD_PAIRS = [
+    ("## a\nx\n", "## a\nx\r## new\ry\n"),
+    ("## a\nx\n## b\ny\n", "## a\r\nx\r\n## b\r\ny\r\n"),
+    ("## a\nx\n## b\ny\n", "## a\rx\r## b\ry\r"),
+    ("## a\nx\n## b\ny\n", "## a\rx\r## b\rz\r"),
+    ("## a\nx\n## a\ny\n", "## a\nx2\n## a\ny\n"),
+    ("## a\nx\n## a\ny\n", "## a\nx\n## a\ny2\n"),
+    ("## a\nx\n## a\ny\n", "## a\nx\n"),
 ]
 ALLOWED = [[], ["alpha"], ["beta", "gamma"], ["alpha", "beta", "gamma"]]
 
@@ -196,6 +235,18 @@ SAVES = [
     ("\u00e9", "\u65e5", {"\u00fc": "\ud83d\ude00"}),
     ("s", "a", {}),
 ]
+
+
+def read_text(text):
+    """What `Path.read_text` gives for the text: universal newlines, as the guard reads the fixer's file."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def has_repeated(text):
+    """Whether two parts of the text share a handle (`changed_outside` keeps only the last of them)."""
+    pieces = re.split(r"^(?=## )", read_text(text), flags=re.MULTILINE)[1:]
+    handles = [sp.section_handle(p.splitlines()[0][3:]) for p in pieces]
+    return len(handles) != len(set(handles))
 
 
 def parsed_report(text, tmp):
@@ -284,26 +335,30 @@ def run():  # ruff: ignore[complex-structure, too-many-locals, too-many-statemen
         "text": "x\x0c## Heading A\u2028## B\r\n## C\n",
         "out": sp.resolve_parts(["7-9", "9-9"], "x\x0c## Heading A\u2028## B\r\n## C\n"),
     })
-    splits = [{"text": t, "out": list(sp.split_parts(t).items())} for t in SYNTHESES]
+    splits = [{"text": t, "out": list(sp.split_parts(read_text(t)).items())} for t in SYNTHESES]
     splits += [
-        {"text": t, "out": list(sp.split_parts(t).items())}
+        {"text": t, "out": list(sp.split_parts(read_text(t)).items())}
         for t in [
             "## ",
             "## a\n## b\r\n## c",
             "x\n## a\x0bq\n",
             "## a\u2028## b\n## b\n",
             "\n\n## \u00e9\n",
+            "x\r## hidden\rbody\r",
+            "## a\r\nx\r\n## b\r\ny",
         ]
     ]
     cases["split_parts"] = splits
+    texts = [(SYNTHESES[a], SYNTHESES[b]) for a, b in SPLIT_PAIRS] + GUARD_PAIRS
     cases["changed_outside"] = [
         {
-            "before": SYNTHESES[a],
-            "after": SYNTHESES[b],
+            "before": before,
+            "after": after,
             "allowed": allowed,
-            "out": sp.changed_outside(SYNTHESES[a], SYNTHESES[b], allowed),
+            "out": sp.changed_outside(read_text(before), read_text(after), allowed),
+            "repeated": has_repeated(before) or has_repeated(after),
         }
-        for a, b in SPLIT_PAIRS
+        for before, after in texts
         for allowed in ALLOWED
     ]
     cases["answers"] = [{"text": t, "out": list(bf.parse_answer(t))} for t in ANSWERS]
@@ -446,6 +501,11 @@ def run():  # ruff: ignore[complex-structure, too-many-locals, too-many-statemen
             ("alpha", 99, "none"),
             ("gamma", 1, B),
         ],
+        [
+            ("alpha", 12345678901234567890, "none"),
+            ("beta", 1234567890123456789012345678901234567890, A),
+            ("alpha", 1234567890123456789012345678901234567890, "none"),
+        ],
         [],
         [("alpha", 3, "x")],
     ]
@@ -512,11 +572,11 @@ def part_of_text(text, tmp):
 
 
 def bigify(value):
-    """An integer past 63 bits as `{"big": true}`: the Rust side saturates it, and JSON readers lose it."""
+    """An integer past 63 bits as `{"big": "<digits>"}`: JSON readers lose it."""
     if isinstance(value, bool):
         return value
     if isinstance(value, int) and abs(value) >= 2**63:
-        return {"big": True}
+        return {"big": str(value)}
     if isinstance(value, dict):
         return {k: bigify(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
