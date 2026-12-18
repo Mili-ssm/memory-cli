@@ -14,6 +14,7 @@ mod jobs;
 mod mem_child;
 mod session;
 pub mod settle;
+pub mod synthesize;
 
 use crate::{fallback, installation};
 use mem_core::config::Env;

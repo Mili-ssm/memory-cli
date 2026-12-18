@@ -56,6 +56,31 @@ pub(crate) fn answer_line(answer: &Value) -> Step<String> {
     ))
 }
 
+/// A model's answer as text, for the Python method (`strip`) the caller calls on it: the `AttributeError` Python raises
+/// for an answer that is no text.
+pub(crate) fn answer_text<'a>(answer: &'a Value, method: &str) -> Step<&'a str> {
+    if let Value::String(text) = answer {
+        return Ok(text);
+    }
+    Err(PyError::new(
+        "AttributeError",
+        format!("'{}' object has no attribute '{method}'", type_name(answer)),
+    ))
+}
+
+/// `type(value).__name__` of the Python value a JSON value becomes.
+pub(crate) fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::String(_) => "str",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() => "float",
+        Value::Number(_) => "int",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+        Value::Null => "NoneType",
+    }
+}
+
 /// `True` or `False`, as Python prints a flag.
 pub(crate) fn python_bool(flag: bool) -> &'static str {
     if flag { "True" } else { "False" }
