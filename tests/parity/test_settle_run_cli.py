@@ -731,13 +731,12 @@ def test_an_interrupted_run_kills_its_session_and_leaves_python_s_state(tmp_path
 
 
 @pytest.mark.skipif(WINDOWS, reason="a POSIX signal")
-@pytest.mark.parametrize(
-    ("sig", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)]
-)
-def test_the_rust_driver_ends_its_session_on_each_signal(tmp_path, tools, sig, code):
+@pytest.mark.parametrize(("name", "code"), [("SIGINT", 130), ("SIGTERM", 143), ("SIGHUP", 129)])
+def test_the_rust_driver_ends_its_session_on_each_signal(tmp_path, tools, name, code):
     """Python dies at once on SIGTERM and SIGHUP and leaves the session running; the Rust driver ends it."""
     _, rs = rw.seeded(tmp_path, tools)
-    ended = interrupted_run(rs, sig)
+    # by name: Windows has no SIGHUP, and a parametrize list is read at import
+    ended = interrupted_run(rs, getattr(signal, name))
     assert (ended.code, ended.session_gone, ended.lock_free) == (code, True, True)
     assert ended.left["status"]["state"] == "running"
 
