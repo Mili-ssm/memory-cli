@@ -2,6 +2,7 @@
 //! again while it exits busy on the write lock.
 
 use super::jobs::truncate_failure;
+use mem_core::platform::interrupt;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
@@ -48,8 +49,12 @@ impl Mem<'_> {
     /// `mem_child.mem`: `args` is the argv after `mem`; `MEM_STORE` names the store, whatever `env` holds.
     ///
     /// # Errors
-    /// `OSError: mem could not run` when the binary cannot start.
+    /// `KeyboardInterrupt` once an interrupt is pending; `OSError: mem could not run` when the binary cannot start.
     pub(crate) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
+        // no new child once an interrupt is pending; the run unwinds and `start` tells it from a failure
+        if let Err(error) = interrupt::check() {
+            return Err(PyError::new("KeyboardInterrupt", error.to_string()));
+        }
         run_retrying(|| self.once(args), |done| done.code, |_| {}, sleep)
             .ok_or_else(|| PyError::new("OSError", "mem could not run"))
     }
