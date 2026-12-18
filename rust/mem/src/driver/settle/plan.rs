@@ -3,35 +3,22 @@
 //! (environment, files) and writes nothing; `None` hands the call to Python.
 
 use super::cli::Args;
+use crate::driver::env::{self, Package};
 use crate::driver::jobs::{self, json::Json};
-use crate::fallback;
-use crate::installation;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
 use mem_core::headless::mem_child_env;
-use mem_core::platform::{executables, files};
+use mem_core::platform::executables;
 use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// `SESSION_VARS`: left over from the session that started this process; the run drops them.
-const SESSION_VARS: [&str; 8] = [
-    "CLAUDE_ENV_FILE",
-    "CLAUDE_PLUGIN_ROOT",
-    "CLAUDE_PLUGIN_DATA",
-    "CLAUDE_PROJECT_DIR",
-    "CLAUDE_PID",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_MESSAGING_SOCKET",
-    "CLAUDE_CODE_MESSAGING_TOKEN",
-];
 /// The brief inside the Python package, which Python reads at run time (`SYNTHESIZE_BRIEFS`).
 const BRIEF_PATH: &str = "memory_cli/synthesize/briefs/settle-brief.md";
 /// The same brief embedded when the binary is built (the wheel is built from the same tree), for a run with no
 /// Python installation beside the binary; with one, its own copy is read, as Python does.
 const BRIEF: &str = include_str!("../../../../../memory_cli/synthesize/briefs/settle-brief.md");
-const LOCK_NAME: &str = "run.lock";
 
 /// The store a call is about.
 pub(super) enum Store {
@@ -116,16 +103,7 @@ pub(super) struct RunPlan {
 /// answers before its pop loop) the session's leftovers dropped;
 /// `None` when a variable is not UTF-8 (Python passes it on as it is).
 fn process_env(args: &Args, dry: bool) -> Option<HashMap<String, String>> {
-    Some(pinned(process_vars()?, args.runner.as_deref(), dry))
-}
-
-/// `dict(os.environ)`; `None` when a variable is not UTF-8.
-pub(super) fn process_vars() -> Option<HashMap<String, String>> {
-    let mut vars = HashMap::new();
-    for (name, value) in std::env::vars_os() {
-        vars.insert(name.into_string().ok()?, value.into_string().ok()?);
-    }
-    Some(vars)
+    Some(pinned(env::process_vars()?, args.runner.as_deref(), dry))
 }
 
 /// The pure part of `process_env`.
@@ -138,44 +116,9 @@ fn pinned(
         vars.insert("MEM_RUNNER".to_owned(), flag.to_owned());
     }
     if !dry {
-        vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
+        env::without_session_vars(&mut vars);
     }
     vars
-}
-
-/// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`, when there is a Python package
-/// to name (an install with no `mem-py` has none: the `mem` it starts is this binary's sibling).
-pub(super) fn child_env(
-    mut env: HashMap<String, String>,
-    package_parent: Option<&Path>,
-) -> HashMap<String, String> {
-    let separator = if cfg!(windows) { ";" } else { ":" };
-    let mut parts: Vec<String> = package_parent
-        .map(|folder| folder.to_string_lossy().into_owned())
-        .into_iter()
-        .collect();
-    parts.extend(
-        env.get("PYTHONPATH")
-            .map(String::as_str)
-            .unwrap_or_default()
-            .split(separator)
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned),
-    );
-    env.insert("PYTHONPATH".to_owned(), parts.join(separator));
-    if cfg!(windows) {
-        env.entry("PYTHONUTF8".to_owned())
-            .or_insert_with(|| "1".to_owned());
-    }
-    executables::harden_env(&mut env);
-    env
-}
-
-/// The `mem` file in the folder of this binary.
-pub(super) fn sibling_mem() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "mem.exe" } else { "mem" };
-    let found = std::env::current_exe().ok()?.parent()?.join(name);
-    found.is_file().then_some(found)
 }
 
 /// A `{NAME}` placeholder in `text` (`re.findall(r"\{[A-Z_]+\}", text)`).
@@ -202,68 +145,11 @@ fn status_is_readable(status: &[(String, Json)]) -> bool {
     !huge && finished_ok
 }
 
-/// Whether `jobs.take_run_lock(dir)` can succeed where nothing is made yet: the nearest folder that exists accepts
-/// writes and no `run.lock` there is a link or refuses a read-write open. Python's failure there is a traceback.
-fn lock_possible(dir: &Path) -> bool {
-    let Some(base) = dir.ancestors().find(|folder| folder.exists()) else {
-        return false;
-    };
-    if !base.is_dir() || !files::can_write(base) {
-        return false;
-    }
-    let lock = dir.join(LOCK_NAME);
-    match std::fs::symlink_metadata(&lock) {
-        Err(_) => true,
-        Ok(info) => {
-            !info.is_symlink()
-                && info.is_file()
-                && std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&lock)
-                    .is_ok()
-        }
-    }
-}
-
-/// Whether `runs` can be listed when it exists: Python's pruning raises on one that cannot, after the run folder is
-/// made and the status written, which this port does not reproduce (`prune_runs_older` skips it).
-fn runs_listable(runs: &Path) -> bool {
-    !runs.is_dir() || std::fs::read_dir(runs).is_ok()
-}
-
-/// Where the Python package of this installation is, for `PYTHONPATH` of the `mem` calls.
-pub(super) enum Package {
-    /// No `mem-py` launcher sits beside this binary: no installation to name (every hand-over fails anyway).
-    Absent,
-    /// `PACKAGE_DIR.parent` of the installation the launcher names.
-    At(PathBuf),
-}
-
-impl Package {
-    /// The folder that leads `PYTHONPATH` of the `mem` calls, when there is one.
-    pub(super) fn parent(&self) -> Option<&Path> {
-        match self {
-            Self::At(folder) => Some(folder),
-            Self::Absent => None,
-        }
-    }
-}
-
-/// The package folder as Python's `PACKAGE_DIR.parent`; `None` when a launcher exists whose installation this
-/// binary cannot read, so Python must answer.
-pub(super) fn package_of(env: &Env) -> Option<Package> {
-    if fallback::launcher().is_none() {
-        return Some(Package::Absent);
-    }
-    installation::install(env).map(|install| Package::At(install.package_parent().to_owned()))
-}
-
 /// The decisions of `run`; `None` when Python must answer.
 /// `dry`: a `--dry-run` only asks `mem settle due`, so what only a run needs (the brief, the lock, the run folder)
 /// is not checked.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Option<RunPlan> {
-    let package = package_of(env)?;
+    let package = env::package_of(env)?;
     run_plan_with(store, args, env, process_env(args, dry)?, &package, dry)
 }
 
@@ -283,7 +169,7 @@ pub(super) fn run_plan_with(
         Package::At(folder) => std::fs::read_to_string(folder.join(BRIEF_PATH)).ok()?,
         Package::Absent => BRIEF.to_owned(),
     });
-    let mem = sibling_mem()?;
+    let mem = env::sibling_mem()?;
     let dir = state_of(store, env)?;
     // a `{NAME}` left in the brief (or one a path would bring in) is an assertion failure after the run started
     if !dry
@@ -296,7 +182,7 @@ pub(super) fn run_plan_with(
         return None;
     }
     if !status_is_readable(&jobs::read_status(&dir).ok()?)
-        || (!dry && (!lock_possible(&dir) || !runs_listable(&dir.join("runs"))))
+        || (!dry && (!jobs::lock_possible(&dir) || !jobs::runs_listable(&dir.join("runs"))))
     {
         return None;
     }
@@ -324,7 +210,7 @@ pub(super) fn run_plan_with(
         claude,
         budget: args.budget(),
         minutes: args.minutes(),
-        child_env: child_env(env.clone(), package.parent()),
+        child_env: env::child_env(env.clone(), package.parent()),
         env,
         mem,
         brief,
@@ -335,7 +221,7 @@ pub(super) fn run_plan_with(
 mod tests {
     #[cfg(unix)]
     use super::plain;
-    use super::{Args, Runner, child_env, has_placeholder, lock_possible, pinned, runner_choice};
+    use super::{Args, Runner, has_placeholder, pinned, runner_choice};
     use mem_core::config::Env;
     #[cfg(unix)]
     use std::path::Path;
@@ -371,15 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn the_package_folder_leads_pythonpath_only_when_there_is_one() {
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        let base = || [("PYTHONPATH".to_owned(), format!("/x{sep}{sep}/y"))].into();
-        let with = child_env(base(), Some(std::path::Path::new("/pkg")));
-        assert_eq!(with["PYTHONPATH"], format!("/pkg{sep}/x{sep}/y"));
-        assert_eq!(child_env(base(), None)["PYTHONPATH"], format!("/x{sep}/y"));
-    }
-
-    #[test]
     fn the_runner_comes_from_the_first_set_source_and_a_bad_one_is_an_error() {
         let with = |pairs: &[(&str, &str)], flag: Option<&str>| {
             let args = Args {
@@ -411,25 +288,6 @@ mod tests {
                 .message,
             "MEM_RUNNER_OPTION: runner 'bogus' is not one of claude, codex"
         );
-    }
-
-    #[test]
-    fn a_run_lock_needs_a_writable_place_and_no_link() {
-        let temp = tempfile::tempdir().unwrap();
-        assert!(
-            lock_possible(&temp.path().join("a/b/state")),
-            "folders that do not exist yet are fine: nothing is made here"
-        );
-        let file = temp.path().join("plain");
-        std::fs::write(&file, "x").unwrap();
-        assert!(!lock_possible(&file.join("state")), "a file is no folder");
-        #[cfg(unix)]
-        {
-            let dir = temp.path().join("state");
-            std::fs::create_dir(&dir).unwrap();
-            std::os::unix::fs::symlink(&file, dir.join("run.lock")).unwrap();
-            assert!(!lock_possible(&dir), "a link as the lock is refused");
-        }
     }
 
     #[cfg(unix)]

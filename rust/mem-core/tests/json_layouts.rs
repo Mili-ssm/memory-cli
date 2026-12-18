@@ -1,5 +1,5 @@
 //! The layouts the stores and background jobs write, against what Python's `json.dumps` wrote for the same value
-//! (`tests/golden/json_layouts`, made with CPython 3.12): one input read by [`parse_value_state`] and dumped in each
+//! (`tests/golden/json_layouts`, made with Python 3.12): one input read by [`parse_value_state`] and dumped in each
 //! layout, with `NaN`, the infinities, a big integer, a lone surrogate and the stand-in of an invalid byte.
 
 use mem_core::py::json::Mode;

@@ -7,8 +7,6 @@ use crate::driver::jobs;
 use mem_core::platform::{locks, text_mode};
 use mem_core::py;
 
-const LOCK_NAME: &str = "run.lock";
-
 /// Why a run would not start, or `""` when it would.
 fn reason(plan: &RunPlan, due: bool, why: String) -> String {
     let previous = jobs::read_status(&plan.dir).unwrap_or_default();
@@ -18,7 +16,7 @@ fn reason(plan: &RunPlan, due: bool, why: String) -> String {
             .find(|(name, _)| name == key)
             .map(|(_, v)| v)
     };
-    if locks::is_held(&plan.dir.join(LOCK_NAME)) {
+    if locks::is_held(&plan.dir.join(jobs::LOCK_NAME)) {
         "a settling run holds the lock".to_owned()
     } else if get("state") == Some(&jobs::json::Json::Str("failed".to_owned()))
         && jobs::now() - jobs::number(get("finished").filter(|v| v.truthy())).unwrap_or(0.0)

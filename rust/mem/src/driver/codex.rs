@@ -1,19 +1,16 @@
-//! The session on Codex (`codex_session` and `codex_pass.ask`): the same settling session through `codex exec`,
-//! with the run folder as its whole sandbox and its home.
+//! A session on Codex (`codex_session` and `codex_pass.ask`): a session through `codex exec`, with the run folder as
+//! its whole sandbox and its home.
 
-use super::plan::RunPlan;
 use mem_core::files::io_error;
 use mem_core::py::PyError;
 use mem_core::runner::{self, NO_CODEX, auth, parse_codex};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// `CODEX_ADDENDUM`: Codex reads the `merge` row literally, so its brief says when a pair is no merge (ADR 0037).
-pub(super) const ADDENDUM: &str = "Codex rule for the `merge` decision: if one claim states anything the other lacks (a detail, a condition, a workaround), the pair is not a merge: choose `nothing`, plus any qualifier it added.";
-
 /// What `codex_pass.ask` gives back that a run uses.
-pub(super) struct Done {
+pub(crate) struct Done {
     pub has_result: bool,
     pub tokens: i64,
     /// `: <why>` of a session without a result, else empty (`codex_pass.reason`).
@@ -26,14 +23,14 @@ pub(super) struct Done {
 ///
 /// # Errors
 /// What Python raises: no binary, a folder, link or spawn failure, an event Python cannot read.
-pub(super) fn ask(
-    plan: &RunPlan,
+pub(crate) fn ask(
+    process: &HashMap<String, String>,
     session: &mem_core::headless::Session,
     work: &Path,
     timeout: Duration,
 ) -> Result<Done, PyError> {
-    let codex = runner::find_codex(&plan.process)
-        .ok_or_else(|| PyError::new("FileNotFoundError", NO_CODEX))?;
+    let codex =
+        runner::find_codex(process).ok_or_else(|| PyError::new("FileNotFoundError", NO_CODEX))?;
     for sub in ["home", "xdg"] {
         let folder = work.join(sub);
         mem_core::platform::files::mkdir_private(&folder, false)
@@ -42,15 +39,15 @@ pub(super) fn ask(
     let cmd = runner::codex_command(session, &codex, work, true)?;
     let raw = {
         let link = work.join("codex-home").join("auth.json");
-        let ran = runner::codex_env(&plan.process, work)
+        let ran = runner::codex_env(process, work)
             .map_err(|error| io_error(&link, &error))
             .and_then(|env| {
                 runner::run_codex(&cmd, &session.prompt, work, &env, timeout, &Instant::now)
                     .map_err(|error| io_error(Path::new(&codex), &error))
             });
         // a refreshed token must not be lost, success or not; no credential copy outlives the run
-        let _synced = auth::sync_auth(&plan.process, work);
-        auth::drop_codex_home(&plan.process, work);
+        let _synced = auth::sync_auth(process, work);
+        auth::drop_codex_home(process, work);
         ran?
     };
     let out = parse_codex(&raw.stdout, raw.returncode, raw.stderr, raw.timed_out)?;
@@ -67,7 +64,7 @@ pub(super) fn ask(
 }
 
 /// `log.write_text(done["raw"] if done["has_result"] else "")`.
-pub(super) fn write_log(log: &Path, done: &Done) -> std::io::Result<()> {
+pub(crate) fn write_log(log: &Path, done: &Done) -> std::io::Result<()> {
     fs::write(
         log,
         if done.has_result {

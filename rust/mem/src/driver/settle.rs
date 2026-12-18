@@ -10,9 +10,7 @@
 //! before anything is created; a valid pin changes nothing here (`entry/settle.py` never reads the day, and the `mem`
 //! it starts reads the pin itself).
 
-mod child;
 mod cli;
-mod codex;
 mod dry_run;
 mod plan;
 mod run;
@@ -39,7 +37,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Preflight::Defer(_) => return None,
     }
     match cli::parse(args)? {
-        Parsed::SelfCheck => self_check::answer(env, plan::process_vars()?),
+        Parsed::SelfCheck => self_check::answer(env, crate::driver::env::process_vars()?),
         Parsed::Command(command, given) => on_store(command, &given, env),
     }
 }

@@ -8,14 +8,28 @@
 //! `memory_cli` is (`installation::install` does, for the native paths of `mem`): `python -m memory_cli` imports
 //! whatever Python itself would, as the console script it replaces did.
 
+mod codex;
+mod env;
 mod jobs;
+mod mem_child;
+mod session;
 pub mod settle;
 
 use crate::{fallback, installation};
 use mem_core::config::Env;
+use mem_core::files::io_error;
+use mem_core::py::PyError;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// What a driver step gives back: the Python exception its run records as the failure.
+pub(crate) type Step<T> = Result<T, PyError>;
+
+/// An I/O error on `path` as the `OSError` Python raises for it.
+pub(crate) fn os(path: &Path) -> impl Fn(std::io::Error) -> PyError + '_ {
+    move |error| io_error(path, &error)
+}
 
 const EXIT_FAILURE: i32 = 1;
 const PYTHON: &str = if mem_core::platform::WINDOWS {

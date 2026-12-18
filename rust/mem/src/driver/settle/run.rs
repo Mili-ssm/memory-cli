@@ -2,29 +2,25 @@
 //! session, the apply, the end status. Every write follows Python's order. Anything after the lock that fails is
 //! recorded as a `failed` status with Python's `Class: message` text, as `cmd_run` does.
 
-use super::child::{Done, Mem};
-use super::codex;
 use super::plan::RunPlan;
 use super::verdicts;
-use crate::driver::jobs::{self, json::Json, json::parse};
-use mem_core::config::local_time;
-use mem_core::files::io_error;
-use mem_core::headless::{self, Errors, ParseError, Parsed, RunError, Session};
-use mem_core::platform::file_journal::take_run_lock;
+use crate::driver::jobs::{self, cut, json::Json, json::parse};
+use crate::driver::mem_child::{Mem, problem};
+use crate::driver::session::{self, answer_line, python_bool};
+use crate::driver::{Step, codex, os};
+use mem_core::headless::{self, Session};
+use mem_core::platform::locks;
 use mem_core::platform::text_mode;
-use mem_core::platform::{files, locks};
 use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
-use serde_json::Value;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const FAILURE_WAIT: f64 = 30.0;
-const KEEP_SECONDS: f64 = 30.0 * 86400.0;
+/// `CODEX_ADDENDUM`: Codex reads the `merge` row literally, so its brief says when a pair is no merge (ADR 0037).
+const ADDENDUM: &str = "Codex rule for the `merge` decision: if one claim states anything the other lacks (a detail, a condition, a workaround), the pair is not a merge: choose `nothing`, plus any qualifier it added.";
 const SESSION_TIMEOUT: Duration = Duration::from_secs(600);
-const FAILURE_CAP: usize = 150;
 #[cfg(unix)]
 const PRIVATE_MODE: u32 = 0o700;
 
@@ -46,27 +42,6 @@ struct Job<'a> {
     root: PathBuf,
 }
 
-type Step<T> = Result<T, PyError>;
-
-/// `time.strftime(format)`: the local time now.
-fn clock(format: &str) -> Step<String> {
-    local_time(jobs::now(), format).ok_or_else(|| {
-        PyError::new(
-            "OverflowError",
-            "timestamp out of range for platform time_t",
-        )
-    })
-}
-
-/// `f"{type}: {exc}"[:150]`.
-fn cut(text: &str) -> String {
-    text.chars().take(FAILURE_CAP).collect()
-}
-
-fn os(path: &Path) -> impl Fn(std::io::Error) -> PyError + '_ {
-    move |error| io_error(path, &error)
-}
-
 fn text(value: impl Into<String>) -> Json {
     Json::Str(value.into())
 }
@@ -80,6 +55,11 @@ impl Job<'_> {
         self.plan.runner.clone().unwrap_or(Runner::Claude)
     }
 
+    /// `Job.log`.
+    fn log(&self, line: &str) -> Step<()> {
+        jobs::append_log(&self.root, line)
+    }
+
     fn mem(&self) -> Mem<'_> {
         Mem {
             exe: &self.plan.mem,
@@ -87,28 +67,6 @@ impl Job<'_> {
             env: &self.plan.child_env,
         }
     }
-
-    /// `Job.log`.
-    fn log(&self, line: &str) -> Step<()> {
-        let path = self.root.join("log.txt");
-        let mut options = fs::OpenOptions::new();
-        options.append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&path).map_err(os(&path))?;
-        file.write_all(format!("{} {line}\n", clock("%H:%M:%S")?).as_bytes())
-            .map_err(os(&path))
-    }
-}
-
-/// `_problem`: `{what} failed: {(stderr or stdout).strip()[:150]}`.
-fn problem(done: &Done, what: &str) -> String {
-    let said = if done.stderr.is_empty() {
-        &done.stdout
-    } else {
-        &done.stderr
-    };
-    format!("{what} failed: {}", cut(py::strip(said)))
 }
 
 /// `_pending_pairs`: the look-alike pairs, or `None` with the failure recorded.
@@ -124,23 +82,6 @@ fn pending_pairs(job: &Job, out: &mut Outcome) -> Step<Option<Vec<Json>>> {
     out.failures
         .push("mem settle pending gave no JSON list".to_owned());
     Ok(None)
-}
-
-/// `' '.join(answer.split())[:200]`, or Python's `AttributeError` for an answer that is no text.
-fn answer_line(answer: &Value) -> Step<String> {
-    let kind = match answer {
-        Value::String(text) => return Ok(py::squash(text).chars().take(200).collect()),
-        Value::Bool(_) => "bool",
-        Value::Number(n) if n.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::Array(_) => "list",
-        Value::Object(_) => "dict",
-        Value::Null => "NoneType",
-    };
-    Err(PyError::new(
-        "AttributeError",
-        format!("'{kind}' object has no attribute 'split'"),
-    ))
 }
 
 pub(super) fn session_for(plan: &RunPlan, work: &Path, brief: &str, settings: &Path) -> Session {
@@ -162,31 +103,6 @@ pub(super) fn session_for(plan: &RunPlan, work: &Path, brief: &str, settings: &P
     }
 }
 
-/// `session`: the raw stream goes to `log` once the session ended, then it is read.
-fn session(job: &Job, cmd: &[String], log: &Path) -> Step<Parsed> {
-    let raw = headless::run_raw(
-        cmd,
-        &job.work(),
-        &job.plan.env,
-        SESSION_TIMEOUT,
-        Errors::Strict,
-        &Instant::now,
-    )
-    .map_err(|error| match error {
-        RunError::Io(error) => io_error(Path::new(cmd.first().map_or("", String::as_str)), &error),
-        RunError::Decode(error) => PyError::new("UnicodeDecodeError", error.to_string()),
-    })?;
-    fs::write(log, raw.stdout.as_bytes()).map_err(os(log))?;
-    headless::parse(&raw.stdout).map_err(|error| match error {
-        ParseError::Raises(raised) => PyError::new(raised.class, raised.message),
-        // Python reads what this port cannot (`NaN`, a lone surrogate, nesting past 128): see the report
-        ParseError::OnlyPython => PyError::new(
-            "ValueError",
-            "the session output holds JSON this build does not read",
-        ),
-    })
-}
-
 /// The Claude session of `_ask_model` and the checks after it; false (a failure recorded) when it gave no result.
 fn claude_session(
     job: &Job,
@@ -197,7 +113,7 @@ fn claude_session(
     log: &Path,
 ) -> Step<bool> {
     let cmd = headless::command(&session_for(job.plan, work, brief, settings));
-    let done = session(job, &cmd, log)?;
+    let done = session::run(&cmd, &job.work(), &job.plan.env, SESSION_TIMEOUT, log)?;
     out.cost += done.cost;
     job.log(&format!(
         "session: has_result={} error={} cost={:.3} answer={}",
@@ -227,9 +143,9 @@ fn codex_session(
     settings: &Path,
     log: &Path,
 ) -> Step<bool> {
-    let prompt = format!("{brief}\n\n{}", codex::ADDENDUM);
+    let prompt = format!("{brief}\n\n{ADDENDUM}");
     let spec = session_for(job.plan, work, &prompt, settings);
-    let done = codex::ask(job.plan, &spec, work, SESSION_TIMEOUT)?;
+    let done = codex::ask(&job.plan.process, &spec, work, SESSION_TIMEOUT)?;
     codex::write_log(log, &done).map_err(os(log))?;
     out.tokens += done.tokens;
     job.log(&format!(
@@ -290,10 +206,6 @@ fn ask_model(job: &Job, out: &mut Outcome, pairs: &[Json]) -> Step<Option<PathBu
         return Ok(None);
     }
     Ok(Some(verdicts_file))
-}
-
-fn python_bool(flag: bool) -> &'static str {
-    if flag { "True" } else { "False" }
 }
 
 /// `_summary`: `2 applied, 1 failed` for the result lines.
@@ -465,13 +377,7 @@ fn open_job<'a>(
         .map(|key| (key.to_owned(), field(key).unwrap_or(Json::Null)))
         .collect();
     let stale = jobs::failure(&probe, now);
-    let root = plan.dir.join("runs").join(format!(
-        "{}-{}",
-        clock("%Y%m%d-%H%M%S")?,
-        std::process::id()
-    ));
-    files::private_dir(&root).map_err(os(&root))?;
-    jobs::prune_runs_older(&plan.dir.join("runs"), now, KEEP_SECONDS);
+    let root = jobs::open_run_folder(&plan.dir, now)?;
     let log_file = root.join("log.txt");
     out.log_file = Some(log_file.clone());
     let mut changes = vec![
@@ -540,7 +446,7 @@ fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
 
 /// `cmd_run`: the exit code (always 0, as Python's).
 pub(super) fn start(plan: &RunPlan) -> i32 {
-    let lock = match take_run_lock(&plan.dir) {
+    let lock = match jobs::take_lock(&plan.dir) {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(error) => {

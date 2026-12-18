@@ -4,19 +4,27 @@
 
 pub(crate) mod json;
 
+use super::{Step, os};
 use json::Json;
+use mem_core::config::local_time;
 use mem_core::files::io_error;
+use mem_core::platform::file_journal::take_run_lock;
 use mem_core::platform::{files, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::OnlyPython;
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub(crate) const STATUS_NAME: &str = "status.json";
 /// A `running` status older than this (seconds) is a run that was killed.
 pub(crate) const STALE_RUNNING_SECONDS: f64 = 3600.0;
 const PRIVATE_FILE_MODE: u32 = 0o600;
+pub(crate) const LOCK_NAME: &str = "run.lock";
+/// How long a run folder is kept.
+pub(crate) const KEEP_SECONDS: f64 = 30.0 * 86400.0;
+const FAILURE_CAP: usize = 150;
 
 /// `time.time()`.
 #[must_use]
@@ -24,6 +32,25 @@ pub(crate) fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// `time.strftime(format)`: the local time now.
+///
+/// # Errors
+/// `OverflowError` for a clock Python cannot format.
+pub(crate) fn clock(format: &str) -> Step<String> {
+    local_time(now(), format).ok_or_else(|| {
+        PyError::new(
+            "OverflowError",
+            "timestamp out of range for platform time_t",
+        )
+    })
+}
+
+/// `f"{type}: {exc}"[:150]`: a failure text as the status keeps it.
+#[must_use]
+pub(crate) fn cut(text: &str) -> String {
+    text.chars().take(FAILURE_CAP).collect()
 }
 
 /// `jobs.read_json(dir / STATUS_NAME)`: the object in the file, empty for a missing, unreadable or other file.
@@ -153,6 +180,75 @@ pub(crate) fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
     }
 }
 
+/// `jobs.take_run_lock(dir)`: the lock of a state folder; `None` when another run holds it.
+///
+/// # Errors
+/// The folder or the lock file cannot be made.
+pub(crate) fn take_lock(dir: &Path) -> Result<Option<File>, PyError> {
+    take_run_lock(dir)
+}
+
+/// Whether [`take_lock`] can succeed where nothing is made yet: the nearest folder that exists accepts writes and
+/// no `run.lock` there is a link or refuses a read-write open. Python's failure there is a traceback.
+pub(crate) fn lock_possible(dir: &Path) -> bool {
+    let Some(base) = dir.ancestors().find(|folder| folder.exists()) else {
+        return false;
+    };
+    if !base.is_dir() || !files::can_write(base) {
+        return false;
+    }
+    let lock = dir.join(LOCK_NAME);
+    match fs::symlink_metadata(&lock) {
+        Err(_) => true,
+        Ok(info) => {
+            !info.is_symlink()
+                && info.is_file()
+                && fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&lock)
+                    .is_ok()
+        }
+    }
+}
+
+/// Whether `runs` can be listed when it exists: Python's pruning raises on one that cannot, after the run folder is
+/// made and the status written, which this port does not reproduce ([`prune_runs_older`] skips it).
+pub(crate) fn runs_listable(runs: &Path) -> bool {
+    !runs.is_dir() || fs::read_dir(runs).is_ok()
+}
+
+/// `<dir>/runs/<YYYYmmdd-HHMMSS>-<pid>`: the run folder, private, made; the runs older than [`KEEP_SECONDS`] are
+/// pruned after it.
+///
+/// # Errors
+/// The clock cannot be formatted or the folder cannot be made.
+pub(crate) fn open_run_folder(dir: &Path, now: f64) -> Step<PathBuf> {
+    let root = dir.join("runs").join(format!(
+        "{}-{}",
+        clock("%Y%m%d-%H%M%S")?,
+        std::process::id()
+    ));
+    files::private_dir(&root).map_err(os(&root))?;
+    prune_runs_older(&dir.join("runs"), now, KEEP_SECONDS);
+    Ok(root)
+}
+
+/// `Job.log`: one `HH:MM:SS line` line appended to `log.txt` of the run folder `root`.
+///
+/// # Errors
+/// The clock cannot be formatted or the file cannot be written.
+pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
+    let path = root.join("log.txt");
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path).map_err(os(&path))?;
+    file.write_all(format!("{} {line}\n", clock("%H:%M:%S")?).as_bytes())
+        .map_err(os(&path))
+}
+
 /// `jobs.ack_state`: the failure line cleared (`failure: null` stays in the file), a stale `running` closed.
 ///
 /// # Errors
@@ -180,12 +276,31 @@ pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
 
 #[cfg(test)]
 mod tests {
-    use super::stamp;
+    use super::{lock_possible, stamp};
 
     #[test]
     fn a_time_python_raises_on_is_not_printed() {
         assert_eq!(stamp(0.0).as_deref(), Some("never"));
         assert_eq!(stamp(1e18), None);
         assert_eq!(stamp(f64::INFINITY), None);
+    }
+
+    #[test]
+    fn a_run_lock_needs_a_writable_place_and_no_link() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            lock_possible(&temp.path().join("a/b/state")),
+            "folders that do not exist yet are fine: nothing is made here"
+        );
+        let file = temp.path().join("plain");
+        std::fs::write(&file, "x").unwrap();
+        assert!(!lock_possible(&file.join("state")), "a file is no folder");
+        #[cfg(unix)]
+        {
+            let dir = temp.path().join("state");
+            std::fs::create_dir(&dir).unwrap();
+            std::os::unix::fs::symlink(&file, dir.join("run.lock")).unwrap();
+            assert!(!lock_possible(&dir), "a link as the lock is refused");
+        }
     }
 }

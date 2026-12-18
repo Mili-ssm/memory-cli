@@ -1,6 +1,7 @@
 //! The `mem` calls of a run (`mem_child.mem`): the sibling `mem` binary with the store as its working folder,
 //! again while it exits busy on the write lock.
 
+use super::jobs::cut;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
@@ -9,13 +10,13 @@ use std::process::Command;
 use std::thread::sleep;
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
-pub(super) struct Done {
+pub(crate) struct Done {
     pub code: i32,
     pub stdout: String,
     pub stderr: String,
 }
 
-pub(super) struct Mem<'a> {
+pub(crate) struct Mem<'a> {
     pub exe: &'a Path,
     pub store: &'a Path,
     pub env: &'a HashMap<String, String>,
@@ -48,8 +49,19 @@ impl Mem<'_> {
     ///
     /// # Errors
     /// `OSError: mem could not run` when the binary cannot start.
-    pub(super) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
+    pub(crate) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
         run_retrying(|| self.once(args), |done| done.code, |_| {}, sleep)
             .ok_or_else(|| PyError::new("OSError", "mem could not run"))
     }
+}
+
+/// `_problem`: `{what} failed: {(stderr or stdout).strip()[:150]}`.
+#[must_use]
+pub(crate) fn problem(done: &Done, what: &str) -> String {
+    let said = if done.stderr.is_empty() {
+        &done.stdout
+    } else {
+        &done.stderr
+    };
+    format!("{what} failed: {}", cut(py::strip(said)))
 }
