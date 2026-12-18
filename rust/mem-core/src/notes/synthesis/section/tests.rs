@@ -122,19 +122,14 @@ fn an_add_python_refuses_is_worded_and_one_this_port_does_not_judge_is_not() {
             .handle,
         "ruta"
     );
-    for (heading, text) in [
-        ("H", "### Inner\n"),
-        ("H", "##Inner\n"),
-        ("H", "```\n## Inner\n```\n"),
-    ] {
-        assert!(
-            matches!(
-                add(FILE, (heading, text), TODAY, &yes),
-                Err(Refused::Unjudged(_))
-            ),
-            "{heading} {text}"
-        );
+    // `document._H2` takes `### x` and `##x` for text, so Python accepts them.
+    for text in ["### Inner\n", "##Inner\n"] {
+        assert!(add(FILE, ("H", text), TODAY, &yes).is_ok(), "{text}");
     }
+    assert!(matches!(
+        add(FILE, ("H", "```\n## Inner\n```\n"), TODAY, &yes),
+        Err(Refused::Unjudged(_))
+    ));
 }
 
 #[test]
@@ -163,6 +158,25 @@ fn text_is_appended_before_the_sources_line_and_new_sources_join_it() {
             .text
             .contains("## Summary\n\nWhat.\n\nMore.\n\n## Basics")
     );
+}
+
+#[test]
+fn a_sources_line_with_accents_is_split_as_python_splits_it() {
+    // `experience\b` is a word boundary of Unicode: `experiencé` opens no entry, `experience` before a space does.
+    let made = append(
+        FILE,
+        (
+            "queues",
+            "basics",
+            "More.\n\nSources: [\u{e9}](a.md),\u{a0}experience 2026-12-01, experienc\u{e9} 2026-12-02",
+        ),
+        TODAY,
+        &yes,
+    )
+    .expect("appended");
+    assert!(made.text.ends_with(
+        "Sources: experience 2026-11-30, [\u{e9}](a.md), experience 2026-12-01, experienc\u{e9} 2026-12-02\n"
+    ), "{}", made.text);
 }
 
 #[test]

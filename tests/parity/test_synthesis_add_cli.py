@@ -7,9 +7,10 @@ runs the Rust binary; exit code, stdout, stderr and every file and folder under 
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
 over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
-binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a `%` escape that decodes to a replacement character, a `#`, a `%`, a NUL or a backslash; a character whose class
-the port does not know) and a file Python cannot load are Python's; every refusal of Python's for the call is the binary's own, worded as
-Python words it.
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a backslash; a
+character whose class the port does not know) and a file Python cannot load are Python's; every refusal of Python's
+for the call is the binary's own, worded as Python words it. Escapes in link targets (`%23`, `%25xx`) are judged as
+Python judges them, and a target that unquotes to a NUL is refused by the binary.
 """
 
 from __future__ import annotations
@@ -412,7 +413,6 @@ def log_is_a_link(work: Path) -> None:
 
 
 DEFERRED_ADD = {
-    "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
     "missing-section-option": (
         ["synthesis", "add", "s:queues", "--body-file", "body.md"],
         part(),
@@ -555,11 +555,6 @@ def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
 
 DEFERRED_APPEND = {
     "section-option": (append("s:queues#basics", "--section", "H"), "More.\n", {}),
-    "accent-in-the-sources": (
-        append(),
-        "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
-        {},
-    ),
     "log-is-a-folder": (append(), "More.\n", {"setup": log_is_a_folder, "oracle": False}),
 }
 
@@ -790,6 +785,8 @@ REFERENCED = {
     "the-same-note-twice": part(f"One.[LRU]({LRU}) Two.[LRU]({LRU}#a)", CITED),
     "reference-and-experience": part(f"One.[LRU]({LRU})", f"{CITED}, experience 2026-12-01"),
     "literature": part(f"One.[Paper]({PAPER})", f"Sources: [P]({PAPER})"),
+    "level-three-heading": part("### Inner\n\ntext"),
+    "hashes-without-a-space": part("##Inner\n\ntext"),
 }
 
 
@@ -807,6 +804,11 @@ APPENDED = {
         {},
     ),
     "the-note-is-already-on-the-line": (append("s:queues#cited"), f"More.[LRU]({LRU})\n", {}),
+    "accent-in-the-sources": (
+        append(),
+        "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
+        {},
+    ),
     "a-second-note": (
         append("s:queues#cited"),
         f"More.[Paper]({PAPER})\n\nSources: [P]({PAPER})\n",
@@ -991,9 +993,7 @@ def test_a_part_with_an_escape_that_makes_a_hash_is_judged_as_python_judges_it(
 def test_a_link_that_unquotes_to_a_nul_is_refused_where_python_crashes(
     text, lone, beside, machine, tmp_path
 ):
-    refused_naming(
-        (lone, beside, machine, tmp_path), add(), together(body(text)), "mem:", "%00"
-    )
+    refused_naming((lone, beside, machine, tmp_path), add(), together(body(text)), "mem:", "%00")
 
 
 REFUSED_APPEND = {
@@ -1165,8 +1165,8 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     )
     work = reset(machine, tmp_path / "work")
     before = snapshot(work)
-    # a text only Python takes: a level-three heading, which the port leaves to it after reading the input
-    text = "### Inner\n\n" + part("x" * (1 << 20))
+    # a text the port leaves to Python after reading it: a `##` line beside a code fence
+    text = "```\n## Inner\n```\n\n" + part("x" * (1 << 20))
     out = tmp_path / "out"
     calls = [Call(DASH_ADD, env={"STUB_OUT": str(out), **UTF8}, stdin=text)]
     [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)

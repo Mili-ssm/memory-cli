@@ -134,7 +134,7 @@ fn heading_title(line: &str) -> Option<&str> {
 }
 
 /// `_check_body`: the text holds no `## ` line outside code. A text with a fence or a carriage return and a line
-/// that starts with `##` is not judged, nor is a `##` line that is no heading (Python takes it as text).
+/// that starts with `##` is not judged; a `##` line that is no heading (`### x`, `##x`) is text for Python too.
 fn without_headings(text: &str) -> Result<(), Refused> {
     let marked = |line: &&str| line.starts_with("##");
     if !text.split('\n').any(|line| marked(&line)) {
@@ -147,7 +147,7 @@ fn without_headings(text: &str) -> Result<(), Refused> {
         Some(title) => refuse(format!(
             "the text contains a `## {title}` heading: a section is one heading and its text"
         )),
-        None => Err("a line that starts with two hashes".into()),
+        None => Ok(()),
     }
 }
 
@@ -223,14 +223,14 @@ fn without_sources(text: &str, src: Option<&str>) -> String {
 
 /// Whether the text at `rest` opens an entry of a `Sources:` line: `[`, `experience` as a word, `http://` or `https://`.
 fn opens_entry(rest: &str) -> bool {
-    let word = |after: &str| !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    let word = |after: &str| !after.starts_with(py::chars::is_word);
     rest.starts_with('[')
         || rest.starts_with("http://")
         || rest.starts_with("https://")
         || rest.strip_prefix("experience").is_some_and(word)
 }
 
-/// `re.split(r",\s*(?=\[|experience\b|https?://)", line)` for an ASCII line.
+/// `re.split(r",\s*(?=\[|experience\b|https?://)", line)`.
 fn entries(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut start = 0;
@@ -284,13 +284,6 @@ pub(super) fn appended(
     }
     without_headings(text)?;
     let (old_src, new_src) = (sources_line(section), sources_line(text));
-    if [old_src, new_src]
-        .iter()
-        .flatten()
-        .any(|line| !line.is_ascii())
-    {
-        return Err("a Sources line with an accent".into());
-    }
     let main = without_sources(section, old_src);
     let added = without_sources(text, new_src);
     let items = new_source_items(old_src, new_src);
