@@ -3,6 +3,7 @@
 //! from its file only; the claim, scope and origin that decide what goes to the web are the ones the file holds.
 
 use mem_core::frontmatter;
+use mem_core::py::universal_newlines;
 use mem_core::research::{Chosen, Note, Origin, Scope};
 use mem_core::yaml::{self, Profile, Value};
 use std::collections::HashMap;
@@ -66,16 +67,20 @@ fn handle_of(raw: &str) -> String {
 struct Front(Vec<(Value, Value)>);
 
 impl Front {
-    /// `_frontmatter_field`'s source: `None` when the file is unreadable or its frontmatter is not a mapping.
-    fn read(path: &Path) -> Option<Self> {
+    /// `_frontmatter_field`'s source, read with universal newlines (a lone CR and CRLF end a line, as `read_text`
+    /// has it): `Err` is why the file cannot be read as a note: it is then never sent to the web.
+    fn read(path: &Path) -> Result<Self, &'static str> {
         let text = fs::read(path)
             .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())?;
-        let text = text.replace("\r\n", "\n");
-        let head = frontmatter::split(&text)?.head();
-        match yaml::load(&head, Profile::Hub).ok()? {
-            Value::Map(pairs) => Some(Self(pairs)),
-            _ => None,
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or("the note is not readable text")?;
+        let text = universal_newlines(&text);
+        let head = frontmatter::split(&text)
+            .ok_or("its frontmatter cannot be read")?
+            .head();
+        match yaml::load(&head, Profile::Hub) {
+            Ok(Value::Map(pairs)) => Ok(Self(pairs)),
+            _ => Err("its frontmatter cannot be read"),
         }
     }
 
@@ -114,7 +119,7 @@ pub(super) fn without_experience(store: &Path, handles: &[String]) -> (Vec<Strin
     for raw in handles {
         let front = known
             .get(&handle_of(raw))
-            .and_then(|path| Front::read(path));
+            .and_then(|path| Front::read(path).ok());
         if front.is_some_and(|front| front.origin() == Origin::Experience) {
             dropped.push(raw.clone());
         } else {
@@ -142,12 +147,17 @@ pub(super) fn contrast_notes(
             dropped.push((raw.clone(), "not a knowledge note of the store".to_owned()));
             continue;
         };
-        let front = Front::read(path);
-        let claim = front
-            .as_ref()
-            .and_then(|front| front.text("claim"))
-            .filter(|claim| !mem_core::py::strip(claim).is_empty());
-        let (Some(front), Some(claim)) = (front.as_ref(), claim) else {
+        let front = match Front::read(path) {
+            Ok(front) => front,
+            Err(why) => {
+                dropped.push((handle, format!("not sent, {why}")));
+                continue;
+            }
+        };
+        let Some(claim) = front
+            .text("claim")
+            .filter(|claim| !mem_core::py::strip(claim).is_empty())
+        else {
             dropped.push((handle, "no claim".to_owned()));
             continue;
         };
@@ -235,5 +245,31 @@ mod tests {
         let (kept, own) = without_experience(dir.path(), &handles);
         assert_eq!(own, ["mine"]);
         assert_eq!(kept.len(), 5);
+    }
+
+    #[test]
+    fn an_experience_note_with_lone_cr_line_endings_is_read_and_not_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("knowledge/topic");
+        std::fs::create_dir_all(&folder).unwrap();
+        let old_mac = note("experience", "", "Mine").replace('\n', "\r");
+        std::fs::write(folder.join("cr.md"), old_mac).unwrap();
+        std::fs::write(folder.join("odd.md"), "---\nclaim: [unclosed\n---\n").unwrap();
+        let handles = ["cr".to_owned(), "odd".to_owned()];
+        let (kept, own) = without_experience(dir.path(), &handles);
+        assert_eq!(own, ["cr"], "the origin of a lone-CR note is read");
+        assert_eq!(kept, ["odd"]);
+        // named by the owner, the same note is read and sent
+        let (notes, dropped) = contrast_notes(dir.path(), &handles[..1], Chosen::ByOwner);
+        assert_eq!(notes.len(), 1, "{dropped:?}");
+        assert_eq!(notes[0].origin, Origin::Experience);
+        // a note whose frontmatter cannot be read is not sent, and the reason is in the report
+        let (notes, dropped) = contrast_notes(dir.path(), &handles[1..], Chosen::ByOwner);
+        assert!(notes.is_empty());
+        assert_eq!(dropped.len(), 1);
+        assert!(
+            dropped[0].1.contains("frontmatter cannot be read"),
+            "{dropped:?}"
+        );
     }
 }
