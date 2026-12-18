@@ -30,13 +30,11 @@ from support import process_mode
 from support.executables import WINDOWS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
 SECRET = "ghp_" + "a" * 36  # built from parts: obviously fake
-BOUND = 30.0
 
 
 @pytest.fixture(scope="module")
@@ -381,7 +379,8 @@ def test_the_environment_of_the_sessions_has_no_mem_or_plugin_variable_and_no_me
 
     record = rw.need(
         py="open('path.txt', 'w').write(os.environ['PATH'])\n"
-        "open('vars.txt', 'w').write(' '.join(sorted(k for k in os.environ if k.startswith(('MEM_', 'CLAUDE_')))))"
+        "open('vars.txt', 'w').write(' '.join(sorted(k for k in os.environ if k.startswith(('MEM_', 'CLAUDE_'))"
+        f" and k not in {tuple(rw.FLAGS)!r})))"
     )
 
     def env(each: rw.World) -> dict[str, str]:
@@ -401,7 +400,7 @@ def test_the_environment_of_the_sessions_has_no_mem_or_plugin_variable_and_no_me
     work = pair.rs.run_folders()[0] / "memory-1" / "work"
     assert not (work / "vars.txt").read_text(encoding="utf-8")
     assert "withmem" not in (work / "path.txt").read_text(encoding="utf-8")
-    assert pair.rs.fake.calls[0]["env"].keys() <= {"HOME"}
+    assert pair.rs.fake.calls[0]["env"].keys() <= {"HOME", *rw.FLAGS}
 
 
 def test_a_control_character_a_model_wrote_is_shown_escaped(tmp_path, tools):
@@ -427,31 +426,17 @@ def test_a_control_character_a_model_wrote_is_shown_escaped(tmp_path, tools):
 # ---- the interrupt ----
 
 SESSION_PID = "session.pid"
-SLEEPING = {
-    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"
-}
 
 
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+def sleeping(each: rw.World) -> dict:
+    """A session that records its pid at the root of its world (its own folder is not fixed) and sleeps."""
+    path = each.root / SESSION_PID
+    return {"py": f"import time\nopen({str(path)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"}
 
 
 def session_pid(each: rw.World) -> int:
-    for found in each.runs.glob(f"*/memory-1/work/{SESSION_PID}"):
-        if text := found.read_text(encoding="utf-8"):
-            return int(text)
-    return 0
-
-
-def wait_for(condition: Callable[[], object], what: str) -> None:
-    end = time.monotonic() + BOUND
-    while not condition():
-        assert time.monotonic() < end, f"timed out waiting for {what}"
-        time.sleep(0.05)
+    path = each.root / SESSION_PID
+    return int(path.read_text(encoding="utf-8") or 0) if path.exists() else 0
 
 
 class Interrupted(NamedTuple):
@@ -462,43 +447,24 @@ class Interrupted(NamedTuple):
 
 
 def interrupted_run(each: rw.World, sig: int) -> Interrupted:
-    each.fake.plan(default=SLEEPING)
-    command = [
-        *each.command,
-        rw.QUESTION,
-        "--depth",
-        "memory",
-        "--store",
-        str(each.store),
-        "--claude",
-        str(each.fake.binary),
-    ]
-    env = {**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})}
-    driver = subprocess.Popen(
-        command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    each.fake.plan(default=sleeping(each))
+    args = (rw.QUESTION, "--depth", "memory", "--store", str(each.store))
+    ended, cleanup = dw.signal_run(
+        each, (*args, "--claude", str(each.fake.binary)), sig, lambda: session_pid(each)
     )
-    session = 0
     try:
-        wait_for(lambda: session_pid(each), "the session to start")
-        session = session_pid(each)
-        driver.send_signal(sig)
-        code = driver.wait(timeout=BOUND)
-        gone = not alive(session)
         status = each.status()
         left = {
             "status": {key: status.get(key) for key in ("state", "cost", "reason", "depth")},
             "files": sorted(
                 found.relative_to(each.runs).as_posix().split("/", 1)[1]
                 for found in each.runs.glob("*/**/*")
-                if found.is_file() and found.name != SESSION_PID
+                if found.is_file()
             ),
         }
-        return Interrupted(code, gone, driver.stderr.read() if driver.stderr else "", left)
     finally:
-        for pid in (session, driver.pid):
-            if pid and alive(pid):
-                os.kill(pid, signal.SIGKILL)
-        driver.communicate(timeout=BOUND)
+        err = cleanup()
+    return Interrupted(ended.code, ended.session_gone, err, left)
 
 
 @pytest.mark.skipif(WINDOWS, reason="a POSIX signal")

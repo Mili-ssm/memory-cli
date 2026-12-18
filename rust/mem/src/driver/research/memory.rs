@@ -200,7 +200,7 @@ pub(super) fn step(run: &mut Run, ctx: &Context, question: &str) -> Flow<Need> {
             ],
         );
         let cmd = file_cmd(ctx, &prompt, &work, run.gate(Some(MEMORY_SHARE))?);
-        run.session(&name, &cmd, &work, &ctx.session_env, &prompt)?;
+        run.session(&name, &cmd, (&folder, &work), &ctx.session_env, &prompt)?;
         let read = read_need(&wanted).map_err(Halt::Stop)?;
         let more = read.more_searches.clone();
         need = Some(read);

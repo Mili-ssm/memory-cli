@@ -149,9 +149,38 @@ def unhash(value: Any) -> Any:
     return value
 
 
+FLAGS = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+WEB_SCRATCH = "<the web session's folder>"
+
+
+def known_differences(world: World, shown: dict) -> None:
+    """The two wanted differences of the Rust sessions, asserted where they are and then levelled, so that each
+    other difference of a call still fails the comparison: Rust sets `FLAGS` on the environment of every session
+    (Python sets neither), and runs the web session in a fresh temporary folder outside the store, the state folder
+    and the home (Python runs it in `<run>/web/work`)."""
+    for call, raw in zip(shown["calls"], world.fake.calls, strict=True):
+        env = call["env"]
+        if world.impl == "py":
+            assert not FLAGS.keys() & env.keys(), "Python sets a flag it never set"
+        else:
+            assert {name: env.pop(name, None) for name in FLAGS} == FLAGS, env
+        if "WebSearch,WebFetch" in call["argv"]:
+            cwd = raw["cwd"]
+            if world.impl == "py":
+                assert dw.ends_with(cwd, "web", "work"), cwd
+            else:
+                shown_in = (str(world.root), str(world.store), str(world.state))
+                assert not any(each in cwd for each in shown_in), cwd
+                assert Path(cwd).name.startswith("session-"), cwd
+                assert not Path(cwd).exists(), "the web session's folder was not removed"
+            call["cwd"] = WEB_SCRATCH
+
+
 def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
-    """`driver_world.snapshot` with the store's git objects left out (there are none) and the two masks of `unhash`."""
+    """`driver_world.snapshot` with the store's git objects left out (there are none), the two masks of `unhash` and
+    the Rust sessions' wanted differences levelled (`known_differences`)."""
     shown = dw.snapshot(world, outcome)
+    known_differences(world, shown)
     shown["state"] = {
         name: entry for name, entry in shown["state"].items() if name.startswith("research")
     }

@@ -14,7 +14,7 @@ import json
 import os
 import signal
 import subprocess
-import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
@@ -36,12 +36,10 @@ from support.executables import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
 SECRET = "ghp_" + "a" * 36  # built from parts: obviously fake
-BOUND = 30.0
 HOST = ("--allow-host", "127.0.0.1")
 
 
@@ -527,24 +525,17 @@ def test_control_characters_of_a_row_a_reason_and_an_answer_are_shown_escaped(
 # ---- the interrupt ----
 
 SESSION_PID = "session.pid"
-SLEEPING = {
-    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"
-}
 
 
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+def sleeping(each: rw.World) -> dict:
+    """A session that records its pid at the root of its world (the web session's folder is not fixed) and sleeps."""
+    path = each.root / SESSION_PID
+    return {"py": f"import time\nopen({str(path)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"}
 
 
-def session_pid(each: rw.World, step: str) -> int:
-    for found in each.runs.glob(f"*/{step}/work/{SESSION_PID}"):
-        if text := found.read_text(encoding="utf-8"):
-            return int(text)
-    return 0
+def session_pid(each: rw.World) -> int:
+    path = each.root / SESSION_PID
+    return int(path.read_text(encoding="utf-8") or 0) if path.exists() else 0
 
 
 class Interrupted(NamedTuple):
@@ -558,54 +549,34 @@ class Interrupted(NamedTuple):
 def interrupted_run(each: rw.World, sig: int, step: str, url: str) -> Interrupted:
     rw.add_note(each, NOTE_HANDLE)
     plan = {
-        "web": (rw.need(contrast=[NOTE_HANDLE]), SLEEPING),
+        "web": (rw.need(contrast=[NOTE_HANDLE]), sleeping(each)),
         "verdict": (
             rw.need(contrast=[NOTE_HANDLE]),
             web(row(url), seen=(url,)),
-            SLEEPING,
+            sleeping(each),
         ),
     }[step]
     each.fake.plan(*plan)
-    command = [
-        *each.command,
-        rw.QUESTION,
-        *HOST,
-        "--store",
-        str(each.store),
-        "--claude",
-        str(each.fake.binary),
-    ]
-    env = {**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})}
-    driver = subprocess.Popen(
-        command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    args = (rw.QUESTION, *HOST, "--store", str(each.store))
+    ended, cleanup = dw.signal_run(
+        each, (*args, "--claude", str(each.fake.binary)), sig, lambda: session_pid(each)
     )
-    session = 0
     try:
-        end = time.monotonic() + BOUND
-        while not (session := session_pid(each, step)):
-            assert time.monotonic() < end, f"timed out waiting for the {step} session"
-            time.sleep(0.05)
-        driver.send_signal(sig)
-        code = driver.wait(timeout=BOUND)
-        gone = not alive(session)
         status = each.status()
         files = sorted(
             found.relative_to(each.runs).as_posix().split("/", 1)[1]
             for found in each.runs.glob("*/**/*")
-            if found.is_file() and found.name != SESSION_PID
-        )
-        return Interrupted(
-            code,
-            gone,
-            driver.stderr.read() if driver.stderr else "",
-            {key: status.get(key) for key in ("state", "cost", "reason", "depth")},
-            files,
+            if found.is_file()
         )
     finally:
-        for pid in (session, driver.pid):
-            if pid and alive(pid):
-                os.kill(pid, signal.SIGKILL)
-        driver.communicate(timeout=BOUND)
+        err = cleanup()
+    return Interrupted(
+        ended.code,
+        ended.session_gone,
+        err,
+        {key: status.get(key) for key in ("state", "cost", "reason", "depth")},
+        files,
+    )
 
 
 SIGNAL_EXIT = {"SIGINT": 130, "SIGTERM": 143}
@@ -625,6 +596,8 @@ def test_an_interrupted_run_kills_its_session_and_does_nothing_more(
     assert (ended.code, ended.session_gone) == (SIGNAL_EXIT[name], True)
     assert ended.status["state"] == "running" and f"interrupted by {name}" in ended.err
     assert not any(file.endswith(("report.txt", "apply.json")) for file in ended.files)
+    scratch = [Path(call["cwd"]) for call in rs.fake.calls if "WebSearch,WebFetch" in call["argv"]]
+    assert scratch and not any(folder.exists() for folder in scratch), "the web folder was left"
     assert (step == "verdict") == any(file.endswith("check.json") for file in ended.files)
     note = (rs.store / "knowledge/papers" / f"{NOTE_HANDLE}.md").read_text(encoding="utf-8")
     assert "confirmed" not in note

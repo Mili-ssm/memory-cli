@@ -142,21 +142,20 @@ impl Run {
         Ok(share.map_or_else(|| self.left(), |share| self.left().min(share * self.budget)))
     }
 
-    /// `session`: runs one session, keeps its prompt and stream next to its work folder, counts its spend.
+    /// `session`: runs one session in `cwd`, keeps its prompt and stream in the step's `folder`, counts its spend.
     pub(super) fn session(
         &mut self,
         name: &str,
         cmd: &[String],
-        work: &Path,
+        (folder, cwd): (&Path, &Path),
         env: &HashMap<String, String>,
         prompt: &str,
     ) -> Flow<Finished> {
-        let folder = work.parent().unwrap_or(work);
         let brief = folder.join("brief.txt");
         fs::write(&brief, prompt).map_err(os(&brief))?;
         let started = Instant::now();
         let timeout = Duration::from_secs_f64(self.seconds_left().max(1.0));
-        let ended = run_until(cmd, work, env, timeout, &folder.join("session.jsonl"))?;
+        let ended = run_until(cmd, cwd, env, timeout, &folder.join("session.jsonl"))?;
         let (done, raw) = (ended.parsed, ended.raw);
         self.cost += done.cost;
         let wall = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;

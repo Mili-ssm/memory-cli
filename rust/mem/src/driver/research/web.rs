@@ -212,6 +212,19 @@ fn write(path: &Path, text: &str) -> Step<()> {
     fs::write(path, text).map_err(os(path))
 }
 
+/// The folder the web session runs in: new, private and named neutrally, in the system's temporary folder, so that no
+/// file of the user's home, the state folder or the store sits above it and its name tells the session nothing about
+/// the run. It is removed when the value is dropped: at the end of the step, on an error and on an interrupt. On
+/// Windows the temporary folder lies inside the user's profile: accepted, the session reads no user file anyway
+/// (`CLAUDE_CODE_DISABLE_CLAUDE_MDS`).
+fn scratch() -> Step<tempfile::TempDir> {
+    let base = std::env::temp_dir();
+    tempfile::Builder::new()
+        .prefix("session-")
+        .tempdir_in(&base)
+        .map_err(os(&base))
+}
+
 /// `web_step`: the session, its events and reply kept in the step folder, and the reply as rows.
 pub(super) fn step(
     run: &mut Run,
@@ -221,7 +234,7 @@ pub(super) fn step(
     deep: bool,
 ) -> Flow<WebReply> {
     let folder: PathBuf = run.step_dir("web")?;
-    let work = folder.join("work");
+    let scratch = scratch()?;
     let prompt = prompt(web, pages, deep);
     let cmd = command(
         &ctx.claude,
@@ -229,7 +242,13 @@ pub(super) fn step(
         &ctx.settings,
         run.gate(Some(WEB_SHARE))?,
     );
-    let done = run.session("web", &cmd, &work, &ctx.session_env, &prompt)?;
+    let done = run.session(
+        "web",
+        &cmd,
+        (&folder, scratch.path()),
+        &ctx.session_env,
+        &prompt,
+    )?;
     let seen = events(&done.raw);
     let value = PyValue::Dict(vec![
         ("queries".to_owned(), strings(&seen.queries)),

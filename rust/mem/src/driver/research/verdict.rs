@@ -95,7 +95,7 @@ pub(super) fn step(run: &mut Run, ctx: &Context, data: &PyValue) -> Flow<PyValue
         ],
     );
     let cmd = file_cmd(ctx, &prompt, &work, run.gate(None)?);
-    run.session("verdict", &cmd, &work, &ctx.session_env, &prompt)?;
+    run.session("verdict", &cmd, (&folder, &work), &ctx.session_env, &prompt)?;
     let read = fs::read(&wanted)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())

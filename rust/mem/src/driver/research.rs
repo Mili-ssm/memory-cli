@@ -38,6 +38,23 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "mem-research";
 
+/// What a session of this driver does not read from the user's account: `~/.claude/CLAUDE.md` (measured: with
+/// `--setting-sources project` it is still loaded when the folder lies under home, 17,433 input tokens against 5,625)
+/// and the automatic memory. Python sets neither: a wanted difference, and the other drivers keep their environment.
+const SESSION_FLAGS: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+];
+
+/// `headless.session_env` plus [`SESSION_FLAGS`]: set on the environment given to the child, never on this process.
+fn session_env(vars: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut env = mem_core::runner::session_env(vars);
+    for (name, value) in SESSION_FLAGS {
+        env.insert(name.to_owned(), value.to_owned());
+    }
+    env
+}
+
 /// `LIMITS` and `PAGES` of one depth.
 pub(super) struct Limits {
     /// USD of a run without `--budget`.
@@ -180,7 +197,7 @@ fn research(args: &Args, store: &Path, limits: &Limits, budget: f64, env: &Env) 
     let ctx = |folder: &Path| Context {
         claude,
         store: store.to_owned(),
-        session_env: mem_core::runner::session_env(&vars),
+        session_env: session_env(&vars),
         child_env: env::child_env(mem_env(&vars, store), package.parent()),
         mem,
         settings: folder.join("settings.json"),
@@ -222,4 +239,24 @@ fn web_gate<'a>(
         pages: limits.pages,
         deep: args.depth == "deep",
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SESSION_FLAGS, session_env};
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_session_gets_the_two_flags_on_its_own_environment_and_this_process_keeps_its_own() {
+        let vars: HashMap<String, String> =
+            [("HOME", "/h"), ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "0")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into();
+        let env = session_env(&vars);
+        assert_eq!(env["HOME"], "/h");
+        for (name, value) in SESSION_FLAGS {
+            assert_eq!(env[name], value, "{name}");
+        }
+        assert_eq!(vars["CLAUDE_CODE_DISABLE_CLAUDE_MDS"], "0");
+    }
 }
