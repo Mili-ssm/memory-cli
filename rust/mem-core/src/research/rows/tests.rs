@@ -239,3 +239,29 @@ fn only_ports_80_and_443_are_fetched() {
         ["fetch refused: only ports 80 and 443 are fetched"; 2]
     );
 }
+
+#[test]
+fn a_url_the_owner_named_is_not_held_to_ports_80_and_443_but_the_others_are() {
+    let calls = Cell::new(0);
+    let mut fetch = |_: &str, _: Instant| {
+        calls.set(calls.get() + 1);
+        Ok::<_, PageError>(PAGE.to_owned())
+    };
+    let rows = rows_for(&["http://a.example:8080/x", "http://b.example:8080/x"]);
+    let named = |url: &str| url.contains("a.example");
+    let got = check_waiving(
+        &rows,
+        &items_of_the_rows(),
+        &mut fetch,
+        &Instant::now,
+        &named,
+        far(),
+        5,
+    );
+    assert_eq!(calls.get(), 1);
+    assert_eq!(got.dropped.len(), 1);
+    assert_eq!(
+        got.dropped[0].reason,
+        "fetch refused: only ports 80 and 443 are fetched"
+    );
+}

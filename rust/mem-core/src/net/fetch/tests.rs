@@ -387,6 +387,31 @@ fn a_redirect_to_another_port_of_a_public_host_is_refused_when_ports_are_limited
 }
 
 #[test]
+fn a_named_host_is_fetched_on_any_port_on_the_first_hop_only() {
+    let named = vec!["Example.com".to_owned()];
+    let options = Options {
+        allow_hosts: &named,
+        ports: Some(WEB_PORTS),
+        ..Options::default()
+    };
+    let connector = script(&[PAGE]);
+    assert!(run("http://example.com:8080/", &connector, &options).is_ok());
+    assert_eq!(connector.seen.borrow()[0].0.port(), 8080);
+    // a host that is not named keeps 80 and 443, and so does every later hop, the named host included
+    let connector = script(&[PAGE]);
+    assert_eq!(
+        run("http://other.example:8080/", &connector, &options),
+        Err("port not allowed".to_owned())
+    );
+    let connector = script(&[&redirect(302, "http://example.com:6379/"), PAGE]);
+    assert_eq!(
+        run("http://example.com:8080/", &connector, &options),
+        Err("port not allowed".to_owned())
+    );
+    assert_eq!(connector.seen.borrow().len(), 1, "no connection to :6379");
+}
+
+#[test]
 fn the_first_hop_and_the_default_ports_follow_the_same_rule() {
     let connector = script(&[PAGE]);
     assert_eq!(

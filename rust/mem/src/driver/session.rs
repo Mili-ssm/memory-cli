@@ -48,6 +48,8 @@ fn read(stdout: &str) -> Step<Parsed> {
 /// A session that ended, and why it did not run to its result when it did not.
 pub(crate) struct Ended {
     pub parsed: Parsed,
+    /// The stream as the session wrote it (what its log file holds).
+    pub raw: String,
     /// A session that could not start (`cannot start claude: <OSError>`) or ran past its time
     /// (`time limit reached`): the run stops with this text, after it has counted the spend.
     pub failed: Option<String>,
@@ -85,6 +87,7 @@ pub(crate) fn run_until(
     fs::write(log, raw.as_bytes()).map_err(os(log))?;
     Ok(Ended {
         parsed: read(&raw)?,
+        raw,
         failed,
     })
 }

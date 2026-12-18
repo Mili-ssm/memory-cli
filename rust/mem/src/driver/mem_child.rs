@@ -4,13 +4,14 @@
 use super::Step;
 use super::jobs::truncate_failure;
 use mem_core::platform::write_lock::run_retrying;
-use mem_core::platform::{executables, interrupt};
+use mem_core::platform::{capture, executables, interrupt};
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
 pub(crate) struct Done {
@@ -91,6 +92,75 @@ impl Mem<'_> {
         let done = run_retrying(once, |done| done.code, |_| {}, pause);
         check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
         done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
+    }
+}
+
+/// What one bounded `mem` call comes to besides a [`Done`].
+pub(crate) enum NotRun {
+    /// An interrupt was pending: no child started, or the child's tree was killed.
+    Interrupted,
+    /// The program could not be launched or did not end in time: Python's `OSError` / `TimeoutExpired` and its text.
+    Failed(&'static str, String),
+}
+
+impl Mem<'_> {
+    /// One `mem` call that does not retry and ends within `timeout` (its whole process tree is killed past it): the
+    /// applied verdicts of a research run. No shell; the launch is refused first when it is a Windows script with an
+    /// unsafe character; the child gets exactly `env` and `MEM_STORE`.
+    ///
+    /// # Errors
+    /// [`NotRun`]: the interrupt, a launch that fails, a timeout or an output over 1 MiB.
+    pub(crate) fn call_bounded(&self, args: &[&str], timeout: Duration) -> Result<Done, NotRun> {
+        let cmd: Vec<String> = std::iter::once(self.exe.to_string_lossy().into_owned())
+            .chain(args.iter().map(|each| (*each).to_owned()))
+            .collect();
+        executables::refuse_unsafe_script(&cmd)
+            .map_err(|error| NotRun::Failed("OSError", error.to_string()))?;
+        let mut env = self.env.clone();
+        env.insert(
+            "MEM_STORE".to_owned(),
+            self.store.to_string_lossy().into_owned(),
+        );
+        let caps = capture::Caps {
+            stdout: 1 << 20,
+            stderr: 1 << 20,
+        };
+        interrupt::check().map_err(|_| NotRun::Interrupted)?;
+        let done = capture::run_captured_capped(
+            &cmd,
+            self.store,
+            &env,
+            None,
+            timeout,
+            &Instant::now,
+            caps,
+        )
+        .map_err(|error| {
+            if interrupt::of(&error).is_some() {
+                NotRun::Interrupted
+            } else {
+                NotRun::Failed("OSError", error.to_string())
+            }
+        })?;
+        interrupt::check().map_err(|_| NotRun::Interrupted)?;
+        if done.timed_out {
+            let seconds = timeout.as_secs();
+            return Err(NotRun::Failed(
+                "TimeoutExpired",
+                format!("mem timed out after {seconds} seconds"),
+            ));
+        }
+        if done.over_cap {
+            return Err(NotRun::Failed(
+                "OSError",
+                "mem wrote more than 1 MiB".to_owned(),
+            ));
+        }
+        Ok(Done {
+            code: done.code.unwrap_or(-1),
+            stdout: text(&done.stdout),
+            stderr: text(&done.stderr),
+        })
     }
 }
 

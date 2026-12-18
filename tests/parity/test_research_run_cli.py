@@ -21,27 +21,23 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 from parity import driver_world as dw
 from parity import research_run_world as rw
+from parity.research_run_world import (
+    NOTICE,
+    assert_answered_by_rust,
+    assert_same,
+    compare,
+    without_notice,
+)
 from support import process_mode
 from support.executables import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
-NOTICE = "no forbidden terms (no list, or none in it)"
 SECRET = "ghp_" + "a" * 36  # built from parts: obviously fake
 BOUND = 30.0
-
-
-class Pair(NamedTuple):
-    py: rw.World
-    rs: rw.World
-    py_out: dw.Outcome
-    rs_out: dw.Outcome
-    py_snap: dict
-    rs_snap: dict
 
 
 @pytest.fixture(scope="module")
@@ -52,61 +48,6 @@ def tools(tmp_path_factory) -> dw.Install:
         if process_mode.rust() or os.environ.get("CI"):
             raise
         pytest.skip(f"the Rust binary or the launcher is not available: {exc}")
-
-
-def assert_same(py_snap: dict, rs_snap: dict) -> None:
-    for part, py_part in py_snap.items():
-        rs_part = rs_snap[part]
-        if isinstance(py_part, dict):
-            for name in sorted(py_part.keys() | rs_part.keys()):
-                assert py_part.get(name) == rs_part.get(name), f"{part}: {name}"
-        assert py_part == rs_part, (part, py_part, rs_part)
-
-
-def assert_answered_by_rust(py: rw.World, rs: rw.World) -> None:
-    """The Rust binary answered the Rust world and no Python driver ran in it, while the Python world did start its
-    Python driver: the log of Python starts works, so an empty one in the Rust world means no hand-over."""
-    assert py.python_drivers, "the log of Python starts shows no Python driver in the Python world"
-    assert rs.native_drivers and not rs.deferred_to_python
-    if rs.fake.calls or rs.starts:
-        assert dw.ran_natively(rs)
-
-
-def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
-    tmp_path: Path,
-    tools: dw.Install,
-    *args: str,
-    steps: tuple[dict, ...] = (),
-    default: dict | None = None,
-    question: str | None = rw.QUESTION,
-    setup: Callable[[rw.World], None] | None = None,
-    env: dict[str, str] | Callable[[rw.World], dict[str, str]] | None = None,
-    stderr: Callable[[str], str] = str,
-    outcome_only: bool = False,
-) -> Pair:
-    """One run on two identical worlds; the whole snapshot of each must be equal (the Rust stderr is passed through
-    `stderr` first, for the lines Rust adds on purpose), and the Rust side must have been answered by the binary."""
-    py, rs = rw.both(tmp_path, tools)
-    outs = []
-    for each in (py, rs):
-        if setup is not None:
-            setup(each)
-        each.fake.plan(*steps, default=default)
-        outs.append(each.ask(*args, question=question, env=env(each) if callable(env) else env))
-    py_snap, rs_snap = rw.snapshot(py, outs[0]), rw.snapshot(rs, outs[1])
-    if outcome_only:
-        py_snap, rs_snap = ({"outcome": each["outcome"]} for each in (py_snap, rs_snap))
-    code, out, err = rs_snap["outcome"]
-    rs_snap["outcome"] = (code, out, stderr(err))
-    assert_same(py_snap, rs_snap)
-    assert_answered_by_rust(py, rs)
-    return Pair(py, rs, outs[0], outs[1], py_snap, rs_snap)
-
-
-def without_notice(err: str) -> str:
-    """The Rust stderr of a dry run or a run with a web step, less the notice Python does not print."""
-    assert NOTICE in err
-    return "\n".join(line for line in err.splitlines() if NOTICE not in line)
 
 
 # ---- the command line and --dry-run ----
@@ -241,9 +182,7 @@ def test_no_store_is_refused_with_no_write(tmp_path, tools):
     assert_answered_by_rust(py, rs)
 
 
-@pytest.mark.parametrize(
-    "args", [["--depth", "contrast"], ["--depth", "deep"], [], ["--self-check"]]
-)
+@pytest.mark.parametrize("args", [["--self-check"]])
 def test_what_this_build_does_not_serve_is_refused_with_no_write(tmp_path, tools, args):
     _, rs = rw.both(tmp_path, tools)
     out = rs.ask(*args)

@@ -105,6 +105,17 @@ impl<'a> PageFetcher<'a> {
         }
     }
 
+    /// Whether the guard reads `url` as the host of an `--allow-host` value: its first hop is fetched on any port.
+    pub(super) fn names_host(&self, url: &str) -> bool {
+        crate::net::url::split(url, "").is_ok_and(|parts| {
+            let host = parts.host_info().hostname;
+            self.call
+                .allow_hosts
+                .iter()
+                .any(|named| named.to_lowercase() == host)
+        })
+    }
+
     /// The text of `url`, all of it done by `until`.
     ///
     /// # Errors
@@ -178,6 +189,7 @@ pub fn fetch_text(
     if left.is_zero() {
         return Err(PageError::NotChecked("not checked: out of time".to_owned()));
     }
+    // a host the owner named is fetched on any port on the first hop: `fetch_raw` makes that exception
     let options = Options {
         sandboxed: call.sandboxed,
         deadline: left.min(TOTAL_DEADLINE),

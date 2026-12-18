@@ -1,6 +1,7 @@
 //! One run (`Run`, `research`, `_run_guarded`): the run folder with its status and log, the spend and the clock, the
 //! sessions, and the steps one after the other down to the report.
 
+use super::contrast::{self, Web};
 use super::memory;
 use super::report::{self, State};
 use super::text::{escaped, head};
@@ -89,6 +90,11 @@ impl Run {
         }
     }
 
+    /// The moment the run's time is over: nothing runs past it.
+    pub(super) fn until(&self) -> Instant {
+        self.deadline
+    }
+
     pub(super) fn sessions(&self) -> usize {
         self.sessions.len()
     }
@@ -144,14 +150,14 @@ impl Run {
         work: &Path,
         env: &HashMap<String, String>,
         prompt: &str,
-    ) -> Flow<mem_core::headless::Parsed> {
+    ) -> Flow<Finished> {
         let folder = work.parent().unwrap_or(work);
         let brief = folder.join("brief.txt");
         fs::write(&brief, prompt).map_err(os(&brief))?;
         let started = Instant::now();
         let timeout = Duration::from_secs_f64(self.seconds_left().max(1.0));
         let ended = run_until(cmd, work, env, timeout, &folder.join("session.jsonl"))?;
-        let done = ended.parsed;
+        let (done, raw) = (ended.parsed, ended.raw);
         self.cost += done.cost;
         let wall = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
         self.sessions.push(PyValue::Dict(vec![
@@ -183,8 +189,14 @@ impl Run {
                 head(&said, 150)
             )));
         }
-        Ok(done)
+        Ok(Finished { parsed: done, raw })
     }
+}
+
+/// A session that ran to a good result: what it answered, and its stream (`session`'s dict with its `raw`).
+pub(super) struct Finished {
+    pub parsed: mem_core::headless::Parsed,
+    pub raw: String,
 }
 
 /// `runs_dir`: `<state>/research/<12 hex of the SHA-1 of the store path>/runs`.
@@ -201,12 +213,16 @@ pub(super) struct Plan<'a> {
     pub depth: &'a str,
     pub budget: f64,
     pub seconds: f64,
+    /// What the depths with a web step need; `None` for `memory`.
+    pub web: Option<Web<'a>>,
 }
 
-/// The steps by depth; a `StopError` ends the run and is reported. The second half adds the web and verdict steps
-/// after the memory step, for the depths that have them.
+/// The steps by depth; a `StopError` ends the run and is reported.
 fn steps(run: &mut Run, ctx: &Context, plan: &Plan, state: &mut State) -> Flow<()> {
     state.need = Some(memory::step(run, ctx, plan.question)?);
+    if let Some(web) = &plan.web {
+        contrast::step(run, ctx, plan.question, web, state)?;
+    }
     Ok(())
 }
 
@@ -289,7 +305,7 @@ pub(super) fn start(
         Ok(opened) => opened,
         Err(error) => return crashed(&error),
     };
-    let mut state = State::new();
+    let mut state = State::new(plan.web.is_some());
     let code = match guarded(&mut run, &ctx, plan, &mut state) {
         Ok(code) => code,
         Err(signal) => {

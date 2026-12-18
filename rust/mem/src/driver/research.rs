@@ -11,19 +11,25 @@
 //! run), never a panic, and what a model or `mem` wrote is shown with its control characters escaped.
 
 mod cli;
+mod contrast;
 mod dry_run;
 mod memory;
+mod notes;
 mod report;
 mod run;
 mod text;
+mod verdict;
+mod web;
 
 use crate::driver::{EXIT_USAGE, env, refuse};
 use crate::protocol::{self, Preflight};
 use cli::{Args, Parsed};
+use contrast::Web;
 use mem_core::config::{Env, STORE_MARKER};
 use mem_core::files::is_file;
-use mem_core::platform::interrupt;
+use mem_core::platform::{interrupt, text_mode};
 use mem_core::py;
+use mem_core::research::{load_terms, question_problem};
 use run::{Context, Plan};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -122,16 +128,7 @@ pub fn answer(args: &[OsString], env: &Env) -> i32 {
     if args.dry_run {
         return dry_run::show(&args, &limits, budget, &store, env);
     }
-    if args.depth != "memory" {
-        return refuse(
-            NAME,
-            &format!(
-                "--depth {} is not served by this build yet: use --depth memory (nothing was written)",
-                args.depth
-            ),
-        );
-    }
-    research(&args, &store, budget, limits.seconds, env)
+    research(&args, &store, &limits, budget, env)
 }
 
 /// The store the run is about, when it is one; else the message is printed and `None` returned.
@@ -148,7 +145,12 @@ fn store_of(args: &Args, env: &Env) -> Option<PathBuf> {
 }
 
 /// `research` and what `main` does before it: the exit code of a real run.
-fn research(args: &Args, store: &Path, budget: f64, seconds: f64, env: &Env) -> i32 {
+fn research(args: &Args, store: &Path, limits: &Limits, budget: f64, env: &Env) -> i32 {
+    let question = py::squash(args.question.as_deref().unwrap_or_default());
+    let web = match web_gate(args, &question, limits, env) {
+        Ok(web) => web,
+        Err(code) => return code,
+    };
     let Some(claude) = args.claude.clone().filter(|claude| !claude.is_empty()) else {
         return refuse(
             NAME,
@@ -162,10 +164,11 @@ fn research(args: &Args, store: &Path, budget: f64, seconds: f64, env: &Env) -> 
     env::without_headless_vars(&mut vars);
     let package = env::package_of(env).unwrap_or(env::Package::Absent);
     let plan = Plan {
-        question: &py::squash(args.question.as_deref().unwrap_or_default()),
+        question: &question,
         depth: &args.depth,
         budget,
-        seconds,
+        seconds: limits.seconds,
+        web,
     };
     interrupt::install();
     let ctx = |folder: &Path| Context {
@@ -177,4 +180,40 @@ fn research(args: &Args, store: &Path, budget: f64, seconds: f64, env: &Env) -> 
         settings: folder.join("settings.json"),
     };
     run::start(ctx, &plan, store, env)
+}
+
+/// The gate of a depth with a web step, before anything is written or started: the question must be one that may leave
+/// the machine (no secret, no term of the owner's list, a list that can be read). The list is read once for the run.
+/// `Err` is the exit code of a refusal.
+fn web_gate<'a>(
+    args: &'a Args,
+    question: &str,
+    limits: &Limits,
+    env: &'a Env,
+) -> Result<Option<Web<'a>>, i32> {
+    if args.depth == "memory" {
+        return Ok(None);
+    }
+    let terms = load_terms(env);
+    let cleared = match question_problem(question, &terms) {
+        Ok(cleared) => cleared,
+        Err(problem) => {
+            text_mode::write_stderr(&format!(
+                "mem-research: {problem}; nothing was sent anywhere.\n"
+            ));
+            return Err(EXIT_USAGE);
+        }
+    };
+    if let Some(notice) = cleared.notice {
+        text_mode::write_stderr(&format!("mem-research: {}\n", notice.message()));
+    }
+    Ok(Some(Web {
+        question: cleared.text,
+        terms,
+        contrast: &args.contrast,
+        allow_hosts: &args.allow_hosts,
+        env,
+        pages: limits.pages,
+        deep: args.depth == "deep",
+    }))
 }

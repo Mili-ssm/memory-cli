@@ -156,6 +156,8 @@ struct RowCheck<'a, 'f> {
     items: Items<'a>,
     fetch: &'f mut dyn FnMut(&str, Instant) -> Result<String, PageError>,
     now: &'f dyn Fn() -> Instant,
+    /// A URL whose port is not limited: the first hop of a host the owner named.
+    any_port: &'f dyn Fn(&str) -> bool,
     until: Instant,
     allowed: Vec<&'a str>,
     entries: Vec<Entry>,
@@ -179,7 +181,7 @@ impl RowCheck<'_, '_> {
         if !self.fetched.contains_key(url) {
             let got = if (self.now)() >= self.until {
                 Err(OUT_OF_TIME.to_owned())
-            } else if let Some(why) = port_problem(url) {
+            } else if let Some(why) = port_problem(url).filter(|_| !(self.any_port)(url)) {
                 Err(PageError::Refused(why.to_owned()).reason())
             } else {
                 (self.fetch)(url, self.until).map_err(|error| error.reason())
@@ -270,16 +272,38 @@ pub fn check_rows(
     max_urls: usize,
 ) -> Checked {
     let mut fetch = |url: &str, until: Instant| fetcher.fetch(url, until);
+    let any_port = |url: &str| fetcher.names_host(url);
     let items = item_ids(&web.items);
-    check_with(rows, &items, &mut fetch, &Instant::now, until, max_urls)
+    check_waiving(
+        rows,
+        &items,
+        &mut fetch,
+        &Instant::now,
+        &any_port,
+        until,
+        max_urls,
+    )
 }
 
-/// `check_rows` over any fetch function and clock: what the unit tests call.
+/// `check_rows` over any fetch function and clock, no port waived: what the unit tests call.
+#[cfg(test)]
 fn check_with(
     rows: &[PyValue],
     items: Items<'_>,
     fetch: &mut dyn FnMut(&str, Instant) -> Result<String, PageError>,
     now: &dyn Fn() -> Instant,
+    until: Instant,
+    max_urls: usize,
+) -> Checked {
+    check_waiving(rows, items, fetch, now, &|_| false, until, max_urls)
+}
+
+fn check_waiving(
+    rows: &[PyValue],
+    items: Items<'_>,
+    fetch: &mut dyn FnMut(&str, Instant) -> Result<String, PageError>,
+    now: &dyn Fn() -> Instant,
+    any_port: &dyn Fn(&str) -> bool,
     until: Instant,
     max_urls: usize,
 ) -> Checked {
@@ -298,6 +322,7 @@ fn check_with(
         items,
         fetch,
         now,
+        any_port,
         until,
         allowed: allowed_urls(rows, items, max_urls),
         entries: Vec::new(),

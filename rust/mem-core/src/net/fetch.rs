@@ -81,7 +81,8 @@ pub struct Options<'a> {
     /// Hosts (any case) that skip the address check, on the first hop only.
     pub allow_hosts: &'a [String],
     /// The ports that may be fetched, checked on every hop (the port the guard reads, so a tab or a newline inside
-    /// the URL changes nothing); `None` allows any port, as `fetch-sources` always has.
+    /// the URL changes nothing) except the first hop of an `allow_hosts` host, which any port serves; `None` allows
+    /// any port, as `fetch-sources` always has.
     pub ports: Option<&'a [u16]>,
     /// Per socket operation.
     pub timeout: Duration,
@@ -170,9 +171,12 @@ pub fn fetch_raw(
             return Err(failed("total time limit passed"));
         }
         let checked = checked_address(&url, hop, &allowed, resolver)?;
-        if options
-            .ports
-            .is_some_and(|ports| !ports.contains(&checked.port()))
+        // a host the owner names is fetched on any port, on the first hop only (as it skips the address check)
+        let named = hop == 0 && allowed.iter().any(|host| host == checked.host());
+        if !named
+            && options
+                .ports
+                .is_some_and(|ports| !ports.contains(&checked.port()))
         {
             return Err(refused("port not allowed"));
         }
