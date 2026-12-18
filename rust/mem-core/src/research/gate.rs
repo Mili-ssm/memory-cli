@@ -125,9 +125,28 @@ pub struct Dropped {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub struct WebInput {
-    pub items: Vec<Item>,
-    pub dropped: Vec<Dropped>,
-    pub notice: Option<Notice>,
+    pub(super) items: Vec<Item>,
+    pub(super) dropped: Vec<Dropped>,
+    pub(super) notice: Option<Notice>,
+}
+
+impl WebInput {
+    /// The question, then the claims that may go.
+    #[must_use]
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    /// The notes that may not go, and why.
+    #[must_use]
+    pub fn dropped(&self) -> &[Dropped] {
+        &self.dropped
+    }
+
+    #[must_use]
+    pub fn notice(&self) -> Option<Notice> {
+        self.notice
+    }
 }
 
 /// Why a text may not go to the web.

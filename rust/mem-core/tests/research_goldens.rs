@@ -141,7 +141,7 @@ fn the_gate_refuses_what_python_refuses_and_nothing_less() {
             chosen: Chosen::ByMemoryStep,
         };
         let got_claim = web_input(&q, &[offered], &terms)
-            .dropped
+            .dropped()
             .first()
             .map(|d| class(&d.reason));
         let got_question = question_problem(input, &terms).err().map(|r| class(&r));
@@ -224,12 +224,12 @@ fn web_input_keeps_what_python_keeps_and_drops_it_for_the_same_reason() {
                 continue;
             };
             let got = web_input(&q, &[offered], &terms);
-            for item in &got.items[1..] {
+            for item in &got.items()[1..] {
                 if let Item::Claim { handle, text } = item {
                     items.push(json!({"kind": "claim", "handle": handle, "text": text.as_str()}));
                 }
             }
-            for d in &got.dropped {
+            for d in got.dropped() {
                 dropped.push(json!({"handle": d.handle, "class": class(&d.reason)}));
             }
         }
@@ -268,8 +268,8 @@ fn ids_keys_and_replies_are_pythons() {
                 chosen: Chosen::ByMemoryStep,
             };
             let got = web_input(&cleared, &[offered], &no_list);
-            assert!(got.dropped.is_empty(), "{said:?}");
-            items.push(got.items[1].clone());
+            assert!(got.dropped().is_empty(), "{said:?}");
+            items.push(got.items()[1].clone());
         }
     }
     let ids = item_ids(&items);
@@ -450,28 +450,6 @@ fn html_text_without_the_chrome_filter_is_pythons() {
     }
 }
 
-fn stances(values: &Value) -> Vec<mem_core::research::Entry> {
-    use mem_core::research::{Entry, SourceKind, Stance};
-    list(values)
-        .iter()
-        .map(|e| Entry {
-            item: text(&e["item"]).to_owned(),
-            url: text(&e["url"]).to_owned(),
-            stance: if text(&e["stance"]) == "supports" {
-                Stance::Supports
-            } else {
-                Stance::Contradicts
-            },
-            source_kind: match text(&e["source_kind"]) {
-                "official" => SourceKind::Official,
-                "paper" => SourceKind::Paper,
-                _ => SourceKind::Other,
-            },
-            passages: vec!["x".to_owned()],
-        })
-        .collect()
-}
-
 #[test]
 fn findings_are_covered_by_their_quote_as_python_says() {
     for case in list(&cases()["finding_problem"]) {
@@ -492,165 +470,4 @@ fn findings_are_covered_by_their_quote_as_python_says() {
             (want, got) => panic!("{at}: Python {want:?}, Rust {got:?}"),
         }
     }
-}
-
-/// What the web step was sent: a claim for each handle of `sent`, through the real gate.
-fn web_of(sent: &[String]) -> WebInput {
-    let (_empty, none) = terms("none", &cases());
-    let q = question_problem("q", &none).expect("cleared").text;
-    let notes: Vec<Note> = sent
-        .iter()
-        .map(|handle| Note {
-            handle: handle.clone(),
-            claim: format!("a claim about {handle}"),
-            scope: Scope::Global,
-            origin: Origin::Other,
-            chosen: Chosen::ByMemoryStep,
-        })
-        .collect();
-    let web = web_input(&q, &notes, &none);
-    assert_eq!(web.dropped.len(), 0);
-    web
-}
-
-/// The golden file's entries and pages as the page check returns them.
-fn checked_of(golden: &Value) -> Checked {
-    Checked {
-        entries: stances(&golden["entries"]),
-        pages: golden["pages"]
-            .as_object()
-            .expect("pages")
-            .iter()
-            .map(|(u, t)| (u.clone(), text(t).to_owned()))
-            .collect(),
-        dropped: Vec::new(),
-    }
-}
-
-const OFF_PAGE: &str =
-    "the quote is not on the fetched page word for word (or is shorter than 20 characters)";
-
-/// The plan rows Rust refuses and Python plans, as (case, the row's verdict or `finding`, the note or claim, the
-/// reason): the stored text is checked harder here (a fact against its quote, a dispute needs two hosts). Every other
-/// refusal of Python stays, with its own reason.
-const NEWLY_NOT_PLANNED: &[(&str, &str, &str, &str)] = &[
-    (
-        "each verdict",
-        "confirmed",
-        "attention-replaces-recurrence",
-        FACT_OVER_QUOTE,
-    ),
-    (
-        "each verdict",
-        "contradicted",
-        "attention-replaces-recurrence",
-        FACT_OVER_QUOTE,
-    ),
-    (
-        "note refusals",
-        "confirmed",
-        "attention-replaces-recurrence",
-        FACT_OVER_QUOTE,
-    ),
-    (
-        "note refusals",
-        "confirmed",
-        "attention-replaces-recurrence",
-        FACT_OVER_QUOTE,
-    ),
-    (
-        "dup keys",
-        "confirmed",
-        "attention-replaces-recurrence",
-        FACT_OVER_QUOTE,
-    ),
-];
-
-/// The reason of a fact that says more than its quote.
-const FACT_OVER_QUOTE: &str =
-    "the fact: the claim says more than its quote (under 70% of its content words are in it)";
-
-fn row_label(row: &Value) -> (String, String) {
-    let verdict = row["verdict"].as_str().unwrap_or("finding").to_owned();
-    let who = row["note"]
-        .as_str()
-        .or(row["claim"].as_str())
-        .unwrap_or("?");
-    (verdict, who.to_owned())
-}
-
-#[test]
-fn verdicts_become_the_commands_python_plans() {
-    let golden = cases();
-    let checked = checked_of(&golden);
-    let sent: Vec<String> = list(&golden["sent"])
-        .iter()
-        .map(|s| text(s).to_owned())
-        .collect();
-    let web = web_of(&sent);
-    let mut newly = Vec::new();
-    for case in list(&golden["plan_commands"]) {
-        let got = plan_commands(&pv(&case["verdicts"]), &checked, &web);
-        let name = text(&case["name"]);
-        // never more lenient: every command is one Python plans, in the same order
-        let want: Vec<&Value> = list(&case["commands"]).iter().collect();
-        let commands: Vec<Value> = got.commands.iter().map(|c| json!(c.args())).collect();
-        let mut at = 0;
-        for command in &commands {
-            at += want[at..]
-                .iter()
-                .position(|w| *w == command)
-                .unwrap_or_else(|| panic!("{name}: Rust plans {command}, Python does not"))
-                + 1;
-        }
-        // Python refused with `want`: Rust refuses the same rows for the same reason, and refuses more rows only
-        // for a reason of the stricter checks
-        // Python refuses a quote with a character added after Unicode 15.0 as "not on the page"; Rust says it cannot
-        // compare it: both refuse, only the words differ
-        let refused: Vec<Value> = got
-            .refused
-            .iter()
-            .map(|r| {
-                let reason = if r
-                    .reason
-                    .starts_with("the quote cannot be compared with the page here")
-                {
-                    OFF_PAGE.to_owned()
-                } else {
-                    r.reason.clone()
-                };
-                json!({"row": jv(&r.row), "reason": reason})
-            })
-            .collect();
-        let python: Vec<&Value> = list(&case["refused"]).iter().collect();
-        for kept in &python {
-            assert!(refused.contains(kept), "{name}: Python refuses {kept}");
-        }
-        for extra in refused.iter().filter(|r| !python.contains(r)) {
-            let (verdict, who) = row_label(&extra["row"]);
-            newly.push((
-                name.to_owned(),
-                verdict,
-                who,
-                extra["reason"].as_str().expect("reason").to_owned(),
-            ));
-        }
-        assert_eq!(
-            want.len() - commands.len(),
-            refused.len() - python.len(),
-            "{name}: a command that is gone has a new refusal"
-        );
-    }
-    let pinned: Vec<(String, String, String, String)> = NEWLY_NOT_PLANNED
-        .iter()
-        .map(|(a, b, c, d)| {
-            (
-                (*a).to_owned(),
-                (*b).to_owned(),
-                (*c).to_owned(),
-                (*d).to_owned(),
-            )
-        })
-        .collect();
-    assert_eq!(newly, pinned);
 }

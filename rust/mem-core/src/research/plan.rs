@@ -23,10 +23,13 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_TEXT: usize = 500;
 /// The most commands one run applies; the rest is reported as left out.
 pub const MAX_COMMANDS: usize = 20;
+/// The most characters of a quote: a longer one could carry a whole page, or hide what the stored text leaves out.
+pub const MAX_QUOTE: usize = 1000;
 
 const ONE_SOURCE: &str = "downgraded to no source: a dispute needs two accepted sources on two different hosts, and this note has one";
 const QUOTE_OFF_PAGE: &str =
     "the quote is not on the fetched page word for word (or is shorter than 20 characters)";
+const QUOTE_TOO_LONG: &str = "the quote is over 1000 characters";
 /// Stricter than Python: a character this build cannot normalise as Python does.
 const QUOTE_UNJUDGED: &str = "the quote cannot be compared with the page here (a character this build reads differently from Python)";
 
@@ -110,6 +113,9 @@ impl Planner<'_> {
         let Some(quote) = quote.and_then(PyValue::as_text) else {
             return Err(QUOTE_OFF_PAGE);
         };
+        if quote.chars().count() > MAX_QUOTE {
+            return Err(QUOTE_TOO_LONG);
+        }
         if !self.normalized.contains_key(url) {
             let page = normalize(self.pages.get(url).copied().unwrap_or("")).ok();
             self.normalized.insert(url.to_owned(), page);

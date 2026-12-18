@@ -3,7 +3,8 @@
 //! item; every other row is dropped with its reason. The pages come from a [`PageFetcher`] and the whole check has a
 //! deadline: once it is over, a page not yet fetched is `not checked` and nothing more is fetched.
 
-use super::items::Item;
+use super::gate::WebInput;
+use super::items::{Item, item_ids};
 use super::page::{PageError, PageFetcher};
 use super::text::{PAGE_CHARS, select_passages};
 use super::url::port_problem;
@@ -56,9 +57,29 @@ pub struct DroppedRow {
 /// the dropped rows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
-    pub entries: Vec<Entry>,
-    pub pages: Vec<(String, String)>,
-    pub dropped: Vec<DroppedRow>,
+    pub(super) entries: Vec<Entry>,
+    pub(super) pages: Vec<(String, String)>,
+    pub(super) dropped: Vec<DroppedRow>,
+}
+
+impl Checked {
+    /// The rows that passed.
+    #[must_use]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The pages fetched and usable, in the order fetched.
+    #[must_use]
+    pub fn pages(&self) -> &[(String, String)] {
+        &self.pages
+    }
+
+    /// The rows that did not pass, with their reasons.
+    #[must_use]
+    pub fn dropped(&self) -> &[DroppedRow] {
+        &self.dropped
+    }
 }
 
 /// A row that is well shaped: its fields as text and its stance and source kind known.
@@ -234,7 +255,7 @@ impl RowCheck<'_, '_> {
     }
 }
 
-/// `check_rows`: the web session's rows (`item` is an id of `items`, see `item_ids`) to entries with the passages of
+/// `check_rows`: the web session's rows (`item` is an id of the items `web` sent, see `item_ids`) to entries with the passages of
 /// their page. Only the first `4 * max_urls` rows are considered and only the first `max_urls` distinct URLs among
 /// them are fetched, each once, after all rows are checked for shape: a row of any other URL is dropped before any
 /// fetch. A row whose page could not be fetched, or whose page shares no term with its item, is dropped with its
@@ -243,13 +264,14 @@ impl RowCheck<'_, '_> {
 #[must_use]
 pub fn check_rows(
     rows: &[PyValue],
-    items: Items<'_>,
+    web: &WebInput,
     fetcher: &PageFetcher<'_>,
     until: Instant,
     max_urls: usize,
 ) -> Checked {
     let mut fetch = |url: &str, until: Instant| fetcher.fetch(url, until);
-    check_with(rows, items, &mut fetch, &Instant::now, until, max_urls)
+    let items = item_ids(&web.items);
+    check_with(rows, &items, &mut fetch, &Instant::now, until, max_urls)
 }
 
 /// `check_rows` over any fetch function and clock: what the unit tests call.
