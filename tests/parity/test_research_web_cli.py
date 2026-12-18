@@ -522,6 +522,60 @@ def test_control_characters_of_a_row_a_reason_and_an_answer_are_shown_escaped(
     assert_answered_by_rust(py, rs)
 
 
+def test_a_non_ascii_value_and_a_control_character_stay_escaped_in_check_json_and_apply_json(
+    tmp_path, tools, pages
+):
+    """Wanted difference: the two files a run keeps are ASCII JSON whatever a model wrote (a row's text, a note
+    handle), so no terminal or editor shows a character the file does not show; read back, the values are intact."""
+    url = pages.url()
+    odd_url = f"{url}\u00e9\x1b[2J"
+    odd_note = "n\u00f6te\x07"
+    py, rs = rw.both(tmp_path, tools)
+    for each in (py, rs):
+        rw.add_note(each, NOTE_HANDLE)
+        each.fake.plan(
+            rw.need(contrast=[NOTE_HANDLE]),
+            web(row(odd_url), row(url), seen=(url,)),
+            verdicts(notes=[confirmed(url, handle=odd_note)]),
+        )
+        out = each.ask(*HOST)
+        assert out.code == 0
+    folder = folder_of(rs)
+    for name, key, expected in (
+        ("check.json", "dropped", odd_url),
+        ("apply.json", "refused", odd_note),
+    ):
+        text = (folder / name).read_text(encoding="utf-8")
+        assert text.isascii(), name
+        assert "\x1b" not in text and "\x07" not in text, name
+        (kept,) = json.loads(text)[key]
+        assert expected in kept["row"].values(), name
+    assert_answered_by_rust(py, rs)
+
+
+def test_an_invisible_character_of_a_verdict_answer_is_shown_as_an_escape(tmp_path, tools, pages):
+    """Wanted difference: a zero-width space or a tag character (it can hide an instruction from the reader)
+    is escaped in the report, the report file and the log."""
+    url = pages.url()
+    py, rs = rw.both(tmp_path, tools)
+    outs = []
+    for each in (py, rs):
+        rw.add_note(each, NOTE_HANDLE)
+        each.fake.plan(
+            rw.need(contrast=[NOTE_HANDLE]),
+            web(row(url), seen=(url,)),
+            verdicts(notes=[confirmed(url)], answer="all\u200bgood\U000e0041 end"),
+        )
+        outs.append(each.ask(*HOST))
+    assert outs[0].code == outs[1].code == 0
+    folder = folder_of(rs)
+    for shown in (outs[1].out, (folder / "report.txt").read_text(encoding="utf-8")):
+        assert "all\\u200bgood\\U000e0041 end" in shown
+        assert not {"\u200b", "\U000e0041"} & set(shown)
+    assert not {"\u200b", "\U000e0041"} & set((folder / "log.txt").read_text(encoding="utf-8"))
+    assert_answered_by_rust(py, rs)
+
+
 # ---- the interrupt ----
 
 SESSION_PID = "session.pid"
