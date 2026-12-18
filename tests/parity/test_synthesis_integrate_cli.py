@@ -780,11 +780,11 @@ DEFERRED = {
     "crlf-member-of-the-changed-part": together(
         write_rows(row("n1")), raw_crlf("knowledge/queue/joined.md")
     ),
-    "rows-file-missing": lambda work: None,
-    "rows-file-not-utf8": write_rows(raw=b"\xff\xfe"),
     "claim-with-code": together(
         write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("`code` runs."))
     ),
+    "rows-file-missing": lambda work: None,
+    "rows-file-not-utf8": write_rows(raw=b"\xff\xfe"),
 }
 
 
@@ -840,9 +840,21 @@ def test_a_symlinked_synthesis_is_left_to_python_before_the_lock(rig):
     defers(rig, together(write_rows(row("n1")), link_synthesis), ["--group", GROUP])
 
 
-def test_expected_notes_with_a_json_syntax_error_are_left_to_python(rig):
+def test_a_repeated_expect_notes_option_reads_the_last_file_as_python_does(lone, machine, tmp_path):
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        write_rows(row("n1")),
+        ["--group", GROUP, "--expect-notes", "x", "--expect-notes", "y"],
+    )
+
+
+def test_expected_notes_with_a_json_syntax_error_are_refused_as_python_refuses_them(
+    lone, machine, tmp_path
+):
     setup = together(write_rows(row("n1")), broken_json)
-    defers(rig, setup, args=expect_notes_args)
+    run_one(lone, machine, tmp_path, setup, args=expect_notes_args)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
@@ -864,7 +876,6 @@ def test_the_group_option_in_another_spelling_is_read_natively(extra, lone, mach
     [
         ["--help"],
         ["--group"],
-        ["--expect-notes", "x", "--expect-notes", "y"],
     ],
     ids=lambda extra: extra[0],
 )

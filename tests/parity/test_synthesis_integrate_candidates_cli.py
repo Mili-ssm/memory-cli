@@ -513,7 +513,9 @@ def test_a_heading_with_a_letter_unassigned_in_unicode_15_gets_the_handle_python
 
 
 @pytest.mark.parametrize("case", BROKEN_STORES, ids=str)
-def test_a_store_python_reads_or_refuses_is_answered_as_python_answers(case, lone, machine, tmp_path):
+def test_a_store_python_reads_or_refuses_is_answered_as_python_answers(
+    case, lone, machine, tmp_path
+):
     args, setup = BROKEN_STORES[case]
     run_one(lone, machine, tmp_path, args, setup=setup)
 
