@@ -6,6 +6,7 @@ use super::plan::RunPlan;
 use super::verdicts;
 use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::{Mem, problem};
+use crate::driver::paths::{make_private_dir, permission_rule};
 use crate::driver::session::{self, answer_line, python_bool};
 use crate::driver::{Step, codex, os};
 use mem_core::headless::{self, Session};
@@ -24,8 +25,6 @@ const FAILURE_WAIT: f64 = 30.0;
 /// `CODEX_ADDENDUM`: Codex reads the `merge` row literally, so its brief says when a pair is no merge (ADR 0037).
 const ADDENDUM: &str = "Codex rule for the `merge` decision: if one claim states anything the other lacks (a detail, a condition, a workaround), the pair is not a merge: choose `nothing`, plus any qualifier it added.";
 const SESSION_TIMEOUT: Duration = Duration::from_secs(600);
-#[cfg(unix)]
-const PRIVATE_MODE: u32 = 0o700;
 
 /// What a run spent and found, filled as it goes, so an error later still leaves what was spent.
 #[derive(Default)]
@@ -88,7 +87,7 @@ fn pending_pairs(job: &Job, out: &mut Outcome) -> Step<Option<Vec<PyValue>>> {
 }
 
 pub(super) fn session_for(plan: &RunPlan, work: &Path, brief: &str, settings: &Path) -> Session {
-    let rule = |tool: &str| format!("{tool}({}/**)", headless::permission_path(work));
+    let rule = |tool: &str| permission_rule(tool, work);
     Session {
         claude: plan.claude.clone().unwrap_or_default(),
         prompt: brief.to_owned(),
@@ -265,14 +264,7 @@ fn apply(job: &Job, out: &mut Outcome, verdicts_file: &Path) -> Step<()> {
 /// `work_steps`: pairs, the session, the apply.
 fn work_steps(job: &Job, out: &mut Outcome) -> Step<()> {
     let work = job.work();
-    #[cfg_attr(
-        not(unix),
-        allow(unused_mut, reason = "only the Unix body sets the mode")
-    )]
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, PRIVATE_MODE);
-    builder.create(&work).map_err(os(&work))?;
+    make_private_dir(&work)?;
     let Some(pairs) = pending_pairs(job, out)? else {
         return Ok(());
     };

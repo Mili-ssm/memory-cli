@@ -6,6 +6,7 @@ use super::pipeline::Context;
 use super::topic::run_topic;
 use crate::driver::env::{self, Package};
 use crate::driver::mem_child::{Mem, history_commit};
+use crate::driver::paths::{make_dirs, make_private_dir};
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
 use mem_core::headless::{NO_COST, mem_child_env};
@@ -78,17 +79,9 @@ fn make_root(env: &Env) -> Step<PathBuf> {
         std::process::id()
     ));
     if let Some(parent) = root.parent() {
-        fs::create_dir_all(parent).map_err(os(parent))?;
+        make_dirs(parent)?;
     }
-    #[cfg(unix)]
-    let builder = {
-        let mut builder = fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder
-    };
-    #[cfg(not(unix))]
-    let builder = fs::DirBuilder::new();
-    builder.create(&root).map_err(os(&root))?;
+    make_private_dir(&root)?;
     Ok(root)
 }
 

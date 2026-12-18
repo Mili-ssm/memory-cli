@@ -17,16 +17,15 @@ mod pipeline;
 mod run;
 mod topic;
 
+use crate::driver::{EXIT_USAGE, refuse};
 use crate::protocol::{self, Preflight};
 use cli::Parsed;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
-use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 const NAME: &str = "mem-synthesize";
-const EXIT_USAGE: i32 = 2;
 
 /// `entry/synthesize.py::main` for the argv `args`: the exit code.
 #[must_use]
@@ -35,7 +34,10 @@ pub fn answer(args: &[OsString], env: &Env) -> i32 {
         Preflight::Go => {}
         Preflight::Refused(refusal) => return refusal.print(),
         Preflight::Defer(_) => {
-            return fail("an environment variable is not text this build can read");
+            return refuse(
+                NAME,
+                "an environment variable is not text this build can read",
+            );
         }
     }
     let args = match cli::parse(args) {
@@ -49,11 +51,6 @@ pub fn answer(args: &[OsString], env: &Env) -> i32 {
         return EXIT_USAGE;
     };
     run::topics(&args, &store, env)
-}
-
-fn fail(message: &str) -> i32 {
-    text_mode::write_stderr(&format!("{NAME}: {message}\n"));
-    EXIT_USAGE
 }
 
 fn codex_refused(args: &cli::Args, env: &Env) -> Option<i32> {
@@ -74,7 +71,7 @@ fn store_of(args: &cli::Args, env: &Env) -> Option<PathBuf> {
         other => {
             let shown =
                 other.map_or_else(|| "None".to_owned(), |s| s.to_string_lossy().into_owned());
-            fail(&format!("no writable store at {shown}"));
+            refuse(NAME, &format!("no writable store at {shown}"));
             None
         }
     }

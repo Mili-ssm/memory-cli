@@ -3,9 +3,10 @@
 
 use super::lean::{Done, lean_loop};
 use super::pipeline::{self, Ask, Context, NOT_GIVEN, read_text};
+use crate::driver::Step;
 use crate::driver::mem_child::git_init;
+use crate::driver::paths::make_dir;
 use crate::driver::session::{answer_text, python_bool};
-use crate::driver::{Step, os};
 use mem_core::headless::NO_COST;
 use mem_core::py::{self, PyError};
 use mem_core::synthesize::summary::Summary;
@@ -220,7 +221,7 @@ pub(super) fn run_topic(ctx: &Context, root: &Path, topic: &str, budget: f64) ->
     let base = root.join(topic);
     let work = base.join("work");
     fs::create_dir_all(&base).ok();
-    fs::create_dir(&work).map_err(os(&work))?;
+    make_dir(&work)?;
     git_init(&work)?;
     let mut run = Topic {
         ctx,

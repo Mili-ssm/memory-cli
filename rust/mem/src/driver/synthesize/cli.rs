@@ -1,10 +1,10 @@
 //! The command line of `mem-synthesize` (`_parser`, `_check_args`): the options, and the forms this build does not
 //! serve (`--backfill`, `--self-check`, a run with the reference step), each refused with a message and exit 2.
 
-use super::{EXIT_USAGE, NAME};
+use super::NAME;
+use crate::driver::{EXIT_USAGE, refuse};
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, value_parser};
-use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
 /// USD of a run without `--budget`.
@@ -82,9 +82,8 @@ fn command() -> clap::Command {
         )
 }
 
-fn refuse(message: &str) -> Parsed {
-    text_mode::write_stderr(&format!("{NAME}: {message}\n"));
-    Parsed::Exit(EXIT_USAGE)
+fn refused(message: &str) -> Parsed {
+    Parsed::Exit(refuse(NAME, message))
 }
 
 /// `_check_args` and the forms this build does not serve.
@@ -135,7 +134,7 @@ pub(super) fn parse(args: &[OsString]) -> Parsed {
     match command().try_get_matches_from(line) {
         Ok(found) => match checked(&found) {
             Ok(ask) => Parsed::Run(ask),
-            Err(message) => refuse(&message),
+            Err(message) => refused(&message),
         },
         Err(error) => {
             let _ = error.print();

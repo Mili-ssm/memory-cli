@@ -1,6 +1,7 @@
 //! A session on Codex (`codex_session` and `codex_pass.ask`): a session through `codex exec`, with the run folder as
 //! its whole sandbox and its home.
 
+use super::refuse;
 use mem_core::config::{self, Env};
 use mem_core::files::{io_error, spawn_error};
 use mem_core::platform::text_mode;
@@ -84,12 +85,10 @@ pub(crate) fn write_log(log: &Path, done: &Done) -> std::io::Result<()> {
 #[must_use]
 pub(crate) fn refuse_codex(pass: &str, explicit: Option<&str>, env: &Env) -> Option<i32> {
     match explicit {
-        Some("codex") => {
-            text_mode::write_stderr(&format!(
-                "{pass}: runs on Claude only (ADR 0037: Codex cannot remove the shell from this step); set runner=claude or pass --runner claude\n"
-            ));
-            Some(2)
-        }
+        Some("codex") => Some(refuse(
+            pass,
+            "runs on Claude only (ADR 0037: Codex cannot remove the shell from this step); set runner=claude or pass --runner claude",
+        )),
         Some("claude") => None,
         _ => {
             let line = config::config_line(env, "runner");

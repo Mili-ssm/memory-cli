@@ -308,7 +308,10 @@ def test_the_same_topic_twice_raises_as_python_does(tmp_path, tools):
         steps=[sw.writer(), sw.checker()],
         same_err=False,
     )
-    assert pair.py_out.code == pair.rs_out.code == 1 and "File exists" in pair.rs_out.err
+    # the system's own words, as Python prints them: `[Errno 17] File exists` here, `[WinError 183] Cannot create a
+    # file when that file already exists` on Windows (`mkdir` is a Win32 call)
+    said = pair.py_out.err.strip().splitlines()[-1].split("FileExistsError: ")[1].split(": '")[0]
+    assert pair.py_out.code == pair.rs_out.code == 1 and said in pair.rs_out.err
 
 
 def test_the_topics_without_a_synthesis_are_the_default(tmp_path, tools):

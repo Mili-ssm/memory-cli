@@ -2,6 +2,7 @@
 //! the session itself.
 
 use crate::driver::mem_child::Mem;
+use crate::driver::paths::permission_rule;
 use crate::driver::session::type_name;
 use crate::driver::{Step, os, session};
 use mem_core::config::{self, Env, STORE_MARKER};
@@ -295,11 +296,11 @@ fn allowed_tools(work: &Path, roots: &[PathBuf], skill: Option<&Path>) -> Vec<St
         .chain(skill.and_then(Path::parent));
     for root in readable {
         for tool in ["Read", "Grep", "Glob"] {
-            rules.push(format!("{tool}({}/**)", headless::permission_path(root)));
+            rules.push(permission_rule(tool, root));
         }
     }
     for tool in ["Write", "Edit"] {
-        rules.push(format!("{tool}({}/**)", headless::permission_path(work)));
+        rules.push(permission_rule(tool, work));
     }
     rules
 }
