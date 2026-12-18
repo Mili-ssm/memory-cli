@@ -30,7 +30,6 @@ AUDITED = {
     "digest/test_digest.py",
     "hooks/test_post_compact.py",
     "hooks/test_session_index_hook.py",
-    "integrate/test_run.py",
     "notes/test_check_conflicts.py",
     "research/test_search_output_parsers.py",
     "syntheses/test_project_synthesis_curation.py",
