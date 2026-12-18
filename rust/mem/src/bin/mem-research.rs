@@ -1,5 +1,6 @@
 //! `mem-research`: answer a question from memory, then (by depth) check it against the web (`driver::research`).
-//! Built and tested, not yet registered: Python's entry stays the one users start (design note 2026-12-18, R2).
+//! Every depth, `--dry-run` and `--self-check` run natively; `MEM_IMPL=python` and an installation this port cannot
+//! read go to the Python entry before anything is written (`driver::defer_to_python`).
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

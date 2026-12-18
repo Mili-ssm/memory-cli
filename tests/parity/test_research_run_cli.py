@@ -1,8 +1,7 @@
 """Differential test of the Rust `mem-research` (the command line, `--dry-run`, and `--depth memory` whole) against the
 Python entry.
 
-The Rust binary is not registered yet (`process_mode.UNROUTED_BINARIES`): each case starts it as a process in an
-install of its own and Python's entry on an equal store, with the fake `claude` answering the same plan, then compares
+Each case starts the Rust binary as a process in an install of its own and Python's entry on an equal store, with the fake `claude` answering the same plan, then compares
 the exit code, both streams, the run folder (every file, byte for byte, with the clock, the hash of the store path and
 the seconds of a session masked) and every call the fake recorded (arguments, environment, folder, settings). Every
 native case proves with `ran_natively` that the binary answered. Where Rust is meant to differ, the case says so: the
@@ -14,6 +13,7 @@ import os
 import signal
 import subprocess
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
@@ -510,3 +510,53 @@ def test_an_interrupted_run_kills_its_session_and_leaves_pythons_state(tmp_path,
         ended_py = interrupted_run(py, sig)
         assert ended_py.session_gone and ended_py.code in {130, -signal.SIGINT}
         assert ended_rs.left == ended_py.left
+
+
+def killed_midway(each: rw.World) -> tuple[Path, int]:
+    """A run of `each`'s version killed with its whole tree (what a hook's cleanup does, `taskkill /T /F` on Windows)
+    while its session sleeps: the run folder it left and the session's pid."""
+    each.fake.plan(default=sleeping(each))
+    driver = subprocess.Popen(
+        [
+            *each.command,
+            rw.QUESTION,
+            *("--depth", "memory", "--store", str(each.store)),
+            *("--claude", str(each.fake.binary)),
+        ],
+        env={**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})},
+        cwd=each.root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=os.name != "nt",
+    )
+    session = 0
+    try:
+        dw.wait_for(lambda: session_pid(each), "the session to start")
+        session = session_pid(each)
+    finally:
+        process_mode._kill_tree(driver)  # pyright: ignore[reportPrivateUsage]
+        driver.wait(timeout=dw.BOUND)
+    if os.name != "nt" and dw.alive(session):  # a session in a group of its own outlives the driver
+        os.kill(session, signal.SIGKILL)
+    (folder,) = each.run_folders()
+    return folder, session
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"]
+)
+def test_a_run_killed_with_its_tree_by_one_version_is_finished_by_the_other(
+    tmp_path, tools, first, second
+):
+    """The state the two versions share: the runs folder of the store (one folder per run, named by its second and
+    pid: the killed one is left as it was and nothing collides). No lock outlives a killed tree."""
+    world = rw.make(tmp_path / "cross", "py", tools)
+    old, _ = killed_midway(replace(world, impl=first))
+    left = {path.name: path.read_bytes() for path in old.rglob("*") if path.is_file()}
+    world.fake.count_file.unlink(missing_ok=True)
+    world.fake.plan(rw.need(answer="It does (alpha)."))
+    out = replace(world, impl=second).ask("--depth", "memory")
+    assert out.code == 0 and "It does (alpha)." in out.out
+    assert len(world.run_folders()) == 2
+    assert {path.name: path.read_bytes() for path in old.rglob("*") if path.is_file()} == left
+    assert not list(world.state.rglob("*.lock"))

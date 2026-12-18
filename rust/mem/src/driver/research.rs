@@ -111,9 +111,12 @@ fn mem_env(vars: &HashMap<String, String>, store: &Path) -> HashMap<String, Stri
 }
 
 /// `entry/research.py::main` for the argv `args`: the exit code, or `None` for what Python must answer (a
-/// `--self-check` in an installation this port cannot read).
+/// `--self-check` in an installation this port cannot read, and `MEM_IMPL=python`, which forces the Python entry).
 #[must_use]
 pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
+    if env.get_exact("MEM_IMPL") == Some("python") {
+        return None;
+    }
     match protocol::preflight(env) {
         Preflight::Go => {}
         Preflight::Refused(refusal) => return Some(refusal.print()),

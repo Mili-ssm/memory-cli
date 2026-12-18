@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(notes[0].origin, Origin::Experience);
         // a note whose frontmatter cannot be read is not sent, and the reason is in the report
         let (notes, dropped) = contrast_notes(dir.path(), &handles[1..], Chosen::ByOwner);
-        assert!(notes.is_empty());
+        assert_eq!(notes.len(), 0, "{dropped:?}");
         assert_eq!(dropped.len(), 1);
         assert!(
             dropped[0].1.contains("frontmatter cannot be read"),
