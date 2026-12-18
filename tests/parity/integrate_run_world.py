@@ -1,0 +1,233 @@
+"""What the `mem-integrate` process tests need on top of `parity/driver_world.py`: a store with one synthesis part
+and loose notes, groups applied through Python's own `mem` and recorded through Python's own state functions (Rust
+does not run `run` yet), the state folders of both versions, and a comparison of the Python entry with the Rust
+binary on two equal worlds."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+
+from integrate.integrate_store import NEW_CLAIM, PART
+from memory_cli.core import resources
+from memory_cli.integrate import state as run_state
+from parity import driver_world as dw
+from support.fakes.claude import FakeClaude
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+ENTRY = "mem-integrate"
+TOPICS = Path(__file__).resolve().parents[1] / "fixtures" / "valid" / "topics.yaml"
+CLAIMS = {
+    "existing-note": "Ownership is tracked by the compiler.",
+    "n-new": NEW_CLAIM,
+    "n-two": "Traits share behavior between types.",
+    "n-three": "Lifetimes name how long a borrow lasts.",
+}
+RUN = "20261201-100000-111"
+GROUP = "a" * 32
+GROUP2 = "b" * 32
+KEYS = re.compile(r'"undone": "[0-9a-f]{16}(#[0-9]+)?"')  # a hash of the log line, which holds its time
+
+
+class World(dw.World):
+    """One side of a store with the synthesis `alpha` and a state folder for it."""
+
+    def mem(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """The Python `mem` in this world's store (setup and inspection: both sides use the same one)."""
+        env = resources.child_env({**self.env, "MEM_IMPL": "python", "MEM_STORE": str(self.store)})
+        done = subprocess.run(
+            [*resources.mem_command(), *args],
+            env=env,
+            cwd=self.store,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, (args, done.stdout, done.stderr)
+        return done
+
+    def write(self, name: str, text: str) -> str:
+        path = self.root / name
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return str(path)
+
+    @property
+    def folder(self) -> Path:
+        """`<state>/integrate/<id>`, named as `entry.integrate.state_folder` names it."""
+        ident = hashlib.sha1(str(self.store.resolve()).encode()).hexdigest()[:12]
+        return self.state / "integrate" / ident
+
+    @property
+    def auto(self) -> Path:
+        ident = hashlib.sha1(str(self.store.resolve()).encode()).hexdigest()[:12]
+        return self.state / "auto" / ident
+
+    def start(self, *args: str) -> dw.Outcome:
+        """`mem-integrate ARGS --store STORE` (a call that needs no store passes none of its own)."""
+        return self.run(*args, "--store", str(self.store))
+
+    def python_start(self, *args: str) -> dw.Outcome:
+        """The same call through the Python entry, whatever this world's side is."""
+        done = subprocess.run(
+            [*resources.mem_command(ENTRY), *args, "--store", str(self.store)],
+            env={**self.env, "MEM_IMPL": "python"},
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=self.root,
+        )
+        return dw.Outcome(done.returncode, done.stdout, done.stderr)
+
+    def apply(self, note: str, group: str) -> None:
+        """One group: `note` joined to `s:alpha#basics` by `mem synthesis integrate --group GROUP`."""
+        found = json.loads(self.mem("synthesis", "integrate", "--candidates").stdout)
+        part = next(p for c in found if c["synthesis"] == "alpha" for p in c["parts"])
+        row = f"{note} | s:alpha#{part['section']} | append | {part['fingerprint']}"
+        rows = self.write(f"rows-{group}.txt", row + "\n")
+        self.mem("synthesis", "integrate", rows, "--group", group)
+
+    def record(self, run_id: str = RUN, **fields: object) -> run_state.RunRecord:
+        """Writes the record of run `run_id` through Python's `state` (what Python's `run` leaves)."""
+        found = run_state.RunRecord(run_id, "2026-12-01T10:00:00+0000", **fields)  # type: ignore[arg-type]
+        run_state.write_record(self.folder, found)
+        return found
+
+    def group(self, group: str, handle: str = "s:alpha", **fields: bool) -> run_state.GroupRecord:
+        return run_state.GroupRecord([handle], group, "integrate", **fields)
+
+    def history(self) -> list[str]:
+        done = subprocess.run(
+            ["git", "log", "--format=%s"], cwd=self.store, capture_output=True, text=True, check=True
+        )
+        return done.stdout.splitlines()
+
+
+def make(root: Path, impl: str, tools: dw.Install) -> World:
+    """A store (`mem init`, history) with synthesis `alpha` (topic ml, part `basics`) and loose notes."""
+    store, home = root / "store", root / "home"
+    home.mkdir(parents=True)
+    fake = FakeClaude(root / "fake")
+    fake.folder.mkdir()
+    fake.install()
+    env = dw.environment(root, tools, fake)
+    world = World(root, impl, ENTRY, tools, store, Path(env["MEM_DATA"]), fake, env)
+    child = resources.child_env({**env, "MEM_IMPL": "python"})
+    for args in (["init", str(store)], ["history", "init"]):
+        done = subprocess.run(
+            [*resources.mem_command(), *args],
+            env={**child, "MEM_STORE": str(store)},
+            cwd=store if args[0] == "history" else root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+    shutil.copy2(TOPICS, store / "topics.yaml")
+    for slug, claim in CLAIMS.items():
+        body = f"## Claim\n\n{claim}\n\n## Evidence\n\nObserved.\n\n## Applies when\n\nAlways.\n\n## Does not apply when\n\nNever.\n"
+        world.mem(
+            "new", "knowledge", "--slug", slug, "--claim", claim, "--topics", "ml",
+            "--confidence", "low", "--level", "basic", "--origin", "experience",
+            "--body-file", world.write(f"{slug}.md", body),
+        )  # fmt: skip
+    world.mem(
+        "synthesis", "new", "--title", "Alpha", "--topics", "ml", "--slug", "alpha",
+        "--summary-file", world.write("summary.md", "Rust ownership.\n"),
+    )  # fmt: skip
+    world.mem(
+        "synthesis", "add", "s:alpha", "--section", "Basics", "--body-file",
+        world.write("part.md", PART + "\n"),
+    )  # fmt: skip
+    world.mem("synthesis", "attach", "existing-note", "s:alpha#basics")
+    world.mem("check")
+    return world
+
+
+class Pair(NamedTuple):
+    py: World
+    rs: World
+    py_out: dw.Outcome
+    rs_out: dw.Outcome
+
+
+def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
+    """`driver_world.snapshot` without the git objects, and the history of the store."""
+    shown = dw.snapshot(world, outcome)
+    shown["store"] = {
+        name: (found[0], found[1], KEYS.sub('"undone": "<KEY>"', found[2]) if found[2] else found[2])
+        for name, found in shown["store"].items()
+        if name != ".git" and not name.startswith(".git/")
+    }
+    ident = world.folder.name  # the folder of a store is named after the store's path: the two worlds differ
+    shown["state"] = {
+        name.replace(ident, "<ID>"): found for name, found in shown["state"].items()
+    }
+    shown["history"] = world.history()
+    return shown
+
+
+def compare(
+    tmp_path: Path,
+    tools: dw.Install,
+    *args: str,
+    setup: Callable[[World], None] | None = None,
+    after: Callable[[World], dw.Outcome] | None = None,
+    stream_only: bool = False,
+    store: bool = True,
+    mixed: bool = False,
+) -> Pair:
+    """One call on two identical worlds: the Python entry on one, the Rust binary on the other. Every part of the
+    two snapshots (exit code, both streams, the state folder, the store, its history) must be equal, and the binary
+    must have answered with no Python driver. `after` makes a second call on each world (the Rust world then ends
+    on Python: a state Rust left, finished by Python). `stream_only` compares only whether each stream is empty (a
+    usage error: clap's wording differs from argparse's). `store` false passes no `--store`. `mixed`: the later
+    call of `after` is Python's on both worlds, so only the first call must have been the binary's."""
+    worlds = tuple(make(tmp_path / impl, impl, tools) for impl in dw.IMPLS)
+    py, rs = worlds
+    outs = []
+    for each in worlds:
+        if setup is not None:
+            setup(each)
+        outs.append(each.start(*args) if store else each.run(*args))
+    if after is not None:
+        outs = [after(each) for each in worlds]
+    py_snap, rs_snap = snapshot(py, outs[0]), snapshot(rs, outs[1])
+    if stream_only:
+        for snap, out in ((py_snap, outs[0]), (rs_snap, outs[1])):
+            snap["outcome"] = (out.code, bool(out.out), bool(out.err))
+    for part, py_part in py_snap.items():
+        rs_part = rs_snap[part]
+        if isinstance(py_part, dict):
+            for name in sorted(py_part.keys() | rs_part.keys()):
+                assert py_part.get(name) == rs_part.get(name), f"{part}: {name}"
+        assert py_part == rs_part, (part, py_part, rs_part)
+    assert py.python_drivers, "the log of Python starts shows no Python driver in the Python world"
+    if mixed:
+        assert rs.native_drivers
+    else:
+        assert dw.ran_natively(rs)
+    return Pair(py, rs, outs[0], outs[1])
+
+
+def cancel_one_entry_of(world: World, group: str) -> None:
+    """A restore marker for the first log entry of `group` only: the group is partly restored."""
+    from memory_cli.memories.journal import entry_keys
+
+    log = world.store / ".curation-log"
+    lines = log.read_text(encoding="utf-8").split("\n")
+    number = next(n for n, line in enumerate(lines) if line and json.loads(line).get("group") == group)
+    marker = {
+        "t": "2026-12-01T10:00:00Z",
+        "action": "restore",
+        "handle": json.loads(lines[number])["handle"],
+        "undone": entry_keys(lines)[number],
+    }
+    with log.open("a", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(marker) + "\n")
