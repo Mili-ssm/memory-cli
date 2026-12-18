@@ -530,9 +530,7 @@ def test_a_file_with_a_heading_that_has_no_handle_is_worded_as_python_words_it(
     run_one(lone, machine, tmp_path, LIST, setup)
 
 
-@pytest.mark.parametrize(
-    "args", [LIST, confirm("p:plans#part")], ids=["list", "confirm"]
-)
+@pytest.mark.parametrize("args", [LIST, confirm("p:plans#part")], ids=["list", "confirm"])
 def test_a_file_whose_frontmatter_yaml_refuses_is_skipped_as_python_skips_it(
     args, lone, machine, tmp_path
 ):

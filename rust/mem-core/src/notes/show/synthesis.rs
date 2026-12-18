@@ -82,7 +82,11 @@ pub fn synthesis_block(root: &Path, reference: &str, mode: &Mode, flags: Flags) 
         return not_found();
     };
     // a reader gets `[n]`, the note's place on the `Sources:` line; line numbers stay
-    let text = if flags.stored { text } else { shown_file(&text) };
+    let text = if flags.stored {
+        text
+    } else {
+        shown_file(&text)
+    };
     let lines: Vec<&str> = text.split('\n').collect();
     if let Some(section) = section {
         let Some(found) = loaded.sections.iter().find(|s| s.handle == section) else {

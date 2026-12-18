@@ -146,12 +146,12 @@ fn a_combining_mark_is_judged_as_python_judges_it() {
 }
 
 #[test]
-fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
-    // A percent escape into `#` is still Python's to word (a blank part is judged since A4).
-    let escaped = "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n";
-    assert!(problems(escaped, &stored).is_err(), "{escaped:?}");
-    let unresolved = |_: &str| None;
-    assert!(problems("A.\n\nSources: [n](../knowledge/a/b.md)\n", &unresolved).is_err());
+fn a_percent_escape_into_a_hash_names_the_decoded_note_as_python_does() {
+    // Expected values from `validate_section` of `syntheses/document.py` on the same parts.
+    let text = "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n";
+    let found = said(text);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("reference ../knowledge/a/b#.md names a note"));
 }
 
 #[test]
@@ -183,17 +183,18 @@ fn an_escape_decoded_into_a_replacement_character_is_judged() {
 }
 
 #[test]
-fn a_reference_that_a_second_unquoting_changes_is_not_judged() {
+fn a_reference_is_unquoted_a_second_time_as_python_does() {
     // Python resolves `references()` targets, already unquoted, and unquotes them again: `a%2541` names `aA`.
-    for text in [
-        "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/aA.md)\n",
-        "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/a%2541.md)\n",
-    ] {
-        assert!(problems(text, &stored).is_err(), "{text:?}");
-    }
+    let text = "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/aA.md)\n";
+    assert_eq!(said(text), Vec::<String>::new());
+    // The `Sources:` target is unquoted once only, so it stays `a%41`.
+    let text = "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/a%2541.md)\n";
+    let found = said(text);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("reference ../knowledge/a/a%41.md names a note"));
     // `%25u` decodes into `%u`, which stays as it is.
     let text = "A.[x](../knowledge/a/a%25u.md)\n\nSources: [x](../knowledge/a/a%25u.md)\n";
-    assert!(problems(text, &stored).is_ok());
+    assert_eq!(said(text), Vec::<String>::new());
 }
 
 #[test]

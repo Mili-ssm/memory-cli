@@ -33,7 +33,11 @@ fn normpath(path: &str) -> String {
         }
     }
     let joined = format!("{lead}{}", parts.join("/"));
-    if joined.is_empty() { ".".to_owned() } else { joined }
+    if joined.is_empty() {
+        ".".to_owned()
+    } else {
+        joined
+    }
 }
 
 /// `units._note_key`: the normalized path of the unquoted file part of a link target.
@@ -94,7 +98,7 @@ fn shown(text: &str) -> String {
         for (start, end, target) in links(&line) {
             numbered.push_str(&line[pos..start]);
             if let Some(n) = numbers.get(&note_key(target)) {
-                numbered.push_str(&format!("[{n}] "));
+                numbered.push_str(&["[", &n.to_string(), "] "].concat());
             }
             numbered.push_str(&line[start..end]);
             pos = end;
@@ -124,14 +128,19 @@ fn shown(text: &str) -> String {
 #[must_use]
 pub(in crate::notes) fn shown_file(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
-    let first = frontmatter::split(text).map_or(0, |parts| text[..parts.end()].matches('\n').count());
+    let first =
+        frontmatter::split(text).map_or(0, |parts| text[..parts.end()].matches('\n').count());
     let heads = headings(&lines, first);
     let mut out: Vec<String> = lines[..first].iter().map(|l| (*l).to_owned()).collect();
     let bounds = std::iter::once(first).chain(heads.iter().map(|(i, _)| i + 1));
     let ends = heads.iter().map(|(i, _)| *i).chain([lines.len()]);
     for (n, (start, end)) in bounds.zip(ends).enumerate() {
         if start < end {
-            out.extend(shown(&lines[start..end].join("\n")).split('\n').map(str::to_owned));
+            out.extend(
+                shown(&lines[start..end].join("\n"))
+                    .split('\n')
+                    .map(str::to_owned),
+            );
         }
         if let Some((at, _)) = heads.get(n) {
             out.push(lines[*at].to_owned());

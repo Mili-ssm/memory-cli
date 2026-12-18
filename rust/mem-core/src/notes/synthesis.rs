@@ -50,7 +50,6 @@ pub use self::detach::{DetachRequest, detach_note};
 pub(in crate::notes) use self::findings::{Superseded, section_messages};
 pub(in crate::notes) use self::guard::plain_shrink;
 pub(in crate::notes) use self::headings::{handle_of, headings};
-pub(in crate::notes) use self::shown::shown_file;
 pub(in crate::notes) use self::join::{
     append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
     with_section,
@@ -65,6 +64,7 @@ pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};
 pub use self::safe_attach::judge_attach;
 pub(in crate::notes) use self::section::bumped;
+pub(in crate::notes) use self::shown::shown_file;
 pub use self::structure::{Action as SectionAction, SectionRequest, restructure_section};
 pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
