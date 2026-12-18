@@ -152,7 +152,7 @@ pub(crate) fn output(env: &Env, codex: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{adapt, output};
+    use super::{READS, adapt, needs_python, output};
     use mem_core::config::Env;
     use std::path::Path;
 
@@ -239,5 +239,36 @@ mod tests {
         want.extend_from_slice(super::CODEX_TAIL);
         assert_eq!(output(&env(None), true), want);
         assert_eq!(output(&env(Some("false")), true), b"");
+    }
+
+    #[test]
+    fn only_an_unreadable_variable_it_reads_needs_python() {
+        use std::ffi::OsString;
+        let env = |name: &str| {
+            Env::from_vars(
+                false,
+                [(OsString::from(name), OsString::from("x"))]
+                    .into_iter()
+                    .chain([(OsString::from("BAD"), unreadable())]),
+            )
+        };
+        assert!(!needs_python(&env("HOME")));
+        for name in READS {
+            let one = Env::from_vars(false, [(OsString::from(name), unreadable())]);
+            assert!(needs_python(&one), "{name}");
+        }
+        let other = Env::from_vars(false, [(OsString::from("NOT_READ"), unreadable())]);
+        assert!(!needs_python(&other));
+    }
+
+    #[cfg(unix)]
+    fn unreadable() -> std::ffi::OsString {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(b"a\xff".to_vec())
+    }
+    #[cfg(windows)]
+    fn unreadable() -> std::ffi::OsString {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0x61, 0xd800])
     }
 }

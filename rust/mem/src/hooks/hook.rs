@@ -6,8 +6,10 @@
 //!
 //! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
 //! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
-//! there: a known event this port leaves (the Codex host forms, `session-end --tail`), an argument that is not text, and a
-//! `session-env` or `session-index` that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
+//! there: a known event this port leaves (the Codex host forms, `session-end --tail`), an event word that is not text
+//! (other words are only compared), an `offload-policy` whose environment holds a variable it reads (`READS`) that is not
+//! text, any other event whose environment holds a variable that is not text, and a `session-env` or `session-index`
+//! that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
 //! the bytes read with `stdin::keep`, and `main` gives them to `mem-py` on its standard input with the
 //! original argv.
 //!

@@ -522,11 +522,27 @@ def test_raw_bytes_the_hook_does_not_read_are_answered_natively(case, commands, 
     assert result[1] == POLICY
 
 
+# Every variable `READS` in `offload_policy.rs` names; keep the two lists equal.
+READ_VARIABLES = [
+    "MEM_PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_ROOT",
+    "PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_OPTION_OFFLOAD_TABLE",
+    "CODEX_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_EVAL_CONFINED",
+    "EVAL_OFFLOAD_HOOK",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "LOCALAPPDATA",
+]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="a raw-byte environment is POSIX")
 @pytest.mark.parametrize(
     ("args", "env"),
-    [(["offload-policy"], {"HOME": "/h\udcff"}), (["caf\udcff"], {})],
-    ids=["a-variable-it-reads", "event"],
+    [(["offload-policy"], {name: "/h\udcff"}) for name in READ_VARIABLES] + [(["caf\udcff"], {})],
+    ids=[f"variable-{name}" for name in READ_VARIABLES] + ["event"],
 )
 def test_raw_bytes_the_hook_reads_go_whole_to_python(args, env, commands, tmp_path):
     compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env)

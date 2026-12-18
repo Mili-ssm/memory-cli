@@ -99,9 +99,9 @@ fn pathlib_spelling(text: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use super::project_folder;
     use super::{decode, object, source};
+    #[cfg(unix)]
+    use super::{pathlib_spelling, project_folder};
     #[cfg(unix)]
     use std::path::Path;
 
@@ -150,5 +150,27 @@ mod tests {
         assert_eq!(with(&format!("{folder}/.")).as_deref(), Some(here.path()));
         assert_eq!(with(&format!("{folder}//./")).as_deref(), Some(here.path()));
         assert_eq!(project_folder(None, current).as_deref(), Some(current));
+    }
+
+    /// Expected values are `str(PurePosixPath(text))` of Python 3.12.
+    #[cfg(unix)]
+    #[test]
+    fn the_spelling_is_pathlibs_for_roots_and_dot_dot() {
+        for (text, spelled) in [
+            ("//a", "//a"),
+            ("//", "//"),
+            ("///a", "/a"),
+            ("////a/b", "/a/b"),
+            ("//a/./b/", "//a/b"),
+            ("/a//b/.", "/a/b"),
+            ("/a/../b", "/a/../b"),
+            ("/..", "/.."),
+        ] {
+            assert_eq!(
+                pathlib_spelling(text).as_deref(),
+                Some(Path::new(spelled)),
+                "{text}"
+            );
+        }
     }
 }
