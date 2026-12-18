@@ -35,8 +35,10 @@ from memory_cli.settle import state as settle_state
 from parity import driver_world as dw
 from parity import settle_world as rw
 from support import process_mode
+from support.executables import WINDOWS
 from support.fakes import codex as codex_fake
 from support.isolation import child_basics
+from support.markers import posix_permissions
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -382,13 +384,28 @@ def failed(pair: Pair) -> str:
 def test_the_start_log_tells_the_rust_run_from_the_python_one(tmp_path, tools):
     """What a flip proves: the Rust side started the binary and no Python driver; the same assertion fails for the
     Python side, whose driver is in the log of Python starts."""
-    py, rs = rw.seeded(tmp_path, tools, pair=False)
+    py, rs = rw.seeded(tmp_path, tools)
     for each in (py, rs):
+        each.fake.plan(default=rw.verdicts())
         assert each.start().code == 0
     assert dw.ran_natively(rs) and rs.native_drivers == [rs.commands[0]]
     assert rs.python_drivers == [] and not rs.deferred_to_python
     assert not dw.ran_natively(py)
     assert py.native_drivers == [] and len(py.python_drivers) == 1
+
+
+def test_a_native_run_needs_a_log_that_works_to_be_proved_native(tmp_path, tools):
+    """Without the hook the log is empty whatever ran, so a binary that handed over to Python would look native: the
+    proof then fails instead of passing. A run that starts no Python (nothing to ask) fails the same way."""
+    _, rs = rw.seeded(tmp_path / "no-hook", replace(tools, hook=tmp_path / "nothing"))
+    rs.fake.plan(default=rw.verdicts())
+    assert rs.start().code == 0 and rs.native_drivers and rs.starts == []
+    with pytest.raises(AssertionError, match="log of Python starts is empty"):
+        dw.ran_natively(rs)
+    _, quiet = rw.seeded(tmp_path / "quiet", tools, pair=False)
+    assert quiet.start().code == 0 and quiet.starts == []
+    with pytest.raises(AssertionError, match="log of Python starts is empty"):
+        dw.ran_natively(quiet)
 
 
 def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, tools):
@@ -437,10 +454,14 @@ def test_the_session_is_started_as_python_starts_it(tmp_path, tools):
     (call,) = pair.shown["calls"]
     argv = call["argv"]
     assert argv[argv.index("--model") + 1] == "haiku" and "--max-budget-usd" in argv
-    assert call["cwd"].endswith("/work") and call["files"] == ["pairs.json"]
+    assert dw.ends_with(call["cwd"], "work") and call["files"] == ["pairs.json"]
     assert "disableAllHooks" in call["settings"] and "CLAUDE_PLUGIN_ROOT" not in call["env"]
 
 
+@pytest.mark.skipif(
+    WINDOWS,
+    reason="the 250-character file name makes a path over the 260 of Windows without long paths",
+)
 def test_a_failed_row_is_a_partly_done_settling(tmp_path, tools):
     def long_named(tmp: Path, tools: dw.Install):
         records = {"old-one": rw.record(rw.OLD), LONG: rw.record(rw.NEW, "2026-11-16")}
@@ -465,7 +486,10 @@ SESSIONS = {
     "bad-json": ({"write": {"verdicts.json": "not json"}, "result": "2"}, "not valid JSON"),
     "not-a-list": ({"write": {"verdicts.json": '{"a": 1}'}, "result": "2"}, "not a JSON list"),
     "trailing-comma": ({"write": {"verdicts.json": "[1,]"}, "result": "2"}, "not valid JSON"),
-    "bom": ({"write": {"verdicts.json": "﻿[]"}, "result": "2"}, "not valid JSON"),
+    "bom": (  # the bytes of a UTF-8 BOM, written raw: the fake's text mode would encode them in the Windows code page
+        {"py": "open('verdicts.json', 'wb').write(b'\\xef\\xbb\\xbf[]')", "result": "2"},
+        "not valid JSON",
+    ),
     "binary-verdicts": (
         {"py": "open('verdicts.json', 'wb').write(b'[\\xff]')", "result": "2"},
         "not valid JSON",
@@ -669,13 +693,14 @@ def test_old_run_folders_are_pruned_and_the_rest_is_left(tmp_path, tools):
         old_file = folder / "old-file"
         old_file.write_text("x", encoding="utf-8")
         os.utime(old_file, (1.0, 1.0))
-        (folder / "old-link").symlink_to(
-            folder / "old-run"
-        )  # a link to a folder, whose target is 40 days old
+        if not WINDOWS:  # creating a link takes a privilege there
+            (folder / "old-link").symlink_to(
+                folder / "old-run"
+            )  # a link to a folder, whose target is 40 days old
 
     pair = compare(tmp_path, tools, default=rw.verdicts(), setup=runs)
     left = sorted(p.name for p in (pair.rs.state / "runs").iterdir() if not p.name[0].isdigit())
-    assert left == ["new-run", "old-file", "old-link"]
+    assert left == ["new-run", "old-file", *([] if WINDOWS else ["old-link"])]
 
 
 def test_no_store_ends_a_run_in_silence(tmp_path, tools):
@@ -809,7 +834,7 @@ def codex_calls(each: rw.World) -> list[dict]:
             for name in ("HOME", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "MEM_STORE")
         }
         env["names"] = sorted(n for n in call["env"] if n.startswith(("MEM_", "CLAUDE_")))
-        seen.append(json.loads(dw.norm(each, json.dumps({**call, "env": env}))))
+        seen.append(dw.mask_value(each, {**call, "env": env}))
     return seen
 
 
@@ -851,7 +876,9 @@ def test_the_codex_runner_from_any_source_runs_natively(tmp_path, tools, name):
     assert status["cost"] == 0 and status["summary"] == "1 applied"
     (call,) = codex_calls(pair.rs)
     assert call["argv"][call["argv"].index("-s") + 1] == "workspace-write"
-    assert "MEM_STORE" not in call["env"]["names"] and call["env"]["HOME"].endswith("/work/home")
+    assert "MEM_STORE" not in call["env"]["names"] and dw.ends_with(
+        call["env"]["HOME"], "work", "home"
+    )
     assert "Codex rule for the `merge` decision" in call["prompt"]
     assert not pair.rs.fake.calls and not list(pair.rs.state.glob("runs/*/work/codex-home"))
 
@@ -972,7 +999,10 @@ def test_the_self_check_runs_natively_and_leaves_nothing_behind(tmp_path, tools,
     leftovers = tmp_path / "tmp"
     leftovers.mkdir()
     py, rs = rw.seeded(tmp_path, tools)
-    outs = [each.run(*form, env={"TMPDIR": str(leftovers)}) for each in (py, rs)]
+    outs = [
+        each.run(*form, env={name: str(leftovers) for name in ("TMPDIR", "TMP", "TEMP")})
+        for each in (py, rs)
+    ]
     assert outs[1] == outs[0] == dw.Outcome(0, "self-check passed\n", "")
     assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
     assert not rs.deferred_to_python and not list(leftovers.iterdir())
@@ -1006,6 +1036,7 @@ def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tool
         assert pair.rs_out.code == REFUSED and "the plugin needs" in pair.rs_out.err
 
 
+@posix_permissions
 def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, defers):
     """Python's `take_run_lock` raises (a traceback); the binary decides before it makes a folder."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -1046,6 +1077,7 @@ def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
     handed_to_python(tmp_path, tools, defers, setup=written)
 
 
+@posix_permissions
 @pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0,
     reason="a user that obeys no mode lists any folder",
@@ -1089,3 +1121,55 @@ def test_a_run_folder_that_cannot_be_listed_is_left_to_python_before_anything_is
         "settle/<H>", repr(dw.snapshot(py, outs[0]))
     )
     assert rs.deferred_to_python and "PermissionError" in rw.status(rs)["failure"]["reason"]
+
+
+# --- the masking of a Windows world, on any OS -----------------------------------------------------------------------
+
+WIN_ROOT = "C:\\Users\\ci\\pytest\\run-1"
+WIN_STATE = WIN_ROOT + "\\data\\settle\\ab12"
+
+
+def windows_world() -> dw.World:
+    return dw.World(
+        Path(WIN_ROOT),
+        "rs",
+        "mem-settle",
+        None,
+        Path(WIN_ROOT + "\\store"),
+        Path(WIN_STATE),
+        None,  # pyright: ignore[reportArgumentType]  (no fake `claude`: masking never reads it)
+        {},
+    )
+
+
+def test_a_windows_path_is_masked_in_every_spelling():
+    """A JSON file doubles the backslashes, and some programs print the forward-slash form."""
+    doubled = WIN_STATE.replace("\\", "\\\\")
+    for spelled in (WIN_STATE, WIN_STATE.replace("\\", "/"), doubled):
+        assert dw.mask_paths(f"at {spelled}\\runs", WIN_STATE, WIN_ROOT) == "at <STATE>\\runs"
+    assert (
+        dw.mask_paths(f"{WIN_ROOT}/store {WIN_ROOT}\\\\x", WIN_STATE, WIN_ROOT)
+        == "<ROOT>/store <ROOT>\\\\x"
+    )
+    text = dw.masked(windows_world(), f'{{"log": "{doubled}\\\\log.txt", "at": 1.5}}'.encode())
+    assert text == '{"log": "<STATE>\\\\log.txt", "at": <t>}'
+
+
+def test_the_paths_in_a_decoded_record_are_masked_in_values_and_keys():
+    world = windows_world()
+    call = {
+        "cwd": WIN_STATE + "\\runs\\20260101-000000-5\\work",
+        "env": {WIN_ROOT + "\\k": [WIN_ROOT + "/x", 3]},
+    }
+    assert dw.mask_value(world, call) == {
+        "cwd": "<STATE>\\runs\\<RUN>\\work",
+        "env": {"<ROOT>\\k": ["<ROOT>/x", 3]},
+    }
+
+
+def test_the_end_of_a_path_is_compared_by_its_parts():
+    assert dw.ends_with("<STATE>\\runs\\x\\work", "work") and dw.ends_with(
+        "a/work/home", "work", "home"
+    )
+    assert dw.ends_with("a\\work\\home\\", "work", "home")
+    assert not dw.ends_with("a/network", "work") and not dw.ends_with("home", "work", "home")
