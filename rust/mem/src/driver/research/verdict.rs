@@ -5,7 +5,7 @@
 use super::memory::file_cmd;
 use super::run::{Context, Flow, Halt, Run};
 use super::text::render;
-use crate::driver::mem_child::NotRun;
+use crate::driver::mem_child::{Done, NotRun};
 use crate::driver::{Step, os};
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
@@ -119,26 +119,41 @@ pub(super) fn apply(
     let plan = plan_commands(verdicts, checked, web);
     let runner = ctx.mem();
     let root = ctx.store.to_string_lossy().into_owned();
-    let mut interrupted = false;
+    let mut applier = Applier::default();
     let report = plan.run(|command: &Command| {
-        if interrupted {
+        applier.one(|| {
+            let argv = mem_argv(&[], Some(&root), command);
+            let pieces: Vec<&str> = argv.iter().map(String::as_str).collect();
+            runner.call_bounded(&pieces, APPLY_TIMEOUT)
+        })
+    });
+    if applier.interrupted {
+        Err(Halt::Interrupted)
+    } else {
+        Ok(report)
+    }
+}
+
+/// The commands of one apply, one at a time: once an interrupt is seen no later command starts, and what the earlier
+/// ones did stays as it is (Python's `KeyboardInterrupt` leaves `apply` the same way).
+#[derive(Default)]
+struct Applier {
+    interrupted: bool,
+}
+
+impl Applier {
+    fn one(&mut self, call: impl FnOnce() -> Result<Done, NotRun>) -> CommandResult {
+        if self.interrupted {
             return CommandResult::not_run("KeyboardInterrupt", "not run");
         }
-        let argv = mem_argv(&[], Some(&root), command);
-        let pieces: Vec<&str> = argv.iter().map(String::as_str).collect();
-        match runner.call_bounded(&pieces, APPLY_TIMEOUT) {
+        match call() {
             Ok(done) => CommandResult::finished(Some(done.code), &done.stderr),
             Err(NotRun::Interrupted) => {
-                interrupted = true;
+                self.interrupted = true;
                 CommandResult::not_run("KeyboardInterrupt", "interrupted")
             }
             Err(NotRun::Failed(kind, message)) => CommandResult::not_run(kind, &message),
         }
-    });
-    if interrupted {
-        Err(Halt::Interrupted)
-    } else {
-        Ok(report)
     }
 }
 
@@ -193,4 +208,42 @@ pub(super) fn report_json(report: &Report) -> PyValue {
         ));
     }
     PyValue::Dict(pairs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Applier, Done, NotRun};
+
+    fn done(code: i32) -> Result<Done, NotRun> {
+        Ok(Done {
+            code,
+            stdout: String::new(),
+            stderr: "said".to_owned(),
+        })
+    }
+
+    #[test]
+    fn an_interrupt_between_two_calls_starts_no_later_command_and_keeps_the_applied_one() {
+        let mut applier = Applier::default();
+        assert_eq!(applier.one(|| done(0)).code, 0);
+        assert!(!applier.interrupted);
+        let cut = applier.one(|| Err(NotRun::Interrupted));
+        assert_ne!(cut.code, 0);
+        assert!(applier.interrupted);
+        let later = applier.one(|| panic!("a command started after the interrupt"));
+        assert_ne!(later.code, 0);
+    }
+
+    #[test]
+    fn a_failed_call_does_not_stop_the_next_one() {
+        let mut applier = Applier::default();
+        assert_ne!(
+            applier
+                .one(|| Err(NotRun::Failed("OSError", "x".to_owned())))
+                .code,
+            0
+        );
+        assert_eq!(applier.one(|| done(0)).code, 0);
+        assert!(!applier.interrupted);
+    }
 }

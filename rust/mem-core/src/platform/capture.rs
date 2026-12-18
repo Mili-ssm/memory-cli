@@ -156,6 +156,39 @@ pub fn run_captured_capped(
     clock: &dyn Fn() -> Instant,
     caps: Caps,
 ) -> io::Result<Captured> {
+    run_captured_capped_until(
+        cmd,
+        cwd,
+        env,
+        stdin,
+        timeout,
+        clock,
+        caps,
+        &interrupt::requested,
+    )
+}
+
+/// [`run_captured_capped`] with the interrupt source named: `interrupted` is read before the start and at every poll.
+///
+/// # Errors
+/// As [`run_captured_capped`].
+///
+/// # Panics
+/// Never: the pipes it takes were requested piped.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "run_captured_capped plus the interrupt source"
+)]
+pub fn run_captured_capped_until(
+    cmd: &[String],
+    cwd: &Path,
+    env: &HashMap<String, String>,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+    clock: &dyn Fn() -> Instant,
+    caps: Caps,
+    interrupted: &dyn Fn() -> Option<i32>,
+) -> io::Result<Captured> {
     let Some((program, args)) = cmd.split_first() else {
         return Err(io::Error::other("an empty command"));
     };
@@ -172,7 +205,9 @@ pub fn run_captured_capped(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    interrupt::check()?; // no new child once an interrupt is pending
+    if let Some(signal) = interrupted() {
+        return Err(interrupt::error(signal)); // no new child once an interrupt is pending
+    }
     let deadline = clock() + timeout;
     let mut child = processes::spawn_detached(&mut command)?;
     let out = Reader::bounded(
@@ -192,13 +227,7 @@ pub fn run_captured_capped(
             let _ = pipe.write_all(&bytes);
         });
     }
-    match wait_all(
-        &mut child,
-        [&out, &err],
-        deadline,
-        clock,
-        &interrupt::requested,
-    ) {
+    match wait_all(&mut child, [&out, &err], deadline, clock, interrupted) {
         Ok(Wait::Exited(status)) => Ok(Captured {
             stdout: out.snapshot(),
             stderr: err.snapshot(),

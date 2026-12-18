@@ -124,6 +124,16 @@ impl Mem<'_> {
     /// # Errors
     /// [`NotRun`]: the interrupt, a launch that fails, a timeout or an output over 1 MiB.
     pub(crate) fn call_bounded(&self, args: &[&str], timeout: Duration) -> Result<Done, NotRun> {
+        self.call_bounded_until(args, timeout, &interrupt::requested)
+    }
+
+    /// [`Self::call_bounded`] with the interrupt source named (a test passes its own).
+    fn call_bounded_until(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+        requested: &dyn Fn() -> Option<i32>,
+    ) -> Result<Done, NotRun> {
         let cmd: Vec<String> = std::iter::once(self.exe.to_string_lossy().into_owned())
             .chain(args.iter().map(|each| (*each).to_owned()))
             .collect();
@@ -138,8 +148,10 @@ impl Mem<'_> {
             stdout: 1 << 20,
             stderr: 1 << 20,
         };
-        interrupt::check().map_err(|_| NotRun::Interrupted)?;
-        let done = capture::run_captured_capped(
+        if requested().is_some() {
+            return Err(NotRun::Interrupted);
+        }
+        let done = capture::run_captured_capped_until(
             &cmd,
             self.store,
             &env,
@@ -147,6 +159,7 @@ impl Mem<'_> {
             timeout,
             &Instant::now,
             caps,
+            requested,
         )
         .map_err(|error| {
             if interrupt::of(&error).is_some() {
@@ -155,7 +168,9 @@ impl Mem<'_> {
                 NotRun::Failed("OSError", error.to_string())
             }
         })?;
-        interrupt::check().map_err(|_| NotRun::Interrupted)?;
+        if requested().is_some() {
+            return Err(NotRun::Interrupted);
+        }
         if done.timed_out {
             let seconds = timeout.as_secs();
             return Err(NotRun::Failed(
@@ -245,11 +260,12 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::Mem;
+    use super::{Mem, NotRun};
     use mem_core::platform::interrupt;
     use std::cell::Cell;
     use std::collections::HashMap;
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     /// A child that is busy (exit 6) and is interrupted: in its own run, or in the pause before the retry.
     #[test]
@@ -294,5 +310,53 @@ mod tests {
             ended.err().map(|error| error.name),
             Some("KeyboardInterrupt")
         );
+    }
+
+    fn sh_in<'a>(folder: &'a Path, env: &'a HashMap<String, String>) -> Mem<'a> {
+        Mem {
+            exe: Path::new("/bin/sh"),
+            store: folder,
+            env,
+        }
+    }
+
+    #[test]
+    fn a_call_past_its_limit_is_killed_and_reported_as_a_timeout() {
+        let (env, folder) = (HashMap::new(), std::env::temp_dir());
+        let started = Instant::now();
+        let ended =
+            sh_in(&folder, &env).call_bounded(&["-c", "sleep 30"], Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert!(matches!(ended, Err(NotRun::Failed("TimeoutExpired", _))));
+    }
+
+    #[test]
+    fn a_call_within_its_limit_returns_its_code_and_stderr() {
+        let (env, folder) = (HashMap::new(), std::env::temp_dir());
+        let ended = sh_in(&folder, &env)
+            .call_bounded(&["-c", "echo no >&2; exit 3"], Duration::from_secs(20));
+        let done = ended.ok().expect("the call ended");
+        assert_eq!((done.code, done.stderr.as_str()), (3, "no\n"));
+    }
+
+    #[test]
+    fn an_interrupt_before_or_during_a_call_is_no_failure_and_starts_no_child() {
+        let (env, folder) = (HashMap::new(), std::env::temp_dir());
+        let mem = sh_in(&folder, &env);
+        let marker = folder.join(format!("mem-child-never-{}", std::process::id()));
+        let touch = format!("touch {}", marker.display());
+        let before = mem.call_bounded_until(&["-c", &touch], Duration::from_secs(20), &|| Some(2));
+        assert!(matches!(before, Err(NotRun::Interrupted)));
+        assert!(!marker.exists());
+
+        let asked = Cell::new(0);
+        let during = || {
+            asked.set(asked.get() + 1);
+            (asked.get() > 2).then_some(2)
+        };
+        let started = Instant::now();
+        let cut = mem.call_bounded_until(&["-c", "sleep 30"], Duration::from_secs(25), &during);
+        assert!(matches!(cut, Err(NotRun::Interrupted)));
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 }
