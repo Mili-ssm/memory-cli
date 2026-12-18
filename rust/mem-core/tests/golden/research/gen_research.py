@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, PERF401, ISC004, B023, PT008
+# ruff: file-ignore[ambiguous-unicode-character-string,manual-list-comprehension,implicit-string-concatenation-in-collection-literal,function-uses-loop-variable,pytest-patch-with-lambda]
 # A generator of test data: the ambiguous characters are the hostile corpus, the loops build tables, and the fake
 # `fetch_raw` closes over the case on purpose.
 """Writes `cases.json`: what Python 3.12 answers for the cases of `tests/research_goldens.rs`.
