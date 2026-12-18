@@ -5,10 +5,11 @@
 //! What Python reads and this model does not hold is [`Beyond`], named: an integer past 128 bits, a lone surrogate
 //! (a Rust string cannot hold it) and nesting past [`syntax`]'s bound.
 
+use super::dump::{Layout, write_pairs};
 use super::syntax::{self, Check, TRAILING_COMMA, UNIT_AT_END};
 use std::fmt::Write as _;
 
-use super::{Mode, write_code_points, write_string};
+use super::Mode;
 use crate::py::repr::{repr, repr_float};
 
 /// A text Python reads and this model cannot hold; the reason says which.
@@ -336,19 +337,6 @@ fn insert(pairs: &mut Vec<(String, PyValue)>, key: String, value: PyValue) {
     }
 }
 
-fn write_pairs(out: &mut String, pairs: &[(String, PyValue)], mode: Mode) {
-    out.push('{');
-    for (at, (key, item)) in pairs.iter().enumerate() {
-        if at > 0 {
-            out.push_str(", ");
-        }
-        write_string(out, key, mode);
-        out.push_str(": ");
-        item.write(out, mode);
-    }
-    out.push('}');
-}
-
 impl PyValue {
     /// `value.get(key)` of a dict; `None` for a key it lacks and for anything that is not a dict.
     #[must_use]
@@ -439,44 +427,15 @@ impl PyValue {
     /// (the model holds one).
     #[must_use]
     pub fn dumps(&self, mode: Mode) -> String {
-        let mut out = String::new();
-        self.write(&mut out, mode);
-        out
+        super::dump::dumps_with(self, mode, Layout::default())
     }
 
     /// [`PyValue::dumps`] of a dict held as its pairs, without building the value.
     #[must_use]
     pub fn dumps_pairs(pairs: &[(String, PyValue)], mode: Mode) -> String {
         let mut out = String::new();
-        write_pairs(&mut out, pairs, mode);
+        write_pairs(&mut out, pairs, mode, Layout::default(), 0);
         out
-    }
-
-    fn write(&self, out: &mut String, mode: Mode) {
-        match self {
-            PyValue::Null => out.push_str("null"),
-            PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            PyValue::Int(n) => out.push_str(&n.to_string()),
-            PyValue::Big(digits) => out.push_str(digits),
-            PyValue::Float(f) if f.is_nan() => out.push_str("NaN"),
-            PyValue::Float(f) if f.is_infinite() => {
-                out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
-            }
-            PyValue::Float(f) => out.push_str(&repr_float(*f)),
-            PyValue::Str(text) => write_string(out, text, mode),
-            PyValue::LoneStr(points) => write_code_points(out, points),
-            PyValue::List(items) => {
-                out.push('[');
-                for (at, item) in items.iter().enumerate() {
-                    if at > 0 {
-                        out.push_str(", ");
-                    }
-                    item.write(out, mode);
-                }
-                out.push(']');
-            }
-            PyValue::Dict(pairs) => write_pairs(out, pairs, mode),
-        }
     }
 
     /// `repr(value)`.

@@ -4,7 +4,7 @@
 //! container.
 
 use super::value::PyValue;
-use crate::py::json::{Mode, write_code_points, write_string};
+use crate::py::json::{Mode, surrogate_of, write_code_points, write_string};
 use crate::py::repr::repr_float;
 
 /// The layout arguments of `json.dumps` (the default is `json.dumps(value)`).
@@ -82,6 +82,12 @@ fn close(out: &mut String, layout: Layout, level: usize, mark: char) {
     out.push(mark);
 }
 
+/// The code points of a key as Python holds them: a stand-in character is its lone surrogate.
+fn code_points(key: &str) -> impl Iterator<Item = u32> + '_ {
+    key.chars()
+        .map(|c| surrogate_of(c).unwrap_or_else(|| u32::from(c)))
+}
+
 fn write_value(out: &mut String, value: &PyValue, mode: Mode, layout: Layout, level: usize) {
     match value {
         PyValue::Null => out.push_str("null"),
@@ -105,27 +111,65 @@ fn write_value(out: &mut String, value: &PyValue, mode: Mode, layout: Layout, le
             }
             close(out, layout, level, ']');
         }
-        PyValue::Dict(pairs) if pairs.is_empty() => out.push_str("{}"),
-        PyValue::Dict(pairs) => {
-            let mut order: Vec<&(String, PyValue)> = pairs.iter().collect();
-            if layout.sort_keys {
-                order.sort_by(|a, b| a.0.cmp(&b.0));
-            }
-            out.push('{');
-            for (at, (key, item)) in order.into_iter().enumerate() {
-                element(out, at == 0, layout, level);
-                write_string(out, key, mode);
-                out.push_str(if layout.compact { ":" } else { ": " });
-                write_value(out, item, mode, layout, level + 1);
-            }
-            close(out, layout, level, '}');
-        }
+        PyValue::Dict(pairs) => write_pairs(out, pairs, mode, layout, level),
     }
+}
+
+/// A dict held as its pairs, as [`write_value`] writes it.
+pub(super) fn write_pairs(
+    out: &mut String,
+    pairs: &[(String, PyValue)],
+    mode: Mode,
+    layout: Layout,
+    level: usize,
+) {
+    if pairs.is_empty() {
+        out.push_str("{}");
+        return;
+    }
+    out.push('{');
+    let mut pair = |at: usize, (key, item): &(String, PyValue)| {
+        element(out, at == 0, layout, level);
+        write_string(out, key, mode);
+        out.push_str(if layout.compact { ":" } else { ": " });
+        write_value(out, item, mode, layout, level + 1);
+    };
+    if layout.sort_keys {
+        let mut sorted: Vec<&(String, PyValue)> = pairs.iter().collect();
+        sorted.sort_by(|a, b| code_points(&a.0).cmp(code_points(&b.0)));
+        sorted
+            .into_iter()
+            .enumerate()
+            .for_each(|(at, p)| pair(at, p));
+    } else {
+        pairs.iter().enumerate().for_each(|(at, p)| pair(at, p));
+    }
+    close(out, layout, level, '}');
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PyValue, dumps_indented};
+    use super::{Layout, PyValue, dumps_indented, dumps_with};
+    use crate::py::json::Mode;
+
+    /// `json.dumps({"\uffff": 1, "\udc80": 2, "a": 3}, indent=1, sort_keys=True)` by Python 3.15: `"\udc80"` is held as
+    /// the stand-in U+10FF80, which a Rust string orders after `"\uffff"` and Python before it.
+    #[test]
+    fn keys_sort_by_the_code_points_python_holds() {
+        let value = PyValue::Dict(vec![
+            ("\u{ffff}".into(), PyValue::Int(1)),
+            ("\u{10ff80}".into(), PyValue::Int(2)),
+            ("a".into(), PyValue::Int(3)),
+        ]);
+        assert_eq!(
+            dumps_with(
+                &value,
+                Mode::AsciiSurrogateEscape,
+                Layout::indented(1).sorted()
+            ),
+            "{\n \"a\": 3,\n \"\\udc80\": 2,\n \"\\uffff\": 1\n}"
+        );
+    }
 
     #[test]
     fn containers_and_the_three_non_json_floats_dump_as_python_does() {

@@ -45,16 +45,17 @@ pub(crate) fn clock(format: &str) -> Step<String> {
     })
 }
 
-/// `f"{type}: {exc}"[:150]`: a failure text as the status keeps it.
+/// `f"{type}: {exc}"[:150]`: a failure text as the status keeps it, shortened to its first [`FAILURE_CAP`] characters.
 #[must_use]
-pub(crate) fn cut(text: &str) -> String {
+pub(crate) fn truncate_failure(text: &str) -> String {
     text.chars().take(FAILURE_CAP).collect()
 }
 
 /// `jobs.read_json(dir / STATUS_NAME)`: the object in the file, empty for a missing, unreadable or other file.
 ///
 /// # Errors
-/// [`Beyond`] for a text Python reads and this model does not hold (a lone surrogate, nesting past the bound).
+/// [`Beyond`] for a text Python reads and this model does not hold (a lone surrogate, nesting past the bound, a
+/// number that is not finite).
 pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, PyValue)>, Beyond> {
     let Some(text) = fs::read(dir.join(STATUS_NAME))
         .ok()
