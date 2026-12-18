@@ -597,7 +597,8 @@ def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(env, lone,
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32", reason="a file name with an invalid byte is POSIX only"
+    sys.platform in {"win32", "darwin"},
+    reason="Windows and macOS refuse a file name with an invalid byte",
 )
 def test_a_judged_memory_whose_file_name_holds_an_invalid_byte_stays_judged(
     lone, machine, tmp_path
