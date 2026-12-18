@@ -7,16 +7,16 @@
 //! decode, JSON the value model cannot hold). Each such input is named in a `STRICTER_*` list below and the test
 //! fails when a case is stricter without being listed, or listed without being stricter. Rust is never more lenient.
 
-use mem_core::memories::scan::{ListError, Term, read_terms};
+use mem_core::config::Env;
 use mem_core::net::connect::{Connector, Stream};
 use mem_core::net::resolver::Resolver;
 use mem_core::py::html_text::html_text;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value};
 use mem_core::research::{
-    Call, CommandResult, Item, PageError, apply_report, check_rows, fetch_text, finding_problem,
-    item_ids, normalize, parse_web_reply, plan_commands, question_problem, select_passages,
-    web_input,
+    Call, CommandResult, Item, ListState, Note, Origin, PageError, Scope, Terms, WebReply,
+    apply_report, check_rows, fetch_text, finding_problem, item_ids, load_terms, normalize,
+    parse_web_reply, plan_commands, question_problem, select_passages, web_input,
 };
 use serde_json::{Value, json};
 use std::io::{self, Cursor, Read, Write};
@@ -48,17 +48,26 @@ fn list(value: &Value) -> &[Value] {
     value.as_array().expect("a list")
 }
 
-/// The terms of a list kind of the golden file, read the way `mem` reads them.
-fn terms(kind: &str, golden: &Value) -> (tempfile::TempDir, Result<Vec<Term>, ListError>) {
+/// The terms of a list kind of the golden file, loaded the way `mem` loads them.
+fn terms(kind: &str, golden: &Value) -> (tempfile::TempDir, Terms) {
     let folder = tempfile::tempdir().expect("a temp folder");
-    let file = folder.path().join("forbidden-terms");
+    let config = folder.path().join("agent-memory");
+    std::fs::create_dir(&config).expect("a config folder");
+    let file = config.join("forbidden-terms");
     match kind {
         "terms" => std::fs::write(&file, text(&golden["terms"])).expect("written"),
         "bad" => std::fs::write(&file, b"\xff\xfe\x00bad").expect("written"),
         _ => {}
     }
-    let read = read_terms(&file);
-    (folder, read)
+    let base = folder.path().to_str().expect("a UTF-8 path");
+    let loaded = load_terms(&Env::from_pairs([("XDG_CONFIG_HOME", base)]));
+    let want = match kind {
+        "none" => ListState::NoList,
+        "bad" => ListState::Unreadable,
+        _ => ListState::Readable,
+    };
+    assert_eq!(loaded.state(), want, "{kind}");
+    (folder, loaded)
 }
 
 /// The kind of a gate reason, as `gen_research.klass` reads Python's.
@@ -85,7 +94,7 @@ fn as_class(reason: &Value) -> Option<String> {
     reason.as_str().map(class)
 }
 
-/// Inputs on which the gate refuses where Python allows: a character added to Unicode after 15.0.
+/// Inputs on which the gate refuses where Python allows, because of a character added to Unicode after 15.0.
 fn gate_stricter(input: &str) -> bool {
     input.contains('\u{1e6f5}')
 }
@@ -99,32 +108,56 @@ fn refusal_matches(want: Option<&String>, got: Option<&String>) -> bool {
     }
 }
 
+/// The corpus texts the egress gate refuses and Python lets through (list `terms`), with the class of the reason:
+/// a term with an invisible character, a space or a line feed inside (rule 2), a Cyrillic look-alike letter in a Latin
+/// word, and a soft term of another kind (`widget`, of kind `finding`) that counts here because nobody can approve it.
+/// Every other refusal of Python is kept, with its own reason.
+const NEWLY_REFUSED: [(&str, &str); 7] = [
+    ("A widget for findings", "forbidden term"),
+    ("What does Zor bco ship?", "forbidden term"),
+    ("What does Zorb\u{441}o ship?", "mixed"),
+    ("What does Zor\u{200b}bco ship?", "forbidden term"),
+    ("What does Zor\u{ad}bco ship?", "forbidden term"),
+    ("Z o r b c o", "forbidden term"),
+    ("Zor\nbco", "forbidden term"),
+];
+
 #[test]
 fn the_gate_refuses_what_python_refuses_and_nothing_less() {
     let golden = cases();
-    let mut stricter = 0;
+    let mut newly = Vec::new();
     let mut refused = 0;
+    // a question is cleared against a list with no terms; `web_input` then checks the claims against the list at hand
+    let (_empty, no_list) = terms("none", &golden);
+    let q = question_problem("q", &no_list).expect("cleared").text;
     for case in list(&golden["gate"]) {
-        let (_keep, list) = terms(text(&case["list"]), &golden);
-        let list = list.as_ref().map(Vec::as_slice).map_err(|e| *e);
+        let (_keep, terms) = terms(text(&case["list"]), &golden);
         let input = text(&case["text"]);
-        let note = pv(&json!({"handle": "h", "claim": input}));
-        let got_claim = web_input("q", &[note], list)
+        let offered = Note {
+            handle: "h".to_owned(),
+            claim: input.to_owned(),
+            scope: Scope::Global,
+            origin: Origin::Other,
+        };
+        let got_claim = web_input(&q, &[offered], &terms)
             .dropped
             .first()
             .map(|d| class(&d.reason));
-        let got_question = question_problem(input, list).map(|r| class(&r));
+        let got_question = question_problem(input, &terms).err().map(|r| class(&r));
         for (name, want, got) in [
             ("question", as_class(&case["question"]), got_question),
             ("claim", as_class(&case["claim"]), got_claim),
         ] {
             let at = format!("{} list, {name}: {input:?}", case["list"]);
             if want.is_none() && got.is_some() {
-                assert!(
-                    gate_stricter(input),
-                    "stricter without being listed: {at} -> {got:?}"
-                );
-                stricter += 1;
+                if !gate_stricter(input) {
+                    let kind = if got.as_deref() == Some("forbidden term") {
+                        "forbidden term"
+                    } else {
+                        "mixed"
+                    };
+                    newly.push((text(&case["list"]).to_owned(), input.to_owned(), kind));
+                }
             } else {
                 assert!(
                     refusal_matches(want.as_ref(), got.as_ref()),
@@ -135,61 +168,107 @@ fn the_gate_refuses_what_python_refuses_and_nothing_less() {
         }
     }
     assert!(refused > 100, "the corpus holds refusals");
-    assert!(stricter >= 2, "the stricter inputs are exercised");
+    newly.sort();
+    newly.dedup();
+    let want: Vec<(String, String, &str)> = NEWLY_REFUSED
+        .iter()
+        .map(|(input, kind)| ("terms".to_owned(), (*input).to_owned(), *kind))
+        .collect();
+    let mut want = want;
+    want.sort();
+    assert_eq!(newly, want);
+}
+
+/// The note of a golden case as the types hold it: Python's `get("scope", "global")` made explicit. A value that is no
+/// note with text for handle and claim is `Err(label)`: the type cannot hold it, Python drops it as `bad shape`.
+fn note(value: &Value) -> Result<Note, String> {
+    let label = value.get("handle").and_then(Value::as_str).unwrap_or("?");
+    let (Some(handle), Some(claim)) = (
+        value.get("handle").and_then(Value::as_str),
+        value.get("claim").and_then(Value::as_str),
+    ) else {
+        return Err(label.to_owned());
+    };
+    let scope = match value.get("scope") {
+        None => Scope::Global,
+        Some(scope) => scope.as_str().map_or(Scope::NotGlobal, Scope::parse),
+    };
+    Ok(Note {
+        handle: handle.to_owned(),
+        claim: claim.to_owned(),
+        scope,
+        origin: Origin::Other,
+    })
 }
 
 #[test]
 fn web_input_keeps_what_python_keeps_and_drops_it_for_the_same_reason() {
     let golden = cases();
+    let (_empty, no_list) = terms("none", &golden);
+    let q = question_problem(text(&golden["web_input"][0]["question"]), &no_list)
+        .expect("cleared")
+        .text;
     for case in list(&golden["web_input"]) {
-        let (_keep, list) = terms(text(&case["list"]), &golden);
-        let list = list.as_ref().map(Vec::as_slice).map_err(|e| *e);
-        let notes: Vec<PyValue> = list_of(&case["notes"]);
-        let got = web_input(text(&case["question"]), &notes, list);
-        let items: Vec<Value> = got
-            .items
-            .iter()
-            .map(|item| match item {
-                Item::Question { text } => json!({"kind": "question", "text": text}),
-                Item::Claim { handle, text } => {
-                    json!({"kind": "claim", "handle": handle, "text": text})
-                }
-            })
-            .collect();
-        assert_eq!(Value::Array(items), case["items"], "{} list", case["list"]);
-        let dropped: Vec<Value> = got
-            .dropped
-            .iter()
-            .map(|d| json!({"handle": d.handle, "class": class(&d.reason)}))
-            .collect();
-        assert_eq!(
-            Value::Array(dropped),
-            case["dropped"],
-            "{} list",
-            case["list"]
+        let (_keep, terms) = terms(text(&case["list"]), &golden);
+        let (mut items, mut dropped): (Vec<Value>, Vec<Value>) = (
+            vec![json!({"kind": "question", "text": q.as_str()})],
+            vec![],
         );
+        // one note at a time keeps Python's order of the dropped, with what the types cannot hold in its place
+        for value in list(&case["notes"]) {
+            let Ok(offered) = note(value) else {
+                let label = value.get("handle").and_then(Value::as_str).unwrap_or("?");
+                dropped.push(json!({"handle": label, "class": "bad shape"}));
+                continue;
+            };
+            let got = web_input(&q, &[offered], &terms);
+            for item in &got.items[1..] {
+                if let Item::Claim { handle, text } = item {
+                    items.push(json!({"kind": "claim", "handle": handle, "text": text.as_str()}));
+                }
+            }
+            for d in &got.dropped {
+                dropped.push(json!({"handle": d.handle, "class": class(&d.reason)}));
+            }
+        }
+        let (mut want_items, mut want_dropped) = (
+            list(&case["items"]).to_vec(),
+            list(&case["dropped"]).to_vec(),
+        );
+        if text(&case["list"]) == "terms" {
+            // stricter: the soft term `Widget` is of kind `finding`, which counts for the web
+            want_items.retain(|item| item["handle"] != "l");
+            want_dropped.push(json!({"handle": "l", "class": "forbidden term"}));
+        }
+        assert_eq!(items, want_items, "{} list", case["list"]);
+        assert_eq!(dropped, want_dropped, "{} list", case["list"]);
     }
-}
-
-fn list_of(value: &Value) -> Vec<PyValue> {
-    list(value).iter().map(pv).collect()
 }
 
 #[test]
 fn ids_keys_and_replies_are_pythons() {
     let golden = cases();
-    let items: Vec<Item> = list(&golden["item_ids"]["items"])
-        .iter()
-        .map(|item| match text(&item["kind"]) {
-            "question" => Item::Question {
-                text: text(&item["text"]).to_owned(),
-            },
-            _ => Item::Claim {
+    // the items the gate makes of the corpus texts (the claims of the corpus are clean)
+    let (_empty, no_list) = terms("none", &golden);
+    let kinds = list(&golden["item_ids"]["items"]);
+    let mut items: Vec<Item> = Vec::new();
+    for item in kinds {
+        let said = text(&item["text"]);
+        let cleared = question_problem(said, &no_list).expect("cleared").text;
+        if text(&item["kind"]) == "question" {
+            items.push(Item::Question { text: cleared });
+        } else {
+            let offered = Note {
                 handle: text(&item["handle"]).to_owned(),
-                text: text(&item["text"]).to_owned(),
-            },
-        })
-        .collect();
+                claim: said.to_owned(),
+                scope: Scope::Global,
+                origin: Origin::Other,
+            };
+            let got = web_input(&cleared, &[offered], &no_list);
+            assert!(got.dropped.is_empty(), "{said:?}");
+            items.push(got.items[1].clone());
+        }
+    }
     let ids = item_ids(&items);
     let want = list(&golden["item_ids"]["ids"]);
     assert_eq!(ids.len(), want.len());
@@ -204,12 +283,12 @@ fn ids_keys_and_replies_are_pythons() {
         let got = parse_web_reply(text(&case["text"]));
         let at = format!("{:?}", case["text"]);
         match (&case["rows_json"], got) {
-            (Value::Null, Ok(None)) => {}
-            (want, Ok(Some(rows))) => {
+            (Value::Null, WebReply::NoRows) => {}
+            (want, WebReply::Rows(rows)) => {
                 let got = PyValue::List(rows).dumps(Mode::AsciiSurrogateEscape);
                 assert_eq!(text(want), got, "{at}");
             }
-            (_, Err(_)) => assert!(
+            (_, WebReply::Unreadable(_)) => assert!(
                 STRICTER_REPLIES.contains(&text(&case["text"]).len()),
                 "{at}"
             ),
@@ -367,15 +446,21 @@ fn html_text_without_the_chrome_filter_is_pythons() {
 }
 
 fn items_of_the_rows() -> Vec<(String, Item)> {
-    item_ids(&[
-        Item::Question {
-            text: "How many folding cycles does the gadget survive?".to_owned(),
-        },
-        Item::Claim {
-            handle: "attention-replaces-recurrence".to_owned(),
-            text: "The invented gadget survives ten thousand folding cycles".to_owned(),
-        },
-    ])
+    let (_empty, no_list) = terms("none", &cases());
+    let question = question_problem("How many folding cycles does the gadget survive?", &no_list)
+        .expect("cleared")
+        .text;
+    let offered = Note {
+        handle: "attention-replaces-recurrence".to_owned(),
+        claim: "The invented gadget survives ten thousand folding cycles".to_owned(),
+        scope: Scope::Global,
+        origin: Origin::Other,
+    };
+    item_ids(&web_input(&question, &[offered], &no_list).items)
+}
+
+fn list_of(value: &Value) -> Vec<PyValue> {
+    list(value).iter().map(pv).collect()
 }
 
 fn entry_json(e: &mem_core::research::Entry) -> Value {

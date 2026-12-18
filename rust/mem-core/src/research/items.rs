@@ -1,5 +1,6 @@
 //! The items of the web prompt and the web session's reply (`item_ids`, `item_key`, `parse_web_reply`).
 
+use super::gate::Cleared;
 use crate::py;
 use crate::py::json::value::{Beyond, PyValue, parse_value};
 
@@ -9,8 +10,8 @@ pub const QUESTION: &str = "(question)";
 /// What goes to the web: the question, then claims.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
-    Question { text: String },
-    Claim { handle: String, text: String },
+    Question { text: Cleared },
+    Claim { handle: String, text: Cleared },
 }
 
 impl Item {
@@ -26,7 +27,7 @@ impl Item {
     #[must_use]
     pub fn text(&self) -> &str {
         match self {
-            Item::Question { text } | Item::Claim { text, .. } => text,
+            Item::Question { text } | Item::Claim { text, .. } => text.as_str(),
         }
     }
 }
@@ -72,17 +73,26 @@ fn fence_body(text: &str) -> Option<&str> {
     None
 }
 
-/// `parse_web_reply`: the web session's final reply as a JSON list, a code fence tolerated; `Ok(None)` is anything
-/// else (no web results).
-///
-/// # Errors
-/// [`Beyond`] for JSON that Python reads and the value model cannot hold (a lone surrogate, an integer past 128
-/// bits, nesting too deep): the reply cannot be judged, so the caller must not treat it as "no results" nor use it.
-pub fn parse_web_reply(text: &str) -> Result<Option<Vec<PyValue>>, Beyond> {
+/// What the web session's final reply was.
+#[derive(Debug, Clone, PartialEq)]
+#[must_use]
+pub enum WebReply {
+    /// A JSON list (a code fence tolerated): the rows to check.
+    Rows(Vec<PyValue>),
+    /// Anything else: no web results.
+    NoRows,
+    /// JSON that Python reads and the value model cannot hold (a lone surrogate, an integer past 128 bits, nesting
+    /// too deep): the reply cannot be judged, so it is neither "no results" nor usable.
+    Unreadable(Beyond),
+}
+
+/// `parse_web_reply`.
+pub fn parse_web_reply(text: &str) -> WebReply {
     let text = py::strip(text);
     let text = fence_body(text).map_or(text, py::strip);
-    Ok(match parse_value(text)? {
-        Some(PyValue::List(rows)) => Some(rows),
-        _ => None,
-    })
+    match parse_value(text) {
+        Ok(Some(PyValue::List(rows))) => WebReply::Rows(rows),
+        Ok(_) => WebReply::NoRows,
+        Err(beyond) => WebReply::Unreadable(beyond),
+    }
 }

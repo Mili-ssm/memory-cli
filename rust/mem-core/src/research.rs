@@ -27,8 +27,11 @@ pub mod rows;
 pub mod text;
 
 pub use finding::finding_problem;
-pub use gate::{Dropped, Terms, WebInput, question_problem, web_input};
-pub use items::{Item, QUESTION, item_ids, parse_web_reply};
+pub use gate::{
+    Cleared, Dropped, ListState, Note, Notice, Origin, Question, Scope, Terms, WebInput,
+    load_terms, question_problem, web_input,
+};
+pub use items::{Item, QUESTION, WebReply, item_ids, parse_web_reply};
 pub use page::{Call, PageError, fetch_text};
 pub use plan::{CommandResult, Plan, Refused, Report, apply_report, mem_argv, plan_commands};
 pub use rows::{Checked, DroppedRow, Entry, SourceKind, Stance, check_rows};
