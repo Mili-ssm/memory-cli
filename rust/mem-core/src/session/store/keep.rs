@@ -55,6 +55,9 @@ fn dump(value: &PyValue, level: usize, out: &mut String) -> Result<(), Unsupport
             ));
         }
         PyValue::Str(text) => write_string(out, text, Mode::Ascii),
+        PyValue::LoneStr(_) => {
+            return Err(Unsupported::new("a lone surrogate in the due-count cache"));
+        }
         PyValue::List(items) if items.is_empty() => out.push_str("[]"),
         PyValue::List(items) => {
             out.push('[');

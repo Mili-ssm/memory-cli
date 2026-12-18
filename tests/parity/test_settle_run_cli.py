@@ -5,10 +5,11 @@
 stderr and the whole settle state folder (listing, bytes, POSIX modes) afterwards. The native cases run a lone copy of
 the binary (no `mem-py` or `python` beside it), so an unexpected deferral fails.
 
-`run` (second half of the file, `parity/settle_run_world.py`): a process-level world with a store, a fake `claude` and
+`run` (second half of the file, `parity/driver_world.py` and `parity/settle_world.py`): a process-level world with a store, a fake `claude` and
 both sides started as processes; the whole run folder, the store and what the fake recorded are compared with the
 clock-dependent values masked. A run needs the installation (the brief, the sibling `mem`), which the binary reads
-off `mem-py` on POSIX only: on Windows `run` always defers, so these cases are POSIX-only. What must be handed to
+off `mem-py`: the interpreter off its shebang on POSIX, off the venv's `Scripts` folder on Windows
+(`rust/mem/src/installation.rs`), where the world lays out a venv-shaped install. What must be handed to
 Python is proven in an install whose Python only logs its arguments (exit 97): the exit code and an untouched world
 show the decision came before the first side effect.
 """
@@ -31,10 +32,13 @@ import pytest
 from memory_cli.core import jobs, resources
 from memory_cli.core.platform import locks
 from memory_cli.settle import state as settle_state
-from parity import settle_run_world as rw
+from parity import driver_world as dw
+from parity import settle_world as rw
 from support import process_mode
+from support.executables import WINDOWS
 from support.fakes import codex as codex_fake
 from support.isolation import child_basics
+from support.markers import posix_permissions
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -295,10 +299,6 @@ def test_ack_in_a_folder_that_refuses_writes_is_left_to_python(tmp_path, binary)
 
 # --- `run`: the process-level world --------------------------------------------------------------------------------
 
-RUN = pytest.mark.skipif(
-    os.name == "nt",
-    reason="the binary reads the installation off `mem-py` on POSIX only: `run` defers on Windows",
-)
 DEFERRED = 97  # the exit code of the install whose Python only logs its arguments
 REFUSED = 78  # `MEM_REQUIRE_PROTOCOL` names a revision `mem` does not speak
 LONG = (
@@ -311,15 +311,15 @@ class Pair(NamedTuple):
 
     py: rw.World
     rs: rw.World
-    py_out: rw.Outcome
-    rs_out: rw.Outcome
+    py_out: dw.Outcome
+    rs_out: dw.Outcome
     shown: dict
 
 
 @pytest.fixture(scope="module")
-def tools(tmp_path_factory) -> rw.Install:
+def tools(tmp_path_factory) -> dw.Install:
     try:
-        return rw.install(tmp_path_factory.mktemp("settle-run-tools"))
+        return dw.install(tmp_path_factory.mktemp("settle-run-tools"))
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
         if process_mode.rust() or os.environ.get("CI"):
             raise
@@ -327,14 +327,14 @@ def tools(tmp_path_factory) -> rw.Install:
 
 
 @pytest.fixture(scope="module")
-def defers(tmp_path_factory) -> rw.Install:
+def defers(tmp_path_factory) -> dw.Install:
     folder = tmp_path_factory.mktemp("settle-run-defers")
     return rw.deferral_install(folder / "install", folder / "python.log")
 
 
 def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     tmp_path: Path,
-    tools: rw.Install,
+    tools: dw.Install,
     *args: str,
     steps: Sequence[dict] = (),
     default: dict | None = None,
@@ -351,7 +351,7 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
             setup(each)
         each.fake.plan(*steps, default=default)
         outs.append(each.start(*args, env=env(each) if callable(env) else env))
-    py_snap, rs_snap = rw.snapshot(py, outs[0]), rw.snapshot(rs, outs[1])
+    py_snap, rs_snap = dw.snapshot(py, outs[0]), dw.snapshot(rs, outs[1])
     for where, (a, b) in differences(py_snap, rs_snap).items():
         assert a == b, where  # the first entry that differs, whole
     assert not rs.deferred_to_python
@@ -381,9 +381,35 @@ def failed(pair: Pair) -> str:
     return status["reason"]
 
 
-@RUN
+def test_the_start_log_tells_the_rust_run_from_the_python_one(tmp_path, tools):
+    """What a flip proves: the Rust side started the binary and no Python driver; the same assertion fails for the
+    Python side, whose driver is in the log of Python starts."""
+    py, rs = rw.seeded(tmp_path, tools)
+    for each in (py, rs):
+        each.fake.plan(default=rw.verdicts())
+        assert each.start().code == 0
+    assert dw.ran_natively(rs) and rs.native_drivers == [rs.commands[0]]
+    assert rs.python_drivers == [] and not rs.deferred_to_python
+    assert not dw.ran_natively(py)
+    assert py.native_drivers == [] and len(py.python_drivers) == 1
+
+
+def test_a_native_run_needs_a_log_that_works_to_be_proved_native(tmp_path, tools):
+    """Without the hook the log is empty whatever ran, so a binary that handed over to Python would look native: the
+    proof then fails instead of passing. A run that starts no Python (nothing to ask) fails the same way."""
+    _, rs = rw.seeded(tmp_path / "no-hook", replace(tools, hook=tmp_path / "nothing"))
+    rs.fake.plan(default=rw.verdicts())
+    assert rs.start().code == 0 and rs.native_drivers and rs.starts == []
+    with pytest.raises(AssertionError, match="log of Python starts is empty"):
+        dw.ran_natively(rs)
+    _, quiet = rw.seeded(tmp_path / "quiet", tools, pair=False)
+    assert quiet.start().code == 0 and quiet.starts == []
+    with pytest.raises(AssertionError, match="log of Python starts is empty"):
+        dw.ran_natively(quiet)
+
+
 def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, tools):
-    def settled(tmp: Path, tools: rw.Install):
+    def settled(tmp: Path, tools: dw.Install):
         both = rw.seeded(tmp, tools, pair=False)
         for each in both:
             state = json.loads((each.memories / ".settle-state.json").read_text(encoding="utf-8"))
@@ -396,7 +422,6 @@ def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, to
     assert (pair.rs_out.code, pair.rs_out.out, pair.rs_out.err) == (0, "", "")
 
 
-@RUN
 def test_a_run_without_pairs_ends_without_a_session(tmp_path, tools):
     pair = compare(tmp_path, tools, build=lambda t, k: rw.seeded(t, k, pair=False))
     status = rw.status(pair.rs)
@@ -404,7 +429,6 @@ def test_a_run_without_pairs_ends_without_a_session(tmp_path, tools):
     assert rw.recent(status["started"]) and rw.recent(status["finished"])
 
 
-@RUN
 @pytest.mark.parametrize("decision", ["supersede", "distinct", "nothing", "merge"])
 def test_a_run_with_pairs_asks_one_session_and_applies_its_verdicts(tmp_path, tools, decision):
     pair = compare(tmp_path, tools, default=rw.verdicts(decision))
@@ -424,20 +448,22 @@ def test_a_run_with_pairs_asks_one_session_and_applies_its_verdicts(tmp_path, to
         assert ("observed: 2" in new) == (decision == "merge")
 
 
-@RUN
 def test_the_session_is_started_as_python_starts_it(tmp_path, tools):
     """The argv, environment, working folder and files the fake saw are part of the snapshot; pin what they show."""
     pair = compare(tmp_path, tools, default=rw.verdicts(), env={"CLAUDE_PLUGIN_ROOT": "/x"})
     (call,) = pair.shown["calls"]
     argv = call["argv"]
     assert argv[argv.index("--model") + 1] == "haiku" and "--max-budget-usd" in argv
-    assert call["cwd"].endswith("/work") and call["files"] == ["pairs.json"]
+    assert dw.ends_with(call["cwd"], "work") and call["files"] == ["pairs.json"]
     assert "disableAllHooks" in call["settings"] and "CLAUDE_PLUGIN_ROOT" not in call["env"]
 
 
-@RUN
+@pytest.mark.skipif(
+    WINDOWS,
+    reason="the 250-character file name makes a path over the 260 of Windows without long paths",
+)
 def test_a_failed_row_is_a_partly_done_settling(tmp_path, tools):
-    def long_named(tmp: Path, tools: rw.Install):
+    def long_named(tmp: Path, tools: dw.Install):
         records = {"old-one": rw.record(rw.OLD), LONG: rw.record(rw.NEW, "2026-11-16")}
         return rw.both(tmp, tools, records, ["old-one"])
 
@@ -460,7 +486,10 @@ SESSIONS = {
     "bad-json": ({"write": {"verdicts.json": "not json"}, "result": "2"}, "not valid JSON"),
     "not-a-list": ({"write": {"verdicts.json": '{"a": 1}'}, "result": "2"}, "not a JSON list"),
     "trailing-comma": ({"write": {"verdicts.json": "[1,]"}, "result": "2"}, "not valid JSON"),
-    "bom": ({"write": {"verdicts.json": "﻿[]"}, "result": "2"}, "not valid JSON"),
+    "bom": (  # the bytes of a UTF-8 BOM, written raw: the fake's text mode would encode them in the Windows code page
+        {"py": "open('verdicts.json', 'wb').write(b'\\xef\\xbb\\xbf[]')", "result": "2"},
+        "not valid JSON",
+    ),
     "binary-verdicts": (
         {"py": "open('verdicts.json', 'wb').write(b'[\\xff]')", "result": "2"},
         "not valid JSON",
@@ -493,7 +522,6 @@ ENDED_WELL = {  # the sessions that are no failure: what the run recorded
 }
 
 
-@RUN
 @pytest.mark.parametrize("name", SESSIONS)
 def test_a_session_that_goes_wrong_is_recorded_exactly_as_python_does(tmp_path, tools, name):
     step, why = SESSIONS[name]
@@ -512,18 +540,16 @@ def test_a_session_that_goes_wrong_is_recorded_exactly_as_python_does(tmp_path, 
         )  # only a session that judged and overspent has changed a record
 
 
-@RUN
 def test_a_missing_claude_binary_fails_the_run_with_the_os_error(tmp_path, tools):
     py, rs = rw.seeded(tmp_path, tools)
     outs = [
         each.run("run", "--store", str(each.store), "--claude", str(each.root / "nope"))
         for each in (py, rs)
     ]
-    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
     assert "FileNotFoundError" in failed(Pair(py, rs, outs[0], outs[1], {}))
 
 
-@RUN
 @pytest.mark.parametrize("claude", ["", None])
 def test_without_a_usable_claude_the_pairs_are_not_asked(tmp_path, tools, claude):
     """`--claude ""`, and no `--claude` with neither `CLAUDE_CODE_EXECPATH` nor a `claude` on `PATH`."""
@@ -534,11 +560,10 @@ def test_without_a_usable_claude_the_pairs_are_not_asked(tmp_path, tools, claude
             [] if claude is None else ["--claude", claude]
         )
         outs.append(each.run(*args, env={"PATH": str(each.root)}))
-    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
     assert "no claude binary" in failed(Pair(py, rs, outs[0], outs[1], {}))
 
 
-@RUN
 def test_the_claude_of_the_environment_is_the_default(tmp_path, tools):
     py, rs = rw.seeded(tmp_path, tools)
     outs = []
@@ -546,11 +571,10 @@ def test_the_claude_of_the_environment_is_the_default(tmp_path, tools):
         each.fake.plan(default=rw.verdicts())
         env = {"CLAUDE_CODE_EXECPATH": str(each.fake.binary)}
         outs.append(each.run("run", "--store", str(each.store), env=env))
-    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
     assert len(rs.fake.calls) == 1 and rw.status(rs)["state"] == "ok"
 
 
-@RUN
 @pytest.mark.parametrize(
     "args",
     [
@@ -582,7 +606,6 @@ def test_the_budget_and_the_minutes_reach_the_session_and_the_gate(tmp_path, too
     assert budget == ("0.6000" if args[1] == "0.6" else "0.2500")
 
 
-@RUN
 def test_a_configured_memories_folder_is_kept_for_the_session(tmp_path, tools):
     """The children read that folder, which holds nothing: the store's own pair is not looked at, so no session starts
     and no status is written (without the variable the same world asks one session)."""
@@ -591,7 +614,6 @@ def test_a_configured_memories_folder_is_kept_for_the_session(tmp_path, tools):
     assert (pair.rs_out.code, pair.rs_out.out, pair.rs_out.err) == (0, "", "")
 
 
-@RUN
 def test_a_busy_settle_lock_ends_the_run_silently(tmp_path, tools):
     held = []
 
@@ -616,7 +638,6 @@ def age(each: rw.World, seconds: float) -> None:
     (each.state / "status.json").write_text(json.dumps(data), encoding="utf-8", newline="\n")
 
 
-@RUN
 def test_a_failed_run_is_not_retried_within_the_minutes(tmp_path, tools):
     py, rs = rw.seeded(tmp_path, tools)
     shown = []
@@ -630,13 +651,12 @@ def test_a_failed_run_is_not_retried_within_the_minutes(tmp_path, tools):
         ]  # session end asks with 0 minutes: a failure still waits
         age(each, 3600)
         trail.append(each.start("--minutes", "0"))  # an hour later: runs, and settles
-        shown.append([rw.snapshot(each, out) for out in trail])
+        shown.append([dw.snapshot(each, out) for out in trail])
     assert shown[1] == shown[0]
     assert len(rs.fake.calls) == 2 and rw.status(rs)["state"] == "ok"
     assert not rs.deferred_to_python
 
 
-@RUN
 def test_a_stale_running_status_becomes_the_failure_of_the_next_run(tmp_path, tools):
     def killed(each: rw.World) -> None:
         each.state.mkdir(parents=True)
@@ -648,7 +668,6 @@ def test_a_stale_running_status_becomes_the_failure_of_the_next_run(tmp_path, to
     assert status["state"] == "ok" and status["failure"]["reason"] == "the run did not finish"
 
 
-@RUN
 def test_an_unacknowledged_failure_is_kept(tmp_path, tools):
     def failing(each: rw.World) -> None:
         each.state.mkdir(parents=True)
@@ -663,7 +682,6 @@ def test_an_unacknowledged_failure_is_kept(tmp_path, tools):
     assert rw.status(pair.rs)["failure"] == {"at": 2.0, "reason": "old", "log": "l"}
 
 
-@RUN
 def test_old_run_folders_are_pruned_and_the_rest_is_left(tmp_path, tools):
     def runs(each: rw.World) -> None:
         folder = each.state / "runs"
@@ -675,25 +693,24 @@ def test_old_run_folders_are_pruned_and_the_rest_is_left(tmp_path, tools):
         old_file = folder / "old-file"
         old_file.write_text("x", encoding="utf-8")
         os.utime(old_file, (1.0, 1.0))
-        (folder / "old-link").symlink_to(
-            folder / "old-run"
-        )  # a link to a folder, whose target is 40 days old
+        if not WINDOWS:  # creating a link takes a privilege there
+            (folder / "old-link").symlink_to(
+                folder / "old-run"
+            )  # a link to a folder, whose target is 40 days old
 
     pair = compare(tmp_path, tools, default=rw.verdicts(), setup=runs)
     left = sorted(p.name for p in (pair.rs.state / "runs").iterdir() if not p.name[0].isdigit())
-    assert left == ["new-run", "old-file", "old-link"]
+    assert left == ["new-run", "old-file", *([] if WINDOWS else ["old-link"])]
 
 
-@RUN
 def test_no_store_ends_a_run_in_silence(tmp_path, tools):
     outs = []
     for each in rw.both(tmp_path, tools):
         (each.store / "mem-store.yaml").unlink()
         outs.append(each.start())
-    assert outs[0] == outs[1] == rw.Outcome(0, "", "")
+    assert outs[0] == outs[1] == dw.Outcome(0, "", "")
 
 
-@RUN
 def test_the_state_a_run_leaves_reads_the_same_in_the_other_implementation(tmp_path, tools):
     """Python's `status` and `ack` on a Rust run, and Rust's on a Python run, print what the writer's own do. Each
     reader starts from its own copy of the written world, because the first one's `ack` changes what the second reads."""
@@ -703,19 +720,19 @@ def test_the_state_a_run_leaves_reads_the_same_in_the_other_implementation(tmp_p
             default={"result": "2"}
         )  # a failed run: its status holds a failure to acknowledge
         each.start()
-    assert rw.snapshot(py) == rw.snapshot(rs)
+    assert dw.snapshot(py) == dw.snapshot(rs)
     for written in (py, rs):
         saved = tmp_path / f"saved-{written.impl}"
         shutil.copytree(written.root, saved, symlinks=True)
         results = {}
-        for impl in rw.IMPLS:
+        for impl in dw.IMPLS:
             shutil.rmtree(written.root)
             shutil.copytree(saved, written.root, symlinks=True)
             reader = replace(written, impl=impl)
             trail = [reader.status_of(command) for command in ("status", "ack", "status")]
             results[impl] = (
-                [(out.code, rw.norm(written, out.out), rw.norm(written, out.err)) for out in trail],
-                rw.snapshot(reader),
+                [(out.code, dw.norm(written, out.out), dw.norm(written, out.err)) for out in trail],
+                dw.snapshot(reader),
             )
         assert results["py"] == results["rs"]
         assert results["py"][0][0][0] == 0 and "failed" in results["py"][0][0][1]
@@ -732,14 +749,14 @@ def runner_file(name: str) -> Callable[[rw.World], None]:
 
 def handed_to_python(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the call
     tmp_path: Path,
-    tools: rw.Install,
-    defers: rw.Install,
+    tools: dw.Install,
+    defers: dw.Install,
     *flags: str,
     command: str = "run",
     env: dict[str, str] | None = None,
     setup: Callable[[rw.World], None] | None = None,
     build: Callable[..., tuple[rw.World, rw.World]] = rw.seeded,
-) -> rw.Outcome:
+) -> dw.Outcome:
     """The call is Python's. In the install whose Python only logs, it ends as 97 with the world as it was and its
     argv reaching Python word for word; in the real install its outcome is Python's own, and the driver was started
     in Python."""
@@ -753,9 +770,9 @@ def handed_to_python(  # ruff: ignore[too-many-arguments] - one keyword per way 
     if setup is not None:
         setup(handed)
     handed.fake.plan(default={"never": True})
-    before = rw.tree(handed, handed.root)
+    before = dw.tree(handed, handed.root)
     out = handed.run(*call(handed), env=env)
-    assert out.code == DEFERRED and rw.tree(handed, handed.root) == before and not handed.fake.calls
+    assert out.code == DEFERRED and dw.tree(handed, handed.root) == before and not handed.fake.calls
     sent = defers.python_log.read_text(encoding="utf-8").splitlines()
     assert sent == [" ".join(["-P -m memory_cli --bin mem-settle", *call(handed)])]
     py, rs = build(tmp_path / "real", tools)
@@ -765,7 +782,7 @@ def handed_to_python(  # ruff: ignore[too-many-arguments] - one keyword per way 
             setup(each)
         each.fake.plan(default=rw.verdicts())
         outs.append(each.run(*call(each), env=env))
-    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
     assert rs.deferred_to_python
     return outs[1]
 
@@ -817,7 +834,7 @@ def codex_calls(each: rw.World) -> list[dict]:
             for name in ("HOME", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "MEM_STORE")
         }
         env["names"] = sorted(n for n in call["env"] if n.startswith(("MEM_", "CLAUDE_")))
-        seen.append(json.loads(rw.norm(each, json.dumps({**call, "env": env}))))
+        seen.append(dw.mask_value(each, {**call, "env": env}))
     return seen
 
 
@@ -841,16 +858,15 @@ def test_a_run_handed_to_python_has_made_nothing_first(tmp_path, defers):
     made."""
     handed = rw.seeded(tmp_path, defers)[1]
     handed.fake.plan(default={"never": True})
-    before = rw.tree(handed, handed.root)
+    before = dw.tree(handed, handed.root)
     out = handed.start("--minutes=0")
     assert out.code == DEFERRED and not handed.fake.calls
-    assert rw.tree(handed, handed.root) == before and not handed.state.exists()
+    assert dw.tree(handed, handed.root) == before and not handed.state.exists()
 
 
 GOOD_STEP = {**rw.verdicts(), "answer": "1", "tokens": TOKENS}
 
 
-@RUN
 @pytest.mark.parametrize("name", RUNNERS)
 def test_the_codex_runner_from_any_source_runs_natively(tmp_path, tools, name):
     flags, env, setup = RUNNERS[name]
@@ -860,12 +876,13 @@ def test_the_codex_runner_from_any_source_runs_natively(tmp_path, tools, name):
     assert status["cost"] == 0 and status["summary"] == "1 applied"
     (call,) = codex_calls(pair.rs)
     assert call["argv"][call["argv"].index("-s") + 1] == "workspace-write"
-    assert "MEM_STORE" not in call["env"]["names"] and call["env"]["HOME"].endswith("/work/home")
+    assert "MEM_STORE" not in call["env"]["names"] and dw.ends_with(
+        call["env"]["HOME"], "work", "home"
+    )
     assert "Codex rule for the `merge` decision" in call["prompt"]
     assert not pair.rs.fake.calls and not list(pair.rs.state.glob("runs/*/work/codex-home"))
 
 
-@RUN
 @pytest.mark.parametrize(
     ("step", "shown"),
     [
@@ -888,7 +905,6 @@ def test_a_codex_session_without_a_result_is_a_failure_that_applies_nothing(
     assert "status: superseded" not in (pair.rs.memories / "old-one.md").read_text(encoding="utf-8")
 
 
-@RUN
 @pytest.mark.parametrize(
     ("cap", "reason"),
     [
@@ -907,7 +923,6 @@ def test_the_codex_token_cap_fails_the_run_as_python_does(tmp_path, tools, cap, 
     assert rw.status(pair.rs)["reason"] == reason
 
 
-@RUN
 def test_no_codex_binary_is_a_failure_before_any_session(tmp_path, tools):
     env = {"MEM_CODEX": "/nonexistent/codex", "PATH": str(Path(os.__file__).parent)}
     pair = compare(tmp_path, tools, "--runner", "codex", default={"never": True}, env=env)
@@ -915,7 +930,6 @@ def test_no_codex_binary_is_a_failure_before_any_session(tmp_path, tools):
     assert not pair.rs.fake.calls
 
 
-@RUN
 @pytest.mark.parametrize("name", BAD_RUNNERS)
 def test_a_runner_that_is_no_runner_is_a_failed_status_and_nothing_else(tmp_path, tools, name):
     env, setup, shown = BAD_RUNNERS[name]
@@ -927,10 +941,9 @@ def test_a_runner_that_is_no_runner_is_a_failed_status_and_nothing_else(tmp_path
     )
 
 
-@RUN
 @pytest.mark.parametrize("case", ["would-start", "nothing-new", "recent-failure"])
 def test_a_dry_run_says_whether_a_run_would_start_and_changes_nothing(tmp_path, tools, case):
-    def settled(tmp: Path, tools: rw.Install):
+    def settled(tmp: Path, tools: dw.Install):
         both = rw.seeded(tmp, tools, pair=False)
         for each in both:
             state = json.loads((each.memories / ".settle-state.json").read_text(encoding="utf-8"))
@@ -963,7 +976,6 @@ def test_a_dry_run_says_whether_a_run_would_start_and_changes_nothing(tmp_path, 
     assert not pair.rs.fake.calls and not (pair.rs.state / "runs").exists()
 
 
-@RUN
 @pytest.mark.parametrize(
     "flags",
     [
@@ -980,7 +992,6 @@ def test_an_argv_form_only_python_reads_is_left_to_it(tmp_path, tools, defers, f
     handed_to_python(tmp_path, tools, defers, *flags)
 
 
-@RUN
 @pytest.mark.parametrize(
     "form", [["--self-check"], ["run", "--self-check"], ["status", "--self-check"]]
 )
@@ -988,13 +999,15 @@ def test_the_self_check_runs_natively_and_leaves_nothing_behind(tmp_path, tools,
     leftovers = tmp_path / "tmp"
     leftovers.mkdir()
     py, rs = rw.seeded(tmp_path, tools)
-    outs = [each.run(*form, env={"TMPDIR": str(leftovers)}) for each in (py, rs)]
-    assert outs[1] == outs[0] == rw.Outcome(0, "self-check passed\n", "")
-    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    outs = [
+        each.run(*form, env={name: str(leftovers) for name in ("TMPDIR", "TMP", "TEMP")})
+        for each in (py, rs)
+    ]
+    assert outs[1] == outs[0] == dw.Outcome(0, "self-check passed\n", "")
+    assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
     assert not rs.deferred_to_python and not list(leftovers.iterdir())
 
 
-@RUN
 @pytest.mark.parametrize(
     "name", ["claude-flag", "MEM_RUNNER", "empty", "blank-MEM_RUNNER", "config-file"]
 )
@@ -1013,7 +1026,6 @@ def test_the_claude_runner_from_any_source_runs_natively(tmp_path, tools, name):
 PROTOCOLS = ["1", "2", " 2 ", "+2", "02", "1_0", "", "3", "0", "-1", "abc", "2.0"]
 
 
-@RUN
 @pytest.mark.parametrize("value", PROTOCOLS)
 def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tools, value):
     env = {"MEM_REQUIRE_PROTOCOL": value}
@@ -1024,7 +1036,7 @@ def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tool
         assert pair.rs_out.code == REFUSED and "the plugin needs" in pair.rs_out.err
 
 
-@RUN
+@posix_permissions
 def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, defers):
     """Python's `take_run_lock` raises (a traceback); the binary decides before it makes a folder."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -1045,7 +1057,6 @@ def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, d
     assert out.code == 1 and "PermissionError" in out.err
 
 
-@RUN
 @pytest.mark.parametrize(
     "status",
     [
@@ -1066,7 +1077,7 @@ def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
     handed_to_python(tmp_path, tools, defers, setup=written)
 
 
-@RUN
+@posix_permissions
 @pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0,
     reason="a user that obeys no mode lists any folder",
@@ -1088,10 +1099,10 @@ def test_a_run_folder_that_cannot_be_listed_is_left_to_python_before_anything_is
     unlistable(handed)
     try:
         handed.fake.plan(default={"never": True})
-        before = rw.tree(handed, handed.root)
+        before = dw.tree(handed, handed.root)
         out = handed.start()
         assert out.code == DEFERRED and not handed.fake.calls
-        assert rw.tree(handed, handed.root) == before
+        assert dw.tree(handed, handed.root) == before
         assert not (handed.state / "status.json").exists()
     finally:
         open_up(handed)
@@ -1106,7 +1117,126 @@ def test_a_run_folder_that_cannot_be_listed_is_left_to_python_before_anything_is
         open_up(py, rs)
     # the reason is cut at 150 characters, in a long path inside the hash that names each world's state folder
     cut = re.compile(r"settle/[0-9a-f]+")
-    assert cut.sub("settle/<H>", repr(rw.snapshot(rs, outs[1]))) == cut.sub(
-        "settle/<H>", repr(rw.snapshot(py, outs[0]))
+    assert cut.sub("settle/<H>", repr(dw.snapshot(rs, outs[1]))) == cut.sub(
+        "settle/<H>", repr(dw.snapshot(py, outs[0]))
     )
     assert rs.deferred_to_python and "PermissionError" in rw.status(rs)["failure"]["reason"]
+
+
+# --- the masking of a Windows world, on any OS -----------------------------------------------------------------------
+
+WIN_ROOT = "C:\\Users\\ci\\pytest\\run-1"
+WIN_STATE = WIN_ROOT + "\\data\\settle\\ab12"
+
+
+def windows_world() -> dw.World:
+    return dw.World(
+        Path(WIN_ROOT),
+        "rs",
+        "mem-settle",
+        None,
+        Path(WIN_ROOT + "\\store"),
+        Path(WIN_STATE),
+        None,  # pyright: ignore[reportArgumentType]  (no fake `claude`: masking never reads it)
+        {},
+    )
+
+
+def test_a_windows_path_is_masked_in_every_spelling():
+    """A JSON file doubles the backslashes, and some programs print the forward-slash form."""
+    doubled = WIN_STATE.replace("\\", "\\\\")
+    for spelled in (WIN_STATE, WIN_STATE.replace("\\", "/"), doubled):
+        assert dw.mask_paths(f"at {spelled}\\runs", WIN_STATE, WIN_ROOT) == "at <STATE>\\runs"
+    assert (
+        dw.mask_paths(f"{WIN_ROOT}/store {WIN_ROOT}\\\\x", WIN_STATE, WIN_ROOT)
+        == "<ROOT>/store <ROOT>\\\\x"
+    )
+    text = dw.masked(windows_world(), f'{{"log": "{doubled}\\\\log.txt", "at": 1.5}}'.encode())
+    assert text == '{"log": "<STATE>\\\\log.txt", "at": <t>}'
+
+
+def test_the_paths_in_a_decoded_record_are_masked_in_values_and_keys():
+    world = windows_world()
+    call = {
+        "cwd": WIN_STATE + "\\runs\\20260101-000000-5\\work",
+        "env": {WIN_ROOT + "\\k": [WIN_ROOT + "/x", 3]},
+    }
+    assert dw.mask_value(world, call) == {
+        "cwd": "<STATE>\\runs\\<RUN>\\work",
+        "env": {"<ROOT>\\k": ["<ROOT>/x", 3]},
+    }
+
+
+def test_the_end_of_a_path_is_compared_by_its_parts():
+    assert dw.ends_with("<STATE>\\runs\\x\\work", "work") and dw.ends_with(
+        "a/work/home", "work", "home"
+    )
+    assert dw.ends_with("a\\work\\home\\", "work", "home")
+    assert not dw.ends_with("a/network", "work") and not dw.ends_with("home", "work", "home")
+
+
+def test_a_permission_rule_names_the_world_path_in_its_own_spelling():
+    """The fake `claude` records `Read(//c/Users/...)`: `//`, the drive in lower case, forward slashes."""
+    rule = "Read(//c/Users/ci/pytest/run-1/data/settle/ab12/runs/20260101-000000-5/work/**)"
+    assert (
+        dw.mask_paths(rule, WIN_STATE, WIN_ROOT)
+        == "Read(//drive/<STATE>/runs/20260101-000000-5/work/**)"
+    )
+    assert dw.mask_paths("Read(//c/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
+        "Read(//drive/<ROOT>/store/x)"
+    )
+    # a rule in the plain spelling does not work: it must not read as the right one
+    assert dw.mask_paths("Read(C:/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
+        "Read(<ROOT>/store/x)"
+    )
+    assert (
+        dw.mask_paths("Read(//c/Users/other/x)", WIN_STATE, WIN_ROOT) == "Read(//c/Users/other/x)"
+    )
+    # a POSIX path has no drive: no such spelling
+    assert dw.rule_spelling("/tmp/w/data") is None
+
+
+def tree_world(tmp_path: Path) -> dw.World:
+    state = tmp_path / "data" / "settle" / "ab12"
+    state.mkdir(parents=True)
+    return dw.World(tmp_path, "rs", "mem-settle", None, tmp_path / "store", state, None, {})  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("pids", [(5, 90), (90, 5)])
+def test_run_folders_that_mask_alike_all_stay_in_the_tree(tmp_path, pids):
+    """Two runs read `<RUN>` once masked: neither may hide the other, and the order of their pids is no matter."""
+    world = tree_world(tmp_path)
+    for stamp, pid in zip(("20260101-000000", "20260101-000001"), pids, strict=True):
+        run = world.state / "runs" / f"{stamp}-{pid}"
+        run.mkdir(parents=True)
+        (run / "log.txt").write_text(
+            f"run {stamp}-{pid}\nwhich: {'first' if stamp.endswith('0') else 'second'}\n"
+        )
+    found = dw.tree(world, world.state)
+    assert [each[2] for each in found["runs/<RUN>/log.txt"]] == [
+        "run <RUN>\nwhich: first\n",
+        "run <RUN>\nwhich: second\n",
+    ]
+    assert found["runs/<RUN>"] == [("dir", found["runs/<RUN>"][0][1], None)] * 2
+    assert found["runs"][0] == "dir"  # a name that is alone keeps its single form
+
+
+def test_the_tree_shows_a_held_lock_by_a_marker_on_windows_only(tmp_path, monkeypatch):
+    """A Windows lock is mandatory: its reader is refused. That one case reads as a marker; no other refusal does."""
+    world = tree_world(tmp_path)
+    lock, other = world.state / "run.lock", world.state / "status.json"
+    for each in (lock, other):
+        each.write_text("x")
+        each.chmod(0)
+    try:
+        if os.access(lock, os.R_OK):
+            pytest.skip("the file is readable despite its mode (root)")
+        with pytest.raises(PermissionError):
+            dw.entry(world, lock)  # not Windows: the refusal is a real one
+        monkeypatch.setattr(dw, "WINDOWS", True)
+        assert dw.entry(world, lock)[2] == dw.LOCKED
+        with pytest.raises(PermissionError):
+            dw.entry(world, other)
+    finally:
+        for each in (lock, other):
+            each.chmod(0o600)

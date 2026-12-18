@@ -24,12 +24,14 @@
 
 use super::hook::session_index::{log, record};
 use super::hook::{payload, post_compact};
+use crate::cli;
 use crate::cli::{Handled, OrDefer};
-use crate::{cli, stdin};
+use crate::stdin::{self, Held};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
 use mem_core::memories::{Deferral, Kind};
+use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::session::{Index, Started, session_start};
 use serde_json::{Map, Value};
 use std::ffi::OsString;
@@ -103,21 +105,76 @@ fn plan(rest: &[OsString]) -> Option<Asked> {
     parse(&words)
 }
 
-/// The hook's JSON object from standard input, read as `_hook_input` reads it (`None` for what it takes as `{}`).
+/// The hook's JSON object, as far as `session-index` reads it (`cwd` and `source`).
+#[derive(Default)]
+struct Payload {
+    /// The object, when it holds the texts it names.
+    map: Option<Map<String, Value>>,
+    /// The `source` when it holds a lone surrogate (input that was not UTF-8), which a `Map` cannot.
+    lone_source: Option<Vec<u32>>,
+}
+
+/// The hook's JSON object from standard input, read as `_hook_input` reads it (nothing for what it takes as `{}`).
 /// Whatever this port cannot read as Python does goes to `mem-py` with the bytes read, before anything is written.
-fn hook_payload(env: &Env) -> Result<Option<Map<String, Value>>, Deferral> {
+fn hook_payload(env: &Env) -> Result<Payload, Deferral> {
     if !cli::environment_is_text() || post_compact::needs_python_here() {
         return cli::unported("an environment or platform this port does not read"); // before standard input is read
     }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    let text = stdin::python_text(bytes, env)
-        .or_unported("standard input this port does not decode as Python does")?;
+    let Some(text) = stdin::python_text(bytes, env) else {
+        return not_utf8_payload(bytes, env);
+    };
     if bytes.starts_with(BOM) {
-        return Ok(None); // `json.load` refuses the BOM that `mem hook` drops: `{}`
+        return Ok(Payload::default()); // `json.load` refuses the BOM that `mem hook` drops: `{}`
     }
-    payload::object(&text)
+    let map = payload::object(&text)
         .ok()
-        .or_unported("hook JSON only Python reads")
+        .or_unported("hook JSON only Python reads")?;
+    Ok(Payload {
+        map,
+        lone_source: None,
+    })
+}
+
+/// [`hook_payload`] for bytes that are not UTF-8: `sys.stdin` raises (`{}`) or reads each bad byte as a lone surrogate.
+fn not_utf8_payload(bytes: &[u8], env: &Env) -> Result<Payload, Deferral> {
+    let held = stdin::stream_held(bytes, env)
+        .or_unported("standard input this port does not decode as Python does")?;
+    let points = match held {
+        Held::Undecodable => return Ok(Payload::default()), // `json.load` raises `UnicodeDecodeError`, a `ValueError`
+        Held::Escaped(points) => points,
+        Held::Text(_) => {
+            return cli::unported("standard input this port does not decode as Python does");
+        }
+    };
+    let text = stdin::json_text(&points).or_unported("a lone surrogate after a backslash")?;
+    let value = match parse_value_state(&text) {
+        Ok(Some(value @ PyValue::Dict(_))) => value,
+        Ok(_) => return Ok(Payload::default()),
+        Err(beyond) => return cli::unported(beyond.0),
+    };
+    let mut payload = Payload {
+        map: Some(Map::new()),
+        lone_source: None,
+    };
+    let map = payload.map.get_or_insert_with(Map::new);
+    match value.get("cwd") {
+        Some(PyValue::Str(cwd)) => {
+            map.insert("cwd".to_owned(), Value::String(cwd.clone()));
+        }
+        Some(PyValue::LoneStr(_)) => {
+            return cli::unported("a project folder named with a lone surrogate");
+        }
+        _ => {}
+    }
+    match value.get("source") {
+        Some(PyValue::Str(source)) => {
+            map.insert("source".to_owned(), Value::String(source.clone()));
+        }
+        Some(PyValue::LoneStr(points)) => payload.lone_source = Some(points.clone()),
+        _ => {}
+    }
+    Ok(payload)
 }
 
 /// Runs `mem session-index` and returns its exit code; `None` when the call is not one this binary prints by itself.
@@ -130,8 +187,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let store = cli::resolve_store(root_arg, &env)?;
     let current = cli::current_dir()?;
-    let input = if hook { hook_payload(&env)? } else { None };
-    let cwd = payload::project_folder(input.as_ref(), &current)
+    let input = if hook {
+        hook_payload(&env)?
+    } else {
+        Payload::default()
+    };
+    let cwd = payload::project_folder(input.map.as_ref(), &current)
         .or_unported("a project folder Python spells another way")?;
     let began = Instant::now();
     let Started {
@@ -166,7 +227,11 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 } else {
                     "claude"
                 },
-                source: payload::source(input.as_ref()),
+                source: input
+                    .lone_source
+                    .as_deref()
+                    .map(log::Source::Lone)
+                    .or_else(|| payload::source(input.map.as_ref()).map(log::Source::Text)),
                 millis: i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX),
                 chars: text.chars().count(),
                 stats,

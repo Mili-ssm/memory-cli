@@ -400,7 +400,8 @@ READ_AS_PYTHON_READS_IT = {
     "a-carriage-return": with_part("Fact one.\r\nFact two."),
 }
 
-DEFERRED = {
+# Stores Python reads or refuses in its own way: native, equal to Python's answer.
+BROKEN_STORES = {
     "a-broken-synthesis": (CANDIDATES, store_file("syntheses/broken.md", "no frontmatter\n")),
     "a-broken-knowledge-note": (
         CANDIDATES,
@@ -422,6 +423,23 @@ DEFERRED = {
         CANDIDATES,
         store_file("knowledge/queue/n1.md", note("A claim").replace("[queue]", "")),
     ),
+    # Python iterates whatever YAML gives: a number refuses (`TypeError`), a map gives its keys, a list its items
+    **{
+        f"a-note-with-topics-{name}": (
+            CANDIDATES,
+            store_file("knowledge/queue/n1.md", note("A claim").replace("[queue]", value)),
+        )
+        for name, value in {
+            "an-int": "1",
+            "a-float": "1.5",
+            "a-map": "{queue: x, 1: y}",
+            "a-nested-list": "[[queue]]",
+        }.items()
+    },
+}
+
+
+DEFERRED = {
     "a-topic-file-with-bad-yaml": (CANDIDATES, store_file("topics.yaml", "a: [unclosed\n")),
     "a-topic-file-with-odd-keys": (CANDIDATES, store_file("topics.yaml", "1: {}\nqueue: {}\n")),
     "a-rows-file-that-is-not-there": (["synthesis", "integrate", "rows.txt"], None),
@@ -505,6 +523,14 @@ def test_a_heading_with_a_letter_unassigned_in_unicode_15_gets_the_handle_python
     assert (code, err) == (0, "")
     sections = [part["section"] for syn in json.loads(out) for part in syn["parts"]]
     assert "vaco" in sections
+
+
+@pytest.mark.parametrize("case", BROKEN_STORES, ids=str)
+def test_a_store_python_reads_or_refuses_is_answered_as_python_answers(
+    case, lone, machine, tmp_path
+):
+    args, setup = BROKEN_STORES[case]
+    run_one(lone, machine, tmp_path, args, setup=setup)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

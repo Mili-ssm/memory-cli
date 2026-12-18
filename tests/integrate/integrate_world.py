@@ -4,6 +4,7 @@ import from it."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
@@ -12,9 +13,11 @@ import pytest
 from integrate_store import (  # ruff: ignore[unused-import]  (a fixture)
     store_with_part,
 )
-from memory_cli.core import mem_child
+from memory_cli.core import mem_child, resources
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
+from parity import driver_world
+from support import clock
 from support.fakes import claude as claude_fake
 from support.launch import inprocess_mem
 
@@ -152,16 +155,61 @@ class World:
         return self.store.meta(slug).get("part_of") == "alpha#basics"
 
 
-@pytest.fixture
-def world(store_with_part, tmp_path, monkeypatch, capsys) -> World:
-    fake = claude_fake.install(tmp_path, monkeypatch)
-    monkeypatch.setattr(mem_child, "mem", inprocess_mem)  # the engine's `mem` calls, run in process
+class ProcessWorld(World):
+    """The same store, fake `claude` and checks, but `mem-integrate` runs as a process of its own (through
+    `parity/driver_world.py`, started the way the harness routes the entry), so nothing of the test process is
+    patched: a test that patches the engine cannot use it."""
+
+    process: driver_world.World
+
+    def _main(self, *argv: str) -> Outcome:
+        done = self.process.run(
+            *argv, "--store", str(self.store.root), "--claude", str(self.claude)
+        )
+        return Outcome(done.code, done.out, done.err)
+
+    def run(self, *extra: str) -> tuple[int, str]:
+        done = self._main("run", *extra)
+        return done.rc, done.out
+
+    def record(self) -> run_state.RunRecord:
+        """The latest run: folder names end in the process id, which is not ordered as text."""
+        stamp, pid = max(
+            (name.rsplit("-", 1) for name in (p.name for p in self.folder.iterdir() if p.is_dir())),
+            key=lambda parts: (parts[0], int(parts[1])),
+        )
+        found = run_state.read_record(self.folder, f"{stamp}-{pid}")
+        assert found is not None
+        return found
+
+
+def _git_world(cls: type[World], store_with_part, tmp_path, capsys, fake) -> World:
     root = store_with_part.root
     git = ["git", "-C", str(root)]
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "config", "user.email", "t@example.org"], check=True)
     subprocess.run([*git, "config", "user.name", "t"], check=True)
-    result = World(store_with_part, fake.binary, tmp_path, capsys)
+    result = cls(store_with_part, fake.binary, tmp_path, capsys)
     result.fake = fake
     result.work = entry.state_folder(root)
+    return result
+
+
+@pytest.fixture
+def world(store_with_part, tmp_path, monkeypatch, capsys) -> World:
+    fake = claude_fake.install(tmp_path, monkeypatch)
+    monkeypatch.setattr(mem_child, "mem", inprocess_mem)  # the engine's `mem` calls, run in process
+    return _git_world(World, store_with_part, tmp_path, capsys, fake)
+
+
+@pytest.fixture
+def process_world(store_with_part, tmp_path, monkeypatch, capsys) -> ProcessWorld:
+    """`world` with the driver in a process of its own and no patch at all."""
+    fake = claude_fake.install(tmp_path, monkeypatch)
+    result = _git_world(ProcessWorld, store_with_part, tmp_path, capsys, fake)
+    assert isinstance(result, ProcessWorld)
+    env = clock.child_env(resources.child_env(dict(os.environ)))
+    result.process = driver_world.World(
+        tmp_path, "mode", "mem-integrate", None, result.store.root, result.folder, fake, env
+    )
     return result

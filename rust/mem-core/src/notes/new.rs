@@ -18,8 +18,12 @@
 //! usage line for this command.
 
 mod plan;
+mod section_note;
 
 use self::plan::{Args, Refused, listed_topics, plan};
+pub(in crate::notes) use self::section_note::{
+    Held, NoteFields, Prepared, Section, prepare, reason, write as write_section_note,
+};
 use super::check::{check, text_is_judged};
 use super::discover::{read_text, split};
 use super::find::Filters;
@@ -277,16 +281,17 @@ fn restamped(link: &Link, planned: &plan::Plan) -> Result<Option<String>, Outcom
         .or_else(|_| defer_unported("a stamp Python writes in its own way"))
 }
 
-/// The decisions that need the store: the topics, the template, the paths, the index, the syntheses, the hint
-/// corpus, the store `check` must judge. `Defer` when Python must answer; nothing has been written.
-fn decide(
-    call: &Request,
+/// The decisions that need the store, whoever the note is for (`mem new`, the note of `synthesis add`): the topics,
+/// the template, the paths, the index, the store `check` must judge. `Defer` when Python must answer; nothing has
+/// been written.
+fn judge(
+    (kind, today): (&str, &str),
     root: &Path,
     args: &Args,
     (body, link): (Option<&str>, Option<&Link>),
 ) -> Result<Decision, Outcome> {
     let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
-    let template = root.join("templates").join(format!("{}.md", call.kind));
+    let template = root.join("templates").join(format!("{kind}.md"));
     let template_body = read_text(&template)
         .ok()
         .and_then(|text| split(&text).ok())
@@ -295,12 +300,12 @@ fn decide(
             |(_, body, _)| Ok(body),
         )?;
     let text_body = body.unwrap_or(&template_body);
-    let planned = match plan(call.kind, args, &known, text_body, call.today) {
+    let planned = match plan(kind, args, &known, text_body, today) {
         Ok(planned) => planned,
         Err(Refused::Refuses(message)) => return Ok(Decision::Refused(message)),
         Err(Refused::Unjudged(why)) => return defer_unported(why),
     };
-    if let Some(message) = refused_existing(root, call.kind, &planned.rel)? {
+    if let Some(message) = refused_existing(root, kind, &planned.rel)? {
         return Ok(Decision::Refused(message));
     }
     let folder = root.join(&planned.rel);
@@ -316,14 +321,6 @@ fn decide(
         .map(|link| restamped(link, &planned))
         .transpose()?
         .flatten();
-    let covering = match (call.kind, args.find("topics")) {
-        ("knowledge", Some(topics)) if link.is_none() => covering_hint(root, &known, topics)
-            .map_or_else(
-                || defer_unported("a synthesis Python reads differently"),
-                Ok,
-            )?,
-        _ => String::new(),
-    };
     if body.is_some() && (!text_is_judged(&planned.text) || check(root).is_err()) {
         return defer_unported("a store whose check Python words itself");
     }
@@ -333,16 +330,38 @@ fn decide(
     if matches!(check_index_after(root, &written), Err(Stop::Unsupported)) {
         return defer_unported("an index this port does not judge");
     }
+    Ok(Decision::Write(Decided {
+        plan: planned,
+        covering: String::new(),
+        restamped,
+    }))
+}
+
+/// [`judge`] and the decisions of the hints `mem new` prints: the syntheses that cover the note's topics and the
+/// similar notes.
+fn decide(
+    call: &Request,
+    root: &Path,
+    args: &Args,
+    (body, link): (Option<&str>, Option<&Link>),
+) -> Result<Decision, Outcome> {
+    let mut decided = match judge((call.kind, call.today), root, args, (body, link))? {
+        Decision::Write(decided) => decided,
+        refused @ Decision::Refused(_) => return Ok(refused),
+    };
+    if let ("knowledge", Some(topics), None) = (call.kind, args.find("topics"), link) {
+        let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
+        decided.covering = covering_hint(root, &known, topics).map_or_else(
+            || defer_unported("a synthesis Python reads differently"),
+            Ok,
+        )?;
+    }
     if similar_query(call.kind, args).is_some()
         && !Corpus::build(root, &Filters::default()).is_ok_and(|(_, warnings)| warnings.is_empty())
     {
         return defer_byte_exact("notes Python skips with a warning");
     }
-    Ok(Decision::Write(Decided {
-        plan: planned,
-        covering,
-        restamped,
-    }))
+    Ok(Decision::Write(decided))
 }
 
 /// Runs `mem new`: the answer, or `Defer` before anything was written.
@@ -410,14 +429,21 @@ fn failed(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 1)
 }
 
-/// The side effects in Python's order and what the command then says.
-fn write_and_report(
-    call: &Request,
+/// The side effects in Python's order: the folder, the note, the index blocks, the restamp.
+fn write_note(root: &Path, decided: &Decided) -> Result<(), Outcome> {
+    write_note_saying(root, decided, |rel, why| {
+        format!(
+            "{rel} was created but the index was not updated ({why}): fix it, then run mem index"
+        )
+    })
+}
+
+/// [`write_note`] with the wording of a refused index render: a caller that removes the note again says so.
+fn write_note_saying(
     root: &Path,
-    args: &Args,
     decided: &Decided,
-    has_body: bool,
-) -> Outcome {
+    index_refused: impl Fn(&str, &str) -> String,
+) -> Result<(), Outcome> {
     let planned = &decided.plan;
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
@@ -428,10 +454,10 @@ fn write_and_report(
         } else {
             error
         };
-        return failed(&files::io_error(folder, &error).message);
+        return Err(failed(&files::io_error(folder, &error).message));
     }
     if let Err(error) = safe_io::replace_file(&target, planned.text.as_bytes(), None) {
-        return failed(&files::io_error(&target, &error).message);
+        return Err(failed(&files::io_error(&target, &error).message));
     }
     // Python words only a refused render (`FrontmatterError`) as "created but"; a failed write is its `OSError`.
     match render_pending(root) {
@@ -440,21 +466,33 @@ fn write_and_report(
                 Stop::Message(message) => message,
                 Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
             };
-            return failed(&format!(
-                "{} was created but the index was not updated ({why}): fix it, then run mem index",
-                planned.rel
-            ));
+            return Err(failed(&index_refused(&planned.rel, &why)));
         }
         Ok(rendered) => {
             if let Err(message) = rendered.write() {
-                return failed(&message);
+                return Err(failed(&message));
             }
         }
     }
     if let Some(text) = &decided.restamped
         && let Err(error) = safe_io::replace_file(&target, text.as_bytes(), None)
     {
-        return failed(&files::io_error(&target, &error).message);
+        return Err(failed(&files::io_error(&target, &error).message));
+    }
+    Ok(())
+}
+
+/// The side effects in Python's order and what the command then says.
+fn write_and_report(
+    call: &Request,
+    root: &Path,
+    args: &Args,
+    decided: &Decided,
+    has_body: bool,
+) -> Outcome {
+    let planned = &decided.plan;
+    if let Err(outcome) = write_note(root, decided) {
+        return outcome;
     }
     let checked = if has_body {
         check_hint(root, &planned.rel)

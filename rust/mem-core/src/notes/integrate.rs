@@ -1,9 +1,9 @@
 //! `mem synthesis integrate --candidates` (`commands/integrate.py` `candidates`): per synthesis, the loose knowledge
 //! notes its topics cover and its parts with their units, as one line of JSON. It reads and never writes.
 //!
-//! Native when every part of a synthesis that lists notes reads as Python reads it (`synthesis/units.rs`) and every
-//! knowledge note and synthesis loads cleanly; any other store is [`Outcome::Defer`], decided before anything is
-//! printed.
+//! Native when every part of a synthesis that lists notes reads as Python reads it (`synthesis/units.rs`); a note or
+//! synthesis that does not load is skipped as Python skips it, and a `topics` value that cannot be iterated is the
+//! refusal Python dies of (exit 2). Any other store is [`Outcome::Defer`], decided before anything is printed.
 
 mod apply;
 mod plan;
@@ -14,7 +14,7 @@ pub use self::apply::{Request as IntegrateRowsRequest, integrate_rows};
 pub(in crate::notes) use self::plan::{member_edits, plain_notes};
 pub use self::stamps::{BadLog, Stamps, integrate_stamps};
 use super::meta::get;
-use super::synthesis::{Loaded, fingerprint, is_summary, load, short_digest, unit_texts};
+use super::synthesis::{Entry, Loaded, entries, fingerprint, is_summary, short_digest, unit_texts};
 use super::topics::{Topics, TopicsError};
 use super::{Note, discover_notes};
 use crate::memories::{Outcome, defer_unported, done};
@@ -54,21 +54,32 @@ fn handle_of(rel: &str) -> &str {
     name.strip_suffix(".md").unwrap_or(name)
 }
 
-/// The topics Python reads from the frontmatter of a note: the text items of a list, or none when there is no
-/// `topics` key. `None` for a value Python would iterate in another way (text, a mapping) or refuse.
-fn topics_of(meta: &Value) -> Option<Vec<&str>> {
+/// What `[t for t in meta.get("topics", []) if isinstance(t, str)]` gives: the text items of a list, the characters
+/// of a text, the text keys of a mapping, or no topics without the key. A value that cannot be iterated is the
+/// `TypeError` Python dies of: the name of its type is the `Err`.
+fn topics_of(meta: &Value) -> Result<Vec<&str>, &'static str> {
+    fn texts<'a>(items: impl Iterator<Item = &'a Value>) -> Vec<&'a str> {
+        items
+            .filter_map(|item| match item {
+                Value::Str(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
     match get(meta, "topics") {
-        None => Some(Vec::new()),
-        Some(Value::List(items)) => Some(
-            items
-                .iter()
-                .filter_map(|item| match item {
-                    Value::Str(text) => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect(),
-        ),
-        Some(_) => None,
+        None => Ok(Vec::new()),
+        Some(Value::List(items)) => Ok(texts(items.iter())),
+        Some(Value::Map(pairs)) => Ok(texts(pairs.iter().map(|(key, _)| key))),
+        Some(Value::Str(text)) => Ok(text
+            .char_indices()
+            .map(|(at, c)| &text[at..at + c.len_utf8()])
+            .collect()),
+        Some(Value::Null) => Err("NoneType"),
+        Some(Value::Bool(_)) => Err("bool"),
+        Some(Value::Int(_)) => Err("int"),
+        Some(Value::Float(_)) => Err("float"),
+        Some(Value::Date(_)) => Err("datetime.date"),
+        Some(Value::DateTime { .. }) => Err("datetime.datetime"),
     }
 }
 
@@ -78,7 +89,7 @@ fn loose_notes<'a>(notes: &'a [Note], known: &Topics) -> Result<Vec<Loose<'a>>, 
     let mut found = Vec::new();
     for note in notes.iter().filter(|note| note.kind == "knowledge") {
         if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
-            return defer_unported("a knowledge note that does not load");
+            continue;
         }
         let refused = ["part_of", "superseded_by", "disputed"]
             .iter()
@@ -90,9 +101,13 @@ fn loose_notes<'a>(notes: &'a [Note], known: &Topics) -> Result<Vec<Loose<'a>>, 
         if refused || claim.is_empty() || !is_knowledge_rel(&note.rel) {
             continue;
         }
-        let Some(topics) = topics_of(&note.meta) else {
-            return defer_unported("topics that are not a list");
-        };
+        let topics = topics_of(&note.meta).map_err(|kind| {
+            done(
+                String::new(),
+                format!("mem: '{kind}' object is not iterable\n"),
+                2,
+            )
+        })?;
         found.push(Loose {
             note,
             handle: handle_of(&note.rel),
@@ -159,8 +174,14 @@ fn candidates_json(root: &Path) -> Result<String, Outcome> {
     };
     let notes = discover_notes(root);
     let loose = loose_notes(&notes, &known)?;
-    let syntheses = load(root)
-        .or_else(|_| defer_unported("a synthesis that does not load as Python reads it"))?;
+    let syntheses: Vec<Loaded> = entries(root)
+        .or_else(|_| defer_unported("a synthesis that does not load as Python reads it"))?
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Loaded(loaded) => Some(loaded),
+            Entry::Broken { .. } => None,
+        })
+        .collect();
     let mut taken: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for syn in &syntheses {
@@ -203,5 +224,38 @@ pub fn candidates(root: &Path) -> Outcome {
     match candidates_json(root) {
         Ok(json) => done(format!("{json}\n"), String::new(), 0),
         Err(outcome) => outcome,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::topics_of;
+    use crate::yaml::Value;
+
+    fn meta(topics: Value) -> Value {
+        Value::Map(vec![(Value::Str("topics".to_owned()), topics)])
+    }
+
+    #[test]
+    fn topics_are_read_as_python_iterates_them() {
+        let text = |t: &str| Value::Str(t.to_owned());
+        assert_eq!(topics_of(&Value::Map(Vec::new())), Ok(Vec::new()));
+        assert_eq!(
+            topics_of(&meta(Value::List(vec![text("a"), Value::Int("1".into())]))),
+            Ok(vec!["a"])
+        );
+        assert_eq!(
+            topics_of(&meta(text("ab\u{e9}"))),
+            Ok(vec!["a", "b", "\u{e9}"])
+        );
+        assert_eq!(
+            topics_of(&meta(Value::Map(vec![
+                (text("k"), Value::Null),
+                (Value::Int("2".into()), Value::Null)
+            ]))),
+            Ok(vec!["k"])
+        );
+        assert_eq!(topics_of(&meta(Value::Null)), Err("NoneType"));
+        assert_eq!(topics_of(&meta(Value::Bool(true))), Err("bool"));
     }
 }

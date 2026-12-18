@@ -335,9 +335,30 @@ def test_the_plugin_root_record_is_kept_when_current(commands, shared, tmp_path)
 # --- what is left to Python --------------------------------------------------------------------------------------
 
 HANDED_OVER = {
-    "invalid-utf8": b'{"source": "a\xffb"}',
+    "invalid-utf8-in-a-key": b'{"cwd\xff": 1, "source": "k"}',
+    "invalid-utf8-after-a-backslash": b'{"source": "a\\\xffb"}',
     "lone-surrogate": b'{"source": "\\ud800"}',
 }
+
+
+NOT_UTF8 = {
+    "in-a-text": (b'{"source": "a\xffb\xe2\x82"}', {}, "a\udcffb\udce2\udc82"),
+    "outside-a-string": (b'{"source": "x", \xff}', {}, None),
+    "strict-stream": (b'{"source": "a\xffb"}', {"PYTHONIOENCODING": "utf-8"}, None),
+    "c-locale": (
+        b'{"source": "a\xffb"}',
+        {"PYTHONUTF8": None, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0"},
+        "a\udcffb",
+    ),
+}
+
+
+@ON_POSIX
+@pytest.mark.parametrize("name", NOT_UTF8)
+def test_input_that_is_not_utf8_is_read_as_python_reads_it(name, commands, shared, tmp_path):
+    stdin, env, source = NOT_UTF8[name]
+    out = native(commands, shared, tmp_path, stdin, "--hook", env=env)
+    assert [line["source"] for line in log_lines(out)] == [source]
 
 
 @ON_POSIX

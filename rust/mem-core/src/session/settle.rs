@@ -7,7 +7,8 @@
 //! write: what stays handed over is named where it is decided, and it is either a Python traceback (a log or state
 //! value of another type, [`Outcome::Defer`] of kind byte-exact: the behavior is a crash, exit code 1 and a
 //! traceback whose paths differ) or a JSON text this port's value model does not hold ([`PyValue`]: an integer past
-//! 128 bits, a lone surrogate, nesting past the bound of `syntax`: unported). In the log, the verdicts and the state
+//! 128 bits or a lone surrogate, except in the state `pending` rewrites, which holds both: unported). A state nested
+//! past the bound of `syntax` is corrupt: refused. In the log, the verdicts and the state
 //! the read commands load and the write commands (`pending`, `apply`) change and write back, `NaN`, the infinities, any
 //! float, the booleans and integers to 128 bits are read and printed as Python does ([`state`]).
 //! `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`], `ack` in [`ack`].

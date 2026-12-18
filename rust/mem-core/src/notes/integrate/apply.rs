@@ -16,6 +16,7 @@ use crate::notes::synthesis::short_digest;
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use crate::py;
+use crate::py::json::syntax::{self, Check};
 use crate::usage::{self, Json};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,13 @@ pub struct Request<'a> {
     /// A fresh 32-character lowercase hexadecimal group id, for a call without `--group` (or with an empty one);
     /// `None` when the caller has no source of randomness.
     pub new_group: &'a dyn Fn() -> Option<String>,
+}
+
+impl Request<'_> {
+    /// `--expect-notes` as Python tests it (`if args.expect_notes`): an empty name is no check.
+    fn expected_file(&self) -> Option<&str> {
+        self.expect_notes.filter(|file| !file.is_empty())
+    }
 }
 
 /// How the work under the lock ended.
@@ -70,14 +78,33 @@ fn read_lines_file(path: &str) -> Option<String> {
     Some(py::universal_newlines(&String::from_utf8(bytes).ok()?))
 }
 
-/// `--expect-notes`: the JSON object of note digests, parsed as Python does or not at all.
-fn expected_digests(file: &str) -> Option<serde_json::Value> {
-    serde_json::from_str(&read_lines_file(file)?).ok()
+/// `json.loads(Path(file).read_text(encoding="utf-8"))`: the value, or Python's refusal text (an `OSError` or a
+/// `JSONDecodeError`); `Err` when this port cannot word what Python answers.
+fn expected_digests(file: &str) -> Result<Result<serde_json::Value, String>, Unjudged> {
+    let path = Path::new(file);
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let shown = files::path_text(path).ok_or(Unjudged)?;
+            return Ok(Err(files::io_error(Path::new(&shown), &error).message));
+        }
+    };
+    let text = py::universal_newlines(&String::from_utf8(bytes).map_err(|_| Unjudged)?);
+    match serde_json::from_str(&text) {
+        Ok(value) => Ok(Ok(value)),
+        Err(_) => match syntax::check(&text) {
+            Check::Refused(message) => Ok(Err(message)),
+            Check::Valid | Check::Beyond(_) => Err(Unjudged),
+        },
+    }
 }
 
 /// `_check_notes`: `Err(message)` for the first note that changed or has no expected digest.
 fn check_notes(root: &Path, rows: &[Row], file: &str) -> Result<Result<(), String>, Unjudged> {
-    let expected = expected_digests(file).ok_or(Unjudged)?;
+    let expected = match expected_digests(file)? {
+        Ok(expected) => expected,
+        Err(message) => return Ok(Err(message)),
+    };
     let serde_json::Value::Object(expected) = expected else {
         return Ok(Err("expected notes must be a JSON object".to_owned()));
     };
@@ -262,7 +289,7 @@ fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row], group
             code: 0,
         };
     }
-    if let Some(file) = req.expect_notes {
+    if let Some(file) = req.expected_file() {
         match check_notes(root, rows, file) {
             Err(Unjudged) => return Step::Defer("digests this port reads differently"),
             Ok(Err(why)) => return refusal(&why),
@@ -316,8 +343,8 @@ fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
         return Err(done(String::new(), lines, 2));
     }
     if req
-        .expect_notes
-        .is_some_and(|f| expected_digests(f).is_none())
+        .expected_file()
+        .is_some_and(|f| expected_digests(f).is_err())
     {
         return defer_unported("digests this port reads differently");
     }

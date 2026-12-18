@@ -1,4 +1,4 @@
-use super::{NO_SOURCES, State, Target, accepts, problems};
+use super::{NO_SOURCES, State, Target, accepts, note_origin, problems};
 use std::path::PathBuf;
 
 /// A target as `part.rs` resolves it: without its anchor.
@@ -204,4 +204,39 @@ fn an_escaped_link_is_judged_by_its_unquoted_file() {
         problems(text, &stored).expect("judged"),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn the_origin_of_a_note_follows_the_kinds_of_source_the_part_cites() {
+    for (line, origin) in [
+        ("Sources: experience 2026-12-01", Some("experience")),
+        ("Sources: experience 2026-13-45", Some("literature")),
+        (
+            "Sources: https://e.org/a, experience 2026-12-01",
+            Some("literature"),
+        ),
+        ("Sources: [x](https://e.org)", Some("literature")),
+        ("Sources: [n](../knowledge/a/b.md)", Some("literature")),
+        (
+            "Sources: [r](../research/a/b.md), experience 2026-12-01",
+            Some("research"),
+        ),
+        (
+            "Sources: [r](../research/a/b.md), [l](../literature/a/b.md)",
+            Some("literature"),
+        ),
+        (
+            "Sources: [n](../knowledge/a/b.md), experience 2026-12-01",
+            Some("experience"),
+        ),
+        (
+            "Sources: [n](b.md), experience 2026-12-01",
+            Some("experience"),
+        ),
+        ("Sources: [n](..\\knowledge\\a\\b.md)", None),
+        ("Sources: [n](//research/a/b.md)", None),
+    ] {
+        assert_eq!(note_origin(&format!("A.\n\n{line}\n")), origin, "{line}");
+    }
+    assert_eq!(note_origin("No sources line.\n"), Some("literature"));
 }

@@ -3,14 +3,15 @@
 //! starts nothing, the private mode of the state folder, `mem settle log` and that the session's tool list holds no
 //! `Bash`. The environment is built here and passed on, never set in the process.
 
-use super::child::Mem;
 use super::cli::{Args, DEFAULT_BUDGET};
-use super::plan::{self, Package, RunPlan};
+use super::plan::{self, RunPlan};
 use super::run;
+use crate::driver::env;
+use crate::driver::env::Package;
 use crate::driver::jobs;
+use crate::driver::mem_child::Mem;
 use mem_core::config::Env;
 use mem_core::headless;
-use mem_core::platform::file_journal::take_run_lock;
 use mem_core::platform::text_mode;
 use mem_core::platform::{locks, modes};
 use std::collections::HashMap;
@@ -111,11 +112,11 @@ fn init_store(plan: &RunPlan, store: &Path, env: &HashMap<String, String>) -> Ch
 /// The lock: taken once, refused to a second taker, and a run that finds it held starts nothing. Returns with the
 /// lock released.
 fn lock_holds(plan: &RunPlan) -> Check {
-    let held = take_run_lock(&plan.dir)
+    let held = jobs::take_lock(&plan.dir)
         .ok()
         .flatten()
         .ok_or("the run lock")?;
-    let second_refused = matches!(take_run_lock(&plan.dir), Ok(None));
+    let second_refused = matches!(jobs::take_lock(&plan.dir), Ok(None));
     let started = run::start(plan) != 0 || !no_state(&plan.dir);
     locks::release(held);
     if !second_refused {
@@ -133,7 +134,7 @@ fn checks(plan: &RunPlan, package: &Package, vars: &HashMap<String, String>, tmp
     if !budget_rules_hold() {
         return Err("the budget rules");
     }
-    let child_env = plan::child_env(vars.clone(), package.parent());
+    let child_env = env::child_env(vars.clone(), package.parent());
     init_store(plan, store, &child_env)?;
     lock_holds(plan)?;
     if !modes::has_mode(&plan.dir, PRIVATE_MODE).unwrap_or(false) {
@@ -168,7 +169,7 @@ fn checks(plan: &RunPlan, package: &Package, vars: &HashMap<String, String>, tmp
 /// the folder is made, and what needs the folder's path (the state folder, the lock, the brief) after it, with the
 /// folder removed before the hand-over.
 pub(super) fn answer(env: &Env, vars: HashMap<String, String>) -> Option<i32> {
-    let package = plan::package_of(env)?;
+    let package = env::package_of(env)?;
     let tmp = tempfile::Builder::new()
         .prefix("mem-settle-check-")
         .tempdir()

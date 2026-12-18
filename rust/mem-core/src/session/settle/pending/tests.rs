@@ -1,5 +1,6 @@
 use super::offer;
 use crate::memories::{Memory, Scope, parse_text};
+use crate::py::json::Mode;
 use crate::session::settle::found::{Found, json, pair_key, pending, text, unjudged};
 use crate::session::settle::state::State;
 use std::collections::HashSet;
@@ -170,9 +171,40 @@ fn an_offer_counts_one_more_for_each_pair_and_none_found_judges_everything() {
 }
 
 #[test]
-fn offers_that_are_not_counts_are_left_to_python() {
-    let state = State::parse(r#"{"judged": [], "offers": {"a|b": "1"}}"#).expect("a state");
-    assert!(offer(&state, &[found(1, None, &[])], Vec::new(), 1.0).is_err());
+fn an_offer_count_is_read_as_python_int_reads_it() {
+    for (count, next) in [
+        ("\"1\"", Some(2)),
+        ("\" -7_0 \"", Some(-69)),
+        ("1.5", Some(2)),
+        ("-1.9", Some(0)),
+        ("true", Some(2)),
+        ("\"x\"", None),
+        ("null", None),
+        ("[1]", None),
+        ("NaN", None),
+        ("Infinity", None),
+        ("1e39", None),
+        ("99999999999999999999999999999999999999999", None),
+    ] {
+        let text = format!(r#"{{"judged": [], "offers": {{"a|b": {count}}}}}"#);
+        let state = State::parse_wide(&text).expect("a state");
+        let made = offer(&state, &[found(1, None, &[])], Vec::new(), 1.0);
+        match next {
+            Some(next) => {
+                let offered = made.expect("an offer");
+                let offers = offered
+                    .iter()
+                    .find(|(key, _)| *key == "offers")
+                    .expect("offers");
+                assert_eq!(
+                    offers.1.dumps(Mode::Ascii),
+                    format!(r#"{{"a|b": {next}}}"#),
+                    "{count}"
+                );
+            }
+            None => assert!(made.is_err(), "{count}"),
+        }
+    }
     let state = State::parse(r#"{"judged": [], "offers": [1]}"#).expect("a state");
     assert!(offer(&state, &[found(1, None, &[])], Vec::new(), 1.0).is_err());
 }

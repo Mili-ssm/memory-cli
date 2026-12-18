@@ -68,7 +68,7 @@ fn native(env: &Env, input: &str) -> Option<String> {
         env,
         &log::Entry {
             host: "claude",
-            source: super::payload::source(payload.as_ref()),
+            source: super::payload::source(payload.as_ref()).map(log::Source::Text),
             millis: i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX),
             chars: text.chars().count(),
             stats,

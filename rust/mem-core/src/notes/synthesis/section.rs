@@ -153,7 +153,7 @@ fn without_headings(text: &str) -> Result<(), Refused> {
 }
 
 /// `edit._clean`: `\r\n` as `\n` (a lone `\r` stays), then without its line ends at both ends.
-fn cleaned(text: &str) -> Cow<'_, str> {
+pub(super) fn cleaned(text: &str) -> Cow<'_, str> {
     if text.contains("\r\n") {
         Cow::Owned(text.replace("\r\n", "\n").trim_matches('\n').to_owned())
     } else {

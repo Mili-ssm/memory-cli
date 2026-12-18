@@ -4,7 +4,9 @@
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
 //! `mem synthesis list [--topic ID]` and `mem synthesis topics s:HANDLE ID,ID` (two words, no option), and
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--origin ORIGIN] [--owner-approved]` (`--origin`
-//! only chooses the origin of the note the note options write: alone it changes nothing),
+//! only chooses the origin of the note the note options write: alone it changes nothing; with all five note options,
+//! `--note-slug`, `--note-claim`, `--note-body-file` (a file), `--confidence` and `--level`, the note is written with
+//! the section; some of them but not all is Python's usage error),
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, `mem synthesis edit
 //! s:HANDLE#SECTION --body-file PATH [--shrink] [--drop-references] [--owner-approved]`, `mem synthesis refs s:HANDLE
 //! --file PATH` and `mem synthesis attach NOTE
@@ -12,7 +14,7 @@
 //! [--owner-approved]`, `remove s:HANDLE#SECTION` and `detach NOTE` (their words and nothing else), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
-//! other options (the note options of `add`, named in the hand-over by `left_to_python`), a repeated, missing, unknown or abbreviated option, a
+//! other options (the note options of `add` in a form `parse` does not read, named in the hand-over by `left_to_python`), a repeated, missing, unknown or abbreviated option, a
 //! `=` form and `--help` go to `mem-py` unchanged, and so does what
 //! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
 //! decision is made before the first write.
@@ -20,14 +22,14 @@
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
-use mem_core::memories::{Deferral, Kind};
+use mem_core::memories::{Deferral, Kind, Outcome};
 use mem_core::notes::{
-    AttachRequest, DetachRequest, Lifted, NewSynthesisRequest, PartRequest, RefsRequest,
-    SectionAction, SectionRequest, TopicsRequest, Verb, attach_note, change_refs, detach_note,
-    list_syntheses, new_synthesis, replace_topics, restructure_section, write_part,
+    AttachRequest, DetachRequest, Lifted, NewSynthesisRequest, NoteRequest, PartRequest,
+    RefsRequest, SectionAction, SectionRequest, TopicsRequest, Verb, attach_note, change_refs,
+    detach_note, list_syntheses, new_synthesis, replace_topics, restructure_section, write_part,
 };
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The verbs `parse` matches.
 const VERBS: [&str; 11] = [
@@ -36,6 +38,15 @@ const VERBS: [&str; 11] = [
 ];
 const NEW_OPTIONS: [&str; 4] = ["title", "topics", "slug", "summary-file"];
 const ORIGINS: [&str; 3] = ["literature", "research", "experience"];
+const CONFIDENCES: [&str; 3] = ["low", "medium", "high"];
+const LEVELS: [&str; 6] = [
+    "basic",
+    "beginner",
+    "intermediate",
+    "advanced",
+    "expert",
+    "niche",
+];
 /// The options of `add` that write the note summarizing the section.
 const NOTE_OPTIONS: [&str; 5] = [
     "--note-slug",
@@ -94,6 +105,18 @@ struct PartWords<'a> {
     approved: bool,
     /// `edit --shrink` and `--drop-references`.
     lifted: Lifted,
+    /// `add` with the five note options given a value.
+    note: Option<NoteWords<'a>>,
+}
+
+/// The note options of an `add` that writes the note with its section.
+struct NoteWords<'a> {
+    slug: &'a str,
+    claim: &'a str,
+    body_file: &'a str,
+    confidence: &'a str,
+    level: &'a str,
+    origin: Option<&'a str>,
 }
 
 /// The options of a call that name a value (each at most once, spelled in full) and the words that are no option.
@@ -171,13 +194,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
                 approved: read.approved,
             }))
         }
-        "add" => {
-            let read = Options::read(options, &path, &["section", "body-file", "origin"], &[])?;
-            read.find("origin")
-                .is_none_or(|origin| ORIGINS.contains(&origin))
-                .then_some(())?;
-            part(Verb::Add, &read)
-        }
+        "add" => parse_add(options, &path),
         "append" => part(
             Verb::Append,
             &Options::read(options, &path, &["body-file"], &[])?,
@@ -254,6 +271,63 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     }
 }
 
+/// The note options of an `add`: none given (`Ok(None)`), all five with a value Python's parser accepts
+/// (`Ok(Some)`), or any other shape, which Python refuses or words itself (`Err`). `--origin` alone changes nothing.
+fn note_words<'a>(read: &Options<'a>) -> Result<Option<NoteWords<'a>>, ()> {
+    let value = |name| read.find(name);
+    let names = [
+        "note-slug",
+        "note-claim",
+        "note-body-file",
+        "confidence",
+        "level",
+    ];
+    if names.iter().all(|name| value(name).is_none()) {
+        return Ok(None);
+    }
+    let [slug, claim, body_file, confidence, level] =
+        names.map(|name| value(name).filter(|v| !v.is_empty()));
+    let note = || {
+        Some(NoteWords {
+            slug: slug?,
+            claim: claim?,
+            body_file: body_file?,
+            confidence: confidence.filter(|v| CONFIDENCES.contains(v))?,
+            level: level.filter(|v| LEVELS.contains(v))?,
+            origin: value("origin"),
+        })
+    };
+    note().map(Some).ok_or(())
+}
+
+/// `add`: its options, and the note options that go with them.
+fn parse_add<'a>(options: &'a [OsString], path: &[&str]) -> Option<Call<'a>> {
+    let read = Options::read(
+        options,
+        path,
+        &[
+            "section",
+            "body-file",
+            "origin",
+            "note-slug",
+            "note-claim",
+            "note-body-file",
+            "confidence",
+            "level",
+        ],
+        &[],
+    )?;
+    read.find("origin")
+        .is_none_or(|origin| ORIGINS.contains(&origin))
+        .then_some(())?;
+    let note = note_words(&read).ok()?;
+    let Some(Call::Part(mut words)) = part(Verb::Add, &read) else {
+        return None;
+    };
+    words.note = note;
+    Some(Call::Part(words))
+}
+
 fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
     let &[target] = read.plain.as_slice() else {
         return None;
@@ -270,6 +344,7 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
             shrink: read.flags.contains(&"shrink"),
             drop_references: read.flags.contains(&"drop-references"),
         },
+        note: None,
     }))
 }
 
@@ -309,11 +384,14 @@ fn note_options_refusal<'a>(rest: &'a [OsString], held: &Deferral) -> Option<Cal
 }
 
 /// The hand-over for words `parse` did not read, for `add` with all five note options given a value: a section
-/// added together with its note (not ported). Any other verb or line keeps the classifier's answer.
+/// added together with its note in a form `parse` does not read. Any other verb or line keeps the classifier's answer.
 fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
     let all = filled_note_options(rest) == NOTE_OPTIONS.len();
     if held.kind == Kind::Unported && rest.first().is_some_and(|verb| verb == "add") && all {
-        return Deferral::new(Kind::Unported, "a section added together with its note");
+        return Deferral::new(
+            Kind::Unported,
+            "a section added with its note in a form this port does not read",
+        );
     }
     held
 }
@@ -326,7 +404,15 @@ fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
             .map(|file| ("summary_file", file))
             .into_iter()
             .collect(),
-        Call::Part(words) => vec![("body_file", words.body_file)],
+        Call::Part(words) => [("body_file", words.body_file)]
+            .into_iter()
+            .chain(
+                words
+                    .note
+                    .as_ref()
+                    .map(|note| ("note_body_file", note.body_file)),
+            )
+            .collect(),
         Call::Refs { file, .. } => vec![("file", file)],
         Call::NoteOptionsRefused(files) => files.clone(),
         _ => Vec::new(),
@@ -340,6 +426,35 @@ fn store_for(call: &Call, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, 
     } else {
         cli::writable_store_folder(root_arg, env, "synthesis")
     }
+}
+
+/// `add`, `append` and `edit`: the words as the request of `write_part`.
+fn write_words(
+    words: &PartWords,
+    (env, root, cwd): (&Env, &PathBuf, Option<&Path>),
+    today: &str,
+) -> Outcome {
+    write_part(&PartRequest {
+        env,
+        store: Some(root),
+        cwd,
+        verb: words.verb,
+        target: words.target,
+        heading: words.heading,
+        body_file: words.body_file,
+        stdin: &|| stdin::python_text(stdin::read_all()?, env),
+        approved: words.approved,
+        lifted: words.lifted,
+        note: words.note.as_ref().map(|note| NoteRequest {
+            slug: note.slug,
+            claim: note.claim,
+            body_file: note.body_file,
+            confidence: note.confidence,
+            level: note.level,
+            origin: note.origin,
+        }),
+        today,
+    })
 }
 
 /// The call the words ask for, including the `add` that Python refuses for its note options.
@@ -439,19 +554,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             note,
             target,
         }),
-        Call::Part(words) => write_part(&PartRequest {
-            env: &env,
-            store: Some(&root),
-            cwd: cwd.as_deref(),
-            verb: words.verb,
-            target: words.target,
-            heading: words.heading,
-            body_file: words.body_file,
-            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
-            approved: words.approved,
-            lifted: words.lifted,
-            today: &today,
-        }),
+        Call::Part(words) => write_words(&words, (&env, &root, cwd.as_deref()), &today),
     };
     cli::answer(outcome)
 }
@@ -488,11 +591,12 @@ mod tests {
         assert!(parse(&with(&["--origin", "dream"])).is_none());
         assert!(parse(&with(&["--origin"])).is_none());
         let unported = || Deferral::new(Kind::Unported, "generic");
+        // a value outside the parser's choices, or the note body on standard input, stays with Python
         let call = call_all(&with);
         assert!(parse(&call).is_none());
         assert_eq!(
             left_to_python(&call, unported()).why,
-            "a section added together with its note"
+            "a section added with its note in a form this port does not read"
         );
         for note in NOTE_OPTIONS {
             let call = with(&[note, "x"]);
@@ -515,6 +619,64 @@ mod tests {
             left_to_python(&with(&["--bogus", "x"]), unported()).why,
             "generic"
         );
+    }
+
+    #[test]
+    fn an_add_with_all_the_note_options_is_native_with_the_note_in_its_words() {
+        let all = [
+            "--note-slug",
+            "n-s",
+            "--note-claim",
+            "C",
+            "--note-body-file",
+            "n.md",
+            "--confidence",
+            "high",
+            "--level",
+            "basic",
+        ];
+        let with = |more: &[&str]| argv(&[&ADD[..], &all[..], more].concat());
+        let research = with(&["--origin", "research"]);
+        let Some(Call::Part(parsed)) = parse(&research) else {
+            panic!("native");
+        };
+        let note = parsed.note.expect("the note");
+        assert_eq!(
+            (note.slug, note.claim, note.body_file),
+            ("n-s", "C", "n.md")
+        );
+        assert_eq!(
+            (note.confidence, note.level, note.origin),
+            ("high", "basic", Some("research"))
+        );
+        assert!(
+            matches!(parse(&with(&[])), Some(Call::Part(w)) if w.note.as_ref().is_some_and(|n| n.origin.is_none()))
+        );
+        for other in [
+            argv(&[&ADD[..], &all[..8]].concat()),
+            argv(&[&ADD[..], &all[..], &["--level", "basic"]].concat()),
+            argv(
+                &[
+                    &ADD[..],
+                    &["--note-slug", "", "--note-claim", "C"],
+                    &all[4..],
+                ]
+                .concat(),
+            ),
+            argv(&[&ADD[..], &["--note-body-file", "-"], &all[..4], &all[6..]].concat()),
+            with(&["--origin", "dream"]),
+        ] {
+            assert!(parse(&other).is_none(), "{other:?}");
+        }
+        let confidence = argv(
+            &[
+                &ADD[..],
+                &all[..6],
+                &["--confidence", "sure", "--level", "basic"],
+            ]
+            .concat(),
+        );
+        assert!(parse(&confidence).is_none());
     }
 
     #[test]

@@ -243,6 +243,29 @@ pub fn write_string(out: &mut String, text: &str, mode: Mode) {
     out.push('"');
 }
 
+/// Appends a text held as code points (a lone surrogate among them) as `json.dumps` writes it with `ensure_ascii`.
+pub fn write_code_points(out: &mut String, points: &[u32]) {
+    out.push('"');
+    let mut plain = String::new();
+    for &point in points {
+        if let Some(c) = char::from_u32(point) {
+            plain.push(c);
+        } else {
+            let escaped = std::mem::take(&mut plain);
+            write_body(out, &escaped);
+            let _ = write!(out, "\\u{point:04x}");
+        }
+    }
+    write_body(out, &plain);
+    out.push('"');
+}
+
+fn write_body(out: &mut String, text: &str) {
+    let mut quoted = String::new();
+    write_string(&mut quoted, text, Mode::Ascii);
+    out.push_str(&quoted[1..quoted.len() - 1]);
+}
+
 fn push_units(out: &mut String, c: char) {
     let mut units = [0_u16; 2];
     for unit in c.encode_utf16(&mut units) {
@@ -253,7 +276,8 @@ fn push_units(out: &mut String, c: char) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, surrogate_of, widen, write_string,
+        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, surrogate_of, widen,
+        write_code_points, write_string,
     };
 
     #[test]
@@ -365,11 +389,21 @@ mod tests {
     }
 
     #[test]
+    fn code_points_with_a_lone_surrogate_are_written_as_ensure_ascii_does() {
+        let mut out = String::new();
+        write_code_points(&mut out, &[0x61, 0xd800, 0x1_0000, 0x22, 0xdc80]);
+        assert_eq!(out, r#""a\ud800\ud800\udc00\"\udc80""#);
+    }
+
+    #[test]
     fn the_stand_in_range_is_the_surrogate_escape_bytes() {
         assert_eq!(surrogate_of('\u{10ff80}'), Some(0xdc80));
         assert_eq!(surrogate_of('\u{10ffff}'), Some(0xdcff));
         assert_eq!(surrogate_of('\u{10ff7f}'), None);
         assert_eq!(surrogate_of('a'), None);
+        // a real character of the old stand-in ranges is no surrogate
+        assert_eq!(surrogate_of('\u{10f000}'), None);
+        assert_eq!(surrogate_of('\u{10f480}'), None);
         assert_eq!(
             dumped("\u{10ff80}a\u{10ffff}", Mode::AsciiSurrogateEscape),
             "\"\\udc80a\\udcff\""

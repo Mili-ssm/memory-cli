@@ -58,7 +58,7 @@ pub use self::library::{Library, SectionHit};
 pub use self::link::{AttachRequest, attach_note};
 pub(in crate::notes) use self::link::{Unlinked, section_ref};
 pub use self::listing::list_syntheses;
-pub use self::part::{Lifted, PartRequest, Verb, write_part};
+pub use self::part::{Lifted, NoteRequest, PartRequest, Verb, write_part};
 pub(in crate::notes) use self::part::{linked_log_refusal, log_is_usable};
 pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};

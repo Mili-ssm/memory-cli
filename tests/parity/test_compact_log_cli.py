@@ -239,6 +239,14 @@ def test_the_root_option_before_the_command_is_native(commands, tmp_path):
 
 
 @POSIX
+def test_input_that_is_not_ascii_is_read_natively_in_a_c_locale(commands, tmp_path):
+    """Python turns its UTF-8 mode on there, so the input is read as UTF-8 whatever the locale says."""
+    raw = json.dumps(hooks.summary("caf\u00e9"), ensure_ascii=False).encode()
+    env = {"PYTHONUTF8": None, "LC_ALL": "C", "LANG": None, "PYTHONCOERCECLOCALE": "0"}
+    native(commands, tmp_path, raw=raw, env=env)
+
+
+@POSIX
 @pytest.mark.parametrize("value", ["", "1", "2"])
 def test_a_protocol_python_serves_runs_native(value, commands, tmp_path):
     native(commands, tmp_path, hooks.summary("x"), env={"MEM_REQUIRE_PROTOCOL": value})
@@ -283,14 +291,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "double-dash": (hooks.summary("x"), {"args": ("compact-log", "--")}, True),
     "root-is-an-option": (hooks.summary("x"), {"args": ("--root", "-x", *COMMAND)}, True),
     "non-utf8-input": (None, {"raw": b'{"compact_summary": "\xff"}'}, False),
-    "c-locale-non-ascii-input": (
-        None,
-        {
-            "raw": json.dumps(hooks.summary("caf\u00e9"), ensure_ascii=False).encode(),
-            "env": {"PYTHONUTF8": None, "LC_ALL": "C", "LANG": None, "PYTHONCOERCECLOCALE": "0"},
-        },
-        False,
-    ),
 }
 
 

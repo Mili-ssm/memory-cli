@@ -17,6 +17,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -536,14 +537,7 @@ def test_a_state_gitignore_or_lock_python_words_is_answered_natively(name, lone,
 
 
 DEFERRED = {
-    "state-judged-numbers": (PENDING, seeded('{"judged": [1, 2]}')),
-    "state-past-128-bits": (PENDING, seeded(raw_state('"acked": ' + "9" * 40))),
-    "state-lone-surrogate": (PENDING, seeded(raw_state('"x": "\\ud800"'))),
-    "state-too-deep": (PENDING, seeded(raw_state('"x": ' + "[" * 600 + "]" * 600))),
-    "judged-past-128-bits": (PENDING, seeded('{"judged": [' + "9" * 40 + "]}")),
-    "offers-not-counts": (PENDING, seeded(state_text(offers={"judged-a|new-b": "1"}))),
     "offers-a-list": (PENDING, seeded(state_text(offers=[1]))),
-    "offers-float-count": (PENDING, seeded(state_text(offers={"judged-a|new-b": 1.5}))),
     "help": ([*PENDING, "--help"], seeded(state_text())),
     "json-equals": ([*PENDING, "--json=1"], seeded(state_text())),
     "unknown-option": ([*PENDING, "--all"], seeded(state_text())),
@@ -555,13 +549,69 @@ ENVIRONMENTS = {
     "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
 }
 
+# Values `json.loads` reads and Python keeps as they are: the state is read and written back as Python does.
+KEPT_STATES = {
+    "state-past-128-bits": seeded(raw_state('"acked": ' + "9" * 40)),
+    "state-lone-surrogate": seeded(raw_state('"x": "\\ud800"')),
+    # a real U+10F000 (the pair) next to lone surrogates, in a state with pairs to offer and in one with none
+    "judged-pair-and-lone": seeded(state_text(judged=[*JUDGED, "\U0010f000", "\ud800", "\udc80"])),
+    "judged-pair-and-lone-sorted": seeded(
+        state_text(judged=[*RECORDS, "\U0010f480", "\U0010f000", "\ud800", "\udc80", "\udfff"])
+    ),
+    "state-deep": seeded(raw_state('"x": ' + "[" * 990 + "]" * 990)),
+    "state-judged-numbers": seeded('{"judged": [1, 2]}'),
+    "judged-past-128-bits": seeded('{"judged": [' + "9" * 40 + "]}"),
+    "offers-not-counts": seeded(state_text(offers={"judged-a|new-b": "1"})),
+    "offers-float-count": seeded(state_text(offers={"judged-a|new-b": 1.5})),
+}
+
+
+@pytest.mark.parametrize("name", list(KEPT_STATES))
+def test_a_state_value_python_keeps_is_read_and_written_back_natively(
+    name, lone, machine, tmp_path
+):
+    run_one(lone, machine, tmp_path, [PENDING], KEPT_STATES[name])
+
+
+def test_a_state_nested_past_the_bound_is_refused_with_nothing_written(lone, machine, tmp_path):
+    # Python reads this one (an accepted divergence: the port holds nesting only to 1000)
+    state = raw_state('"x": ' + "[" * 1100 + "]" * 1100)
+    work = reset(machine, tmp_path / "m")
+    seeded(state)(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(PENDING)])
+    assert (code, out) == (2, "") and "mem:" in err and STATE in err
+    # the lock file is what Python leaves too when it refuses a state; the state itself is as it was
+    assert snapshot(work) == {**before, f"home/store/memories/{LOCK}": b""}
+
 
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
-    defers(rig, args, setup, crashes=case in {"state-judged-numbers", "offers-a-list"})
+    defers(rig, args, setup, crashes=case == "offers-a-list")
 
 
 @pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])
 def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(env, lone, machine, tmp_path):
     run_one(lone, machine, tmp_path, [PENDING], seeded(state_text()), env=ENVIRONMENTS[env])
+
+
+@pytest.mark.skipif(
+    sys.platform in {"win32", "darwin"},
+    reason="Windows and macOS refuse a file name with an invalid byte",
+)
+def test_a_judged_memory_whose_file_name_holds_an_invalid_byte_stays_judged(
+    lone, machine, tmp_path
+):
+    def setup(work: Path) -> None:
+        text = record("Tomatoes need staking before the first frost")
+        with open(os.fsencode(memories(work)) + b"/new-z\x80.md", "wb") as out:
+            out.write(text.encode("utf-8"))
+        judged = [*JUDGED, "new-z\udc80"]
+        (memories(work) / STATE).write_text(
+            state_text(judged=judged), encoding="utf-8", newline="\n"
+        )
+
+    results, files, _ = run_one(lone, machine, tmp_path, [PENDING, PENDING], setup)
+    assert results[0][0] == 0
+    assert b"new-z" in state_bytes(files)
