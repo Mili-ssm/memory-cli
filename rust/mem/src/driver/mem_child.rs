@@ -266,8 +266,8 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Mem, NotRun};
-    use mem_core::platform::interrupt;
+    use super::{Done, Mem, NotRun, bounded};
+    use mem_core::platform::{capture, interrupt};
     use std::cell::Cell;
     use std::collections::HashMap;
     use std::path::Path;
