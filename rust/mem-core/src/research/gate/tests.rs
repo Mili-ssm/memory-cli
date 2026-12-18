@@ -277,6 +277,42 @@ fn look_alike_cyrillic_and_greek_letters_are_read_as_the_latin_ones() {
 }
 
 #[test]
+fn a_term_in_cyrillic_or_greek_is_found_however_the_text_is_cased_or_spaced() {
+    let (_f, terms) = list(Some(
+        "\u{41d}\u{43e}\u{432}\u{430}\u{43a}-\u{411}\u{430}\u{43d}\u{43a}\n\u{3b1}\u{3bb}\u{3c6}\u{3b1}-\u{3b2}\u{3b7}\u{3c4}\u{3b1}\n",
+    ));
+    for hostile in [
+        "\u{41d}\u{41e}\u{412}\u{410}\u{41a} \u{411}\u{410}\u{41d}\u{41a}",
+        "\u{43d}\u{43e}\u{432}\u{430}\u{43a} \u{431}\u{430}\u{43d}\u{43a}",
+        "\u{41d}\u{43e}\u{432}\u{430}\u{43a}\u{411}\u{430}\u{43d}\u{43a}",
+        "\u{391}\u{39b}\u{3a6}\u{391} \u{392}\u{397}\u{3a4}\u{391}",
+        "\u{3b1}\u{3bb}\u{3c6}\u{3b1} \u{3b2}\u{3b7}\u{3c4}\u{3b1}",
+    ] {
+        assert!(both_refused(hostile, &terms), "{hostile:?}");
+    }
+    for fine in [
+        "\u{43d}\u{43e}\u{432}\u{430}\u{43a} \u{43c}\u{430}\u{440}\u{43a}\u{435}\u{442}",
+        "\u{3b1}\u{3bb}\u{3c6}\u{3b1} only",
+    ] {
+        assert!(!both_refused(fine, &terms), "{fine:?}");
+    }
+}
+
+#[test]
+fn the_lookalikes_k_and_dotless_i_and_letters_that_split_into_one_are_read_as_latin() {
+    let (_f, terms) = list(Some("Lokal Corp\nInsight Group\nEsse Group\n"));
+    for hostile in [
+        "Lo\u{43a}al Corp",
+        "Ins\u{131}ght Group",
+        // e + diaeresis, and the Cyrillic yo that NFKD splits into the Cyrillic ie
+        "\u{c9}sse Group",
+        "\u{401}sse Group",
+    ] {
+        assert!(both_refused(hostile, &terms), "{hostile:?}");
+    }
+}
+
+#[test]
 fn a_word_that_only_mixes_scripts_is_not_refused() {
     let (_f, terms) = list(Some("Zorbco\n"));
     for fine in [
@@ -284,6 +320,8 @@ fn a_word_that_only_mixes_scripts_is_not_refused() {
         "\u{394}T of 5 K",
         "a 10\u{3a9} resistor",
         "caf\u{e9} \u{43c}ap",
+        "\u{435}\u{436} \u{438} \u{451}\u{436}\u{438}\u{43a}",
+        "5\u{3bc}m \u{3b1}\u{3bb}\u{3c6}\u{3b1}",
     ] {
         assert!(!both_refused(fine, &terms), "{fine:?}");
     }
@@ -308,6 +346,34 @@ fn letters_nfkd_keeps_whole_are_folded_for_a_whole_word_at_any_length() {
         "Lod and Z are two words",
         "Os lo is no word",
         "L\u{f3}d is short",
+    ] {
+        assert!(!both_refused(fine, &terms), "{fine:?}");
+    }
+}
+
+#[test]
+fn a_boundary_is_a_case_or_letter_digit_change_and_a_separator_needs_no_minimum() {
+    let (_f, terms) = list(Some("Acme Corp\nR2 D2\n"));
+    for hostile in [
+        "AcmeCorpClient",
+        "see acmecorp2 now",
+        "acmecorp2",
+        "getAcmeCorp()",
+        "R2D2",
+        "my r2-d2 toy",
+        "xR2D2y is a name",
+    ] {
+        assert!(both_refused(hostile, &terms), "{hostile:?}");
+    }
+    for fine in [
+        "acmecorporation grows",
+        "the macmecorp",
+        "version v2 of the tool",
+        "xr2d2y",
+        "getUserName and setAcmeValue",
+        "r2 and d2 are cells",
+        "Corp Acme",
+        "ordinary lower-case words, v2.1 and 2024",
     ] {
         assert!(!both_refused(fine, &terms), "{fine:?}");
     }
