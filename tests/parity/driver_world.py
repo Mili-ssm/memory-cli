@@ -174,8 +174,18 @@ class World:
 
 
 def ran_natively(world: World) -> bool:
-    """The world started the Rust binary of its install and no Python driver: what a flip must prove."""
-    return bool(world.native_drivers) and not world.python_drivers
+    """The world started the Rust binary of its install and no Python driver: what a flip must prove. An empty log
+    of Python starts proves nothing when the hook did not load, so a native run also needs at least one logged start
+    (a session of the fake `claude`, which is a Python start, or a `mem` child): without one the answer is an
+    error, not a yes."""
+    if not world.native_drivers or world.python_drivers:
+        return False
+    if not world.starts:
+        raise AssertionError(
+            "the log of Python starts is empty: the hook is not installed in this world, or the run started no "
+            "Python (a run with a session starts the fake `claude`), so a hand-over to Python would not show"
+        )
+    return True
 
 
 def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str, str]:
@@ -197,14 +207,56 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
     return env
 
 
+def spellings(path: str) -> list[str]:
+    """The ways a path shows up in text: as is, with forward slashes (Windows) and as a JSON string holds it (every
+    backslash doubled), longest first so that a longer spelling is never cut by a shorter one."""
+    escaped = (json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1])
+    return sorted({path, path.replace("\\", "/"), *escaped}, key=len, reverse=True)
+
+
+def mask_paths(text: str, state: str, root: str) -> str:
+    """`text` with the state folder as `<STATE>` and the world's folder as `<ROOT>`, in every spelling."""
+    pairs = [
+        (spelled, label)
+        for label, path in (("<STATE>", state), ("<ROOT>", root))
+        for spelled in spellings(path)
+    ]
+    for spelled, label in sorted(pairs, key=lambda pair: len(pair[0]), reverse=True):
+        text = text.replace(spelled, label)
+    return text
+
+
+def mask_string(world: World, text: str) -> str:
+    """One value: the paths, the run folder's stamp and the random name of a temporary file."""
+    text = mask_paths(text, str(world.state), str(world.root))
+    return TEMP.sub(".<rand>.tmp", STAMP.sub("<RUN>", text))
+
+
+def mask_value(world: World, value):
+    """A decoded JSON value with every string, and every key, masked: the text of its dump would hold each path
+    with its backslashes doubled."""
+    if isinstance(value, str):
+        return mask_string(world, value)
+    if isinstance(value, list):
+        return [mask_value(world, each) for each in value]
+    if isinstance(value, dict):
+        return {mask_string(world, key): mask_value(world, each) for key, each in value.items()}
+    return value
+
+
 def norm(world: World, text: str) -> str:
-    text = text.replace(str(world.state), "<STATE>").replace(str(world.root), "<ROOT>")
-    return TEMP.sub(".<rand>.tmp", CLOCK.sub("<T> ", STAMP.sub("<RUN>", text)))
+    return CLOCK.sub("<T> ", mask_string(world, text))
 
 
 def masked(world: World, data: bytes) -> str:
     shown = norm(world, data.decode("latin-1"))
     return TIMES.sub(lambda m: f'"{m.group(1) or "t"}": <t>', shown)
+
+
+def ends_with(path: str, *names: str) -> bool:
+    """The path's last components are `names`, whichever separator it uses."""
+    parts = [part for part in re.split(r"[\\/]+", path) if part]
+    return parts[-len(names) :] == list(names)
 
 
 def tree(world: World, folder: Path) -> dict[str, tuple[str, int | None, str | None]]:
@@ -214,7 +266,9 @@ def tree(world: World, folder: Path) -> dict[str, tuple[str, int | None, str | N
         return out
     for path in [folder, *sorted(folder.rglob("*"))]:
         info = path.lstat()
-        mode = stat.S_IMODE(info.st_mode)
+        mode = (
+            None if WINDOWS else stat.S_IMODE(info.st_mode)
+        )  # Windows has no POSIX bits to compare
         name = STAMP.sub("<RUN>", path.relative_to(folder).as_posix())
         if path.is_symlink():
             out[name] = ("link", None, norm(world, os.readlink(path)))
@@ -230,7 +284,7 @@ def calls(world: World) -> list[dict]:
     found = []
     for call in world.fake.calls:
         call["env"].pop("MEM_IMPL", None)
-        found.append(json.loads(norm(world, json.dumps(call))))
+        found.append(mask_value(world, call))
     return found
 
 

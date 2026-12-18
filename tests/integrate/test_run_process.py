@@ -63,6 +63,7 @@ def test_every_session_argv_allows_read_of_the_work_folder(world):
 def test_session_has_no_write_or_shell_tools(world):
     world.answers(world.row("n-new"), world.row("n-new"))
     world.run()
+    assert world.sessions
     for c in world.sessions:
         assert c["tools"] == "Read" and "Bash" not in " ".join(c["allowed_tools"])
         settings = c["argv"][c["argv"].index("--settings") + 1]
