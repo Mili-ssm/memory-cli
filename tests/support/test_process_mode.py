@@ -80,7 +80,7 @@ def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkey
     built = tmp_path / "built"
     built.mkdir()
     binaries = {}
-    for name in process_mode.RUST_BINARIES:
+    for name in process_mode.shipped_and_unrouted():
         binaries[name] = built / process_mode._exe(name)
         binaries[name].write_text("")
     monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)

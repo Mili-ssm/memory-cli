@@ -44,6 +44,19 @@ def tools(tmp_path_factory) -> dw.Install:
         pytest.skip(f"the Rust binary or the launcher is not available: {exc}")
 
 
+def assert_same(py_snap: dict, rs_snap: dict, same_err: bool) -> None:
+    """Every part of the two snapshots is equal; with `same_err` false (a crash: Python prints a traceback, Rust one
+    line) the outcome is compared without its stderr."""
+    if not same_err:
+        py_snap, rs_snap = ({**each, "outcome": each["outcome"][:2]} for each in (py_snap, rs_snap))
+    for part, py_part in py_snap.items():
+        rs_part = rs_snap[part]
+        if isinstance(py_part, dict):
+            for name in sorted(py_part.keys() | rs_part.keys()):
+                assert py_part.get(name) == rs_part.get(name), f"{part}: {name}"
+        assert py_part == rs_part, (part, py_part, rs_part)
+
+
 def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     tmp_path: Path,
     tools: dw.Install,
@@ -65,14 +78,7 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
         each.fake.plan(*steps, default=default)
         outs.append(each.start(*args, env=env(each) if callable(env) else env))
     py_snap, rs_snap = sw.snapshot(py, outs[0]), sw.snapshot(rs, outs[1])
-    for part, a in py_snap.items():
-        b = rs_snap[part]
-        if part == "outcome" and not same_err:  # a crash: Python prints a traceback, Rust one line
-            a, b = a[:2], b[:2]
-        if isinstance(a, dict):
-            for name in sorted(a.keys() | b.keys()):
-                assert a.get(name) == b.get(name), f"{part}: {name}"
-        assert a == b, (part, a, b)
+    assert_same(py_snap, rs_snap, same_err)
     assert rs.native_drivers and not rs.deferred_to_python
     return Pair(py, rs, outs[0], outs[1], rs_snap)
 
@@ -134,7 +140,13 @@ def test_a_claim_that_survives_is_deleted_by_the_last_pass(tmp_path, tools):
         tools,
         "--topic",
         "demo",
-        steps=[sw.writer(), sw.checker(sw.ONE_CLAIM), sw.fixer(), sw.checker(still, "report-2.md"), sw.fixer()],
+        steps=[
+            sw.writer(),
+            sw.checker(sw.ONE_CLAIM),
+            sw.fixer(),
+            sw.checker(still, "report-2.md"),
+            sw.fixer(),
+        ],
     )
     assert pair.rs_out.code == 0 and len(pair.rs.fake.calls) == 5
     assert table_rows(pair)[0][3:5] == ["0", "1"]
@@ -156,7 +168,7 @@ def test_a_fixer_that_edits_outside_its_scope_is_put_back(tmp_path, tools):
     text = (pair.rs.store / "syntheses" / "demo.md").read_text(encoding="utf-8")
     assert "Beta text one." in text and "Beta CHANGED." not in text and "Cut." in text
     assert table_rows(pair)[0][5] == "1"
-    assert "scope_violations\": [\"beta\"]" in "".join(
+    assert 'scope_violations": ["beta"]' in "".join(
         f.read_text(encoding="utf-8") for f in pair.rs.state.glob("synthesize-*/log.txt")
     )
 
@@ -164,7 +176,12 @@ def test_a_fixer_that_edits_outside_its_scope_is_put_back(tmp_path, tools):
 def test_a_note_the_writer_names_is_attached(tmp_path, tools):
     answer = "knowledge/demo/n0.md\ts:demo#alpha\nknowledge/demo/none.md\ts:demo#alpha\n"
     pair = compare(
-        tmp_path, tools, "--topic", "demo", steps=[sw.writer(answer=answer), sw.checker()], notes={"demo": 1}
+        tmp_path,
+        tools,
+        "--topic",
+        "demo",
+        steps=[sw.writer(answer=answer), sw.checker()],
+        notes={"demo": 1},
     )
     assert table_rows(pair)[0][2] == "1"
     assert "part_of" in (pair.rs.store / "knowledge" / "demo" / "n0.md").read_text(encoding="utf-8")
@@ -232,7 +249,9 @@ def test_an_unknown_topic_gets_a_session_and_no_synthesis(tmp_path, tools):
 
 
 def test_a_missing_report_ends_the_topic(tmp_path, tools):
-    pair = compare(tmp_path, tools, "--topic", "demo", steps=[sw.writer(), {"result": "nothing written"}])
+    pair = compare(
+        tmp_path, tools, "--topic", "demo", steps=[sw.writer(), {"result": "nothing written"}]
+    )
     assert "arm checker report unreadable" in pair.rs_out.out
 
 
@@ -266,7 +285,9 @@ def test_a_synthesis_no_one_can_judge_fails_its_topic_before_the_checker(tmp_pat
     assert "cannot be read" in out.out and (rs.store / "syntheses" / "demo.md").is_file()
 
 
-def test_a_repeated_heading_changed_by_the_fixer_stops_the_topic_and_names_the_part(tmp_path, tools):
+def test_a_repeated_heading_changed_by_the_fixer_stops_the_topic_and_names_the_part(
+    tmp_path, tools
+):
     """Accepted difference: Python puts nothing back for a repeated heading and goes on."""
     _, rs = sw.both(tmp_path, tools)
     text = sw.SYNTHESIS + "\n## Beta\n\nBeta text one. Again.\n\nSources: experience 2026-11-17\n"
@@ -278,7 +299,8 @@ def test_a_repeated_heading_changed_by_the_fixer_stops_the_topic_and_names_the_p
 
 def test_the_same_topic_twice_raises_as_python_does(tmp_path, tools):
     pair = compare(
-        tmp_path, tools,
+        tmp_path,
+        tools,
         "--topic",
         "one",
         "--topic",
@@ -290,13 +312,18 @@ def test_the_same_topic_twice_raises_as_python_does(tmp_path, tools):
 
 
 def test_the_topics_without_a_synthesis_are_the_default(tmp_path, tools):
-    pair = compare(tmp_path, tools, steps=[sw.writer(), sw.checker()], notes={"alpha": 9, "beta": 3})
+    pair = compare(
+        tmp_path, tools, steps=[sw.writer(), sw.checker()], notes={"alpha": 9, "beta": 3}
+    )
     assert [r[0] for r in table_rows(pair)] == ["alpha"] and len(pair.rs.fake.calls) == 2
 
 
 def test_nothing_to_do_starts_nothing(tmp_path, tools):
     pair = compare(tmp_path, tools, default={"never": True})
-    assert pair.rs_out.out == "mem-synthesize: no topic without a synthesis\n" and pair.rs.fake.calls == []
+    assert (
+        pair.rs_out.out == "mem-synthesize: no topic without a synthesis\n"
+        and pair.rs.fake.calls == []
+    )
     assert pair.rs_out.code == 0 and not list(pair.rs.state.glob("synthesize-*"))
 
 
@@ -345,7 +372,7 @@ def test_what_this_half_does_not_serve_is_refused_and_writes_nothing(tmp_path, t
     rs.fake.plan(default={"never": True})
     before = sw.snapshot(rs)
     out = rs.run(*args, "--store", str(rs.store), "--claude", str(rs.fake.binary))
-    assert out.code == 2 and "not served" in out.err and out.out == ""
+    assert out.code == 2 and "not served" in out.err and not out.out
     assert sw.snapshot(rs) == before and rs.fake.calls == []
 
 

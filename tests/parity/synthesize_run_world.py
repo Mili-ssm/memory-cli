@@ -63,7 +63,9 @@ Sources: experience 2026-11-17
 """
 COMMIT_ID = re.compile(r"(exit \d+ )[0-9a-f]{7,40}")
 OK_REPORT = "COUNTS: checked=2 unsupported=0\n"
-ONE_CLAIM = "alpha | Second sentence here | unsupported | n | Cut.\nCOUNTS: checked=2 unsupported=1\n"
+ONE_CLAIM = (
+    "alpha | Second sentence here | unsupported | n | Cut.\nCOUNTS: checked=2 unsupported=1\n"
+)
 
 
 class World(dw.World):
@@ -91,7 +93,12 @@ class World(dw.World):
 
 
 def writer(
-    *, answer: str = "done", synthesis: bool = True, extra: str = "", text: str = SYNTHESIS, **step: object
+    *,
+    answer: object = "done",
+    synthesis: bool = True,
+    extra: str = "",
+    text: str = SYNTHESIS,
+    **step: object,
 ) -> dict:
     """The writer session: writes `syntheses/<topic>.md` (the topic is in its prompt) and answers `answer`."""
     py = (
@@ -109,7 +116,9 @@ def checker(report: str = OK_REPORT, name: str = "report-1.md", **step: object) 
     return {"write": {name: report}, "result": "checked", **step}
 
 
-def fixer(*, also_beta: bool = False, answer: str = "alpha: Second sentence here", **step: object) -> dict:
+def fixer(
+    *, also_beta: bool = False, answer: str = "alpha: Second sentence here", **step: object
+) -> dict:
     """A fixer that cuts the alpha sentence, and with `also_beta` rewrites the beta part too."""
     py = (
         "store = os.environ['MEM_STORE']\n"
@@ -146,11 +155,15 @@ def make(root: Path, impl: str, tools: dw.Install, notes: dict[str, int] | None 
         folder = store / "knowledge" / topic
         folder.mkdir(parents=True)
         for n in range(count):
-            (folder / f"n{n}.md").write_text(NOTE.format(topic=topic), encoding="utf-8", newline="\n")
+            (folder / f"n{n}.md").write_text(
+                NOTE.format(topic=topic), encoding="utf-8", newline="\n"
+            )
     return World(root, impl, ENTRY, tools, store, Path(env["MEM_DATA"]), fake, env)
 
 
-def both(tmp_path: Path, tools: dw.Install, notes: dict[str, int] | None = None) -> tuple[World, World]:
+def both(
+    tmp_path: Path, tools: dw.Install, notes: dict[str, int] | None = None
+) -> tuple[World, World]:
     return tuple(  # pyright: ignore[reportReturnType]
         make(tmp_path / impl, impl, tools, notes) for impl in dw.IMPLS
     )
@@ -160,7 +173,9 @@ def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
     """`driver_world.snapshot` without the git objects of the store and with the commit ids of log lines masked."""
     shown = dw.snapshot(world, outcome)
     shown["store"] = {
-        name: entry for name, entry in shown["store"].items() if name != ".git" and not name.startswith(".git/")
+        name: entry
+        for name, entry in shown["store"].items()
+        if name != ".git" and not name.startswith(".git/")
     }
     shown["state"] = {
         name: (kind, mode, COMMIT_ID.sub(r"\1<ID>", text) if text else text)
