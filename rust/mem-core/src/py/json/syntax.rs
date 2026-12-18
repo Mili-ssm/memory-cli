@@ -10,8 +10,12 @@
 
 /// An integer literal of more than this many digits makes `int` raise (`sys.get_int_max_str_digits`).
 const INT_DIGITS_LIMIT: usize = 4300;
-/// Deeper than this is where Python's recursion limit may stop it.
-const DEPTH_LIMIT: usize = 500;
+/// The deepest nesting this port reads. Python reads several thousand levels, so a deeper text is read by Python and
+/// refused here (a state that deep is corrupt). 1000 levels of the recursive readers fit the 1 MiB main-thread stack
+/// of Windows (see the `a_text_at_the_bound_is_read_on_a_one_mebibyte_stack` test of `value`).
+const DEPTH_LIMIT: usize = 1000;
+/// The reason [`Check::Beyond`] gives for nesting past [`DEPTH_LIMIT`].
+pub const TOO_DEEP: &str = "nesting deeper than this port judges";
 
 /// What Python's `json.loads` makes of a text, as far as this port can tell.
 #[derive(Debug, PartialEq, Eq)]
@@ -108,6 +112,12 @@ impl Scan {
             Some('[') => return self.array(depth),
             _ => {}
         }
+        self.scalar(start)
+    }
+
+    /// A constant or a number, apart from [`Scan::value`] so its recursive frame is small (a text nested to the
+    /// bound is checked on a 1 MiB stack).
+    fn scalar(&mut self, start: usize) -> Result<(), Stop> {
         for word in ["null", "true", "false", "NaN", "Infinity", "-Infinity"] {
             if self.starts_with(word) {
                 self.at += word.chars().count();
@@ -302,7 +312,7 @@ pub(super) const TRAILING_COMMA: &str =
 
 fn deeper(depth: usize) -> Result<usize, Stop> {
     if depth >= DEPTH_LIMIT {
-        Err(Stop::Beyond("nesting deeper than this port judges"))
+        Err(Stop::Beyond(TOO_DEEP))
     } else {
         Ok(depth + 1)
     }
@@ -481,7 +491,7 @@ mod tests {
             "[\"\\u1234",
             "[\"\\ud800\\u1234",
             &format!("[{}]", "9".repeat(4301)),
-            &("[".repeat(600) + &"]".repeat(600)),
+            &("[".repeat(1001) + &"]".repeat(1001)),
         ] {
             assert!(matches!(check(text), Check::Beyond(_)), "{text:?}");
         }

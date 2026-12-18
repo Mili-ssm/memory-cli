@@ -7,16 +7,19 @@
 //! and [`bad_text`] says what Python does with it.
 //!
 //! What stays handed over, and why (the rest is answered natively, the refusals with Python's words):
-//! - *unported*: a state whose text the value model does not hold (an integer past 128 bits, a lone surrogate
-//!   escape, nesting past its bound, each named by [`Beyond`]) and a list of judged handles with a value that is no
-//!   text (Python's `set` and `sorted` then depend on its type).
+//! - *unported*: for the commands that read the state narrowly ([`State::parse`]) one whose text the value model does
+//!   not hold (an integer past 128 bits, a lone surrogate escape, each named by [`Beyond`]) and a list of judged
+//!   handles with a value that is no text (Python's `set` and `sorted` then depend on its type). `pending` reads
+//!   it wide ([`State::parse_wide`]) and holds both.
+//! - *refused*: a state nested past the bound of `syntax` is corrupt (Python reads it): a clear refusal, nothing
+//!   written.
 
 use super::STATE_NAME;
 use crate::files::{code_points, decode_utf8, io_error};
 use crate::memories::{Outcome, defer_byte_exact, done};
 use crate::py::json::Mode;
-use crate::py::json::syntax::{self, Check};
-use crate::py::json::value::{Beyond, PyValue, build, parse_value};
+use crate::py::json::syntax::{self, Check, TOO_DEEP};
+use crate::py::json::value::{Beyond, PyValue, build, parse_value, parse_value_wide};
 use crate::py::universal_newlines;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -69,6 +72,43 @@ impl State {
         }
     }
 
+    /// [`State::parse`] for the commands that keep the state as it is and write it back (`pending`): the integers
+    /// past 128 bits and the lone surrogates are held ([`parse_value_wide`]) and the judged list may hold values that
+    /// are no texts (see [`State::judged_hashable`]).
+    ///
+    /// # Errors
+    /// [`Unreadable`] unless it is an object with a list of judged values.
+    pub(in crate::session::settle) fn parse_wide(text: &str) -> Result<Self, Unreadable> {
+        match parse_value_wide(text) {
+            Ok(Some(PyValue::Dict(pairs))) => {
+                let state = Self(pairs);
+                match state.get("judged") {
+                    Some(PyValue::List(_)) => Ok(state),
+                    _ => Err(Unreadable),
+                }
+            }
+            _ => Err(Unreadable),
+        }
+    }
+
+    /// `set(state["judged"])` works: no judged value is a list or an object (Python raises `TypeError` on one).
+    pub(in crate::session::settle) fn judged_hashable(&self) -> bool {
+        match self.get("judged") {
+            Some(PyValue::List(items)) => items
+                .iter()
+                .all(|item| !matches!(item, PyValue::List(_) | PyValue::Dict(_))),
+            _ => false,
+        }
+    }
+
+    /// Whether every judged value is a text (what `apply` and `undo` read).
+    pub(in crate::session::settle) fn judged_all_texts(&self) -> bool {
+        match self.get("judged") {
+            Some(PyValue::List(items)) => items.iter().all(|item| item.as_text().is_some()),
+            _ => false,
+        }
+    }
+
     pub(in crate::session::settle) fn get(&self, key: &str) -> Option<&PyValue> {
         self.0.iter().find(|(name, _)| name == key).map(|(_, v)| v)
     }
@@ -91,7 +131,7 @@ impl State {
 
     /// `json.dumps(state)` (default separators, `ensure_ascii`), the bytes `jobs.write_json` writes.
     pub(in crate::session::settle) fn dumps(&self) -> String {
-        PyValue::Dict(self.0.clone()).dumps(Mode::AsciiSurrogateEscape)
+        PyValue::dumps_pairs(&self.0, Mode::AsciiSurrogateEscape)
     }
 }
 
@@ -147,6 +187,10 @@ pub(in crate::session::settle) fn read_text(folder: &Path) -> Result<Option<Stri
 pub(in crate::session::settle) fn bad_text(text: &str) -> Outcome {
     match syntax::check(text) {
         Check::Refused(why) => return cannot_be_read(&why),
+        // a state nested past the bound is corrupt: refused, nothing is written
+        Check::Beyond(TOO_DEEP) => {
+            return cannot_be_read("it is nested deeper than this port reads");
+        }
         Check::Beyond(why) => return Outcome::unported(why),
         Check::Valid => {}
     }
@@ -159,6 +203,16 @@ pub(in crate::session::settle) fn bad_text(text: &str) -> Outcome {
         )),
         Err(Beyond(why)) => Outcome::unported(why),
     }
+}
+
+/// [`read_state`] for the commands that hold the state as read ([`State::parse_wide`]).
+pub(in crate::session::settle) fn read_state_wide(folder: &Path) -> Result<Stored, Outcome> {
+    let Some(text) = read_text(folder)? else {
+        return Ok(Stored::FirstUse);
+    };
+    State::parse_wide(&text)
+        .map(Stored::Existing)
+        .map_err(|Unreadable| bad_text(&text))
 }
 
 pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Outcome> {

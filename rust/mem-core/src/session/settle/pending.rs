@@ -17,9 +17,10 @@ mod tests;
 
 use super::first_use::{self, Init, replace_state};
 use super::found::{self, Found, pair_key, pending, sides, unjudged};
-use super::state::{State, Stored, read_state, sorted_unique, strings};
+use super::state::{State, Stored, read_state_wide, sorted_unique, strings};
 use super::{Request, lock};
 use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
+use crate::py::int::int_text;
 use crate::py::json::value::PyValue;
 use std::collections::HashSet;
 use std::path::Path;
@@ -58,13 +59,19 @@ fn write(folder: &Path, plan: &Plan) -> Result<(), Outcome> {
 /// The decision from what is on disk: the writes in Python's order and the answer.
 fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
     let memories = load_memories(folder, Scope::Global);
-    let (mut state, init) = match read_state(folder)? {
+    let (mut state, init) = match read_state_wide(folder)? {
         Stored::Existing(state) => (state, None),
         Stored::FirstUse => {
             let init = first_use::plan(folder, &memories)?;
             (init.state.clone(), Some(init))
         }
     };
+    if !state.judged_hashable() {
+        // `set(state["judged"])` raises `TypeError`
+        return Err(Outcome::byte_exact(
+            "a judged value Python cannot put in a set",
+        ));
+    }
     let judged: HashSet<&str> = state.judged().into_iter().collect();
     let found = pending(&memories, &judged, request.today);
     let fresh = unjudged(&memories, &judged);
@@ -92,6 +99,10 @@ fn offer(
     now: f64,
 ) -> Result<Vec<(&'static str, PyValue)>, Outcome> {
     if found.is_empty() {
+        if !state.judged_all_texts() {
+            // `sorted(judged | set(unjudged))` over values that are no texts: raises, or sorts by their type
+            return defer_unported("a judged list of values that are no texts, sorted");
+        }
         let judged = state.judged().into_iter().map(str::to_owned);
         let all = sorted_unique(judged.chain(unjudged).collect());
         return Ok(vec![
@@ -114,9 +125,9 @@ fn offer(
         let key = pair_key(&pair.a, &pair.b);
         let count = match before.iter().find(|(name, _)| *name == key) {
             None => 0,
-            Some((_, count)) => match count.as_int() {
+            Some((_, count)) => match as_count(count) {
                 Some(count) => count,
-                None => return defer_unported("an offer count that is not an integer"),
+                None => return defer_unported("an offer count `int()` does not read here"),
             },
         };
         let Some(next) = count.checked_add(1) else {
@@ -133,4 +144,21 @@ fn offer(
         ("offered_pairs", PyValue::List(pairs.collect())),
         ("offers", PyValue::Dict(offers)),
     ])
+}
+
+/// `int(count)` of an offer count: an integer, a boolean, a float cut towards zero or a text `int()` reads; `None`
+/// where Python raises or the number is past 128 bits.
+fn as_count(count: &PyValue) -> Option<i128> {
+    match count {
+        PyValue::Float(f) if f.is_finite() && f.abs() < 1e38 =>
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "cut towards zero, bounded above"
+            )]
+            Some(f.trunc() as i128)
+        }
+        PyValue::Str(text) => int_text(text)?.parse().ok(),
+        other => other.as_int(),
+    }
 }

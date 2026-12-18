@@ -203,13 +203,28 @@ pub enum Mode {
 /// The code point of the stand-in character of an invalid byte (0x80 to 0xFF) in a `surrogateescape` text.
 pub const ESCAPE_BASE: u32 = 0x10_ff00;
 
-/// The lone surrogate U+DC80..=U+DCFF that Python holds where `c` is the stand-in of an invalid byte, else `None`.
+/// The lone surrogate that Python holds where `c` is a stand-in: U+DC80..=U+DCFF for an invalid byte, and any other
+/// U+D800..=U+DFFF a JSON text spells (`value::LONE_BASE`), else `None`.
 #[must_use]
 pub fn surrogate_of(c: char) -> Option<u32> {
     let n = u32::from(c);
-    (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff)
-        .contains(&n)
-        .then(|| 0xdc00 + (n - ESCAPE_BASE))
+    if (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff).contains(&n) {
+        Some(0xdc00 + (n - ESCAPE_BASE))
+    } else if (value::LONE_BASE..value::LONE_BASE + 0x800).contains(&n) {
+        Some(0xd800 + (n - value::LONE_BASE))
+    } else {
+        None
+    }
+}
+
+/// The stand-in character of the lone surrogate `unit` (U+D800..=U+DFFF), the inverse of [`surrogate_of`].
+fn stand_in_of(unit: u32) -> char {
+    let n = if (0xdc80..=0xdcff).contains(&unit) {
+        ESCAPE_BASE + (unit - 0xdc00)
+    } else {
+        value::LONE_BASE + (unit - 0xd800)
+    };
+    char::from_u32(n).expect("a stand-in is a private-use character")
 }
 
 /// Appends `text` as `json.dumps` writes a string.
@@ -253,7 +268,8 @@ fn push_units(out: &mut String, c: char) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, surrogate_of, widen, write_string,
+        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, stand_in_of, surrogate_of, widen,
+        write_string,
     };
 
     #[test]
@@ -370,6 +386,13 @@ mod tests {
         assert_eq!(surrogate_of('\u{10ffff}'), Some(0xdcff));
         assert_eq!(surrogate_of('\u{10ff7f}'), None);
         assert_eq!(surrogate_of('a'), None);
+        // the other lone surrogates a JSON text spells have their own range, and every one maps back
+        assert_eq!(surrogate_of('\u{10f000}'), Some(0xd800));
+        assert_eq!(surrogate_of('\u{10f7ff}'), Some(0xdfff));
+        assert_eq!(surrogate_of('\u{10f800}'), None);
+        for unit in 0xd800..0xe000 {
+            assert_eq!(surrogate_of(stand_in_of(unit)), Some(unit), "{unit:x}");
+        }
         assert_eq!(
             dumped("\u{10ff80}a\u{10ffff}", Mode::AsciiSurrogateEscape),
             "\"\\udc80a\\udcff\""

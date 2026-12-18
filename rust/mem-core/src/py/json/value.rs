@@ -17,6 +17,9 @@ const BIG_INT: Beyond = Beyond("an integer past 128 bits");
 /// The most digits a wide read holds: Python refuses more than `sys.get_int_max_str_digits()`, never set below 640.
 const WIDE_DIGITS: usize = 640;
 const SURROGATE: Beyond = Beyond("a lone surrogate escape");
+/// Where the stand-ins of the lone surrogates U+D800 to U+DFFF that are not U+DC80 to U+DCFF start (those have theirs
+/// in [`super::ESCAPE_BASE`]), so a text that holds one keeps it, dumps it as Python does and orders as it does.
+pub(super) const LONE_BASE: u32 = 0x10_f000;
 
 /// A JSON value as Python holds it.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,11 +44,12 @@ pub fn parse_value(text: &str) -> Result<Option<PyValue>, Beyond> {
     parse(text, false)
 }
 
-/// [`parse_value`] for a file this port rewrites whole (the registry): an integer past 128 bits (up to 640 digits,
-/// below every limit `PYTHONINTMAXSTRDIGITS` can set) is held as [`PyValue::Big`], so it is written back as read.
+/// [`parse_value`] for a file this port rewrites whole (the registry, the settle state): an integer past 128 bits (up
+/// to 640 digits, below every limit `PYTHONINTMAXSTRDIGITS` can set) is held as [`PyValue::Big`], and a lone
+/// surrogate as its stand-in ([`super::surrogate_of`]), so each is written back as read.
 ///
 /// # Errors
-/// [`Beyond`] as [`parse_value`], and for an integer of more than 640 digits.
+/// [`Beyond`] as [`parse_value`] (but for a lone surrogate), and for an integer of more than 640 digits.
 pub fn parse_value_wide(text: &str) -> Result<Option<PyValue>, Beyond> {
     parse(text, true)
 }
@@ -113,6 +117,15 @@ impl Read {
             Some('{') => return self.dict(),
             _ => {}
         }
+        match self.constant() {
+            Some(value) => Ok(value),
+            None => self.number(),
+        }
+    }
+
+    /// `null`, `true`, `false`, `NaN` and the infinities; apart from [`Read::value`] so its recursive frame is small
+    /// (a state nested to the bound is read on a 1 MiB stack).
+    fn constant(&mut self) -> Option<PyValue> {
         for (word, value) in [
             ("null", PyValue::Null),
             ("true", PyValue::Bool(true)),
@@ -122,10 +135,10 @@ impl Read {
             ("-Infinity", PyValue::Float(f64::NEG_INFINITY)),
         ] {
             if self.word(word) {
-                return Ok(value);
+                return Some(value);
             }
         }
-        self.number()
+        None
     }
 
     /// The number the grammar already checked: an integer when it has no fraction or exponent.
@@ -199,7 +212,11 @@ impl Read {
                 self.at = saved;
             }
         }
-        char::from_u32(point).ok_or(SURROGATE)
+        match char::from_u32(point) {
+            Some(c) => Ok(c),
+            None if self.wide => Ok(super::stand_in_of(point)),
+            None => Err(SURROGATE),
+        }
     }
 
     fn list(&mut self) -> Result<PyValue, Beyond> {
@@ -231,15 +248,9 @@ impl Read {
             return Ok(PyValue::Dict(pairs));
         }
         loop {
-            let key = self.string()?;
-            self.space();
-            self.at += 1; // the colon
-            self.space();
+            let key = self.key()?;
             let value = self.value()?;
-            match pairs.iter_mut().find(|(name, _)| *name == key) {
-                Some(slot) => slot.1 = value,
-                None => pairs.push((key, value)),
-            }
+            insert(&mut pairs, key, value);
             self.space();
             let more = self.peek() == Some(',');
             self.at += 1;
@@ -249,6 +260,36 @@ impl Read {
             self.space();
         }
     }
+
+    /// A key and the colon after it, ready for the value.
+    fn key(&mut self) -> Result<String, Beyond> {
+        let key = self.string()?;
+        self.space();
+        self.at += 1; // the colon
+        self.space();
+        Ok(key)
+    }
+}
+
+/// A repeated key keeps its first place and takes the last value.
+fn insert(pairs: &mut Vec<(String, PyValue)>, key: String, value: PyValue) {
+    match pairs.iter_mut().find(|(name, _)| *name == key) {
+        Some(slot) => slot.1 = value,
+        None => pairs.push((key, value)),
+    }
+}
+
+fn write_pairs(out: &mut String, pairs: &[(String, PyValue)], mode: Mode) {
+    out.push('{');
+    for (at, (key, item)) in pairs.iter().enumerate() {
+        if at > 0 {
+            out.push_str(", ");
+        }
+        write_string(out, key, mode);
+        out.push_str(": ");
+        item.write(out, mode);
+    }
+    out.push('}');
 }
 
 impl PyValue {
@@ -305,6 +346,14 @@ impl PyValue {
         out
     }
 
+    /// [`PyValue::dumps`] of a dict held as its pairs, without building the value.
+    #[must_use]
+    pub fn dumps_pairs(pairs: &[(String, PyValue)], mode: Mode) -> String {
+        let mut out = String::new();
+        write_pairs(&mut out, pairs, mode);
+        out
+    }
+
     fn write(&self, out: &mut String, mode: Mode) {
         match self {
             PyValue::Null => out.push_str("null"),
@@ -327,38 +376,45 @@ impl PyValue {
                 }
                 out.push(']');
             }
-            PyValue::Dict(pairs) => {
-                out.push('{');
-                for (at, (key, item)) in pairs.iter().enumerate() {
-                    if at > 0 {
-                        out.push_str(", ");
-                    }
-                    write_string(out, key, mode);
-                    out.push_str(": ");
-                    item.write(out, mode);
-                }
-                out.push('}');
-            }
+            PyValue::Dict(pairs) => write_pairs(out, pairs, mode),
         }
     }
 
     /// `repr(value)`.
     #[must_use]
     pub fn repr(&self) -> String {
+        let mut out = String::new();
+        self.write_repr(&mut out);
+        out
+    }
+
+    /// One writer for the whole value, so a deep one costs a small frame per level.
+    fn write_repr(&self, out: &mut String) {
         match self {
-            PyValue::Str(text) => repr(text),
+            PyValue::Str(text) => out.push_str(&repr(text)),
             PyValue::List(items) => {
-                let shown: Vec<String> = items.iter().map(PyValue::repr).collect();
-                format!("[{}]", shown.join(", "))
+                out.push('[');
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        out.push_str(", ");
+                    }
+                    item.write_repr(out);
+                }
+                out.push(']');
             }
             PyValue::Dict(pairs) => {
-                let shown: Vec<String> = pairs
-                    .iter()
-                    .map(|(key, value)| format!("{}: {}", repr(key), value.repr()))
-                    .collect();
-                format!("{{{}}}", shown.join(", "))
+                out.push('{');
+                for (at, (key, item)) in pairs.iter().enumerate() {
+                    if at > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&repr(key));
+                    out.push_str(": ");
+                    item.write_repr(out);
+                }
+                out.push('}');
             }
-            other => other.to_text(),
+            other => out.push_str(&other.to_text()),
         }
     }
 
@@ -423,7 +479,7 @@ mod tests {
                 "{text}"
             );
         }
-        assert!(parse_value(&("[".repeat(600) + &"]".repeat(600))).is_err());
+        assert!(parse_value(&("[".repeat(1100) + &"]".repeat(1100))).is_err());
         assert_eq!(parse_value("{"), Ok(None));
         assert_eq!(parse_value("[1,]"), Ok(None));
     }
@@ -441,6 +497,44 @@ mod tests {
         );
         let past = parse_value_wide(&"9".repeat(641));
         assert_eq!(past, Err(Beyond("an integer past 128 bits")));
+    }
+
+    #[test]
+    fn a_wide_read_keeps_a_lone_surrogate_as_its_stand_in() {
+        let value = parse_value_wide(r#"["\ud800", "\udc80", "\udfff", "\ud83d\ude00"]"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            value.dumps(Mode::AsciiSurrogateEscape),
+            r#"["\ud800", "\udc80", "\udfff", "\ud83d\ude00"]"#
+        );
+        assert_eq!(
+            value.dumps(Mode::Ascii).matches("\\ud800").count(),
+            0,
+            "a stand-in is no surrogate to Ascii"
+        );
+    }
+
+    /// Windows gives the main thread 1 MiB: every recursive reader and the drop of a value at the bound must fit.
+    #[test]
+    fn a_text_at_the_bound_is_read_on_a_one_mebibyte_stack() {
+        const BOUND: usize = 1000;
+        let lists = "[".repeat(BOUND) + "1" + &"]".repeat(BOUND);
+        let dicts = "{\"k\": ".repeat(BOUND) + "1" + &"}".repeat(BOUND);
+        for text in [lists, dicts] {
+            std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn(move || {
+                    let value = parse_value_wide(&text).expect("held").expect("read");
+                    assert!(value.dumps(Mode::Ascii).len() >= BOUND);
+                    assert!(value.to_text().len() >= BOUND);
+                    drop(value);
+                })
+                .expect("a thread")
+                .join()
+                .expect("the readers fit the stack");
+        }
+        assert!(parse_value_wide(&("[".repeat(BOUND + 1) + &"]".repeat(BOUND + 1))).is_err());
     }
 
     #[test]
