@@ -3,6 +3,9 @@
 //! `Infinity` and `-Infinity` for the three values with no JSON form), integers in full, `{}` and `[]` for an empty
 //! container.
 
+pub(super) mod walk;
+
+use self::walk::Frame;
 use super::value::PyValue;
 use crate::py::json::{Mode, surrogate_of, write_code_points, write_string};
 use crate::py::repr::repr_float;
@@ -58,7 +61,8 @@ pub fn dumps_indented(value: &PyValue) -> String {
 #[must_use]
 pub fn dumps_with(value: &PyValue, mode: Mode, layout: Layout) -> String {
     let mut out = String::new();
-    write_value(&mut out, value, mode, layout, 0);
+    let first = open(&mut out, value, mode, layout);
+    walk(&mut out, first, mode, layout);
     out
 }
 
@@ -88,7 +92,8 @@ fn code_points(key: &str) -> impl Iterator<Item = u32> + '_ {
         .map(|c| surrogate_of(c).unwrap_or_else(|| u32::from(c)))
 }
 
-fn write_value(out: &mut String, value: &PyValue, mode: Mode, layout: Layout, level: usize) {
+/// Writes a scalar or an empty container whole, and a non-empty one as its opening mark, with its [`Frame`].
+fn open<'a>(out: &mut String, value: &'a PyValue, mode: Mode, layout: Layout) -> Option<Frame<'a>> {
     match value {
         PyValue::Null => out.push_str("null"),
         PyValue::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
@@ -103,48 +108,57 @@ fn write_value(out: &mut String, value: &PyValue, mode: Mode, layout: Layout, le
         // Python's own `ensure_ascii` text; a UTF-8 file cannot hold one (the write raises), so no caller dumps it so
         PyValue::LoneStr(points) => write_code_points(out, points),
         PyValue::List(items) if items.is_empty() => out.push_str("[]"),
+        PyValue::Dict(pairs) if pairs.is_empty() => out.push_str("{}"),
         PyValue::List(items) => {
             out.push('[');
-            for (at, item) in items.iter().enumerate() {
-                element(out, at == 0, layout, level);
-                write_value(out, item, mode, layout, level + 1);
-            }
-            close(out, layout, level, ']');
+            return Some(Frame::list(items));
         }
-        PyValue::Dict(pairs) => write_pairs(out, pairs, mode, layout, level),
+        PyValue::Dict(pairs) => {
+            out.push('{');
+            return Some(dict_frame(pairs, layout));
+        }
+    }
+    None
+}
+
+fn dict_frame(pairs: &[(String, PyValue)], layout: Layout) -> Frame<'_> {
+    if !layout.sort_keys {
+        return Frame::pairs(pairs);
+    }
+    let mut sorted: Vec<&(String, PyValue)> = pairs.iter().collect();
+    sorted.sort_by(|a, b| code_points(&a.0).cmp(code_points(&b.0)));
+    Frame::sorted_pairs(sorted)
+}
+
+/// Writes everything under `first` with a stack of frames on the heap, so the nesting of a value costs no stack.
+fn walk(out: &mut String, first: Option<Frame<'_>>, mode: Mode, layout: Layout) {
+    let mut stack: Vec<Frame<'_>> = first.into_iter().collect();
+    while let Some(level) = stack.len().checked_sub(1) {
+        let frame = &mut stack[level];
+        let Some(step) = frame.next_step() else {
+            close(out, layout, level, frame.close());
+            stack.pop();
+            continue;
+        };
+        element(out, step.first, layout, level);
+        if let Some(key) = step.key {
+            write_string(out, key, mode);
+            out.push_str(if layout.compact { ":" } else { ": " });
+        }
+        if let Some(child) = open(out, step.value, mode, layout) {
+            stack.push(child);
+        }
     }
 }
 
-/// A dict held as its pairs, as [`write_value`] writes it.
-pub(super) fn write_pairs(
-    out: &mut String,
-    pairs: &[(String, PyValue)],
-    mode: Mode,
-    layout: Layout,
-    level: usize,
-) {
+/// A dict held as its pairs, as [`dumps_with`] writes it with the default layout.
+pub(super) fn write_pairs(out: &mut String, pairs: &[(String, PyValue)], mode: Mode) {
     if pairs.is_empty() {
         out.push_str("{}");
         return;
     }
     out.push('{');
-    let mut pair = |at: usize, (key, item): &(String, PyValue)| {
-        element(out, at == 0, layout, level);
-        write_string(out, key, mode);
-        out.push_str(if layout.compact { ":" } else { ": " });
-        write_value(out, item, mode, layout, level + 1);
-    };
-    if layout.sort_keys {
-        let mut sorted: Vec<&(String, PyValue)> = pairs.iter().collect();
-        sorted.sort_by(|a, b| code_points(&a.0).cmp(code_points(&b.0)));
-        sorted
-            .into_iter()
-            .enumerate()
-            .for_each(|(at, p)| pair(at, p));
-    } else {
-        pairs.iter().enumerate().for_each(|(at, p)| pair(at, p));
-    }
-    close(out, layout, level, '}');
+    walk(out, Some(Frame::pairs(pairs)), mode, Layout::default());
 }
 
 #[cfg(test)]

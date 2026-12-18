@@ -2,7 +2,7 @@
 //! its whole sandbox and its home.
 
 use mem_core::config::{self, Env};
-use mem_core::files::io_error;
+use mem_core::files::{io_error, spawn_error};
 use mem_core::platform::text_mode;
 use mem_core::py::PyError;
 use mem_core::runner::{self, NO_CODEX, Runner, auth, parse_codex};
@@ -45,7 +45,7 @@ pub(crate) fn ask(
             .map_err(|error| io_error(&link, &error))
             .and_then(|env| {
                 runner::run_codex(&cmd, &session.prompt, work, &env, timeout, &Instant::now)
-                    .map_err(|error| io_error(Path::new(&codex), &error))
+                    .map_err(|error| spawn_error(Path::new(&codex), &error))
             });
         // a refreshed token must not be lost, success or not; no credential copy outlives the run
         let _synced = auth::sync_auth(process, work);

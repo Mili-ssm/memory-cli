@@ -5,6 +5,7 @@
 //! What Python reads and this model does not hold is [`Beyond`], named: an integer past 128 bits, a lone surrogate
 //! (a Rust string cannot hold it) and nesting past [`syntax`]'s bound.
 
+use super::dump::walk::Frame;
 use super::dump::{Layout, write_pairs};
 use super::syntax::{self, Check, TRAILING_COMMA, UNIT_AT_END};
 use std::fmt::Write as _;
@@ -113,6 +114,18 @@ enum Text {
     Lone(Vec<u32>),
 }
 
+/// A container the reader has opened and not yet closed; a dict holds the key of its pending value.
+enum Open {
+    List(Vec<PyValue>),
+    Dict(Vec<(String, PyValue)>, String),
+}
+
+/// How a value starts.
+enum Start {
+    Value(PyValue),
+    Open(Open),
+}
+
 /// What an escape reads.
 enum Escaped {
     Char(char),
@@ -141,26 +154,83 @@ impl Read {
         found
     }
 
+    /// A value and everything under it, read with a stack of open containers on the heap: the depth of a text costs
+    /// no stack, whatever the size of a frame in a build.
     fn value(&mut self) -> Result<PyValue, Beyond> {
-        match self.peek() {
-            Some('"') => {
-                return Ok(match self.string()? {
-                    Text::Plain(text) => PyValue::Str(text),
-                    Text::Lone(points) => PyValue::LoneStr(points),
-                });
+        let mut open: Vec<Open> = Vec::new();
+        loop {
+            let mut done = match self.start()? {
+                Start::Value(value) => value,
+                Start::Open(container) => {
+                    open.push(container);
+                    continue;
+                }
+            };
+            // the value is complete: it goes into its container, and a container the text closes is complete too
+            loop {
+                let Some(container) = open.last_mut() else {
+                    return Ok(done);
+                };
+                match container {
+                    Open::List(items) => items.push(done),
+                    Open::Dict(pairs, key) => insert(pairs, std::mem::take(key), done),
+                }
+                self.space();
+                let more = self.peek() == Some(',');
+                self.at += 1;
+                if more {
+                    self.space();
+                    if let Some(Open::Dict(_, key)) = open.last_mut() {
+                        *key = self.key()?;
+                    }
+                    break;
+                }
+                done = match open.pop() {
+                    Some(Open::List(items)) => PyValue::List(items),
+                    Some(Open::Dict(pairs, _)) => PyValue::Dict(pairs),
+                    // the pending container was found above: never reached
+                    None => return Err(Beyond("an unbalanced container")),
+                };
             }
-            Some('[') => return self.list(),
-            Some('{') => return self.dict(),
-            _ => {}
-        }
-        match self.constant() {
-            Some(value) => Ok(value),
-            None => self.number(),
         }
     }
 
-    /// `null`, `true`, `false`, `NaN` and the infinities; apart from [`Read::value`] so its recursive frame is small
-    /// (a state nested to the bound is read on a 1 MiB stack).
+    /// The start of a value: a scalar or an empty container whole, or a container with its first key read.
+    fn start(&mut self) -> Result<Start, Beyond> {
+        match self.peek() {
+            Some('"') => Ok(Start::Value(match self.string()? {
+                Text::Plain(text) => PyValue::Str(text),
+                Text::Lone(points) => PyValue::LoneStr(points),
+            })),
+            Some(mark @ ('[' | '{')) => {
+                self.at += 1;
+                self.space();
+                let (close, empty, container) = if mark == '[' {
+                    (']', PyValue::List(Vec::new()), Open::List(Vec::new()))
+                } else {
+                    (
+                        '}',
+                        PyValue::Dict(Vec::new()),
+                        Open::Dict(Vec::new(), String::new()),
+                    )
+                };
+                if self.peek() == Some(close) {
+                    self.at += 1;
+                    return Ok(Start::Value(empty));
+                }
+                Ok(Start::Open(match container {
+                    Open::Dict(pairs, _) => Open::Dict(pairs, self.key()?),
+                    list @ Open::List(_) => list,
+                }))
+            }
+            _ => match self.constant() {
+                Some(value) => Ok(Start::Value(value)),
+                None => self.number().map(Start::Value),
+            },
+        }
+    }
+
+    /// `null`, `true`, `false`, `NaN` and the infinities.
     fn constant(&mut self) -> Option<PyValue> {
         for (word, value) in [
             ("null", PyValue::Null),
@@ -272,48 +342,6 @@ impl Read {
             Some(c) => Ok(Escaped::Char(c)),
             None if self.hold == Hold::BigAndLone => Ok(Escaped::Lone(point)),
             None => Err(SURROGATE),
-        }
-    }
-
-    fn list(&mut self) -> Result<PyValue, Beyond> {
-        self.at += 1;
-        let mut items = Vec::new();
-        self.space();
-        if self.peek() == Some(']') {
-            self.at += 1;
-            return Ok(PyValue::List(items));
-        }
-        loop {
-            items.push(self.value()?);
-            self.space();
-            let more = self.peek() == Some(',');
-            self.at += 1;
-            if !more {
-                return Ok(PyValue::List(items));
-            }
-            self.space();
-        }
-    }
-
-    fn dict(&mut self) -> Result<PyValue, Beyond> {
-        self.at += 1;
-        let mut pairs: Vec<(String, PyValue)> = Vec::new();
-        self.space();
-        if self.peek() == Some('}') {
-            self.at += 1;
-            return Ok(PyValue::Dict(pairs));
-        }
-        loop {
-            let key = self.key()?;
-            let value = self.value()?;
-            insert(&mut pairs, key, value);
-            self.space();
-            let more = self.peek() == Some(',');
-            self.at += 1;
-            if !more {
-                return Ok(PyValue::Dict(pairs));
-            }
-            self.space();
         }
     }
 
@@ -434,7 +462,7 @@ impl PyValue {
     #[must_use]
     pub fn dumps_pairs(pairs: &[(String, PyValue)], mode: Mode) -> String {
         let mut out = String::new();
-        write_pairs(&mut out, pairs, mode, Layout::default(), 0);
+        write_pairs(&mut out, pairs, mode);
         out
     }
 
@@ -442,38 +470,25 @@ impl PyValue {
     #[must_use]
     pub fn repr(&self) -> String {
         let mut out = String::new();
-        self.write_repr(&mut out);
-        out
-    }
-
-    /// One writer for the whole value, so a deep one costs a small frame per level.
-    fn write_repr(&self, out: &mut String) {
-        match self {
-            PyValue::Str(text) => out.push_str(&repr(text)),
-            PyValue::List(items) => {
-                out.push('[');
-                for (at, item) in items.iter().enumerate() {
-                    if at > 0 {
-                        out.push_str(", ");
-                    }
-                    item.write_repr(out);
-                }
-                out.push(']');
+        let mut stack: Vec<Frame<'_>> = open_repr(&mut out, self).into_iter().collect();
+        while let Some(frame) = stack.last_mut() {
+            let Some(step) = frame.next_step() else {
+                out.push(frame.close());
+                stack.pop();
+                continue;
+            };
+            if !step.first {
+                out.push_str(", ");
             }
-            PyValue::Dict(pairs) => {
-                out.push('{');
-                for (at, (key, item)) in pairs.iter().enumerate() {
-                    if at > 0 {
-                        out.push_str(", ");
-                    }
-                    out.push_str(&repr(key));
-                    out.push_str(": ");
-                    item.write_repr(out);
-                }
-                out.push('}');
+            if let Some(key) = step.key {
+                out.push_str(&repr(key));
+                out.push_str(": ");
             }
-            other => out.push_str(&other.to_text()),
+            if let Some(child) = open_repr(&mut out, step.value) {
+                stack.push(child);
+            }
         }
+        out
     }
 
     /// `str(value)`: a text as it is, anything else as `repr` writes it.
@@ -493,6 +508,25 @@ impl PyValue {
     }
 }
 
+/// A scalar or an empty container whole, a non-empty one as its opening mark with its [`Frame`].
+fn open_repr<'a>(out: &mut String, value: &'a PyValue) -> Option<Frame<'a>> {
+    match value {
+        PyValue::Str(text) => out.push_str(&repr(text)),
+        PyValue::List(items) if !items.is_empty() => {
+            out.push('[');
+            return Some(Frame::list(items));
+        }
+        PyValue::Dict(pairs) if !pairs.is_empty() => {
+            out.push('{');
+            return Some(Frame::pairs(pairs));
+        }
+        PyValue::List(_) => out.push_str("[]"),
+        PyValue::Dict(_) => out.push_str("{}"),
+        other => out.push_str(&other.to_text()),
+    }
+    None
+}
+
 /// A text with a lone surrogate as `\uXXXX`: Python cannot print one either, so this is only for diagnostics.
 fn lone_text(points: &[u32]) -> String {
     let mut out = String::new();
@@ -509,7 +543,8 @@ fn lone_text(points: &[u32]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Beyond, Mode, PyValue, parse_value, parse_value_state, parse_value_wide};
+    use super::{Beyond, Layout, Mode, PyValue, parse_value, parse_value_state, parse_value_wide};
+    use crate::py::json::dump::dumps_with;
 
     fn read(text: &str) -> PyValue {
         parse_value(text).expect("held").expect("read")
@@ -645,24 +680,34 @@ mod tests {
         );
     }
 
-    /// Windows gives the main thread 1 MiB: every recursive reader and the drop of a value at the bound must fit.
+    /// Debug frames are larger on Windows (1 MiB main thread) than on Linux: the reader and the writers keep their
+    /// nesting on the heap, so a text at the bound is read, written and printed on a quarter of that. Dropping the
+    /// value is the type's own recursion (about 250 KiB in a Linux debug build), so it drops on the test thread.
     #[test]
-    fn a_text_at_the_bound_is_read_on_a_one_mebibyte_stack() {
+    fn a_text_at_the_bound_is_handled_on_a_quarter_mebibyte_stack() {
         const BOUND: usize = 1000;
         let lists = "[".repeat(BOUND) + "1" + &"]".repeat(BOUND);
         let dicts = "{\"k\": ".repeat(BOUND) + "1" + &"}".repeat(BOUND);
         for text in [lists, dicts] {
-            std::thread::Builder::new()
-                .stack_size(1 << 20)
+            let value = std::thread::Builder::new()
+                .stack_size(256 << 10)
                 .spawn(move || {
                     let value = parse_value_wide(&text).expect("held").expect("read");
                     assert!(value.dumps(Mode::Ascii).len() >= BOUND);
+                    for layout in [
+                        Layout::indented(2),
+                        Layout::indented(2).sorted(),
+                        Layout::default().compact(),
+                    ] {
+                        assert!(dumps_with(&value, Mode::Ascii, layout).len() >= BOUND);
+                    }
                     assert!(value.to_text().len() >= BOUND);
-                    drop(value);
+                    value
                 })
                 .expect("a thread")
                 .join()
-                .expect("the readers fit the stack");
+                .expect("the readers and writers fit the stack");
+            drop(value);
         }
         assert!(parse_value_wide(&("[".repeat(BOUND + 1) + &"]".repeat(BOUND + 1))).is_err());
     }

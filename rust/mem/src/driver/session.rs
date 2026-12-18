@@ -3,7 +3,7 @@
 
 use super::Step;
 use super::os;
-use mem_core::files::io_error;
+use mem_core::files::spawn_error;
 use mem_core::headless::{self, Errors, ParseError, Parsed, RunError};
 use mem_core::py::{self, PyError};
 use serde_json::Value;
@@ -23,7 +23,7 @@ pub(crate) fn run(
     let raw = headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now).map_err(
         |error| match error {
             RunError::Io(error) => {
-                io_error(Path::new(cmd.first().map_or("", String::as_str)), &error)
+                spawn_error(Path::new(cmd.first().map_or("", String::as_str)), &error)
             }
             RunError::Decode(error) => PyError::new("UnicodeDecodeError", error.to_string()),
         },

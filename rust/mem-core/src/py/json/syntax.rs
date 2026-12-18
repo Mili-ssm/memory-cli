@@ -11,8 +11,8 @@
 /// An integer literal of more than this many digits makes `int` raise (`sys.get_int_max_str_digits`).
 const INT_DIGITS_LIMIT: usize = 4300;
 /// The deepest nesting this port reads. Python reads several thousand levels, so a deeper text is read by Python and
-/// refused here (a state that deep is corrupt). 1000 levels of the recursive readers fit the 1 MiB main-thread stack
-/// of Windows (see the `a_text_at_the_bound_is_read_on_a_one_mebibyte_stack` test of `value`).
+/// refused here (a state that deep is corrupt). The check, the reader and the writers keep the nesting on the heap, so the
+/// bound is a policy, not a stack size (see `a_text_at_the_bound_is_handled_on_a_quarter_mebibyte_stack` in `value`).
 const DEPTH_LIMIT: usize = 1000;
 /// The reason [`Check::Beyond`] gives for nesting past [`DEPTH_LIMIT`].
 pub const TOO_DEEP: &str = "nesting deeper than this port judges";
@@ -39,7 +39,7 @@ pub fn check(text: &str) -> Check {
         at: 0,
     };
     scan.space();
-    let result = scan.value(0).and_then(|()| {
+    let result = scan.value().and_then(|()| {
         scan.space();
         if scan.at == scan.chars.len() {
             Ok(())
@@ -72,6 +72,10 @@ enum Stop {
     Beyond(&'static str),
 }
 
+/// The closing bracket of an open container.
+#[derive(Clone, Copy)]
+struct Close(char);
+
 struct Scan {
     chars: Vec<char>,
     at: usize,
@@ -101,22 +105,90 @@ impl Scan {
     }
 
     /// `scan_once`: one value from `at`; an error where no value starts is `Expecting value` there.
-    fn value(&mut self, depth: usize) -> Result<(), Stop> {
-        let start = self.at;
-        match self.peek() {
-            Some('"') => {
-                self.at += 1;
-                return self.string(start);
+    ///
+    /// The containers still open are a stack on the heap, so the depth of a text costs no stack, whatever the size of
+    /// a frame in a build.
+    fn value(&mut self) -> Result<(), Stop> {
+        let mut open: Vec<Close> = Vec::new();
+        loop {
+            let start = self.at;
+            let complete = match self.peek() {
+                Some('"') => {
+                    self.at += 1;
+                    self.string(start)?;
+                    true
+                }
+                Some('{') => self.open(&mut open, '}')?,
+                Some('[') => self.open(&mut open, ']')?,
+                _ => {
+                    self.scalar(start)?;
+                    true
+                }
+            };
+            if !complete {
+                continue;
             }
-            Some('{') => return self.object(depth),
-            Some('[') => return self.array(depth),
-            _ => {}
+            // a value is complete: the innermost open container ends or goes on to its next element
+            loop {
+                let Some(&close) = open.last() else {
+                    return Ok(());
+                };
+                self.space();
+                if self.expect(close.0) {
+                    open.pop();
+                    continue;
+                }
+                if !self.expect(',') {
+                    return Err(Stop::At("Expecting ',' delimiter", self.at));
+                }
+                self.space();
+                if self.peek() == Some(close.0) {
+                    return Err(Stop::Beyond(TRAILING_COMMA));
+                }
+                if close.0 == '}' {
+                    self.member()?;
+                }
+                break;
+            }
         }
-        self.scalar(start)
     }
 
-    /// A constant or a number, apart from [`Scan::value`] so its recursive frame is small (a text nested to the
-    /// bound is checked on a 1 MiB stack).
+    /// An opening bracket: `true` for an empty container (complete), else the container is pushed and its first
+    /// element is ready to read.
+    fn open(&mut self, open: &mut Vec<Close>, close: char) -> Result<bool, Stop> {
+        deeper(open.len())?;
+        self.at += 1;
+        self.space();
+        if self.expect(close) {
+            return Ok(true);
+        }
+        if close == '}' {
+            self.member()?;
+        }
+        open.push(Close(close));
+        Ok(false)
+    }
+
+    /// The key and the colon of an object member, ready for its value.
+    fn member(&mut self) -> Result<(), Stop> {
+        if self.peek() != Some('"') {
+            return Err(Stop::At(
+                "Expecting property name enclosed in double quotes",
+                self.at,
+            ));
+        }
+        let quote = self.at;
+        self.at += 1;
+        self.string(quote)?;
+        self.space();
+        if !self.expect(':') {
+            return Err(Stop::At("Expecting ':' delimiter", self.at));
+        }
+        self.space();
+        Ok(())
+    }
+
+    /// A constant or a number.
     fn scalar(&mut self, start: usize) -> Result<(), Stop> {
         for word in ["null", "true", "false", "NaN", "Infinity", "-Infinity"] {
             if self.starts_with(word) {
@@ -241,66 +313,6 @@ impl Scan {
             return Err(Stop::Beyond(UNIT_AT_END));
         }
         Ok(Some(value))
-    }
-
-    fn array(&mut self, depth: usize) -> Result<(), Stop> {
-        let depth = deeper(depth)?;
-        self.at += 1;
-        self.space();
-        if self.expect(']') {
-            return Ok(());
-        }
-        loop {
-            self.value(depth)?;
-            self.space();
-            if self.expect(']') {
-                return Ok(());
-            }
-            if !self.expect(',') {
-                return Err(Stop::At("Expecting ',' delimiter", self.at));
-            }
-            self.space();
-            if self.peek() == Some(']') {
-                return Err(Stop::Beyond(TRAILING_COMMA));
-            }
-        }
-    }
-
-    fn object(&mut self, depth: usize) -> Result<(), Stop> {
-        let depth = deeper(depth)?;
-        self.at += 1;
-        self.space();
-        if self.expect('}') {
-            return Ok(());
-        }
-        loop {
-            if self.peek() != Some('"') {
-                return Err(Stop::At(
-                    "Expecting property name enclosed in double quotes",
-                    self.at,
-                ));
-            }
-            let quote = self.at;
-            self.at += 1;
-            self.string(quote)?;
-            self.space();
-            if !self.expect(':') {
-                return Err(Stop::At("Expecting ':' delimiter", self.at));
-            }
-            self.space();
-            self.value(depth)?;
-            self.space();
-            if self.expect('}') {
-                return Ok(());
-            }
-            if !self.expect(',') {
-                return Err(Stop::At("Expecting ',' delimiter", self.at));
-            }
-            self.space();
-            if self.peek() == Some('}') {
-                return Err(Stop::Beyond(TRAILING_COMMA));
-            }
-        }
     }
 }
 
