@@ -13,7 +13,7 @@
 //! index for this command.
 
 use super::covered::broken_reason;
-use super::part::{log_is_usable, split_ref};
+use super::part::{linked_log_refusal, log_is_usable, split_ref};
 use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
@@ -163,6 +163,9 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
         return Outcome::unported("a note Python reads or words differently");
     }
     let log = root.join(".curation-log");
+    if let Some(refusal) = linked_log_refusal(&log, 2) {
+        return refusal;
+    }
     if !log_is_usable(&log) {
         return Outcome::unported("a curation log Python cannot append to");
     }

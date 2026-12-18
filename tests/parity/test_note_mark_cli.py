@@ -358,6 +358,30 @@ def defers(rig, args, **options):
     assert handed_over(args, code, err)
 
 
+STRAY_DISPUTES = {
+    "non-string": "[1, 2]",
+    "nested-list": "[[a, b], [c]]",
+    "mapping-with-non-text": "[{date: 2026-01-01, fact: 3, zeta: null}, {b: 1, a: [x]}]",
+    "empty-string": "['']",
+    "mixed-with-valid": f"[x, {DISPUTE[1:-1]}, 4.5, true]",
+}
+
+
+@pytest.mark.parametrize("field", STRAY_DISPUTES.values(), ids=STRAY_DISPUTES.keys())
+def test_a_dispute_is_written_beside_stray_entries_as_python_writes_it(
+    field, lone, machine, tmp_path
+):
+    code, out, err = marked(
+        (lone, machine, tmp_path),
+        marks("dispute", "beta-note"),
+        stored(
+            "knowledge/cache/beta-note.md",
+            knowledge("Beta holds", sections="x\n", extra=f"disputed: {field}\n"),
+        ),
+    )
+    assert (code, out, err) == (0, "beta-note\tdisputed\n", "")
+
+
 USAGE_ERRORS = {
     # Python's own checks of the options (`_note_mark_require_options`): its usage error, the words kept, nothing written
     "no-options": ["note", "confirm", "alpha-note"],
@@ -384,13 +408,6 @@ DEFERRED = {
     "source-with-a-space": {"args": marks("confirm", source="https://example.org/a b")},
     "source-not-ascii": {"args": marks("confirm", source="https://exämple.org/x")},
     "source-with-a-bracket": {"args": marks("confirm", source="https://[::1]/x")},
-    "disputed-not-plain": {
-        "args": marks("dispute", "beta-note"),
-        "setup": stored(
-            "knowledge/cache/beta-note.md",
-            knowledge("Beta holds", sections="x\n", extra="disputed: [1, 2]\n"),
-        ),
-    },
 }
 
 

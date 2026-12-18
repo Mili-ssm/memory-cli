@@ -121,12 +121,11 @@ fn plan(folder: &Path, number: &str) -> Result<Planned, Outcome> {
         Some(PyValue::Dict(files)) => files,
         Some(_) => return defer_unported("a settling whose files are not a table"),
     };
-    let Some(decision) = entry.get("decision").and_then(PyValue::as_text) else {
-        return defer_unported("a settling without a decision in text");
-    };
-    if !DECISIONS.contains(&decision) {
-        return defer_unported("a settling of a decision other than merge, supersede or distinct");
-    }
+    // a decision that is no text or no settling of ours matches no log entry: each record is refused as changed or unlogged
+    let decision = entry
+        .get("decision")
+        .and_then(PyValue::as_text)
+        .filter(|decision| DECISIONS.contains(decision));
     let mut items = Vec::new();
     for (handle, shas) in files {
         match checked(folder, number, decision, (handle, shas))? {
@@ -153,7 +152,7 @@ fn plain(handle: &str) -> bool {
 fn checked(
     folder: &Path,
     number: &str,
-    decision: &str,
+    decision: Option<&str>,
     (handle, shas): (&str, &PyValue),
 ) -> Result<Result<Item, Planned>, Outcome> {
     let (Some(before), Some(after)) = (
@@ -163,7 +162,12 @@ fn checked(
         return defer_unported("a settling whose hashes are not text");
     };
     if !plain(handle) {
-        return defer_unported("a settling that names a record outside the folder");
+        return Ok(Err(refuse(
+            2,
+            &format!(
+                "settling {number} names a record outside the memory folder ({handle}): nothing was undone"
+            ),
+        )));
     }
     let path = folder.join(format!("{handle}.md"));
     let bytes = if is_file(&path) {
@@ -184,7 +188,7 @@ fn checked(
     };
     drop(bytes);
     let own = last_logged(folder, handle)?.filter(|logged| {
-        logged.action == decision && sha256_hex(logged.before.as_bytes()) == before
+        Some(logged.action.as_str()) == decision && sha256_hex(logged.before.as_bytes()) == before
     });
     Ok(match own {
         Some(logged) => Ok(Item {

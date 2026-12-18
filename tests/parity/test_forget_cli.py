@@ -968,11 +968,16 @@ def test_the_usage_line_of_a_restore_has_no_approval(lone, machine, tmp_path):
     assert [(e["cmd"], e["scope"]) for e in map(json.loads, usage)] == [("restore", "project")]
 
 
-RESTORE_DEFERRED = {
-    "nan-in-a-line": [
+def test_a_log_line_with_nan_is_skipped_as_python_reads_it(lone, machine, tmp_path):
+    lines = [
         '{"handle": "live-lesson", "before": "x", "n": NaN}',
         log_line("live-lesson", "confirm", BEFORE),
-    ],
+    ]
+    code, _, _ = run_one(lone, machine, tmp_path, ["restore", "live-lesson"], setup=with_log(lines))
+    assert code == 0
+
+
+RESTORE_DEFERRED = {
     "a-truth-value-marker": [
         log_line("live-lesson", "confirm", BEFORE),
         '{"action": "restore", "handle": "live-lesson", "undone": true}',

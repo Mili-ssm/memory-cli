@@ -1,8 +1,10 @@
 //! `integrate/log.py::log_entries` with `curate.py::_integrate_stamps`: the digest of the text `mem synthesis
 //! integrate` last left in each file, or an undo of it put back, read from the store's `.curation-log` as a stack.
 //!
-//! A log line only Python's `json` reads, a log that is not UTF-8 (Python raises) or a restore marker that names its
-//! entry in a form this port does not tell apart from Python's is an `Err` with the reason: the call goes to Python.
+//! A log line only Python's `json` reads (a number past the float range) or a restore marker naming its entry as a
+//! truth value is [`BadLog::Python`]: the call goes to Python. A log that is not UTF-8 or a marker naming its entry
+//! as a list or an object is [`BadLog::Broken`]: Python ends in a traceback there, this port refuses and writes
+//! nothing.
 
 use crate::memories::{Undone, entry_keys};
 use crate::platform::file_journal::sha256_hex;
@@ -26,15 +28,30 @@ impl Stamps {
     }
 }
 
+/// Why the stamps of a log cannot be read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BadLog {
+    /// The reason the call goes to Python.
+    Python(&'static str),
+    /// What is wrong with the log, as a sentence: Python would crash on it.
+    Broken(&'static str),
+}
+
+impl From<&'static str> for BadLog {
+    fn from(why: &'static str) -> Self {
+        Self::Python(why)
+    }
+}
+
 /// `_integrate_stamps(store)`.
 ///
 /// # Errors
-/// The reason the call goes to Python.
-pub fn integrate_stamps(store: &Path) -> Result<Stamps, &'static str> {
+/// [`BadLog`]: a call for Python, or a log that is broken.
+pub fn integrate_stamps(store: &Path) -> Result<Stamps, BadLog> {
     let Ok(bytes) = std::fs::read(store.join(CURATION_LOG)) else {
         return Ok(Stamps::default()); // `_log_objects` answers `[]` for an `OSError`
     };
-    let text = String::from_utf8(bytes).map_err(|_| "an integrate log that is not UTF-8")?;
+    let text = String::from_utf8(bytes).map_err(|_| BadLog::Broken("it is not UTF-8 text"))?;
     stamps_of(&py::universal_newlines(&text))
 }
 
@@ -64,7 +81,7 @@ fn objects(text: &str) -> Result<Vec<Entry>, &'static str> {
     let keys = entry_keys(&lines);
     let mut found = Vec::new();
     for (number, line) in lines.iter().enumerate() {
-        match json::parse(line) {
+        match json::parse_wide(line) {
             Err(_) => return Err("a log line only Python's json reads"),
             Ok(Some(Value::Object(map))) if map.get("handle").is_some_and(Value::is_string) => {
                 found.push(Entry {
@@ -79,19 +96,29 @@ fn objects(text: &str) -> Result<Vec<Entry>, &'static str> {
     Ok(found)
 }
 
-/// A restore marker whose `undone` is a float (`1.0` finds line 1 in Python's lookup, `isinstance` leaves it out of
-/// the set of undone entries) or a list or object (Python's lookup raises `TypeError`). `Undone::add` hands over the
-/// truth values and zeros of any entry.
-fn names_in_a_form_python_reads_differently(marker: &Map<String, Value>) -> bool {
-    match marker.get("undone") {
-        Some(Value::Array(_) | Value::Object(_)) => true,
-        Some(Value::Number(n)) => !(n.is_u64() || n.is_i64()),
-        _ => false,
-    }
+/// A restore marker whose `undone` is a list or an object: Python's lookup raises `TypeError` (unhashable).
+fn names_what_python_cannot_look_up(marker: &Map<String, Value>) -> bool {
+    matches!(
+        marker.get("undone"),
+        Some(Value::Array(_) | Value::Object(_))
+    )
+}
+
+/// The line a float marker names: `by_ref.get(1.0)` finds line 1, as `1.0 == 1` and both hash alike.
+fn whole_line(n: &serde_json::Number) -> Option<u64> {
+    let float = n
+        .as_f64()
+        .filter(|f| f.fract() == 0.0 && *f >= 0.0 && *f < 9.0e15)?;
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a whole, non-negative float below 2^53"
+    )]
+    Some(float as u64)
 }
 
 /// `_integrate_stamps` over the text of the log, its newlines already read as text mode reads them.
-fn stamps_of(text: &str) -> Result<Stamps, &'static str> {
+fn stamps_of(text: &str) -> Result<Stamps, BadLog> {
     let entries = objects(text)?;
     let mut undone = Undone::default();
     for entry in &entries {
@@ -119,15 +146,16 @@ fn stamps_of(text: &str) -> Result<Stamps, &'static str> {
         if marker.action() != Some("restore") {
             continue;
         }
-        if names_in_a_form_python_reads_differently(&marker.map) {
-            return Err(
-                "an undo marker that names its entry in a form this port does not tell apart",
-            );
+        if names_what_python_cannot_look_up(&marker.map) {
+            return Err(BadLog::Broken(
+                "a restore entry names the entry it undoes as a list or an object",
+            ));
         }
         let named = match marker.map.get("undone") {
             Some(Value::String(key)) => entries.iter().rev().find(|e| &e.key == key),
             Some(Value::Number(n)) => n
                 .as_u64()
+                .or_else(|| whole_line(n))
                 .and_then(|line| entries.iter().find(|e| e.number as u64 == line)),
             _ => None,
         };

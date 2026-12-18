@@ -15,11 +15,12 @@
 //!
 //! `--help` comes from clap.
 
-use super::hook::post_compact;
+use super::hook::{payload, post_compact};
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
+use mem_core::platform::WINDOWS;
 use std::ffi::OsString;
 
 /// The UTF-8 byte order mark.
@@ -74,7 +75,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if !hook {
         return Ok(0);
     }
-    if !cli::environment_is_text() || post_compact::needs_python_here() {
+    if !cli::environment_is_text() || WINDOWS {
         return cli::unported("an environment or platform this port does not read"); // before standard input is read
     }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
@@ -82,6 +83,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         .or_unported("standard input this port does not decode as Python does")?;
     if bytes.starts_with(BOM) {
         return Ok(0); // `json.load` refuses the BOM that `mem hook` drops: no input, nothing printed or logged
+    }
+    if payload::folder_is_gone(&text) {
+        return Ok(0); // Python fails inside the check, silently: nothing printed or logged
     }
     let output = post_compact::output_for_text(&env, &text)
         .ok()

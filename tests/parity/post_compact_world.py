@@ -111,7 +111,6 @@ NATIVE = {
 }
 
 
-GONE = {"gone_cwd": True}
 # What the native preflight refuses before standard input is read (exit 78 or 2): the binary answers it as Python does.
 PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "protocol-three": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "3"}}, True),
@@ -136,5 +135,4 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
     "nul-in-plan": (summary(block("a\x00.md")), {}, False),
     "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
-    "gone-cwd": (summary(block("exists.md")), GONE, True),
 }

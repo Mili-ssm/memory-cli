@@ -300,20 +300,29 @@ def test_a_synthesis_edited_after_a_group_gets_its_own_entry_back(lone, machine,
 
 
 GROUP = {"group": "g1", "after": "0" * 64}
-DEFERRED = {
-    "log-line-only-python-reads": (
-        ["restore", "s:topic-one"],
-        logs(syntheses=['{"before": NaN}', entry("topic-one", "edit", OLD_SYNTHESIS)]),
-    ),
-}
 
 
-@pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
+def test_a_synthesis_log_line_only_pythons_json_reads_is_skipped(lone, machine, tmp_path):
+    setup = logs(syntheses=['{"before": NaN}', entry("topic-one", "edit", OLD_SYNTHESIS)])
+    code, out, _ = run_one(lone, machine, tmp_path, ["restore", "s:topic-one"], setup)
+    assert code == 0 and out.startswith("s:topic-one\trestored")
+
+
+def test_a_logged_text_with_a_lone_surrogate_is_refused_where_python_crashes(
+    lone, machine, tmp_path
 ):
-    args, setup = DEFERRED[case]
-    defers((lone, beside, machine, tmp_path), args, setup)
+    """Python fails with a traceback when it encodes the text to write back; here a clear refusal, nothing written."""
+    line = '{"t": "2026-12-01T10:00:00Z", "action": "edit", "handle": "topic-one", "before": "a\\ud800b"}'
+    work = reset(machine, tmp_path / "lone")
+    logs(syntheses=[line])(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(["restore", "s:topic-one"])])
+    assert (code, out) == (1, "")
+    assert "lone surrogate" in err and "nothing was written" in err and "Traceback" not in err
+    # the write lock in the data folder is machine-local; the store stays as it was
+    assert {k: v for k, v in snapshot(work).items() if not k.startswith("home/data/")} == {
+        k: v for k, v in before.items() if not k.startswith("home/data/")
+    }
 
 
 UNWRITABLE = {

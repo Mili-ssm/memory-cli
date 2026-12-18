@@ -20,12 +20,13 @@
 //!
 //! `--help` comes from clap.
 
-use super::hook::{payload, post_compact};
+use super::hook::{gone_folder, payload};
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{Env, today};
 use mem_core::memories::{Deferral, Kind};
+use mem_core::platform::WINDOWS;
 use mem_core::py::json::value::{PyValue, parse_value};
 use mem_core::py::json::{Mode, surrogate_of};
 use mem_core::session::signal::{self, Request};
@@ -220,7 +221,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Asked::Signal { hook } => hook,
     };
     let store = cli::resolve_store(root_arg, &env)?;
-    if !cli::environment_is_text() || post_compact::needs_python_here() {
+    if !cli::environment_is_text() || WINDOWS {
         return cli::unported("an environment or platform this port does not read"); // before standard input is read
     }
     let started = Instant::now();
@@ -231,12 +232,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let Some(given) = given else {
         return Ok(0);
     };
-    let current = cli::current_dir()?;
-    let cwd = payload::folder_named(
-        given.tool.as_ref().and_then(|tool| tool.cwd.as_deref()),
-        &current,
-    )
-    .or_unported("a hook folder Python spells differently")?;
+    let named = given.tool.as_ref().and_then(|tool| tool.cwd.as_deref());
+    if payload::named_folder_is_gone(named) {
+        gone_folder("signal"); // Python fails here and says nothing; the line names the cause
+        return Ok(0);
+    }
+    let current = std::env::current_dir().unwrap_or_default();
+    let cwd = payload::folder_named(named, &current)
+        .or_unported("a hook folder Python spells differently")?;
     let (strong, possible) = signal::related(
         &Request {
             cwd: &cwd,

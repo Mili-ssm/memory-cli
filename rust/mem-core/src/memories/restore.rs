@@ -11,9 +11,9 @@ mod unmove;
 
 pub(crate) use log::{Undone, entry_keys};
 
-use super::command::Outcome;
 use super::command::act::{Call, Command, Effect, Plan, refusal, run as act};
 use super::command::scope::Naming;
+use super::command::{Outcome, done};
 use super::{Memory, write};
 use crate::platform::safe_io::{self, SafeIoError};
 use crate::py::PyError;
@@ -43,10 +43,23 @@ fn read_log(folder: &Path) -> Result<Option<String>, Outcome> {
     }
 }
 
+/// The answer for a log reading that stopped: a hand-over to Python, or, for a lone surrogate (Python fails with a
+/// traceback when it encodes the text to write), a refusal with nothing written.
+fn from_log(why: &'static str) -> Outcome {
+    if why == log::LONE_SURROGATE {
+        return done(
+            String::new(),
+            "mem: a log entry holds text that cannot be written to a file (a lone surrogate escape); nothing was written.\n".to_owned(),
+            1,
+        );
+    }
+    Outcome::deferred(why)
+}
+
 /// `last_log_entry` for the handle's record in `folder`: the newest logged entry no restore has used.
 fn last_entry(folder: &Path, handle: &str) -> Result<Option<log::Found>, Outcome> {
     match read_log(folder)? {
-        Some(text) => log::last_entry(&text, handle).map_err(Outcome::deferred),
+        Some(text) => log::last_entry(&text, handle).map_err(from_log),
         None => Ok(None),
     }
 }
@@ -111,7 +124,7 @@ pub fn group_members(folder: &Path, group: &str) -> Result<Vec<GroupMember>, Out
     let Some(text) = read_log(folder)? else {
         return Ok(Vec::new());
     };
-    log::group_members(&text, group).map_err(Outcome::deferred)
+    log::group_members(&text, group).map_err(from_log)
 }
 
 /// `safe_io.replace_file(path, text)` of one member of a group undo.

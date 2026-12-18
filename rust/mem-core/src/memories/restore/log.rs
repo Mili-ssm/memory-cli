@@ -112,6 +112,10 @@ impl Undone {
     }
 }
 
+/// A restore writes the logged text back: Python holds a lone surrogate there and fails, this port would read
+/// U+FFFD, so the caller refuses rather than write a different text.
+pub(super) const LONE_SURROGATE: &str = "a log entry holding a lone surrogate escape";
+
 /// `last_log_entry` over the text of the log, for the memory with this handle.
 ///
 /// # Errors
@@ -123,11 +127,14 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
     for line in &lines {
         let mut entry = None;
         if !strip(line).is_empty() {
-            match json::parse(line) {
+            match json::parse_wide(line) {
                 Err(_) => return Err("a log line only Python's json reads"),
                 Ok(None) => skipped += 1,
                 Ok(Some(Value::Object(map))) => {
                     if map.get("handle") == Some(&Value::String(handle.to_owned())) {
+                        if json::has_lone_surrogate(line) {
+                            return Err(LONE_SURROGATE);
+                        }
                         entry = Some(map);
                     }
                 }
@@ -174,9 +181,14 @@ pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<GroupMember>,
     let lines: Vec<&str> = text.split('\n').collect();
     let mut parsed: Vec<Option<Map<String, Value>>> = Vec::with_capacity(lines.len());
     for line in &lines {
-        parsed.push(match json::parse(line) {
+        parsed.push(match json::parse_wide(line) {
             Err(_) => return Err("a log line only Python's json reads"),
-            Ok(Some(Value::Object(map))) => Some(map),
+            Ok(Some(Value::Object(map))) => {
+                if json::has_lone_surrogate(line) {
+                    return Err(LONE_SURROGATE);
+                }
+                Some(map)
+            }
             Ok(_) => None,
         });
     }
@@ -223,6 +235,18 @@ mod tests {
         format!(
             "{{\"t\": \"2026-12-06T08:00:00Z\", \"action\": \"{action}\", \"handle\": \"a\", \"before\": \"{before}\"}}"
         )
+    }
+
+    #[test]
+    fn an_entry_of_the_handle_holding_a_lone_surrogate_goes_to_python() {
+        let text = format!(
+            "{}\n{{\"handle\": \"a\", \"action\": \"x\", \"before\": \"\\ud800\", \"group\": \"g\"}}\n",
+            line("confirm", "one")
+        );
+        assert!(last_entry(&text, "a").is_err());
+        assert!(group_members(&text, "g").is_err());
+        let other = "{\"handle\": \"b\", \"before\": \"\\ud800\"}\n";
+        assert!(last_entry(&format!("{}\n{other}", line("confirm", "one")), "a").is_ok());
     }
 
     #[test]
@@ -301,7 +325,8 @@ mod tests {
         assert!(last_entry(&marker("true"), "a").is_err());
         assert!(last_entry(&marker("-0"), "a").is_err());
         assert!(last_entry(&marker("1.5"), "a").is_ok());
-        assert!(last_entry("{\"handle\": \"a\", \"before\": NaN}\n", "a").is_err());
+        assert!(last_entry("{\"handle\": \"a\", \"before\": 1e999}\n", "a").is_err());
+        assert!(last_entry("{\"handle\": \"a\", \"before\": NaN}\n", "a").is_ok());
         let odd = "{\"t\": 5, \"action\": \"x\", \"handle\": \"a\", \"before\": \"b\"}\n";
         assert!(last_entry(odd, "a").is_err());
         assert_eq!(last_entry("\n \n", "a"), Ok(None));
@@ -345,6 +370,7 @@ mod tests {
         let nameless = "{\"group\": \"g\", \"before\": \"b\"}\n";
         assert!(group_members(nameless, "g").is_err());
         assert_eq!(group_members(nameless, "h").unwrap().len(), 0);
-        assert!(group_members("{\"before\": NaN}\n", "g").is_err());
+        assert!(group_members("{\"before\": 1e999}\n", "g").is_err());
+        assert!(group_members("{\"before\": NaN}\n", "g").is_ok());
     }
 }

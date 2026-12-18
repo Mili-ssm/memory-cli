@@ -350,16 +350,21 @@ def test_outside_a_project_is_refused_in_python_words(lone, machine, tmp_path):
     assert (code, out) == (2, "") and err.startswith("mem: not inside a project")
 
 
+def test_a_registry_that_cannot_be_used_holds_no_children(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / "x").mkdir(exist_ok=True)
+        put(work / "home" / "data" / "projects.json", "not json")
+
+    [(code, out, _)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
+    assert (code, out) == (0, "no child projects\n")
+
+
 # --- what stays with Python ---------------------------------------------------------------------------------------
 
 
 DEFERRED = {
     # Python records the link it finds by remote in the registry on the way
     "link-found-by-remote": (CHILDREN, linked_child("svc", flagged=False)),
-    "unreadable-registry": (
-        CHILDREN,
-        lambda work: put(work / "home" / "data" / "projects.json", "not json"),
-    ),
     "help": ([*CHILDREN, "--help"], None),
     "extra-word": ([*CHILDREN, "x"], None),
     "abbreviated-verb": (["projects", "child"], None),

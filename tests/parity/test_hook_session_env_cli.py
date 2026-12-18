@@ -460,7 +460,6 @@ DEFERRED: dict[str, tuple[dict[str, str | None], Files, bool]] = {
     ),
     "default-store-spelled-differently": ({"XDG_DATA_HOME": "<root>/home//data"}, {}, False),
     "default-store-dot-component": ({"XDG_DATA_HOME": "<root>/home/./data"}, {}, False),
-    "deleted-current-folder": ({OPTION_STORE: "/s"}, {}, True),
 }
 
 
@@ -479,7 +478,6 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
     expected = snapshot(tmp_path / "before")
     assert lone[3] == expected
     if case in {
-        "deleted-current-folder",
         "default-store-spelled-differently",
         "default-store-dot-component",
     }:
@@ -489,6 +487,17 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
         )
         rust = side(commands["rust"], tmp_path / "rust", args, files=files, env=env, gone_cwd=gone)
         assert rust == python
+
+
+def test_a_gone_current_folder_is_a_hook_line_on_stderr_and_nothing_else(commands, tmp_path):
+    env = {**ENV_FILE, OPTION_STORE: "/s"}
+    python = side(commands["python"], tmp_path / "python", [], env=env, gone_cwd=True)
+    lone = side(commands["lone"], tmp_path / "lone", [], env=env, gone_cwd=True)
+    assert lone[:2] == python[:2] == (0, b"")
+    assert lone[2].startswith("memory: hook: session-env: ")
+    assert python[2].startswith("memory: hook: session-env: ")
+    machine(tmp_path / "before", {})
+    assert lone[3] == snapshot(tmp_path / "before")  # no env file, nothing else
 
 
 def test_a_bad_host_is_refused_natively_and_writes_nothing(commands, tmp_path):

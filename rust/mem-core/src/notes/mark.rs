@@ -130,24 +130,12 @@ fn text_field(key: &str, value: &str) -> (Value, Value) {
     (Value::Str(key.to_owned()), Value::Str(value.to_owned()))
 }
 
-/// The entries of a `disputed` field already there; any other shape than a list of text pairs is Python's.
-fn disputes_of(meta: &Value) -> Result<Vec<Value>, Outcome> {
+/// The entries of a `disputed` field already there, whatever they hold: Python keeps them beside the new one
+/// (`disputed if isinstance(disputed, list) else []`), and `yaml.safe_dump` sorts the keys of each mapping.
+fn disputes_of(meta: &Value) -> Vec<Value> {
     match get(meta, "disputed") {
-        Some(Value::List(items)) => {
-            let plain = items.iter().all(|item| match item {
-                Value::Map(pairs) => pairs
-                    .iter()
-                    .all(|(key, value)| matches!((key, value), (Value::Str(_), Value::Str(_)))),
-                _ => false,
-            });
-            if plain {
-                Ok(items.iter().map(sorted).collect())
-            } else {
-                defer_unported("a disputed field Python writes in its own way")
-            }
-        }
-        // `disputed if isinstance(disputed, list) else []`
-        _ => Ok(Vec::new()),
+        Some(Value::List(items)) => items.iter().map(sorted).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -177,7 +165,7 @@ fn mark_text(
         let line = format!("- {today} confirmed: {fact} \"{quote}\" ([{host}]({source}))");
         return with_evidence(&snap.text, &line);
     }
-    let mut disputes = disputes_of(&snap.meta)?;
+    let mut disputes = disputes_of(&snap.meta);
     disputes.push(Value::Map(vec![
         text_field("date", today),
         text_field("fact", fact),
