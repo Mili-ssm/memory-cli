@@ -1,4 +1,4 @@
-use super::{Refused, add, append, parse, renamed, without};
+use super::{Refused, add, append, cleaned, parse, renamed, without};
 
 const FILE: &str = "---\ntitle: T\ntopics: [a]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n## Summary\n\nWhat.\n\n## Basics\n\nOld.\n\nSources: experience 2026-11-30\n";
 const TODAY: &str = "2026-12-06";
@@ -320,4 +320,17 @@ fn the_date_is_bumped_keeping_the_carriage_return_of_its_line() {
         bumped(inner, "2026-12-14"),
         "---\nupdated: a\rb\nupdated: '2026-12-14'\n---\n"
     );
+}
+
+#[test]
+fn the_text_is_cleaned_as_python_clean_does() {
+    for (text, want) in [
+        ("B\r\nC", "B\nC"),
+        ("\r\n\r\nB\r\n\r\n", "B"),
+        ("\nB\r\r\n\n", "B\r"),
+        ("B\rC\n", "B\rC"),
+        ("\n\n", ""),
+    ] {
+        assert_eq!(&*cleaned(text), want, "{text:?}");
+    }
 }

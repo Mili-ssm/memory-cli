@@ -11,6 +11,7 @@ use super::headings::{handle_of, headings};
 use crate::frontmatter;
 use crate::py;
 use crate::py::repr::repr_str;
+use std::borrow::Cow;
 
 pub(super) const SUMMARY: &str = "summary";
 /// Why an edit hands the call over when the file does not load as this port reads it ([`Refused::Unjudged`]); a
@@ -151,9 +152,13 @@ fn without_headings(text: &str) -> Result<(), Refused> {
     }
 }
 
-/// `edit._clean`: the text without its line ends at both ends.
-fn cleaned(text: &str) -> &str {
-    text.trim_matches('\n')
+/// `edit._clean`: `\r\n` as `\n` (a lone `\r` stays), then without its line ends at both ends.
+fn cleaned(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n").trim_matches('\n').to_owned())
+    } else {
+        Cow::Borrowed(text.trim_matches('\n'))
+    }
 }
 
 /// `prepare_add`: the file with `## heading` and the text added, after `check` found the part a good one
@@ -178,7 +183,8 @@ pub(super) fn add(
             "a section with the handle '{handle}' already exists"
         ));
     }
-    let text = cleaned(body);
+    let owned = cleaned(body);
+    let text = &*owned;
     if text.is_empty() {
         return refuse("the section text is empty");
     }
@@ -278,7 +284,8 @@ pub(super) fn appended(
     summary: bool,
     check: Check,
 ) -> Result<String, Refused> {
-    let text = cleaned(text);
+    let owned = cleaned(text);
+    let text = &*owned;
     if text.is_empty() {
         return refuse("the text to append is empty");
     }
@@ -369,7 +376,8 @@ pub(super) fn edit(
     }
     let doc = parse(file).map_err(|_| UNREAD)?;
     let target = target_of(&doc, name, handle)?;
-    let text = cleaned(body);
+    let owned = cleaned(body);
+    let text = &*owned;
     if text.is_empty() {
         return refuse("the section text is empty");
     }

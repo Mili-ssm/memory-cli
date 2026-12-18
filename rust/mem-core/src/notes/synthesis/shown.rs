@@ -148,3 +148,29 @@ pub(in crate::notes) fn shown_file(text: &str) -> String {
     }
     out.join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normpath;
+
+    /// Expected values are `posixpath.normpath` of Python 3.12.
+    #[test]
+    fn normpath_is_posixpaths() {
+        for (path, want) in [
+            ("//a", "//a"),
+            ("///a", "/a"),
+            ("a/./b", "a/b"),
+            ("/..", "/"),
+            ("/../a", "/a"),
+            ("//..", "//"),
+            ("../a", "../a"),
+            ("a/../..", ".."),
+            ("a//b/", "a/b"),
+            ("/a/..", "/"),
+            (".", "."),
+            ("", "."),
+        ] {
+            assert_eq!(normpath(path), want, "{path:?}");
+        }
+    }
+}
