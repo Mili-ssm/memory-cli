@@ -17,6 +17,8 @@ pub(super) enum Command {
 pub(super) struct Args {
     pub command: Option<Command>,
     pub store: Option<String>,
+    /// `--claude`: none given means the default the call computes.
+    pub claude: Option<String>,
     pub undo: Option<String>,
     /// The text given: [`budget_of`] reads it.
     pub budget: Option<String>,
@@ -104,6 +106,7 @@ pub(super) fn parse(args: &[OsString]) -> Parsed {
             }
         }),
         store: one("store"),
+        claude: one("claude"),
         undo: one("undo").filter(|run| !run.is_empty()),
         budget: one("budget"),
         runner: one("runner"),

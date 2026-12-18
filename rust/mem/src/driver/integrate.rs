@@ -1,10 +1,9 @@
 //! `mem-integrate` (`entry/integrate.py`): join loose knowledge notes to the parts of syntheses with two read-only
-//! model sessions each. This half serves everything that starts no model: the command line, `status`, `undo`,
-//! `run --dry-run`, and [`reconcile`](reconcile::reconcile), the settling of an apply a dead run left (its intent
-//! file and journal), which `run` will call first.
+//! model sessions each: the command line, `status`, `undo`, `run --dry-run`, the real `run` ([`run`]) and
+//! [`reconcile`](reconcile::reconcile), the settling of an apply a dead run left (its intent file and journal),
+//! which `run` calls first.
 //!
-//! A real `run` and `--self-check` are not served yet: they end with exit 2 and one line before any lock, folder or
-//! write. `MEM_IMPL=python`, an environment that is no text and an installation this port cannot read go to Python.
+//! `MEM_IMPL=python`, an environment that is no text and an installation this port cannot read go to Python.
 //!
 //! The owner's notes are at stake in `undo` and `reconcile`: a log entry or state file this port cannot read as Python
 //! does, or a store changed since the run, is a refusal with nothing written, never a guess.
@@ -12,6 +11,8 @@
 mod cli;
 mod dry_run;
 mod reconcile;
+mod run;
+mod self_check;
 mod status;
 mod undo;
 
@@ -48,10 +49,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Parsed::Exit(code) => return Some(code),
     };
     if given.self_check {
-        return Some(refuse(
-            NAME,
-            "--self-check is not served by this binary yet",
-        ));
+        return self_check::answer(env);
     }
     if let Some(code) =
         crate::driver::codex::refuse_codex_because(NAME, given.runner.as_deref(), env, WHY_CODEX)
@@ -106,10 +104,7 @@ fn dispatch(given: &cli::Args, store: &Path, env: &Env) -> i32 {
     match given.command {
         Some(Command::Status) => status::command(&places),
         _ if given.dry_run => dry_run::command(&places, env, given.budget.as_deref()),
-        _ => refuse(
-            NAME,
-            "a real run is not served by this binary yet (use --dry-run)",
-        ),
+        _ => run::command(&places, env, given),
     }
 }
 
@@ -126,8 +121,12 @@ pub(super) struct Places<'a> {
 
 /// What the `mem` calls of a call need: its environment (`run_env`) and the binary beside this one.
 pub(super) struct Child {
+    /// The environment of the sessions (`run_env`).
+    session: HashMap<String, String>,
+    /// The environment of the `mem` calls (`resources.child_env` of the same).
     env: HashMap<String, String>,
     exe: PathBuf,
+    package: Package,
 }
 
 impl Child {
@@ -147,8 +146,10 @@ impl Child {
             return None;
         };
         Some(Self {
-            env: env::child_env(session, package.parent()),
+            env: env::child_env(session.clone(), package.parent()),
+            session,
             exe,
+            package,
         })
     }
 

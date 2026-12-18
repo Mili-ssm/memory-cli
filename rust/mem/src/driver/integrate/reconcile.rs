@@ -6,14 +6,6 @@
 //! Nothing is guessed: a journal or intent that cannot be read, a log Python reads and this port does not, or a
 //! `mem --recover` that fails leaves the intent where it is and records the failure.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "`run`, the second half of the driver, calls it first"
-    )
-)]
-
 use crate::driver::Step;
 use crate::driver::jobs::{append_log, truncate_failure};
 use crate::driver::mem_child::{Done, problem};
@@ -39,12 +31,12 @@ pub(super) struct Job<'a> {
 }
 
 impl Job<'_> {
-    fn log(&self, text: &str) -> Step<()> {
+    pub(super) fn log(&self, text: &str) -> Step<()> {
         append_log(&self.root, text)
     }
 
     /// `Job.fail`: the failure in the record and the log.
-    fn fail(&mut self, text: &str) -> Step<()> {
+    pub(super) fn fail(&mut self, text: &str) -> Step<()> {
         self.record.failures.push(text.to_owned());
         self.log(&format!("failure: {text}"))?;
         write_record(&self.folder, &self.record)

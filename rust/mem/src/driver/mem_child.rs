@@ -125,10 +125,31 @@ pub(crate) fn init_store(exe: &Path, store: &Path, env: &HashMap<String, String>
 /// # Errors
 /// What `log` fails with, or `OSError: mem could not run`.
 pub(crate) fn history_commit(mem: &Mem, message: &str, log: &dyn Fn(&str) -> Step<()>) -> Step<()> {
+    commit(mem, message, log, false)
+}
+
+/// [`history_commit`] that a pending interrupt does not cut short: the commit Python makes in a `finally`.
+///
+/// # Errors
+/// What `log` fails with, or `OSError: mem could not run`.
+pub(crate) fn history_commit_finishing(
+    mem: &Mem,
+    message: &str,
+    log: &dyn Fn(&str) -> Step<()>,
+) -> Step<()> {
+    commit(mem, message, log, true)
+}
+
+fn commit(mem: &Mem, message: &str, log: &dyn Fn(&str) -> Step<()>, finishing: bool) -> Step<()> {
     if !mem.store.join(".git").exists() {
         return Ok(());
     }
-    let done = mem.call(&["history", "commit", "-m", message])?;
+    let args = ["history", "commit", "-m", message];
+    let done = if finishing {
+        mem.call_finishing(&args, None)?
+    } else {
+        mem.call(&args)?
+    };
     log(&format!(
         "history commit ({message}): exit {} {} {}",
         done.code,
