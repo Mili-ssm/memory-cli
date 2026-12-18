@@ -1,5 +1,4 @@
-//! The command line of `mem-synthesize` (`_parser`, `_check_args`): the options, and the form this build does not
-//! serve (`--self-check`), refused with a message and exit 2.
+//! The command line of `mem-synthesize` (`_parser`, `_check_args`): the options, and `--self-check`.
 
 use super::NAME;
 use crate::driver::{EXIT_USAGE, refuse};
@@ -25,6 +24,8 @@ pub(super) struct Args {
 
 pub(super) enum Parsed {
     Run(Args),
+    /// `--self-check`: no model, no store of the caller's.
+    SelfCheck,
     /// The exit code of a call that ends here: help, a usage error, a form not served.
     Exit(i32),
 }
@@ -80,7 +81,7 @@ fn command() -> clap::Command {
             Arg::new("self_check")
                 .long("self-check")
                 .action(ArgAction::SetTrue)
-                .help("no model: prove the parsers and a run with a fake claude"),
+                .help("no model: prove the parsers, the scope guard and the budget rule"),
         )
 }
 
@@ -88,8 +89,8 @@ fn refused(message: &str) -> Parsed {
     Parsed::Exit(refuse(NAME, message))
 }
 
-/// `_check_args` and the forms this build does not serve.
-fn checked(found: &ArgMatches) -> Result<Args, String> {
+/// `_check_args`.
+fn checked(found: &ArgMatches) -> Result<Parsed, String> {
     let backfill = found.contains_id("backfill");
     let topics: Vec<String> = found
         .get_many::<String>("topic")
@@ -110,10 +111,10 @@ fn checked(found: &ArgMatches) -> Result<Args, String> {
         );
     }
     if flag("self_check") {
-        return Err("--self-check is not served by this build yet".into());
+        return Ok(Parsed::SelfCheck);
     }
     let one = |name: &str| found.get_one::<String>(name).cloned();
-    Ok(Args {
+    Ok(Parsed::Run(Args {
         backfill: found
             .get_many::<String>("backfill")
             .map(|each| each.cloned().collect())
@@ -128,7 +129,7 @@ fn checked(found: &ArgMatches) -> Result<Args, String> {
         store: one("store"),
         claude: one("claude"),
         runner: one("runner"),
-    })
+    }))
 }
 
 /// What the argv asks for; help and usage errors end here with argparse's exit codes.
@@ -136,7 +137,7 @@ pub(super) fn parse(args: &[OsString]) -> Parsed {
     let line = std::iter::once(OsString::from(NAME)).chain(args.iter().cloned());
     match command().try_get_matches_from(line) {
         Ok(found) => match checked(&found) {
-            Ok(ask) => Parsed::Run(ask),
+            Ok(parsed) => parsed,
             Err(message) => refused(&message),
         },
         Err(error) => {
@@ -178,6 +179,11 @@ mod tests {
     }
 
     #[test]
+    fn self_check_is_its_own_form() {
+        assert!(matches!(parse(&argv(&["--self-check"])), Parsed::SelfCheck));
+    }
+
+    #[test]
     fn backfill_takes_its_handles_and_no_topic_form() {
         for (case, want) in [
             (&["--backfill"][..], Some(vec![])),
@@ -199,9 +205,9 @@ mod tests {
     }
 
     #[test]
-    fn a_form_this_build_does_not_serve_ends_with_exit_2() {
+    fn a_form_that_is_no_run_ends_with_exit_2() {
         for case in [
-            &["--self-check"][..],
+            &["--backfill", "--self-check"][..],
             &["--backfill", "--topic", "a"],
             &["--bogus"],
             &["--budget", "x"],

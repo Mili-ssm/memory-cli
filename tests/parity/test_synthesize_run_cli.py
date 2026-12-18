@@ -5,12 +5,13 @@ install of its own and Python's entry on an equal store, with the fake `claude` 
 the exit code, both streams, the run folder (every file, byte for byte, with the clock masked), the store (the git
 objects aside), its history and every call the fake recorded (arguments, environment, folder, settings). Every
 native case proves with `ran_natively` that the binary answered. What this half does not serve is refused with a
-message and no write.
+message and no write. `--self-check` is answered by the binary, with Python's last line and exit code.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 from typing import TYPE_CHECKING
@@ -411,13 +412,45 @@ def test_a_run_needs_a_claude_binary(tmp_path, tools):
     )
 
 
-def test_self_check_is_refused_and_writes_nothing(tmp_path, tools):
-    _, rs = sw.both(tmp_path, tools)
+def temp_env(folder: Path) -> dict[str, str]:
+    folder.mkdir()
+    return {name: str(folder) for name in ("TMPDIR", "TMP", "TEMP")}
+
+
+def test_self_check_passes_as_python_does_and_leaves_nothing_behind(tmp_path, tools):
+    """No model, no network: the last line and the exit code are Python's, the temporary folder is empty again, and
+    neither the store nor the state folder of the caller is touched."""
+    py, rs = sw.both(tmp_path, tools)
     rs.fake.plan(default={"never": True})
     before = sw.snapshot(rs)
-    out = rs.run("--self-check", "--store", str(rs.store), "--claude", str(rs.fake.binary))
-    assert out.code == 2 and "not served" in out.err and not out.out
-    assert sw.snapshot(rs) == before and rs.fake.calls == []
+    outs = [
+        each.run("--self-check", env=temp_env(each.root / "tmp"))
+        for each in (py, rs)  # no store: the check makes its own
+    ]
+    assert outs[0] == outs[1] == dw.Outcome(0, "self-check passed\n", "")
+    assert not list((rs.root / "tmp").iterdir()) and rs.fake.calls == []
+    assert sw.snapshot(rs) == before
+    assert_answered_by_rust(py, rs)
+
+
+def test_self_check_names_the_check_that_failed(tmp_path, tools):
+    """Without the `mem` binary beside it the check cannot run: exit 1, the failed check named, nothing left."""
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    binary = tools.binary(sw.ENTRY)
+    shutil.copy2(binary, alone / binary.name)
+    _, rs = sw.both(tmp_path, tools)
+    done = subprocess.run(
+        [str(alone / binary.name), "--self-check"],
+        env={**rs.env, **temp_env(tmp_path / "tmp")},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=dw.TIMEOUT,
+    )
+    assert done.returncode == 1 and not done.stdout
+    assert "self-check failed: the mem binary beside this one" in done.stderr
+    assert not list((tmp_path / "tmp").iterdir())
 
 
 def test_a_conflicting_form_is_a_usage_error(tmp_path, tools):

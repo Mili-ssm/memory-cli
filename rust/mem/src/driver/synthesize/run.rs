@@ -53,7 +53,7 @@ fn row_repr(row: &TopicRow) -> String {
 }
 
 /// The topics, one after the other, with the budget they share (`_TopicBatch`).
-fn batch(
+pub(super) fn batch(
     ctx: &Context,
     root: &Path,
     topics: &[String],

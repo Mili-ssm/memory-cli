@@ -3,8 +3,10 @@
 //! the parts it reported. One model session per step, one spend ledger for the whole run.
 //!
 //! Served: the topic forms (`--topic`, the topics `mem curate --notes` lists, `--budget`, `--dry-run`, `--store`,
-//! `--claude`, `--runner`, `--no-references`) with their reference step, and `--backfill`. Not served yet, ended with a
-//! message and exit 2 before anything is written: `--self-check`.
+//! `--claude`, `--runner`, `--no-references`) with their reference step, `--backfill` and `--self-check` (the checks of
+//! `synthesize/cli.py::self_check` on this binary's own code, with the whole fake-`claude` run replaced by its rules
+//! checked in process). Left to Python, before anything is written: `MEM_IMPL=python`, an environment variable that is
+//! no text, and a `--self-check` in an installation this port cannot read.
 //!
 //! A real run installs the interrupt handlers (`mem_core::platform::interrupt`): the session and the `mem` call in
 //! progress stop, the run is not counted as a failure of its topic, nothing after the step starts, and the exit code is
@@ -20,6 +22,7 @@ mod lean;
 mod pipeline;
 mod references;
 mod run;
+mod self_check;
 mod topic;
 
 use crate::driver::{EXIT_USAGE, refuse};
@@ -32,33 +35,34 @@ use std::path::PathBuf;
 
 const NAME: &str = "mem-synthesize";
 
-/// `entry/synthesize.py::main` for the argv `args`: the exit code.
+/// `entry/synthesize.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> i32 {
+pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
+    if env.get_exact("MEM_IMPL") == Some("python") {
+        return None;
+    }
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return refusal.print(),
-        Preflight::Defer(_) => {
-            return refuse(
-                NAME,
-                "an environment variable is not text this build can read",
-            );
-        }
+        Preflight::Refused(refusal) => return Some(refusal.print()),
+        Preflight::Defer(_) => return None,
     }
     let args = match cli::parse(args) {
         Parsed::Run(args) => args,
-        Parsed::Exit(code) => return code,
+        Parsed::SelfCheck => {
+            return self_check::answer(env, crate::driver::env::process_vars()?);
+        }
+        Parsed::Exit(code) => return Some(code),
     };
     if let Some(code) = codex_refused(&args, env) {
-        return code;
+        return Some(code);
     }
     let Some(store) = store_of(&args, env) else {
-        return EXIT_USAGE;
+        return Some(EXIT_USAGE);
     };
-    match &args.backfill {
+    Some(match &args.backfill {
         Some(handles) => backfill::run(&args, handles, &store, env),
         None => run::topics(&args, &store, env),
-    }
+    })
 }
 
 fn codex_refused(args: &cli::Args, env: &Env) -> Option<i32> {
