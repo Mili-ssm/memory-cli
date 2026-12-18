@@ -21,13 +21,14 @@
 //! `--help` comes from clap.
 
 use super::hook::{gone_folder, payload};
+use crate::cli;
 use crate::cli::{Handled, OrDefer};
-use crate::{cli, stdin};
+use crate::stdin::{self, Held};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{Env, today};
 use mem_core::memories::{Deferral, Kind};
 use mem_core::platform::WINDOWS;
-use mem_core::py::json::value::{PyValue, parse_value};
+use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::py::json::{Mode, surrogate_of};
 use mem_core::session::signal::{self, Request};
 use mem_core::usage::{Json, hook_log};
@@ -85,8 +86,19 @@ struct Tool {
 /// The brief a signal is for (`_SignalInput`), and with `--hook` the tool input it came in.
 #[derive(Debug, PartialEq)]
 struct Given {
-    brief: String,
+    /// A text, or a lone surrogate among its code points (input that was not UTF-8, read as `surrogateescape`).
+    brief: PyValue,
     tool: Option<Tool>,
+}
+
+impl Given {
+    /// The brief as the matching sees it: a lone surrogate is a character no word or space holds, as U+FFFD is.
+    fn text(&self) -> String {
+        match &self.brief {
+            PyValue::LoneStr(points) => stdin::lossy(points),
+            other => other.as_text().unwrap_or_default().to_owned(),
+        }
+    }
 }
 
 /// `_signal_input`: `None` when there is no brief to signal (not an `Agent` call, an empty brief, input that is no
@@ -97,14 +109,14 @@ struct Given {
 fn given(hook: bool, text: String) -> Result<Option<Given>, &'static str> {
     if !hook {
         return Ok((!mem_core::py::strip(&text).is_empty()).then_some(Given {
-            brief: text,
+            brief: PyValue::Str(text),
             tool: None,
         }));
     }
     if text.starts_with(BOM) {
         return Ok(None); // `json.load` refuses the mark
     }
-    let data = match parse_value(&text) {
+    let data = match parse_value_state(&text) {
         Ok(Some(data)) => data,
         Ok(None) => return Ok(None),
         Err(beyond) => return Err(beyond.0),
@@ -114,11 +126,19 @@ fn given(hook: bool, text: String) -> Result<Option<Given>, &'static str> {
     else {
         return Ok(None);
     };
-    let Some(PyValue::Str(brief)) = data.get("tool_input").and_then(|i| i.get("prompt")) else {
+    let Some(brief @ (PyValue::Str(_) | PyValue::LoneStr(_))) =
+        data.get("tool_input").and_then(|i| i.get("prompt"))
+    else {
         return Ok(None);
     };
-    if name != "Agent" || mem_core::py::strip(brief).is_empty() {
+    let blank = brief
+        .as_text()
+        .is_some_and(|b| mem_core::py::strip(b).is_empty());
+    if name != "Agent" || blank {
         return Ok(None);
+    }
+    if matches!(data.get("cwd"), Some(PyValue::LoneStr(_))) {
+        return Err("a working folder named with a lone surrogate");
     }
     Ok(Some(Given {
         brief: brief.clone(),
@@ -137,7 +157,9 @@ fn printed(given: &Given, block: &str) -> Vec<u8> {
     let Some(tool) = &given.tool else {
         return format!("{block}\n").into_bytes();
     };
-    let prompt = PyValue::Str(format!("{}\n\n{block}", given.brief));
+    let mut points = given.brief.code_points().unwrap_or_default();
+    points.extend(format!("\n\n{block}").chars().map(u32::from));
+    let prompt = PyValue::from_code_points(points);
     let updated = tool
         .input
         .iter()
@@ -160,11 +182,12 @@ fn printed(given: &Given, block: &str) -> Vec<u8> {
 }
 
 /// The tool input's `subagent_type` when it is text.
-fn subagent_type(tool: &Tool) -> Option<&str> {
+fn subagent_type(tool: &Tool) -> Option<&PyValue> {
     tool.input
         .iter()
         .find(|(key, _)| key == "subagent_type")
-        .and_then(|(_, value)| value.as_text())
+        .map(|(_, value)| value)
+        .filter(|value| matches!(value, PyValue::Str(_) | PyValue::LoneStr(_)))
 }
 
 /// `_signal_log`: the hook log entry of a signal.
@@ -187,24 +210,29 @@ fn entry(
         ("possible", count(possible)),
         (
             "subagent_type",
-            subagent_type.map_or(Json::Null, |kind| Json::Str(kind.to_owned())),
+            match subagent_type {
+                Some(PyValue::LoneStr(points)) => Json::Lone(points.clone()),
+                Some(kind) => Json::Str(kind.as_text().unwrap_or_default().to_owned()),
+                None => Json::Null,
+            },
         ),
-        ("words", count(mem_core::py::word_count(&given.brief))),
+        ("words", count(mem_core::py::word_count(&given.text()))),
     ]
 }
 
 /// Whether the brief, the block or the logged subagent type holds what Python holds differently, or what it prints in
-/// the encoding of its standard output (without `--hook`, a block that is not ASCII).
-fn held_differently(given: &Given, block: &str) -> bool {
+/// the encoding of its standard output (without `--hook`, a block that is not ASCII unless that is UTF-8).
+fn held_differently(given: &Given, block: &str, utf8_out: bool) -> bool {
     let kind = given
         .tool
         .as_ref()
-        .and_then(|tool| subagent_type(tool))
+        .and_then(subagent_type)
+        .and_then(PyValue::as_text)
         .unwrap_or_default();
-    has_stand_in(&given.brief)
+    has_stand_in(&given.text())
         || has_stand_in(block)
         || has_stand_in(kind)
-        || (given.tool.is_none() && !block.is_ascii())
+        || (given.tool.is_none() && !block.is_ascii() && !utf8_out)
 }
 
 /// Whether `text` holds a stand-in character of an invalid file-name byte, which Python holds as a lone surrogate.
@@ -226,8 +254,16 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     }
     let started = Instant::now();
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    let text = stdin::stream_text(bytes, &env)
+    let held = stdin::stream_held(bytes, &env)
         .or_unported("standard input this port does not decode as Python does")?;
+    let text = match held {
+        Held::Text(text) => text,
+        Held::Undecodable => return Ok(0), // `sys.stdin` raises; the hook never fails and says nothing
+        Held::Escaped(points) if hook => {
+            stdin::json_text(&points).or_unported("a lone surrogate after a backslash")?
+        }
+        Held::Escaped(points) => stdin::lossy(&points),
+    };
     let given = given(hook, text).map_err(|why| Deferral::new(Kind::Unported, why))?;
     let Some(given) = given else {
         return Ok(0);
@@ -247,7 +283,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             store: store.as_deref(),
             today: &today(&env),
         },
-        &given.brief,
+        &given.text(),
     )
     .map_err(|why| Deferral::new(Kind::Unported, why.0))?;
     let block = signal::text(&strong, &possible);
@@ -256,7 +292,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     } else {
         printed(&given, &block)
     };
-    if held_differently(&given, &block) {
+    if held_differently(&given, &block, stdin::prints_utf8(&env)) {
         return cli::unported("text Python holds differently from this port");
     }
     if let Some(tool) = &given.tool {
@@ -270,7 +306,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, Given, PyValue, Tool, command, given, parse, plan, printed};
+    use super::{Asked, Given, PyValue, Tool, command, given, parse, plan, printed, subagent_type};
     use clap::error::ErrorKind;
     use std::ffi::OsString;
 
@@ -311,7 +347,7 @@ mod tests {
         assert_eq!(
             given(false, " x\n".to_owned()),
             Ok(Some(Given {
-                brief: " x\n".to_owned(),
+                brief: PyValue::Str(" x\n".to_owned()),
                 tool: None
             }))
         );
@@ -320,7 +356,7 @@ mod tests {
             hook(r#"{"tool_name": "Agent", "cwd": "/w", "tool_input": {"prompt": "p", "n": 1}}"#)
                 .expect("read")
                 .expect("a brief");
-        assert_eq!(found.brief, "p");
+        assert_eq!(found.brief, PyValue::Str("p".to_owned()));
         assert_eq!(
             found.tool,
             Some(Tool {
@@ -348,8 +384,32 @@ mod tests {
         ] {
             assert_eq!(hook(json), Ok(None), "{json}");
         }
-        assert!(hook(r#"{"tool_name": "Agent", "tool_input": {"prompt": "\ud800"}}"#).is_err());
         assert_eq!(hook("NaN"), Ok(None));
+    }
+
+    #[test]
+    fn a_lone_surrogate_and_a_huge_integer_are_held_and_printed_as_python_prints_them() {
+        let found = hook(&format!(
+            r#"{{"tool_name": "Agent", "tool_input": {{"prompt": "a\ud800 b", "n": {}, "subagent_type": "\udcff"}}}}"#,
+            "9".repeat(50)
+        ))
+        .expect("read")
+        .expect("a brief");
+        assert_eq!(found.text(), "a\u{fffd} b");
+        let tool = found.tool.as_ref().expect("a tool");
+        assert_eq!(subagent_type(tool), Some(&PyValue::LoneStr(vec![0xdcff])));
+        assert_eq!(
+            String::from_utf8(printed(&found, "B")).expect("text"),
+            format!(
+                "{{\"hookSpecificOutput\": {{\"hookEventName\": \"PreToolUse\", \"updatedInput\": {{\"prompt\": \
+                 \"a\\ud800 b\\n\\nB\", \"n\": {}, \"subagent_type\": \"\\udcff\"}}}}}}\n",
+                "9".repeat(50)
+            )
+        );
+        assert!(
+            hook(r#"{"tool_name": "Agent", "cwd": "\udcff", "tool_input": {"prompt": "p"}}"#)
+                .is_err()
+        );
     }
 
     #[test]

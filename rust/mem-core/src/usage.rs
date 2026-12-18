@@ -17,6 +17,8 @@ pub enum Json {
     Bool(bool),
     Int(i64),
     Str(String),
+    /// A text held as code points because a lone surrogate is among them (a Rust string cannot hold one).
+    Lone(Vec<u32>),
     List(Vec<Json>),
     /// An object; the keys keep the order given, as a Python dict does.
     Obj(Vec<(String, Json)>),
@@ -35,6 +37,7 @@ impl Json {
                 let _ = write!(out, "{n}");
             }
             Json::Str(text) => write_string(out, text),
+            Json::Lone(points) => py_json::write_code_points(out, points),
             Json::List(items) => {
                 out.push('[');
                 for (i, item) in items.iter().enumerate() {
