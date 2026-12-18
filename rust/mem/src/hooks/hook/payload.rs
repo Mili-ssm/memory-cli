@@ -148,10 +148,7 @@ mod tests {
         assert_eq!(with("").as_deref(), Some(current));
         assert_eq!(with(&format!("{folder}/")).as_deref(), Some(here.path()));
         assert_eq!(with(&format!("{folder}/.")).as_deref(), Some(here.path()));
-        assert_eq!(
-            with(&format!("{folder}//./")).as_deref(),
-            Some(here.path())
-        );
+        assert_eq!(with(&format!("{folder}//./")).as_deref(), Some(here.path()));
         assert_eq!(project_folder(None, current).as_deref(), Some(current));
     }
 }
