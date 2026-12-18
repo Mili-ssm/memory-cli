@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -31,26 +32,45 @@ pub struct Captured {
     /// What the child wrote to standard error (the Codex runner only asks whether there was any).
     pub stderr: Vec<u8>,
     pub timed_out: bool,
+    /// A pipe passed its cap (`Caps`): the tree was killed and the bytes read up to the cap come back.
+    pub over_cap: bool,
     pub code: Option<i32>,
     /// The signal that ended the child (Unix; Python shows it as a negative return code).
     pub signal: Option<i32>,
 }
 
+/// The most bytes kept of each pipe; a child that writes more is killed (`run_captured_capped`).
+#[derive(Debug, Clone, Copy)]
+pub struct Caps {
+    pub stdout: usize,
+    pub stderr: usize,
+}
+
 enum Wait {
     Exited(ExitStatus),
     TimedOut,
+    OverCap,
 }
 
 struct Reader {
     handle: JoinHandle<()>,
     bytes: Arc<Mutex<Vec<u8>>>,
+    over: Arc<AtomicBool>,
 }
 
 impl Reader {
     /// Reads `source` to its end into a shared buffer; `keep = false` discards what it reads.
-    fn start(mut source: impl Read + Send + 'static, keep: bool) -> Self {
+    #[cfg(test)]
+    fn start(source: impl Read + Send + 'static, keep: bool) -> Self {
+        Self::bounded(source, keep, usize::MAX)
+    }
+
+    /// As `start`, but a pipe that holds more than `cap` bytes keeps the first `cap`, sets the flag and is closed.
+    fn bounded(mut source: impl Read + Send + 'static, keep: bool, cap: usize) -> Self {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&bytes);
+        let over = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&over);
         let handle = thread::spawn(move || {
             let mut chunk = [0_u8; 8192];
             loop {
@@ -61,13 +81,27 @@ impl Reader {
                     Err(_) => break,
                 };
                 if keep {
-                    sink.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .extend_from_slice(&chunk[..read]);
+                    let mut held = sink
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let room = cap.saturating_sub(held.len());
+                    held.extend_from_slice(&chunk[..read.min(room)]);
+                    if read > room {
+                        flag.store(true, Ordering::SeqCst);
+                        break;
+                    }
                 }
             }
         });
-        Self { handle, bytes }
+        Self {
+            handle,
+            bytes,
+            over,
+        }
+    }
+
+    fn over_cap(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
     }
 
     fn snapshot(&self) -> Vec<u8> {
@@ -97,6 +131,30 @@ pub fn run_captured(
     timeout: Duration,
     clock: &dyn Fn() -> Instant,
 ) -> io::Result<Captured> {
+    let unbounded = Caps {
+        stdout: usize::MAX,
+        stderr: usize::MAX,
+    };
+    run_captured_capped(cmd, cwd, env, stdin, timeout, clock, unbounded)
+}
+
+/// `run_captured` that kills the tree as soon as standard output passes `caps.stdout` bytes or standard error
+/// passes `caps.stderr` (`Captured::over_cap`), so a child cannot fill the memory.
+///
+/// # Errors
+/// As `run_captured`.
+///
+/// # Panics
+/// Never: the pipes it takes were requested piped.
+pub fn run_captured_capped(
+    cmd: &[String],
+    cwd: &Path,
+    env: &HashMap<String, String>,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+    clock: &dyn Fn() -> Instant,
+    caps: Caps,
+) -> io::Result<Captured> {
     let Some((program, args)) = cmd.split_first() else {
         return Err(io::Error::other("an empty command"));
     };
@@ -115,8 +173,16 @@ pub fn run_captured(
         .stderr(Stdio::piped());
     let deadline = clock() + timeout;
     let mut child = processes::spawn_detached(&mut command)?;
-    let out = Reader::start(child.stdout.take().expect("piped stdout"), true);
-    let err = Reader::start(child.stderr.take().expect("piped stderr"), true);
+    let out = Reader::bounded(
+        child.stdout.take().expect("piped stdout"),
+        true,
+        caps.stdout,
+    );
+    let err = Reader::bounded(
+        child.stderr.take().expect("piped stderr"),
+        true,
+        caps.stderr,
+    );
     if let (Some(mut pipe), Some(bytes)) = (child.stdin.take(), stdin) {
         let bytes = bytes.to_vec();
         // a child that exits without reading closes the pipe: the write error is its business, as in `communicate`
@@ -129,10 +195,12 @@ pub fn run_captured(
             stdout: out.snapshot(),
             stderr: err.snapshot(),
             timed_out: false,
+            over_cap: out.over_cap() || err.over_cap(),
             code: status.code(),
             signal: signal_of(status),
         }),
-        Ok(Wait::TimedOut) => timed_out(&mut child, [&out, &err], clock),
+        Ok(Wait::TimedOut) => timed_out(&mut child, [&out, &err], clock, false),
+        Ok(Wait::OverCap) => timed_out(&mut child, [&out, &err], clock, true),
         Err(error) => {
             kill_and_reap(&mut child);
             Err(error)
@@ -158,6 +226,9 @@ fn wait_all(
     clock: &dyn Fn() -> Instant,
 ) -> io::Result<Wait> {
     loop {
+        if readers.iter().any(|reader| reader.over_cap()) {
+            return Ok(Wait::OverCap);
+        }
         let piped = readers.iter().all(|reader| reader.handle.is_finished());
         if piped && let Some(status) = child.try_wait()? {
             return Ok(Wait::Exited(status));
@@ -175,6 +246,7 @@ fn timed_out(
     child: &mut Child,
     readers: [&Reader; 2],
     clock: &dyn Fn() -> Instant,
+    over_cap: bool,
 ) -> io::Result<Captured> {
     let killed = processes::kill_tree(child, false);
     let drained = drain_after(killed, || drain(readers, clock));
@@ -183,7 +255,8 @@ fn timed_out(
     Ok(Captured {
         stdout: readers[0].snapshot(),
         stderr: readers[1].snapshot(),
-        timed_out: true,
+        timed_out: !over_cap,
+        over_cap,
         code: status.and_then(|status| status.code()),
         signal: status.and_then(signal_of),
     })
@@ -255,7 +328,7 @@ mod tests {
             Ok(b"cd".to_vec()),
         ]);
         let reader = Reader::start(source, true);
-        let Reader { handle, bytes } = reader;
+        let Reader { handle, bytes, .. } = reader;
         handle.join().unwrap();
         assert_eq!(*bytes.lock().unwrap(), b"abcd");
     }
