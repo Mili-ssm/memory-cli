@@ -11,27 +11,22 @@ message and no write.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import pytest
 from parity import driver_world as dw
 from parity import synthesize_run_world as sw
+from parity.synthesize_run_world import Pair, assert_answered_by_rust, compare
 from support import process_mode
+from support.executables import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
 pytestmark = pytest.mark.slow
-
-
-class Pair(NamedTuple):
-    py: sw.World
-    rs: sw.World
-    py_out: dw.Outcome
-    rs_out: dw.Outcome
-    shown: dict
 
 
 @pytest.fixture(scope="module")
@@ -42,54 +37,6 @@ def tools(tmp_path_factory) -> dw.Install:
         if process_mode.rust() or os.environ.get("CI"):
             raise
         pytest.skip(f"the Rust binary or the launcher is not available: {exc}")
-
-
-def assert_same(py_snap: dict, rs_snap: dict, same_err: bool) -> None:
-    """Every part of the two snapshots is equal; with `same_err` false (a crash: Python prints a traceback, Rust one
-    line) the outcome is compared without its stderr."""
-    if not same_err:
-        py_snap, rs_snap = ({**each, "outcome": each["outcome"][:2]} for each in (py_snap, rs_snap))
-    for part, py_part in py_snap.items():
-        rs_part = rs_snap[part]
-        if isinstance(py_part, dict):
-            for name in sorted(py_part.keys() | rs_part.keys()):
-                assert py_part.get(name) == rs_part.get(name), f"{part}: {name}"
-        assert py_part == rs_part, (part, py_part, rs_part)
-
-
-def assert_answered_by_rust(py: sw.World, rs: sw.World) -> None:
-    """The Rust binary answered the Rust world and no Python driver ran in it, while the Python world did start its
-    Python driver: the log of Python starts works, so an empty one in the Rust world means no hand-over."""
-    assert py.python_drivers, "the log of Python starts shows no Python driver in the Python world"
-    assert rs.native_drivers and not rs.deferred_to_python
-    if rs.fake.calls:  # a session of the fake `claude` is a logged Python start: the full proof
-        assert dw.ran_natively(rs)
-
-
-def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
-    tmp_path: Path,
-    tools: dw.Install,
-    *args: str,
-    steps: Sequence[dict] = (),
-    default: dict | None = None,
-    notes: dict[str, int] | None = None,
-    setup: Callable[[sw.World], None] | None = None,
-    env: dict[str, str] | Callable[[sw.World], dict[str, str]] | None = None,
-    same_err: bool = True,
-) -> Pair:
-    """One run on two identical worlds; the whole snapshot of each must be equal, and the Rust side must have been
-    answered by the binary, no Python driver."""
-    py, rs = sw.both(tmp_path, tools, notes)
-    outs = []
-    for each in (py, rs):
-        if setup is not None:
-            setup(each)
-        each.fake.plan(*steps, default=default)
-        outs.append(each.start(*args, env=env(each) if callable(env) else env))
-    py_snap, rs_snap = sw.snapshot(py, outs[0]), sw.snapshot(rs, outs[1])
-    assert_same(py_snap, rs_snap, same_err)
-    assert_answered_by_rust(py, rs)
-    return Pair(py, rs, outs[0], outs[1], rs_snap)
 
 
 def compare_run(
@@ -464,21 +411,11 @@ def test_a_run_needs_a_claude_binary(tmp_path, tools):
     )
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ("--topic", "demo"),
-        ("--backfill",),
-        ("--backfill", "s:demo"),
-        ("--self-check",),
-    ],
-    ids=["references", "backfill", "backfill-handle", "self-check"],
-)
-def test_what_this_half_does_not_serve_is_refused_and_writes_nothing(tmp_path, tools, args):
+def test_self_check_is_refused_and_writes_nothing(tmp_path, tools):
     _, rs = sw.both(tmp_path, tools)
     rs.fake.plan(default={"never": True})
     before = sw.snapshot(rs)
-    out = rs.run(*args, "--store", str(rs.store), "--claude", str(rs.fake.binary))
+    out = rs.run("--self-check", "--store", str(rs.store), "--claude", str(rs.fake.binary))
     assert out.code == 2 and "not served" in out.err and not out.out
     assert sw.snapshot(rs) == before and rs.fake.calls == []
 
@@ -501,3 +438,135 @@ def test_a_budget_that_is_no_number_is_a_usage_error(tmp_path, tools):
         ("--budget", "'x'"),
         same_err=False,
     )
+
+
+def refs(*steps: dict, **given: object) -> Pair:
+    """A topic written with a synthesis whose sources are notes, then the reference step."""
+    return compare(
+        given.pop("tmp_path"),  # pyright: ignore[reportArgumentType]
+        given.pop("tools"),  # pyright: ignore[reportArgumentType]
+        "--topic",
+        "demo",
+        "--references",
+        *given.pop("args", ()),  # pyright: ignore[reportGeneralTypeIssues]
+        steps=[sw.writer(text=sw.SOURCED, extra=sw.NOTE_FOR_WRITER), sw.checker(), *steps],
+        **given,  # pyright: ignore[reportArgumentType]
+    )
+
+
+def test_the_reference_step_adds_references_and_marks_the_parts_done(tmp_path, tools):
+    pair = refs(sw.references(), tmp_path=tmp_path, tools=tools)
+    row = table_rows(pair)[0]
+    assert pair.rs_out.code == 0 and len(pair.rs.fake.calls) == 3
+    assert row[:2] == ["demo", "2"] and row[-1] == "ok"
+    assert (pair.rs.state / sw.DONE_LIST).is_file()
+    assert "[n0]" in (pair.rs.store / "syntheses" / "demo.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("name", "step"),
+    [
+        ("nothing", sw.references("nothing")),
+        ("none", sw.references(f"alpha | 1 | none\nbeta | 1 | {sw.TARGET}")),
+        ("unreadable", sw.references(f"alpha | 1 | {sw.TARGET}\nwhat is this")),
+        ("repeated", sw.references(f"alpha | 1 | {sw.TARGET}\nalpha | 1 | {sw.TARGET}")),
+        ("refused", sw.references("alpha | 1 | ../knowledge/notes/zzz.md")),
+        ("wrong-part", sw.references(f"zeta | 1 | {sw.TARGET}")),
+        ("no-line", sw.references("I could not tell.")),
+        ("error", sw.references(error=True)),
+        ("no-result", {"silent": True}),
+        ("not-text", sw.references(["alpha"])),
+    ],
+)
+def test_the_reference_session_answers_are_read_as_python_reads_them(tmp_path, tools, name, step):
+    pair = refs(step, tmp_path=tmp_path, tools=tools)
+    assert len(pair.rs.fake.calls) == 3, name
+
+
+def test_a_budget_the_loop_leaves_short_adds_no_references(tmp_path, tools):
+    pair = refs(sw.references(), tmp_path=tmp_path, tools=tools, args=("--budget", "0.1"))
+    assert "references not added: budget spent" in table_rows(pair)[0][-1]
+    assert len(pair.rs.fake.calls) == 2
+
+
+def test_a_done_list_that_cannot_be_saved_is_logged_and_the_topic_passes(tmp_path, tools):
+    def block(each: sw.World) -> None:
+        each.state.mkdir(parents=True, exist_ok=True)
+        (each.state / sw.DONE_LIST).write_text("not json", encoding="utf-8", newline="\n")
+
+    pair = refs(sw.references(), tmp_path=tmp_path, tools=tools, setup=block)
+    assert "done list not saved" in (
+        next(pair.rs.state.glob("synthesize-*")) / "log.txt"
+    ).read_text(encoding="utf-8")
+
+
+SESSION_PID = "session.pid"
+# The fake session records its own pid in its folder, then sleeps: only a kill from the driver ends it early.
+SLEEPING = {
+    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)",
+}
+
+
+def session_pid(each: sw.World) -> int:
+    for found in each.state.glob(f"synthesize-*/*/work/{SESSION_PID}"):
+        if text := found.read_text(encoding="utf-8"):
+            return int(text)
+    return 0
+
+
+def interrupted(each: sw.World, sig: int, *steps: dict) -> tuple[dw.Signalled, dict]:
+    """A run signalled once its sleeping session is up, and what it left: the run folder (no session pid file), the
+    store and its history (the closing commit never happens)."""
+    each.fake.plan(*steps, default=SLEEPING)
+    args = ("--topic", "demo", "--no-references", "--store", str(each.store))
+    ended, cleanup = dw.signal_run(
+        each, (*args, "--claude", str(each.fake.binary)), sig, lambda: session_pid(each)
+    )
+    try:
+        left = sw.snapshot(each)
+        for name in [n for n in left["state"] if n.endswith(SESSION_PID)]:
+            del left["state"][name]
+        left.pop("calls")
+    finally:
+        cleanup()
+    return ended, left
+
+
+@pytest.mark.skipif(
+    WINDOWS, reason="a POSIX signal; the console events are covered by the unit tests"
+)
+@pytest.mark.parametrize(
+    "steps",
+    [(), (sw.writer(), sw.checker(sw.ONE_CLAIM), sw.fixer(also_beta=True))],
+    ids=["writer", "fixer"],
+)
+def test_an_interrupted_run_leaves_what_python_leaves(tmp_path, tools, steps):
+    """SIGINT in the writer's session, and in the fixer's (with the checker's report naming one part): the session is
+    gone, the next topic never starts, no closing commit and no table; Python dies by the signal, Rust exits 130."""
+    py, rs = sw.both(tmp_path, tools)
+    ended_py, left_py = interrupted(py, signal.SIGINT, *steps)
+    ended_rs, left_rs = interrupted(rs, signal.SIGINT, *steps)
+    assert not rs.deferred_to_python
+    assert ended_py.session_gone and ended_rs.session_gone
+    assert ended_py.code in {130, -signal.SIGINT} and ended_rs.code == 130
+    assert left_rs == left_py
+    assert "after" not in " ".join(rs.history()) and "table" not in left_rs
+
+
+@pytest.mark.skipif(WINDOWS, reason="a POSIX signal")
+@pytest.mark.parametrize(("name", "code"), [("SIGINT", 130), ("SIGTERM", 143), ("SIGHUP", 129)])
+def test_the_rust_driver_ends_its_session_on_each_signal(tmp_path, tools, name, code):
+    """Python dies at once on SIGTERM and SIGHUP and leaves the session running; the Rust driver ends it, and the
+    topic after the interrupted one is not started."""
+    _, rs = sw.both(tmp_path, tools)
+    rs.fake.plan(default=SLEEPING)
+    args = ("--topic", "a", "--topic", "b", "--no-references", "--store", str(rs.store))
+    ended, cleanup = dw.signal_run(
+        rs, (*args, "--claude", str(rs.fake.binary)), getattr(signal, name), lambda: session_pid(rs)
+    )
+    try:
+        assert (ended.code, ended.session_gone) == (code, True)
+        assert len(rs.fake.calls) == 1 and not (rs.store / "syntheses" / "b.md").exists()
+        assert not any("after" in line for line in rs.history())
+    finally:
+        cleanup()

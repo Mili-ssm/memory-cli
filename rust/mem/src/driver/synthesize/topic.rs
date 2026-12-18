@@ -3,6 +3,7 @@
 
 use super::lean::{Done, lean_loop};
 use super::pipeline::{self, Ask, Context, NOT_GIVEN, read_text};
+use super::references::{self, Entries, interrupted, keyboard_interrupt};
 use crate::driver::Step;
 use crate::driver::mem_child::git_init;
 use crate::driver::paths::make_dir;
@@ -11,7 +12,9 @@ use mem_core::headless::NO_COST;
 use mem_core::py::{self, PyError};
 use mem_core::synthesize::summary::Summary;
 use mem_core::synthesize::table::MemCheck;
-use mem_core::synthesize::topics::{TopicRow, attach_lines, count_parts, new_row, part_of};
+use mem_core::synthesize::topics::{
+    ESTIMATE_PER_BACKFILL, TopicRow, attach_lines, count_parts, new_row, part_of, reference_status,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +39,9 @@ struct Topic<'a> {
     budget: f64,
     row: TopicRow,
     sessions: Vec<Summary>,
+    references: bool,
+    /// The cost of the reference step, which has no summary of its own.
+    ref_cost: f64,
 }
 
 impl Topic<'_> {
@@ -69,7 +75,64 @@ impl Topic<'_> {
         self.row.parts = count_parts(&read_text(&self.synthesis())?);
         let checked = self.ctx.mem().call(&["check"])?;
         self.row.mem_check = MemCheck::Exit(checked.code);
+        if self.references {
+            self.ref_cost = self.add_topic_references()?;
+        }
         Ok(())
+    }
+
+    /// `add_topic_references`: the reference step after a successful topic, its figures in the row; returns its cost.
+    /// A step that did not run or did not finish leaves the topic a pass (`ok, references not added: ...`); the one
+    /// failure is a `mem check` that no longer exits 0 after references were written. A success is marked in the done
+    /// list as `--backfill` marks it; a failure is not, so a later `--backfill` sends the synthesis.
+    fn add_topic_references(&mut self) -> Step<f64> {
+        let budget = self.left();
+        if budget < ESTIMATE_PER_BACKFILL {
+            // a session capped below its usual cost only spends
+            "ok, references not added: budget spent".clone_into(&mut self.row.status);
+            return Ok(0.0);
+        }
+        let mut done = Entries::new();
+        let root = self.base.join("references");
+        let result =
+            match references::add_references(self.ctx, (&root, self.name), budget, &mut done) {
+                Ok(result) => result,
+                Err(error) if interrupted() => return Err(error),
+                Err(error) => {
+                    self.row.status = clipped(&format!(
+                        "ok, references not added: {}: {}",
+                        error.name, error.message
+                    ));
+                    return Ok(0.0);
+                }
+            };
+        let Some(result) = result else {
+            return Ok(0.0);
+        };
+        self.row.refs = result.applied;
+        self.row.refs_refused = result.refused;
+        self.row.refs_none = result.none;
+        self.row.mem_check = result.mem_check;
+        if let Some(status) = reference_status(&result, self.name) {
+            self.row.status = status;
+        } else if !done.is_empty() {
+            self.save_done(&done)?;
+        }
+        Ok(result.cost)
+    }
+
+    /// `_save_done_list`: the references are applied; a list that cannot be saved is only logged, and the next
+    /// `--backfill` asks again.
+    fn save_done(&self, done: &Entries) -> Step<()> {
+        let store = mem_core::files::resolve(&self.ctx.store);
+        match references::save_done(&self.ctx.done_file, &store, self.name, done) {
+            Ok(()) => Ok(()),
+            Err(error) if interrupted() => Err(error),
+            Err(error) => self.ctx.log(&format!(
+                "{}: done list not saved: {}",
+                self.name, error.message
+            )),
+        }
     }
 
     /// `_write`: the writer session; its answer, or `None` when the topic stopped (the status says why).
@@ -191,7 +254,7 @@ impl Topic<'_> {
 
     /// `_close`: the cost, the parts when none were counted, one log line per session.
     fn close(&mut self) -> Step<()> {
-        self.row.cost = self.sessions.iter().fold(0.0, |total, s| total + s.cost);
+        self.row.cost = self.sessions.iter().fold(0.0, |total, s| total + s.cost) + self.ref_cost;
         if self.synthesis().is_file() && self.row.parts == 0 {
             self.row.parts = count_parts(&read_text(&self.synthesis())?);
         }
@@ -217,7 +280,12 @@ impl Topic<'_> {
 /// # Errors
 /// What Python lets out of `execute`: the run folder of the topic cannot be made, or `git init` fails, or the log
 /// cannot be written.
-pub(super) fn run_topic(ctx: &Context, root: &Path, topic: &str, budget: f64) -> Step<TopicRow> {
+pub(super) fn run_topic(
+    ctx: &Context,
+    root: &Path,
+    topic: &str,
+    (budget, references): (f64, bool),
+) -> Step<TopicRow> {
     let base = root.join(topic);
     let work = base.join("work");
     fs::create_dir_all(&base).ok();
@@ -230,8 +298,15 @@ pub(super) fn run_topic(ctx: &Context, root: &Path, topic: &str, budget: f64) ->
         budget,
         row: new_row(topic, "ok"),
         sessions: Vec::new(),
+        references,
+        ref_cost: 0.0,
     };
     if let Err(error) = run.steps() {
+        if interrupted() {
+            // not a failure of this topic, and no other topic follows: the run unwinds (Python's `finally` still closes)
+            run.close()?;
+            return Err(keyboard_interrupt());
+        }
         run.row.status = failure(&error);
     }
     run.close()?;

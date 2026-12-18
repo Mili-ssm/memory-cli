@@ -78,6 +78,19 @@ impl Mem<'_> {
         self.call_unless(args, input, interrupt::check, sleep)
     }
 
+    /// [`Mem::call_with`] that no pending interrupt cuts short: a step that has begun and must be completed (the
+    /// put-back of the scope guard) or that Python runs in a `finally` (the `mem check` after a backfill session).
+    ///
+    /// # Errors
+    /// `OSError: mem could not run` when the binary cannot start.
+    pub(crate) fn call_finishing(
+        &self,
+        args: &[&str],
+        input: Option<&str>,
+    ) -> Result<Done, PyError> {
+        self.call_unless(args, input, || Ok(()), sleep)
+    }
+
     /// No child starts once `check` fails, a retry included. It is asked after the child too: Ctrl+C at a terminal
     /// reaches the child as well, and its exit is then no failure of the run.
     fn call_unless(

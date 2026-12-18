@@ -3,17 +3,22 @@
 //! the parts it reported. One model session per step, one spend ledger for the whole run.
 //!
 //! Served: the topic forms (`--topic`, the topics `mem curate --notes` lists, `--budget`, `--dry-run`, `--store`,
-//! `--claude`, `--runner`) with `--no-references`. Not served yet, each ended with a message and exit 2 before
-//! anything is written: `--backfill`, `--self-check`, and a run that does not pass `--no-references` (its last step
-//! adds references with a read-only session).
+//! `--claude`, `--runner`, `--no-references`) with their reference step, and `--backfill`. Not served yet, ended with a
+//! message and exit 2 before anything is written: `--self-check`.
+//!
+//! A real run installs the interrupt handlers (`mem_core::platform::interrupt`): the session and the `mem` call in
+//! progress stop, the run is not counted as a failure of its topic, nothing after the step starts, and the exit code is
+//! 128 plus the signal.
 //!
 //! A model's answer, its files and its report are untrusted: an odd one gives what Python gives (a failed topic, a
 //! row in the table), never a panic.
 
+mod backfill;
 mod cli;
 mod guard;
 mod lean;
 mod pipeline;
+mod references;
 mod run;
 mod topic;
 
@@ -50,7 +55,10 @@ pub fn answer(args: &[OsString], env: &Env) -> i32 {
     let Some(store) = store_of(&args, env) else {
         return EXIT_USAGE;
     };
-    run::topics(&args, &store, env)
+    match &args.backfill {
+        Some(handles) => backfill::run(&args, handles, &store, env),
+        None => run::topics(&args, &store, env),
+    }
 }
 
 fn codex_refused(args: &cli::Args, env: &Env) -> Option<i32> {

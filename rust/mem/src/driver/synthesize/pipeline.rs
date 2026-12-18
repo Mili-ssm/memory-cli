@@ -22,6 +22,8 @@ pub(super) const CHEAP: &str = "high";
 const SESSION_TIMEOUT: Duration = Duration::from_mins(25);
 const CHECKER: &str = include_str!("../../../../../memory_cli/synthesize/briefs/checker-brief.md");
 const FIXER: &str = include_str!("../../../../../memory_cli/synthesize/briefs/fixer-brief.md");
+const BACKFILL: &str =
+    include_str!("../../../../../memory_cli/synthesize/briefs/backfill-brief.md");
 
 /// The `mem` subcommands a background session may run, one `Bash(mem <sub>*)` rule each (`MEM_ALLOWED`).
 const MEM_ALLOWED: [&str; 12] = [
@@ -52,6 +54,8 @@ pub(super) struct Context {
     pub plugin: Option<PathBuf>,
     pub settings: PathBuf,
     pub log: PathBuf,
+    /// The done list of the reference step (`backfill.done_file`).
+    pub done_file: PathBuf,
 }
 
 impl Context {
@@ -201,13 +205,17 @@ fn placeholders(text: &str) -> Vec<&str> {
     found
 }
 
-/// `brief(name, **values)`: the checker's or the fixer's brief with `{KEY}` replaced, in the order Python replaces
+/// `brief(name, **values)`: the checker's, the fixer's or the backfill's brief with `{KEY}` replaced, in the order Python replaces
 /// them (the given values, then `SKILL_FILE`, `PARTS` and `UNITS_FILE` where not given).
 ///
 /// # Errors
 /// `AssertionError` when a placeholder is left, which a model's text in a value can cause.
 pub(super) fn brief(name: &str, skill: Option<&Path>, given: &[(&str, &str)]) -> Step<String> {
-    let mut text = py::universal_newlines(if name == "checker" { CHECKER } else { FIXER });
+    let mut text = py::universal_newlines(match name {
+        "checker" => CHECKER,
+        "backfill" => BACKFILL,
+        _ => FIXER,
+    });
     let skill = skill.map_or_else(
         || NOT_GIVEN.to_owned(),
         |path| path.to_string_lossy().into_owned(),

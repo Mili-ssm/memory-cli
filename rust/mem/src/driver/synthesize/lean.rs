@@ -118,7 +118,7 @@ fn count(number: &mem_core::synthesize::sections::Number) -> usize {
 
 /// `_record_refs_result`'s `REFS_TOTAL.findall`: the (added, removed, refused) of a `s:<handle>: added A, removed R,
 /// refused F` line.
-fn refs_total(line: &str) -> Option<(usize, usize, usize)> {
+pub(super) fn refs_total(line: &str) -> Option<(usize, usize, usize)> {
     let rest = line.strip_prefix("s:")?;
     let (word, tail) = rest.split_at(rest.find(py::is_space)?);
     word.strip_suffix(':').filter(|name| !name.is_empty())?;

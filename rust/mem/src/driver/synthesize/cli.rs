@@ -1,5 +1,5 @@
-//! The command line of `mem-synthesize` (`_parser`, `_check_args`): the options, and the forms this build does not
-//! serve (`--backfill`, `--self-check`, a run with the reference step), each refused with a message and exit 2.
+//! The command line of `mem-synthesize` (`_parser`, `_check_args`): the options, and the form this build does not
+//! serve (`--self-check`), refused with a message and exit 2.
 
 use super::NAME;
 use crate::driver::{EXIT_USAGE, refuse};
@@ -12,6 +12,8 @@ const DEFAULT_BUDGET: f64 = 3.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Args {
+    /// `--backfill`'s handles; `None` without the option.
+    pub backfill: Option<Vec<String>>,
     pub topics: Vec<String>,
     pub budget: f64,
     pub references: bool,
@@ -110,11 +112,12 @@ fn checked(found: &ArgMatches) -> Result<Args, String> {
     if flag("self_check") {
         return Err("--self-check is not served by this build yet".into());
     }
-    if backfill {
-        return Err("--backfill is not served by this build yet".into());
-    }
     let one = |name: &str| found.get_one::<String>(name).cloned();
     Ok(Args {
+        backfill: found
+            .get_many::<String>("backfill")
+            .map(|each| each.cloned().collect())
+            .or_else(|| backfill.then(Vec::new)),
         topics,
         budget: found
             .get_one::<f64>("budget")
@@ -175,11 +178,30 @@ mod tests {
     }
 
     #[test]
+    fn backfill_takes_its_handles_and_no_topic_form() {
+        for (case, want) in [
+            (&["--backfill"][..], Some(vec![])),
+            (&["--backfill", "s:x", "y"], Some(vec!["s:x", "y"])),
+            (&["--topic", "a"], None),
+        ] {
+            let Parsed::Run(args) = parse(&argv(case)) else {
+                panic!("a run: {case:?}");
+            };
+            let want = want.map(|each: Vec<&str>| each.into_iter().map(str::to_owned).collect());
+            assert_eq!(args.backfill, want, "{case:?}");
+        }
+        for case in [
+            &["--backfill", "--no-references"][..],
+            &["--backfill", "--topic", "a"],
+        ] {
+            assert!(matches!(parse(&argv(case)), Parsed::Exit(2)), "{case:?}");
+        }
+    }
+
+    #[test]
     fn a_form_this_build_does_not_serve_ends_with_exit_2() {
         for case in [
-            &["--backfill"][..],
-            &["--backfill", "s:x"],
-            &["--self-check"],
+            &["--self-check"][..],
             &["--backfill", "--topic", "a"],
             &["--bogus"],
             &["--budget", "x"],
