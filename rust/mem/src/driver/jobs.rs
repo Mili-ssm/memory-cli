@@ -63,9 +63,20 @@ pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, PyValue)>, Beyond> 
         return Ok(Vec::new());
     };
     Ok(match parse_value_wide(&text)? {
+        Some(found) if non_finite(&found) => return Err(Beyond("a number that is not finite")),
         Some(PyValue::Dict(pairs)) => pairs,
         _ => Vec::new(),
     })
+}
+
+/// Whether `value` holds `NaN` or an infinity: Python reads and compares them, this port leaves such a status to it.
+fn non_finite(value: &PyValue) -> bool {
+    match value {
+        PyValue::Float(f) => !f.is_finite(),
+        PyValue::List(items) => items.iter().any(non_finite),
+        PyValue::Dict(pairs) => pairs.iter().any(|(_, item)| non_finite(item)),
+        _ => false,
+    }
 }
 
 /// `{**status, key: value}`: the key keeps its place, a new one goes last.
@@ -287,7 +298,7 @@ pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PyValue, STATUS_NAME, lock_possible, save_status, stamp};
+    use super::{PyValue, STATUS_NAME, lock_possible, read_status, save_status, stamp};
 
     #[test]
     fn a_time_python_raises_on_is_not_printed() {
@@ -333,5 +344,20 @@ mod tests {
             assert_eq!(written, expected);
             std::fs::remove_file(temp.path().join(STATUS_NAME)).unwrap();
         }
+    }
+
+    #[test]
+    fn a_status_with_a_number_that_is_not_finite_is_left_to_python() {
+        let temp = tempfile::tempdir().unwrap();
+        for text in [
+            r#"{"started": NaN}"#,
+            r#"{"a": [1e400]}"#,
+            r#"{"cost": -Infinity}"#,
+        ] {
+            std::fs::write(temp.path().join(STATUS_NAME), text).unwrap();
+            assert!(read_status(temp.path()).is_err(), "{text}");
+        }
+        std::fs::write(temp.path().join(STATUS_NAME), r#"{"cost": 1.5}"#).unwrap();
+        assert_eq!(read_status(temp.path()).unwrap().len(), 1);
     }
 }
