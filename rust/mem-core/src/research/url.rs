@@ -42,11 +42,19 @@ pub(super) fn port_problem(url: &str) -> Option<&'static str> {
         .then_some("only ports 80 and 443 are fetched")
 }
 
-/// The host a source stands for: the host in lower case without a leading `www.`; `None` when the URL has none.
-/// Two URLs of the same site under different subdomains count as different hosts (stricter nowhere, simpler).
+/// The host a source stands for: the last two labels of the host in lower case, without a trailing dot (an address
+/// is kept whole); `None` when the URL has none. `a.example.org` and `example.org` are one site, and so are two
+/// unrelated sites under `github.io` or `co.uk`: stricter, with no list of public suffixes to keep.
 pub(super) fn site(url: &str) -> Option<String> {
     let host = authority(url, READINGS[1])?.0.to_lowercase();
-    Some(host.strip_prefix("www.").unwrap_or(&host).to_owned())
+    let host = host.trim_end_matches('.');
+    let labels: Vec<&str> = host.split('.').collect();
+    let address =
+        host.starts_with('[') || labels.iter().all(|l| l.bytes().all(|b| b.is_ascii_digit()));
+    if address || labels.len() <= 2 {
+        return Some(host.to_owned());
+    }
+    Some(labels[labels.len() - 2..].join("."))
 }
 
 /// The URL as it is stored: without its fragment, with no white space or control character, at most [`MAX_URL`]
@@ -100,7 +108,17 @@ mod tests {
             Some("example.org")
         );
         assert_eq!(site("no url"), None);
-        assert_ne!(site("https://a.example.org/"), site("https://example.org/"));
+        assert_eq!(site("https://a.example.org/"), site("https://example.org/"));
+        assert_eq!(
+            site("https://example.org./").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(site("https://[::1]/").as_deref(), Some("[::1]"));
+        assert_eq!(site("http://10.0.0.1/").as_deref(), Some("10.0.0.1"));
+        assert_ne!(
+            site("https://a.example.org/"),
+            site("https://a.example.com/")
+        );
     }
 
     #[test]

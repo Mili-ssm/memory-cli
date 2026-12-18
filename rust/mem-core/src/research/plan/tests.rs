@@ -223,6 +223,8 @@ fn a_dispute_needs_two_sources_on_two_different_hosts() {
     for same in [
         ["https://a.example/p", "https://a.example/q"],
         ["https://a.example/p", "https://www.A.example:443/q"],
+        ["https://a.example/p", "https://a.example./q"],
+        ["https://docs.a.example/p", "https://api.a.example/q"],
     ] {
         let (verdicts, pages) = disputes(&same);
         let got = plan(&verdicts, &pages);
