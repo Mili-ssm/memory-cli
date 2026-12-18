@@ -2,16 +2,14 @@
 //! runs and the pruning of old run folders. The status file is an ordered JSON object that a rewrite keeps as Python
 //! would: every key where it was, a new one at the end.
 
-pub(crate) mod json;
-
 use super::{Step, os};
-use json::Json;
 use mem_core::config::local_time;
 use mem_core::files::io_error;
 use mem_core::platform::file_journal::take_run_lock;
 use mem_core::platform::{files, safe_io};
 use mem_core::py::PyError;
-use mem_core::py::json::OnlyPython;
+use mem_core::py::json::Mode;
+use mem_core::py::json::value::{Beyond, PyValue, parse_value_wide};
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -56,93 +54,106 @@ pub(crate) fn cut(text: &str) -> String {
 /// `jobs.read_json(dir / STATUS_NAME)`: the object in the file, empty for a missing, unreadable or other file.
 ///
 /// # Errors
-/// [`OnlyPython`] for a text Python reads and this reader does not.
-pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, Json)>, OnlyPython> {
+/// [`Beyond`] for a text Python reads and this model does not hold (a lone surrogate, nesting past the bound).
+pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, PyValue)>, Beyond> {
     let Some(text) = fs::read(dir.join(STATUS_NAME))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
         return Ok(Vec::new());
     };
-    Ok(match json::parse(&text)? {
-        Some(Json::Obj(pairs)) => pairs,
+    Ok(match parse_value_wide(&text)? {
+        Some(PyValue::Dict(pairs)) => pairs,
         _ => Vec::new(),
     })
 }
 
 /// `{**status, key: value}`: the key keeps its place, a new one goes last.
-pub(crate) fn set(status: &mut Vec<(String, Json)>, key: &str, value: Json) {
+pub(crate) fn set(status: &mut Vec<(String, PyValue)>, key: &str, value: PyValue) {
     match status.iter_mut().find(|(name, _)| name == key) {
         Some(slot) => slot.1 = value,
         None => status.push((key.to_owned(), value)),
     }
 }
 
-/// `State.save_status`: the status file with `changes` merged in; returns the data written.
+/// `json.dumps(value)` as the job files are written: ASCII, the stand-in of an invalid byte as the lone surrogate
+/// Python holds.
+#[must_use]
+pub(crate) fn dumps(value: &PyValue) -> String {
+    value.dumps(Mode::AsciiSurrogateEscape)
+}
+
+/// `save_status`: the status file with `changes` merged in; returns the data written. `keep_null` keeps a `failure`
+/// that is `null` in the file (settle's, `State.save_status`); without it the key is dropped (`core/jobs.py`, for
+/// capture and corroborate).
 ///
 /// # Errors
 /// The folder or the file cannot be written.
 pub(crate) fn save_status(
     dir: &Path,
-    changes: Vec<(&str, Json)>,
-) -> Result<Vec<(String, Json)>, PyError> {
+    changes: Vec<(&str, PyValue)>,
+    keep_null: bool,
+) -> Result<Vec<(String, PyValue)>, PyError> {
     files::private_dir(dir).map_err(|error| io_error(dir, &error))?;
     // the same read as the run's first one succeeded; a text that turned unreadable since reads as no status
     let mut data = read_status(dir).unwrap_or_default();
     for (key, value) in changes {
         set(&mut data, key, value);
     }
+    if !keep_null {
+        data.retain(|(key, value)| key != "failure" || *value != PyValue::Null);
+    }
     let path = dir.join(STATUS_NAME);
-    let text = Json::Obj(data.clone()).dumps();
+    let text = PyValue::dumps_pairs(&data, Mode::AsciiSurrogateEscape);
     safe_io::replace_file(&path, text.as_bytes(), Some(PRIVATE_FILE_MODE))
         .map_err(|error| io_error(&path, &error))?;
     Ok(data)
 }
 
-fn field<'a>(status: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
+fn field<'a>(status: &'a [(String, PyValue)], key: &str) -> Option<&'a PyValue> {
     status.iter().find(|(name, _)| name == key).map(|(_, v)| v)
 }
 
 /// A number the way Python subtracts it: an int, a float or a bool.
 #[must_use]
-pub(crate) fn number(value: Option<&Json>) -> Option<f64> {
+pub(crate) fn number(value: Option<&PyValue>) -> Option<f64> {
     match value? {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a second count or a cost: far below 2^53"
         )]
-        Json::Int(n) => Some(*n as f64),
-        Json::Float(f) => Some(*f),
-        Json::Bool(flag) => Some(f64::from(u8::from(*flag))),
-        Json::Big(digits) => digits.parse().ok(),
+        PyValue::Int(n) => Some(*n as f64),
+        PyValue::Float(f) => Some(*f),
+        PyValue::Bool(flag) => Some(f64::from(u8::from(*flag))),
+        PyValue::Big(digits) => digits.parse().ok(),
         _ => None,
     }
 }
 
 /// `jobs.failure`: the unacknowledged failure of the last runs, an object `{at, reason, log}`.
 #[must_use]
-pub(crate) fn failure(status: &[(String, Json)], now: f64) -> Option<Json> {
-    if let Some(found @ Json::Obj(_)) = field(status, "failure")
-        && found.get("reason").is_some_and(Json::truthy)
+pub(crate) fn failure(status: &[(String, PyValue)], now: f64) -> Option<PyValue> {
+    if let Some(found @ PyValue::Dict(_)) = field(status, "failure")
+        && found.get("reason").is_some_and(PyValue::truthy)
     {
         return Some(found.clone());
     }
     let started = field(status, "started")?;
-    let seconds = number(Some(started)).filter(|_| !matches!(started, Json::Str(_)))?;
-    (field(status, "state") == Some(&Json::Str("running".to_owned()))
+    let seconds = number(Some(started)).filter(|_| !matches!(started, PyValue::Str(_)))?;
+    (field(status, "state") == Some(&PyValue::Str("running".to_owned()))
         && now - seconds > STALE_RUNNING_SECONDS)
         .then(|| {
-            Json::Obj(vec![
+            PyValue::Dict(vec![
                 ("at".to_owned(), started.clone()),
                 (
                     "reason".to_owned(),
-                    Json::Str("the run did not finish".to_owned()),
+                    PyValue::Str("the run did not finish".to_owned()),
                 ),
                 (
                     "log".to_owned(),
                     field(status, "log")
                         .cloned()
-                        .unwrap_or_else(|| Json::Str(String::new())),
+                        .unwrap_or_else(|| PyValue::Str(String::new())),
                 ),
             ])
         })
@@ -258,25 +269,25 @@ pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
     if data.is_empty() {
         return Ok(());
     }
-    let probe: Vec<(String, Json)> = ["state", "started"]
+    let probe: Vec<(String, PyValue)> = ["state", "started"]
         .into_iter()
         .map(|key| {
             (
                 key.to_owned(),
-                field(&data, key).cloned().unwrap_or(Json::Null),
+                field(&data, key).cloned().unwrap_or(PyValue::Null),
             )
         })
         .collect();
-    let mut changes = vec![("failure", Json::Null)];
+    let mut changes = vec![("failure", PyValue::Null)];
     if failure(&probe, now).is_some() {
-        changes.push(("state", Json::Str("failed".to_owned())));
+        changes.push(("state", PyValue::Str("failed".to_owned())));
     }
-    save_status(dir, changes).map(|_| ())
+    save_status(dir, changes, true).map(|_| ())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{lock_possible, stamp};
+    use super::{PyValue, STATUS_NAME, lock_possible, save_status, stamp};
 
     #[test]
     fn a_time_python_raises_on_is_not_printed() {
@@ -301,6 +312,26 @@ mod tests {
             std::fs::create_dir(&dir).unwrap();
             std::os::unix::fs::symlink(&file, dir.join("run.lock")).unwrap();
             assert!(!lock_possible(&dir), "a link as the lock is refused");
+        }
+    }
+
+    #[test]
+    fn a_null_failure_is_kept_for_settle_and_dropped_for_capture() {
+        let temp = tempfile::tempdir().unwrap();
+        for (keep, expected) in [
+            (true, r#"{"failure": null, "state": "ok"}"#),
+            (false, r#"{"state": "ok"}"#),
+        ] {
+            save_status(temp.path(), vec![("failure", PyValue::Null)], keep).unwrap();
+            save_status(
+                temp.path(),
+                vec![("state", PyValue::Str("ok".into()))],
+                keep,
+            )
+            .unwrap();
+            let written = std::fs::read_to_string(temp.path().join(STATUS_NAME)).unwrap();
+            assert_eq!(written, expected);
+            std::fs::remove_file(temp.path().join(STATUS_NAME)).unwrap();
         }
     }
 }

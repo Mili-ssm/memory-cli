@@ -4,13 +4,16 @@
 
 use super::plan::RunPlan;
 use super::verdicts;
-use crate::driver::jobs::{self, cut, json::Json, json::parse};
+use crate::driver::jobs::{self, cut};
 use crate::driver::mem_child::{Mem, problem};
 use crate::driver::session::{self, answer_line, python_bool};
 use crate::driver::{Step, codex, os};
 use mem_core::headless::{self, Session};
 use mem_core::platform::locks;
 use mem_core::platform::text_mode;
+use mem_core::py::json::Mode;
+use mem_core::py::json::dump::{Layout, dumps_with};
+use mem_core::py::json::value::{PyValue, parse_value_wide};
 use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
 use std::fs;
@@ -42,8 +45,8 @@ struct Job<'a> {
     root: PathBuf,
 }
 
-fn text(value: impl Into<String>) -> Json {
-    Json::Str(value.into())
+fn text(value: impl Into<String>) -> PyValue {
+    PyValue::Str(value.into())
 }
 
 impl Job<'_> {
@@ -70,13 +73,13 @@ impl Job<'_> {
 }
 
 /// `_pending_pairs`: the look-alike pairs, or `None` with the failure recorded.
-fn pending_pairs(job: &Job, out: &mut Outcome) -> Step<Option<Vec<Json>>> {
+fn pending_pairs(job: &Job, out: &mut Outcome) -> Step<Option<Vec<PyValue>>> {
     let found = job.mem().call(&["settle", "pending", "--json"])?;
     if found.code != 0 {
         out.failures.push(problem(&found, "mem settle pending"));
         return Ok(None);
     }
-    if let Ok(Some(Json::List(pairs))) = parse(&found.stdout) {
+    if let Ok(Some(PyValue::List(pairs))) = parse_value_wide(&found.stdout) {
         return Ok(Some(pairs));
     }
     out.failures
@@ -169,17 +172,23 @@ fn codex_session(
 }
 
 /// `_ask_model`: the session; the verdicts file it wrote, or `None` with the failure recorded.
-fn ask_model(job: &Job, out: &mut Outcome, pairs: &[Json]) -> Step<Option<PathBuf>> {
+fn ask_model(job: &Job, out: &mut Outcome, pairs: &[PyValue]) -> Step<Option<PathBuf>> {
     let work = job.work();
     let (pairs_file, verdicts_file) = (work.join("pairs.json"), work.join("verdicts.json"));
-    let dumped = Json::List(pairs.to_vec()).dumps_indented();
+    let dumped = dumps_with(
+        &PyValue::List(pairs.to_vec()),
+        Mode::Utf8,
+        Layout::indented(1),
+    );
     fs::write(&pairs_file, dumped.as_bytes()).map_err(os(&pairs_file))?;
     let settings = job.root.join("settings.json");
     fs::write(
         &settings,
-        Json::Obj(vec![("disableAllHooks".to_owned(), Json::Bool(true))])
-            .dumps()
-            .as_bytes(),
+        jobs::dumps(&PyValue::Dict(vec![(
+            "disableAllHooks".to_owned(),
+            PyValue::Bool(true),
+        )]))
+        .as_bytes(),
     )
     .map_err(os(&settings))?;
     let brief = job
@@ -323,47 +332,47 @@ fn finish(plan: &RunPlan, out: &Outcome) -> Step<()> {
     let reason = out.failures.join("; ");
     let Some(log_file) = &out.log_file else {
         if !out.failures.is_empty() {
-            let failure = Json::Obj(vec![
-                ("at".into(), Json::Float(finished)),
+            let failure = PyValue::Dict(vec![
+                ("at".into(), PyValue::Float(finished)),
                 ("reason".into(), text(reason)),
                 ("log".into(), text("")),
             ]);
-            jobs::save_status(&plan.dir, vec![("failure", failure)])?;
+            jobs::save_status(&plan.dir, vec![("failure", failure)], true)?;
         }
         return Ok(());
     };
     let failed = !out.failures.is_empty();
     let mut changes = vec![
         ("state", text(if failed { "failed" } else { "ok" })),
-        ("finished", Json::Float(finished)),
-        ("cost", Json::Float(out.cost)),
-        ("tokens", Json::Int(out.tokens)),
+        ("finished", PyValue::Float(finished)),
+        ("cost", PyValue::Float(out.cost)),
+        ("tokens", PyValue::Int(i128::from(out.tokens))),
         ("runner", text(out.runner.clone())),
         ("reason", text(reason.clone())),
         (
             "pairs",
-            Json::Int(i64::try_from(out.pairs).unwrap_or(i64::MAX)),
+            PyValue::Int(i128::try_from(out.pairs).unwrap_or(i128::MAX)),
         ),
         ("summary", text(out.summary.clone())),
     ];
     if failed {
         changes.push((
             "failure",
-            Json::Obj(vec![
-                ("at".into(), Json::Float(finished)),
+            PyValue::Dict(vec![
+                ("at".into(), PyValue::Float(finished)),
                 ("reason".into(), text(reason)),
                 ("log".into(), text(log_file.to_string_lossy())),
             ]),
         ));
     }
-    jobs::save_status(&plan.dir, changes).map(|_| ())
+    jobs::save_status(&plan.dir, changes, true).map(|_| ())
 }
 
 /// `_open_job`: the run folder and the `running` status.
 fn open_job<'a>(
     plan: &'a RunPlan,
     out: &mut Outcome,
-    previous: &[(String, Json)],
+    previous: &[(String, PyValue)],
     now: f64,
 ) -> Step<Job<'a>> {
     let field = |key: &str| {
@@ -372,9 +381,9 @@ fn open_job<'a>(
             .find(|(name, _)| name == key)
             .map(|(_, v)| v.clone())
     };
-    let probe: Vec<(String, Json)> = ["state", "started", "log"]
+    let probe: Vec<(String, PyValue)> = ["state", "started", "log"]
         .into_iter()
-        .map(|key| (key.to_owned(), field(key).unwrap_or(Json::Null)))
+        .map(|key| (key.to_owned(), field(key).unwrap_or(PyValue::Null)))
         .collect();
     let stale = jobs::failure(&probe, now);
     let root = jobs::open_run_folder(&plan.dir, now)?;
@@ -382,10 +391,10 @@ fn open_job<'a>(
     out.log_file = Some(log_file.clone());
     let mut changes = vec![
         ("state", text("running")),
-        ("started", Json::Float(now)),
-        ("finished", Json::Null),
-        ("cost", Json::Float(0.0)),
-        ("tokens", Json::Int(0)),
+        ("started", PyValue::Float(now)),
+        ("finished", PyValue::Null),
+        ("cost", PyValue::Float(0.0)),
+        ("tokens", PyValue::Int(0)),
         ("runner", text(out.runner.clone())),
         ("reason", text("")),
         ("log", text(log_file.to_string_lossy())),
@@ -395,7 +404,7 @@ fn open_job<'a>(
     {
         changes.push(("failure", stale));
     }
-    jobs::save_status(&plan.dir, changes)?;
+    jobs::save_status(&plan.dir, changes, true)?;
     Ok(Job { plan, root })
 }
 

@@ -2,28 +2,29 @@
 //! Both read the status file first; a value whose Python text this port does not print leaves the call to Python.
 
 use super::plan::state_of;
-use crate::driver::jobs::{self, STALE_RUNNING_SECONDS, json::Json};
+use crate::driver::jobs::{self, STALE_RUNNING_SECONDS};
 use mem_core::config::Env;
 use mem_core::platform::files;
 use mem_core::platform::text_mode;
+use mem_core::py::json::value::PyValue;
 use mem_core::py::repr_float;
 use std::path::Path;
 
 /// `str(value)` of a JSON scalar; `None` for a list or an object, whose `repr` this port does not print.
-fn text_of(value: &Json) -> Option<String> {
+fn text_of(value: &PyValue) -> Option<String> {
     Some(match value {
-        Json::Null => "None".to_owned(),
-        Json::Bool(flag) => if *flag { "True" } else { "False" }.to_owned(),
-        Json::Int(n) => n.to_string(),
-        Json::Big(digits) => digits.clone(),
-        Json::Float(f) => repr_float(*f),
-        Json::Str(text) => text.clone(),
-        Json::List(_) | Json::Obj(_) => return None,
+        PyValue::Null => "None".to_owned(),
+        PyValue::Bool(flag) => if *flag { "True" } else { "False" }.to_owned(),
+        PyValue::Int(n) => n.to_string(),
+        PyValue::Big(digits) => digits.clone(),
+        PyValue::Float(f) => repr_float(*f),
+        PyValue::Str(text) => text.clone(),
+        PyValue::LoneStr(_) | PyValue::List(_) | PyValue::Dict(_) => return None,
     })
 }
 
 /// `float(value or 0)` for what the status holds: a number, a bool, or a falsy value; `None` for a text.
-fn seconds_of(value: Option<&Json>) -> Option<f64> {
+fn seconds_of(value: Option<&PyValue>) -> Option<f64> {
     match value {
         None => Some(0.0),
         Some(value) if !value.truthy() => Some(0.0),
@@ -32,14 +33,14 @@ fn seconds_of(value: Option<&Json>) -> Option<f64> {
 }
 
 /// The lines `status` prints, or `None` when one of them is a value this port does not read as Python does.
-fn lines(data: &[(String, Json)], now: f64) -> Option<Vec<String>> {
+fn lines(data: &[(String, PyValue)], now: f64) -> Option<Vec<String>> {
     if data.is_empty() {
         return Some(vec!["no settling run yet".to_owned()]);
     }
     let get = |key: &str| data.iter().find(|(name, _)| name == key).map(|(_, v)| v);
     let started = seconds_of(get("started"))?;
     let mut shown = get("state").map_or_else(|| Some("?".to_owned()), text_of)?;
-    if get("state") == Some(&Json::Str("running".to_owned()))
+    if get("state") == Some(&PyValue::Str("running".to_owned()))
         && now - started > STALE_RUNNING_SECONDS
     {
         "failed (a run that did not finish)".clone_into(&mut shown);
@@ -101,11 +102,11 @@ pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::lines;
-    use crate::driver::jobs::json::{Json, parse};
+    use mem_core::py::json::value::{PyValue, parse_value_wide as parse};
 
-    fn read(text: &str) -> Vec<(String, Json)> {
+    fn read(text: &str) -> Vec<(String, PyValue)> {
         match parse(text).unwrap().unwrap() {
-            Json::Obj(pairs) => pairs,
+            PyValue::Dict(pairs) => pairs,
             other => panic!("{other:?}"),
         }
     }

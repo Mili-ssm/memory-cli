@@ -4,11 +4,12 @@
 
 use super::cli::Args;
 use crate::driver::env::{self, Package};
-use crate::driver::jobs::{self, json::Json};
+use crate::driver::jobs;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
 use mem_core::headless::mem_child_env;
 use mem_core::platform::executables;
+use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
 use std::collections::HashMap;
@@ -135,12 +136,17 @@ fn has_placeholder(text: &str) -> bool {
 
 /// The status file reads as Python's `_attempt` and `_open_job` read it: a `failed` state compares its `finished` as
 /// a number (`float()` of a text, or a list, is Python's), and a time that is an integer past `f64` raises there.
-fn status_is_readable(status: &[(String, Json)]) -> bool {
+fn status_is_readable(status: &[(String, PyValue)]) -> bool {
     let get = |key: &str| status.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    // an integer past `i64` is where Python's own subtraction may raise: left to it
     let huge = ["started", "finished"]
         .into_iter()
-        .any(|key| matches!(get(key), Some(Json::Big(_))));
-    let finished_ok = get("state") != Some(&Json::Str("failed".to_owned()))
+        .any(|key| match get(key) {
+            Some(PyValue::Big(_)) => true,
+            Some(PyValue::Int(n)) => i64::try_from(*n).is_err(),
+            _ => false,
+        });
+    let finished_ok = get("state") != Some(&PyValue::Str("failed".to_owned()))
         || get("finished").is_none_or(|v| !v.truthy() || jobs::number(Some(v)).is_some());
     !huge && finished_ok
 }
