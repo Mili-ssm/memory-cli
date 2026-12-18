@@ -1,5 +1,5 @@
 //! The command line of `mem-research` (`main` of `research/pipeline.py`): the options, the defaults that come from the
-//! environment, and the forms this build does not serve yet, each refused with a message and exit 2.
+//! environment, and how a call that ends there (help, a usage error) exits.
 
 use super::NAME;
 use crate::driver::EXIT_USAGE;

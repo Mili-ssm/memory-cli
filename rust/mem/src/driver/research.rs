@@ -2,11 +2,10 @@
 //! notes and the question against the web. One model session per step, one spend ledger for the whole run, every
 //! step's input and output kept in the run folder.
 //!
-//! Served so far, the first half: the whole command line, `--dry-run` for every depth (the question check included),
-//! the run folder, and `--depth memory` from start to report. Not served yet, each ended with a message and exit 2
-//! before anything is written: the depths `contrast` and `deep` (the web, check and verdict steps, and `--contrast`
-//! and `--allow-host`) and `--self-check`.
-//!
+//! Every depth is served natively, with its web, check, verdict and apply steps, and `--self-check` when the
+//! installation can be read (else Python answers it). The depths with a web step are refused under `MEM_SANDBOX=1`,
+//! before any session or folder.
+
 //! A model's answer, its files and its report are untrusted: an odd one gives what Python gives (a stop, a failed
 //! run), never a panic, and what a model or `mem` wrote is shown with its control characters escaped.
 
@@ -217,6 +216,15 @@ fn web_gate<'a>(
     if args.depth == "memory" {
         return Ok(None);
     }
+    if mem_core::platform::sandbox::active(env) {
+        return Err(refuse(
+            NAME,
+            &format!(
+                "MEM_SANDBOX=1: a sandboxed session does not read the web; the depth {} is refused (use --depth memory)",
+                args.depth
+            ),
+        ));
+    }
     let terms = load_terms(env);
     let cleared = match question_problem(question, &terms) {
         Ok(cleared) => cleared,
@@ -243,8 +251,37 @@ fn web_gate<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{SESSION_FLAGS, session_env};
+    use super::cli::Args;
+    use super::{SESSION_FLAGS, limits, session_env, web_gate};
+    use mem_core::config::Env;
     use std::collections::HashMap;
+
+    fn args(depth: &str) -> Args {
+        Args {
+            question: Some("what?".to_owned()),
+            depth: depth.to_owned(),
+            contrast: Vec::new(),
+            store: None,
+            claude: None,
+            budget: None,
+            allow_hosts: Vec::new(),
+            runner: None,
+            dry_run: false,
+        }
+    }
+
+    #[test]
+    fn a_sandboxed_session_may_run_the_memory_depth_only() {
+        let sandboxed = Env::from_pairs([("MEM_SANDBOX", "1")]);
+        for depth in ["contrast", "deep"] {
+            let given = args(depth);
+            let refused = web_gate(&given, "what?", &limits(depth), &sandboxed);
+            assert_eq!(refused.err(), Some(2), "{depth}");
+        }
+        let given = args("memory");
+        let allowed = web_gate(&given, "what?", &limits("memory"), &sandboxed);
+        assert!(matches!(allowed, Ok(None)));
+    }
 
     #[test]
     fn a_session_gets_the_two_flags_on_its_own_environment_and_this_process_keeps_its_own() {

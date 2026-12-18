@@ -304,6 +304,21 @@ pub fn mkdir_private(path: &Path, parents: bool) -> io::Result<()> {
     }
 }
 
+/// `Path.mkdir(mode=0o700)` for a folder that must be new: one that exists is an error, never reused.
+///
+/// # Errors
+/// The `mkdir` error, `AlreadyExists` included.
+pub fn mkdir_private_new(path: &Path) -> io::Result<()> {
+    #[cfg_attr(
+        not(unix),
+        allow(unused_mut, reason = "only the Unix body sets the mode")
+    )]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
 /// `Path.symlink_to(target)` for a file: the link `link` naming `target`.
 ///
 /// # Errors

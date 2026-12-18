@@ -263,6 +263,14 @@ fn end_status(run: &Run, label: &str, reason: &str) -> Step<()> {
     ])
 }
 
+/// The folder of a run: new, and private. One that exists already (a run of the same second and process id, or a
+/// folder someone left there) is an error: a run never writes into another's files.
+fn new_folder(base: &Path, name: &str) -> Step<PathBuf> {
+    let folder = base.join(name);
+    files::mkdir_private_new(&folder).map_err(os(&folder))?;
+    Ok(folder)
+}
+
 /// The folders of a run, its status and its settings: `research` up to the first step.
 fn open(
     ctx_of: impl FnOnce(&Path) -> Context,
@@ -273,12 +281,8 @@ fn open(
     let base = runs_dir(store, env)?;
     files::private_dir(&base).map_err(os(&base))?;
     jobs::prune_runs_older(&base, jobs::now(), KEEP_SECONDS);
-    let folder = base.join(format!(
-        "{}-{}",
-        jobs::clock("%Y%m%d-%H%M%S")?,
-        std::process::id()
-    ));
-    files::private_dir(&folder).map_err(os(&folder))?;
+    let name = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
+    let folder = new_folder(&base, &name)?;
     let run = Run::new(folder.clone(), plan.budget, plan.seconds);
     run.save(vec![
         ("state", PyValue::Str("running".to_owned())),
@@ -333,4 +337,21 @@ pub(super) fn start(
 pub(super) fn crashed(error: &PyError) -> i32 {
     text_mode::write_stderr(&format!("mem-research: {}\n", error.text()));
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_folder;
+
+    #[test]
+    fn a_run_folder_that_exists_is_an_error_and_is_left_as_it_was() {
+        let base = tempfile::tempdir().unwrap();
+        let made = new_folder(base.path(), "20261218-101010-7").unwrap();
+        std::fs::write(made.join("status.json"), "mine").unwrap();
+        assert!(new_folder(base.path(), "20261218-101010-7").is_err());
+        assert_eq!(
+            std::fs::read_to_string(made.join("status.json")).unwrap(),
+            "mine"
+        );
+    }
 }
