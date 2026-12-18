@@ -130,7 +130,7 @@ def writer(
         "topic = re.search(r'^Topic: (.+)$', argv[argv.index('-p') + 1], re.M).group(1)\n"
         "store = os.environ['MEM_STORE']\n"
         f"if {synthesis!r}:\n"
-        f"    open(os.path.join(store, 'syntheses', topic + '.md'), 'w').write({text!r}.replace('TOPIC', topic))\n"
+        f"    open(os.path.join(store, 'syntheses', topic + '.md'), 'w', newline='\\n').write({text!r}.replace('TOPIC', topic))\n"
         f"{extra}"
     )
     return {"py": py, "result": answer, **step}
@@ -151,7 +151,7 @@ def fixer(
         "    text = open(path).read().replace('Second sentence here.', 'Cut.')\n"
         f"    if {also_beta!r}:\n"
         "        text = text.replace('Beta text one.', 'Beta CHANGED.')\n"
-        "    open(path, 'w').write(text)\n"
+        "    open(path, 'w', newline='\\n').write(text)\n"
     )
     return {"py": py, "result": answer, **step}
 
@@ -175,8 +175,8 @@ TARGET = "../knowledge/notes/n0.md"
 NOTE_FOR_WRITER = (
     "d = os.path.join(store, 'knowledge', 'notes')\n"
     "os.makedirs(d, exist_ok=True)\n"
-    f"open(os.path.join(d, 'n0.md'), 'w').write({NOTE.format(topic='notes')!r})\n"
-    f"open(os.path.join(d, 'README.md'), 'w').write({README!r})\n"
+    f"open(os.path.join(d, 'n0.md'), 'w', newline='\\n').write({NOTE.format(topic='notes')!r})\n"
+    f"open(os.path.join(d, 'README.md'), 'w', newline='\\n').write({README!r})\n"
 )
 
 
