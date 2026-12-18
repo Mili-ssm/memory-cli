@@ -4,7 +4,9 @@
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
 //! `mem synthesis list [--topic ID]` and `mem synthesis topics s:HANDLE ID,ID` (two words, no option), and
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--origin ORIGIN] [--owner-approved]` (`--origin`
-//! only chooses the origin of the note the note options write: alone it changes nothing),
+//! only chooses the origin of the note the note options write: alone it changes nothing; with all five note options,
+//! `--note-slug`, `--note-claim`, `--note-body-file` (a file), `--confidence` and `--level`, the note is written with
+//! the section; some of them but not all is Python's usage error),
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, `mem synthesis edit
 //! s:HANDLE#SECTION --body-file PATH [--shrink] [--drop-references] [--owner-approved]`, `mem synthesis refs s:HANDLE
 //! --file PATH` and `mem synthesis attach NOTE
@@ -12,7 +14,7 @@
 //! [--owner-approved]`, `remove s:HANDLE#SECTION` and `detach NOTE` (their words and nothing else), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
-//! other options (the note options of `add`, named in the hand-over by `left_to_python`), a repeated, missing, unknown or abbreviated option, a
+//! other options (the note options of `add` in a form `parse` does not read, named in the hand-over by `left_to_python`), a repeated, missing, unknown or abbreviated option, a
 //! `=` form and `--help` go to `mem-py` unchanged, and so does what
 //! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
 //! decision is made before the first write.
@@ -20,14 +22,14 @@
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
-use mem_core::memories::{Deferral, Kind};
+use mem_core::memories::{Deferral, Kind, Outcome};
 use mem_core::notes::{
     AttachRequest, DetachRequest, Lifted, NewSynthesisRequest, NoteRequest, PartRequest,
     RefsRequest, SectionAction, SectionRequest, TopicsRequest, Verb, attach_note, change_refs,
     detach_note, list_syntheses, new_synthesis, replace_topics, restructure_section, write_part,
 };
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The verbs `parse` matches.
 const VERBS: [&str; 11] = [
@@ -192,32 +194,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
                 approved: read.approved,
             }))
         }
-        "add" => {
-            let read = Options::read(
-                options,
-                &path,
-                &[
-                    "section",
-                    "body-file",
-                    "origin",
-                    "note-slug",
-                    "note-claim",
-                    "note-body-file",
-                    "confidence",
-                    "level",
-                ],
-                &[],
-            )?;
-            read.find("origin")
-                .is_none_or(|origin| ORIGINS.contains(&origin))
-                .then_some(())?;
-            let note = note_words(&read)?;
-            let Some(Call::Part(mut words)) = part(Verb::Add, &read) else {
-                return None;
-            };
-            words.note = note;
-            Some(Call::Part(words))
-        }
+        "add" => parse_add(options, &path),
         "append" => part(
             Verb::Append,
             &Options::read(options, &path, &["body-file"], &[])?,
@@ -294,9 +271,9 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     }
 }
 
-/// The note options of an `add`: none given (`Some(None)`), all five with a value Python's parser accepts
-/// (`Some(Some)`), or any other shape, which Python refuses or words itself (`None`). `--origin` alone changes nothing.
-fn note_words<'a>(read: &Options<'a>) -> Option<Option<NoteWords<'a>>> {
+/// The note options of an `add`: none given (`Ok(None)`), all five with a value Python's parser accepts
+/// (`Ok(Some)`), or any other shape, which Python refuses or words itself (`Err`). `--origin` alone changes nothing.
+fn note_words<'a>(read: &Options<'a>) -> Result<Option<NoteWords<'a>>, ()> {
     let value = |name| read.find(name);
     let names = [
         "note-slug",
@@ -306,18 +283,49 @@ fn note_words<'a>(read: &Options<'a>) -> Option<Option<NoteWords<'a>>> {
         "level",
     ];
     if names.iter().all(|name| value(name).is_none()) {
-        return Some(None);
+        return Ok(None);
     }
     let [slug, claim, body_file, confidence, level] =
         names.map(|name| value(name).filter(|v| !v.is_empty()));
-    Some(Some(NoteWords {
-        slug: slug?,
-        claim: claim?,
-        body_file: body_file?,
-        confidence: confidence.filter(|v| CONFIDENCES.contains(v))?,
-        level: level.filter(|v| LEVELS.contains(v))?,
-        origin: value("origin"),
-    }))
+    let note = || {
+        Some(NoteWords {
+            slug: slug?,
+            claim: claim?,
+            body_file: body_file?,
+            confidence: confidence.filter(|v| CONFIDENCES.contains(v))?,
+            level: level.filter(|v| LEVELS.contains(v))?,
+            origin: value("origin"),
+        })
+    };
+    note().map(Some).ok_or(())
+}
+
+/// `add`: its options, and the note options that go with them.
+fn parse_add<'a>(options: &'a [OsString], path: &[&str]) -> Option<Call<'a>> {
+    let read = Options::read(
+        options,
+        path,
+        &[
+            "section",
+            "body-file",
+            "origin",
+            "note-slug",
+            "note-claim",
+            "note-body-file",
+            "confidence",
+            "level",
+        ],
+        &[],
+    )?;
+    read.find("origin")
+        .is_none_or(|origin| ORIGINS.contains(&origin))
+        .then_some(())?;
+    let note = note_words(&read).ok()?;
+    let Some(Call::Part(mut words)) = part(Verb::Add, &read) else {
+        return None;
+    };
+    words.note = note;
+    Some(Call::Part(words))
 }
 
 fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
@@ -420,6 +428,35 @@ fn store_for(call: &Call, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, 
     }
 }
 
+/// `add`, `append` and `edit`: the words as the request of `write_part`.
+fn write_words(
+    words: &PartWords,
+    (env, root, cwd): (&Env, &PathBuf, Option<&Path>),
+    today: &str,
+) -> Outcome {
+    write_part(&PartRequest {
+        env,
+        store: Some(root),
+        cwd,
+        verb: words.verb,
+        target: words.target,
+        heading: words.heading,
+        body_file: words.body_file,
+        stdin: &|| stdin::python_text(stdin::read_all()?, env),
+        approved: words.approved,
+        lifted: words.lifted,
+        note: words.note.as_ref().map(|note| NoteRequest {
+            slug: note.slug,
+            claim: note.claim,
+            body_file: note.body_file,
+            confidence: note.confidence,
+            level: note.level,
+            origin: note.origin,
+        }),
+        today,
+    })
+}
+
 /// The call the words ask for, including the `add` that Python refuses for its note options.
 fn read_call(rest: &[OsString]) -> Result<Call<'_>, Deferral> {
     parse(rest)
@@ -517,27 +554,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             note,
             target,
         }),
-        Call::Part(words) => write_part(&PartRequest {
-            env: &env,
-            store: Some(&root),
-            cwd: cwd.as_deref(),
-            verb: words.verb,
-            target: words.target,
-            heading: words.heading,
-            body_file: words.body_file,
-            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
-            approved: words.approved,
-            lifted: words.lifted,
-            note: words.note.as_ref().map(|note| NoteRequest {
-                slug: note.slug,
-                claim: note.claim,
-                body_file: note.body_file,
-                confidence: note.confidence,
-                level: note.level,
-                origin: note.origin,
-            }),
-            today: &today,
-        }),
+        Call::Part(words) => write_words(&words, (&env, &root, cwd.as_deref()), &today),
     };
     cli::answer(outcome)
 }

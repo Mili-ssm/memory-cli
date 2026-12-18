@@ -12,14 +12,16 @@
 //! (but the forbidden-terms list, which Python makes before it scans): no such synthesis, a text it cannot read, an
 //! empty one or one that opens with a frontmatter fence, a secret or a forbidden term, a reference that does not fit
 //! the command, and what the edit or the part's `Sources:` line refuses. What goes to Python before any write is
-//! what this port cannot judge as Python does: the note options of `add`; a text with a lone carriage return, one
+//! what this port cannot judge as Python does: a text with a lone carriage return, one
 //! Python decodes differently or one it can only read; a file with a carriage return, an accent in a heading or
 //! another it does not load (`section::parse`); a heading with an accent; code, a `%` escape or an accent beside a
 //! reference in a part (`sources.rs`); a `##` line that Python does not take for a heading; a synthesis file that
 //! cannot be read as UTF-8; a curation log Python cannot append to. Three more are Python refusals (exit 2, its
 //! words) left deferred in `screen.rs`: no place for the forbidden-terms list (neither `XDG_CONFIG_HOME` nor `HOME`; not
 //! ported, no command needs it yet), and a list that cannot be read or made (their message carries the operating
-//! system's error text). An empty `--body-file` name is an empty text, which the section checks refuse natively.
+//! system's error text). `add` with the note options also writes the knowledge note that summarizes the section
+//! (`new/section_note.rs`): every decision of the note is made before the section is written; a note that
+//! `check` then finds problems in is removed and the synthesis and its log put back, as Python does. An empty `--body-file` name is an empty text, which the section checks refuse natively.
 
 use super::FOLDER;
 use super::covered::broken_reason;
@@ -386,6 +388,55 @@ impl Snapshot {
     }
 }
 
+/// The file with the edit the command asks for.
+fn edited_file(
+    call: &PartRequest,
+    (root, handle, section): (&Path, &str, Option<&str>),
+    (file, body): (&str, &str),
+) -> Result<section::Edited, Refused> {
+    let check = check_in(root);
+    match (call.verb, section, call.heading) {
+        (Verb::Add, _, Some(heading)) => section::add(file, (heading, body), call.today, &check),
+        (Verb::Edit, Some(section), _) => section::edit(
+            file,
+            (handle, section, body),
+            call.today,
+            (&check, &|old, new| {
+                super::guard::edit_guard(
+                    old,
+                    new,
+                    (call.lifted.shrink, call.lifted.drop_references),
+                )
+            }),
+        ),
+        (_, Some(section), _) => section::append(file, (handle, section, body), call.today, &check),
+        _ => Err(Refused::Unjudged(
+            "a reference that does not fit the command",
+        )),
+    }
+}
+
+/// The writes: the log line and the file, then the note when there is one. A note that fails puts the synthesis and
+/// its log back (`_add_with_note`). Returns the note's path.
+fn write_all(
+    root: &Path,
+    path: &Path,
+    (handle, action): (&str, &str),
+    (before, after, now): (&str, &str, &str),
+    prepared: Option<&Prepared>,
+) -> Result<Option<String>, Outcome> {
+    let Some(snapshot) = Snapshot::take(path) else {
+        return Err(Outcome::unported("a synthesis or log Python cannot read"));
+    };
+    write(path, (handle, action), (before, after), now)?;
+    let Some(prepared) = prepared else {
+        return Ok(None);
+    };
+    write_section_note(root, prepared)
+        .map(Some)
+        .inspect_err(|_| snapshot.restore())
+}
+
 /// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn write_part(call: &PartRequest) -> Outcome {
@@ -423,28 +474,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     else {
         return Outcome::unported("a synthesis that cannot be read");
     };
-    let check = check_in(root);
-    let edited = match (call.verb, section, call.heading) {
-        (Verb::Add, _, Some(heading)) => section::add(&file, (heading, &body), call.today, &check),
-        (Verb::Edit, Some(section), _) => section::edit(
-            &file,
-            (handle, section, &body),
-            call.today,
-            (&check, &|old, new| {
-                super::guard::edit_guard(
-                    old,
-                    new,
-                    (call.lifted.shrink, call.lifted.drop_references),
-                )
-            }),
-        ),
-        (_, Some(section), _) => {
-            section::append(&file, (handle, section, &body), call.today, &check)
-        }
-        _ => Err(Refused::Unjudged(
-            "a reference that does not fit the command",
-        )),
-    };
+    let edited = edited_file(call, (root, handle, section), (&file, &body));
     let edited = match edited {
         Ok(edited) => edited,
         Err(Refused::Unjudged(section::UNREAD)) => match broken_reason(&file) {
@@ -477,22 +507,16 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     }
     let now = usage::utc_stamp(call.env);
     let action = call.verb.name();
-    let Some(snapshot) = Snapshot::take(&path) else {
-        return Outcome::unported("a synthesis or log Python cannot read");
+    let note_rel = match write_all(
+        root,
+        &path,
+        (handle, action),
+        (&file, &edited.text, &now),
+        prepared.as_ref(),
+    ) {
+        Ok(rel) => rel,
+        Err(outcome) => return outcome,
     };
-    if let Err(outcome) = write(&path, (handle, action), (&file, &edited.text), &now) {
-        return outcome;
-    }
-    let mut note_rel = None;
-    if let Some(prepared) = &prepared {
-        match write_section_note(root, prepared) {
-            Ok(rel) => note_rel = Some(rel),
-            Err(outcome) => {
-                snapshot.restore();
-                return outcome;
-            }
-        }
-    }
     usage::log_usage(
         Some(root),
         &[

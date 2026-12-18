@@ -7,7 +7,7 @@ runs the Rust binary; exit code, stdout, stderr and every file and folder under 
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
 over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
-binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a backslash; a
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add` are in `test_synthesis_add_note_cli.py`. A part Python may accept that the binary does not judge (a backslash; a
 character whose class the port does not know) and a file Python cannot load are Python's; every refusal of Python's
 for the call is the binary's own, worded as Python words it. Escapes in link targets (`%23`, `%25xx`) are judged as
 Python judges them, and a target that unquotes to a NUL is refused by the binary.
@@ -522,28 +522,6 @@ def test_a_line_python_refuses_is_not_named_as_a_missing_feature(
     if "usage: " not in err:  # a refusal the binary answers itself names no feature at all
         assert named in err, err
     assert absent not in err, err
-
-
-def test_a_section_added_with_its_note_names_why_it_is_left_to_python(
-    lone, beside, machine, tmp_path
-):
-    note = [
-        "--note-slug",
-        "n",
-        "--note-claim",
-        "A claim",
-        "--confidence",
-        "high",
-        "--level",
-        "basic",
-    ]
-    note += ["--note-body-file", "body.md"]
-    args = add("s:queues", "H", *note)
-    defers((lone, beside, machine, tmp_path), args, part())
-    work = reset(machine, tmp_path / "named")
-    body(part())(work)
-    [(_, _, err)] = execute(lone, machine, work, [Call(args)])
-    assert "hand-over (unported): a section added together with its note" in err
 
 
 def test_a_curation_log_that_is_a_link_is_refused_before_any_write(lone, beside, machine, tmp_path):
