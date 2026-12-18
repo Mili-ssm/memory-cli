@@ -959,25 +959,41 @@ def test_a_part_with_code_accents_or_carriage_returns_is_judged_as_python_judges
     assert (code != 0) == is_refused, (code, out, err)
 
 
-UNJUDGED_ADD = {
+# `%23` makes a `#` in the file name, and Python unquotes a reference twice (`references()` then `_resolved`)
+ESCAPED_ADD = {
     "escaped-into-a-hash": part("One.[x](../knowledge/cache/lru.md%23x)", CITED),
-    "escaped-nul": part("One.[x](../knowledge/cache/l%00u.md)", CITED),
-    # Python unquotes a reference twice (`references()` then `_resolved`): `l%2572u` names `lru.md`
     "reference-escaped-twice-names-a-listed-note": part(
         "One.[x](../knowledge/cache/l%2572u.md)", CITED
     ),
     "reference-escaped-twice-names-an-unlisted-note": part(
         "One.[x](../knowledge/cache/l%2572u.md)", UNLISTED
     ),
+    "escaped-twice-into-a-hash": part("One.[x](../knowledge/cache/lru.md%2523x)", CITED),
     "escaped-source-into-a-hash": part("One.", "Sources: [x](../knowledge/cache/lru.md%23x)"),
 }
 
 
-@pytest.mark.parametrize("case", list(UNJUDGED_ADD))
-def test_a_part_with_a_link_or_text_the_port_does_not_judge_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
+@pytest.mark.parametrize("case", list(ESCAPED_ADD))
+def test_a_part_with_an_escape_that_makes_a_hash_is_judged_as_python_judges_it(
+    case, lone, machine, tmp_path
 ):
-    defers((lone, beside, machine, tmp_path), add(), UNJUDGED_ADD[case])
+    run_one(lone, machine, tmp_path, add(), ESCAPED_ADD[case])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        part("One.[x](../knowledge/cache/l%00u.md)", CITED),
+        part("One.", "Sources: [x](../knowledge/cache/l%00u.md)"),
+    ],
+    ids=["reference", "source"],
+)
+def test_a_link_that_unquotes_to_a_nul_is_refused_where_python_crashes(
+    text, lone, beside, machine, tmp_path
+):
+    refused_naming(
+        (lone, beside, machine, tmp_path), add(), together(body(text)), "mem:", "%00"
+    )
 
 
 REFUSED_APPEND = {

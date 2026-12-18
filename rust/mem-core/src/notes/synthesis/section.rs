@@ -23,6 +23,9 @@ const SOURCES: &str = "Sources:";
 pub(in crate::notes) enum Refused {
     /// Python refuses, with this message (`ValueError`).
     Message(String),
+    /// Python dies on this input (a traceback); the command refuses with these words and writes nothing, not even
+    /// what Python wrote before it died.
+    Crash(&'static str),
     /// This port does not judge the case: Python may accept or refuse.
     Unjudged(&'static str),
 }

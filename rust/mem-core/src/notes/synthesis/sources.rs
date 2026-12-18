@@ -1,16 +1,14 @@
 //! The problems of a part (`syntheses/document.py` `validate_section`), for the parts this port can judge: when the
 //! text has `[` and non-ASCII text, only characters whose class this port knows (`chars.rs`). [`problems`] words each problem as Python does, in its order; [`check`] is the verdict an edit needs;
-//! [`accepts`] only whether there is none. A part this port cannot judge is `Unjudged`: the command hands the call
+//! [`accepts`] only whether there is none. A part this port cannot judge is `Refused::Unjudged`: the command hands the call
 //! to Python.
 
 use super::code::without_code;
-use super::covered::Unjudged;
 use super::references;
 use super::section::Refused;
 use crate::py;
 use crate::py::chars::is_word;
 use crate::py::dates::iso_date;
-use crate::py::quote::unquote;
 use std::path::PathBuf;
 
 const NO_SOURCES: &str = "the part must end with a `Sources:` line citing a note link, an https URL or `experience <date>`";
@@ -36,6 +34,7 @@ pub(super) enum State {
 }
 
 const SOURCES: &str = "Sources:";
+const UNJUDGED: &str = "a part this port does not judge";
 
 /// `[label](target)` as `document._LINK` finds it: the byte range of each match and its target.
 pub(super) fn links(line: &str) -> Vec<(std::ops::Range<usize>, &str)> {
@@ -152,9 +151,17 @@ fn shown_numbers(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `_file_part`: the file part of a link target; `Unjudged` for an escape this port does not read as Python does.
-fn file_part(target: &str) -> Result<String, Unjudged> {
-    references::file_part(target).ok_or(Unjudged)
+/// The message of the crash Python dies of (`Path.resolve` raises `ValueError`, which nothing catches there) when a
+/// link target unquotes to a path with a NUL: refused here, with nothing written, whatever the Python version says.
+const NUL_TARGET: &str =
+    "a link target of the part unquotes to a path with a NUL byte (`%00`): remove the escape";
+
+/// `Refused` for a path with a NUL, which no file can have.
+fn no_nul(file: &str) -> Result<(), Refused> {
+    if file.contains('\0') {
+        return Err(Refused::Crash(NUL_TARGET));
+    }
+    Ok(())
 }
 
 /// The target of the reference `span` of `text`.
@@ -168,25 +175,21 @@ fn reference_problems(
     text: &str,
     listed: &[PathBuf],
     resolve: &dyn Fn(&str) -> Option<Target>,
-) -> Result<Vec<String>, Unjudged> {
+) -> Result<Vec<String>, Refused> {
     let found = references::parse(text);
-    if found.undecodable {
-        return Err(Unjudged);
-    }
     let mut every: Vec<&references::RefSpan> = found.refs.iter().collect();
     every.sort_by_key(|span| span.start);
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for span in &every {
-        let file = file_part(target_of(text, span))?;
+        let file = references::unquoted_file(target_of(text, span));
         if seen.contains(&file) {
             continue;
         }
         // `_unlisted_problems` resolves the already unquoted `references()` target, which `_resolved` unquotes again.
-        if unquote(&file) != file {
-            return Err(Unjudged);
-        }
-        if !listed.contains(&resolve(&file).ok_or(Unjudged)?.path) {
+        let again = references::unquoted_file(&file);
+        no_nul(&again)?;
+        if !listed.contains(&resolve(&again).ok_or(UNJUDGED)?.path) {
             out.push(format!(
                 "reference {file} names a note that is not on the `Sources:` line: add the note to the `Sources:` line or remove the reference"
             ));
@@ -198,7 +201,7 @@ fn reference_problems(
         .iter()
         .filter(|span| found.orphan_starts.contains(&span.start))
     {
-        let file = file_part(target_of(text, span))?;
+        let file = references::unquoted_file(target_of(text, span));
         if !seen.contains(&file) {
             out.push(format!(
                 "reference {file} has no sentence before it on its line: a reference stands after the sentence it supports, on the same line"
@@ -214,7 +217,7 @@ fn reference_problems(
 pub(super) fn problems(
     text: &str,
     resolve: &dyn Fn(&str) -> Option<Target>,
-) -> Result<Vec<String>, Unjudged> {
+) -> Result<Vec<String>, Refused> {
     let lines: Vec<&str> = text.split('\n').collect();
     let Some(last) = lines.iter().rposition(|line| !py::strip(line).is_empty()) else {
         return Ok(vec![NO_SOURCES.to_owned()]);
@@ -239,7 +242,11 @@ pub(super) fn problems(
     }
     let named = targets
         .iter()
-        .map(|t| resolve(&file_part(t)?).ok_or(Unjudged))
+        .map(|t| {
+            let file = references::unquoted_file(t);
+            no_nul(&file)?;
+            resolve(&file).ok_or(Refused::Unjudged(UNJUDGED))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     if linked {
         let listed: Vec<PathBuf> = named.iter().map(|n| n.path.clone()).collect();
@@ -263,7 +270,7 @@ pub(super) fn check(text: &str, resolve: &dyn Fn(&str) -> Option<Target>) -> Res
     match problems(text, resolve) {
         Ok(found) if found.is_empty() => Ok(()),
         Ok(found) => Err(Refused::Message(found.join("; "))),
-        Err(Unjudged) => Err(Refused::Unjudged("a part this port does not judge")),
+        Err(refused) => Err(refused),
     }
 }
 
