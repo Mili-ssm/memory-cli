@@ -31,6 +31,7 @@ fn claim_refused(text: &str, terms: &Terms) -> bool {
         claim: text.to_owned(),
         scope: Scope::Global,
         origin: Origin::Other,
+        chosen: Chosen::ByMemoryStep,
     };
     !web_input(&q, &[note], terms).dropped.is_empty()
 }
@@ -98,6 +99,7 @@ fn no_list_lets_text_through_and_says_so() {
         claim: "a claim".to_owned(),
         scope: Scope::Global,
         origin: Origin::Other,
+        chosen: Chosen::ByMemoryStep,
     };
     let got = web_input(&question.text, &[note], &missing);
     assert_eq!(
@@ -212,13 +214,58 @@ fn soft_terms_of_every_kind_count() {
 }
 
 #[test]
-fn a_word_that_mixes_latin_and_cyrillic_or_greek_refuses_only_with_a_list() {
-    let (_f, terms) = list(Some("Zorbco\n"));
-    assert!(both_refused("Zorb\u{441}o", &terms));
-    assert!(both_refused("Zorb\u{3bf}co", &terms));
+fn look_alike_cyrillic_and_greek_letters_are_read_as_the_latin_ones() {
+    let (_f, terms) = list(Some("Zorbco\nNorth Pole\n"));
+    for hostile in [
+        "Zorb\u{441}o",
+        "Zorb\u{3f2}o",
+        "ZORB\u{421}O",
+        "\u{39d}\u{3bf}rth \u{3a1}\u{3bf}le",
+        "N\u{43e}rth P\u{43e}le",
+        "What does Zorb%D1%81o ship?",
+    ] {
+        assert!(both_refused(hostile, &terms), "{hostile:?}");
+    }
     assert!(!both_refused("Zorb cool", &terms));
     let (_g, none) = list(None);
     assert!(!both_refused("Zorb\u{441}o", &none));
+}
+
+#[test]
+fn a_word_that_only_mixes_scripts_is_not_refused() {
+    let (_f, terms) = list(Some("Zorbco\n"));
+    for fine in [
+        "5\u{3bc}m wide",
+        "\u{394}T of 5 K",
+        "a 10\u{3a9} resistor",
+        "caf\u{e9} \u{43c}ap",
+    ] {
+        assert!(!both_refused(fine, &terms), "{fine:?}");
+    }
+}
+
+#[test]
+fn letters_nfkd_keeps_whole_are_folded_for_a_whole_word_at_any_length() {
+    let (_f, terms) = list(Some("Lodz\nStrasse\nDorde\nAemilia\nCoeur\nOslo\n"));
+    for hostile in [
+        "visit \u{141}\u{f3}d\u{17a}",
+        "Stra\u{df}e",
+        "STRA\u{1e9e}E",
+        "\u{110}or\u{111}e",
+        "\u{c6}milia",
+        "C\u{153}ur",
+        "\u{d8}slo",
+        "\u{f8}slo",
+    ] {
+        assert!(both_refused(hostile, &terms), "{hostile:?}");
+    }
+    for fine in [
+        "Lod and Z are two words",
+        "Os lo is no word",
+        "L\u{f3}d is short",
+    ] {
+        assert!(!both_refused(fine, &terms), "{fine:?}");
+    }
 }
 
 // ---- rule 3: secrets that only the web gate looks for ----
@@ -244,7 +291,7 @@ fn the_secret_shapes_of_the_web_are_refused() {
             "Authorization: Bearer abcdefghij0123456789".to_owned(),
             "bearer token",
         ),
-        ("bearer   ABCDEFGHIJKLMNOP".to_owned(), "bearer token"),
+        ("bearer   ABCDEFGHIJKLMNO9".to_owned(), "bearer token"),
     ] {
         assert!(both_refused(&text, &terms), "{text:?}");
         let reason = question_problem(&text, &terms).expect_err("refused");
@@ -263,6 +310,8 @@ fn text_near_a_secret_shape_passes() {
         "ASIA is a continent",
         "ASIAABCDEFGHIJKLMNO",
         "Bearer authentication is common",
+        "bearer   ABCDEFGHIJKLMNOP",
+        "Bearer authentication-header-field",
         "the bearer of bad news",
         "Bearer token",
     ] {
@@ -283,6 +332,7 @@ fn a_note_must_be_global_and_not_experience() {
         claim: "a  fine\nclaim".to_owned(),
         scope,
         origin,
+        chosen: Chosen::ByMemoryStep,
     };
     let got = web_input(
         &q,
@@ -310,6 +360,19 @@ fn a_note_must_be_global_and_not_experience() {
             ("", "bad shape"),
         ]
     );
+    // an experience note that the owner named goes; one the memory step chose does not
+    let named = Note {
+        chosen: Chosen::ByOwner,
+        ..note("n", Scope::Global, Origin::Experience)
+    };
+    let got = web_input(
+        &q,
+        &[named, note("m", Scope::Global, Origin::Experience)],
+        &terms,
+    );
+    let kept: Vec<&str> = got.items.iter().map(Item::key).collect();
+    assert_eq!(kept, ["(question)", "n"]);
+    assert_eq!(got.dropped.len(), 1);
     assert_eq!(Scope::parse("project"), Scope::NotGlobal);
     assert_eq!(Origin::parse("experience"), Origin::Experience);
 }

@@ -5,13 +5,16 @@
 //! filter: a quote may sit in a navigation block. The charset is the one the `Content-Type` header names, read as
 //! Python does; a codec this port does not decode makes the page `not checked` (stricter than Python).
 
+use super::pdf::Pdftotext;
+use crate::config::Env;
 use crate::net::connect::Connector;
 use crate::net::fetch::{FetchError, Options, TOTAL_DEADLINE, fetch_raw};
 use crate::net::resolver::Resolver;
+use crate::platform::sandbox;
 use crate::py;
 use crate::py::html_text::{decode_replacing, html_text};
 use std::cell::Cell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `MAX_BYTES`: the most bytes read of a text page.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -51,17 +54,69 @@ impl From<FetchError> for PageError {
     }
 }
 
-/// What a call of [`fetch_text`] is allowed: the sandbox, hosts that skip the address check on the first hop (a
-/// local test page) and the total deadline (`None`: the default).
-#[derive(Debug, Clone, Copy, Default)]
+/// What a call of [`fetch_text`] is allowed: the sandbox and the hosts that skip the address check on the first hop
+/// (a local test page). Built from the environment alone, so a sandboxed session cannot be left out.
+#[derive(Debug, Clone, Copy)]
 pub struct Call<'a> {
-    pub sandboxed: bool,
-    pub allow_hosts: &'a [String],
-    pub deadline: Option<Duration>,
+    sandboxed: bool,
+    allow_hosts: &'a [String],
 }
 
-/// Reads PDF bytes as text (`pdftotext`); its absence means a PDF is not checked.
-pub type PdfReader<'a> = &'a dyn Fn(&[u8]) -> Result<String, PageError>;
+impl<'a> Call<'a> {
+    /// The call of the session `env` describes (`MEM_SANDBOX`); `allow_hosts` are the `--allow-host` values.
+    #[must_use]
+    pub fn from_env(env: &Env, allow_hosts: &'a [String]) -> Self {
+        Self {
+            sandboxed: sandbox::active(env),
+            allow_hosts,
+        }
+    }
+}
+
+/// Reads PDF bytes as text (`pdftotext`) within the time left; its absence means a PDF is not checked.
+pub type PdfReader<'a> = &'a dyn Fn(&[u8], Duration) -> Result<String, PageError>;
+
+/// The page fetcher of the page check: [`fetch_text`] over a call, a PDF reader, a resolver and a connector. The
+/// page check takes no other fetcher (a function it is handed could skip the address guard), so this is the only
+/// way to fetch in a run.
+pub struct PageFetcher<'a> {
+    call: Call<'a>,
+    pdf: Option<&'a Pdftotext>,
+    resolver: &'a dyn Resolver,
+    connector: &'a dyn Connector,
+}
+
+impl<'a> PageFetcher<'a> {
+    #[must_use]
+    pub fn new(
+        call: Call<'a>,
+        pdf: Option<&'a Pdftotext>,
+        resolver: &'a dyn Resolver,
+        connector: &'a dyn Connector,
+    ) -> Self {
+        Self {
+            call,
+            pdf,
+            resolver,
+            connector,
+        }
+    }
+
+    /// The text of `url`, all of it done by `until`.
+    ///
+    /// # Errors
+    /// [`PageError`], as [`fetch_text`].
+    pub(super) fn fetch(&self, url: &str, until: Instant) -> Result<String, PageError> {
+        let (call, resolver, connector) = (&self.call, self.resolver, self.connector);
+        match self.pdf {
+            Some(pdf) => {
+                let read = |raw: &[u8], left: Duration| pdf.read(raw, left);
+                fetch_text(url, call, until, Some(&read), resolver, connector)
+            }
+            None => fetch_text(url, call, until, None, resolver, connector),
+        }
+    }
+}
 
 /// A text type: `text/*`, XHTML, XML or JSON.
 fn is_text_type(ctype: &str) -> bool {
@@ -86,13 +141,15 @@ fn charset(header: &str) -> &str {
 }
 
 /// `fetch_text`: the visible text of a page, through `fetch_raw`: 3 redirects at most, 2 MB read at most (8 MB for a
-/// PDF, which `pdf` reads when there is one; else it is not checked); any other non-text type is not checked.
+/// PDF, which `pdf` reads when there is one; else it is not checked); any other non-text type is not checked. The
+/// whole fetch, and the PDF reader after it, are done by `until`.
 ///
 /// # Errors
 /// [`PageError`]: refused, not checked or failed.
 pub fn fetch_text(
     url: &str,
     call: &Call<'_>,
+    until: Instant,
     pdf: Option<PdfReader<'_>>,
     resolver: &dyn Resolver,
     connector: &dyn Connector,
@@ -114,15 +171,19 @@ pub fn fetch_text(
             MAX_BYTES
         })
     };
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(PageError::NotChecked("not checked: out of time".to_owned()));
+    }
     let options = Options {
         sandboxed: call.sandboxed,
-        deadline: call.deadline.unwrap_or(TOTAL_DEADLINE),
+        deadline: left.min(TOTAL_DEADLINE),
         allow_hosts: call.allow_hosts,
         ..Options::default()
     };
     let (raw, header) = fetch_raw(url, &limit_for, &options, resolver, connector)?;
     if let (true, Some(read)) = (is_pdf.get(), pdf) {
-        return read(&raw);
+        return read(&raw, until.saturating_duration_since(Instant::now()));
     }
     let text = decode_replacing(&raw, charset(&header))
         .map_err(|error| PageError::NotChecked(format!("not checked: charset {}", error.codec)))?;

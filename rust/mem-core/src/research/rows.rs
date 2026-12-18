@@ -1,13 +1,19 @@
 //! The page check (`check_rows`): the web session's rows against the pages they name. A row is kept only when its
 //! item is known, its URL is one of the first few distinct ones, the page could be fetched and shares terms with the
-//! item; every other row is dropped with its reason. The fetch is a function the caller passes.
+//! item; every other row is dropped with its reason. The pages come from a [`PageFetcher`] and the whole check has a
+//! deadline: once it is over, a page not yet fetched is `not checked` and nothing more is fetched.
 
 use super::items::Item;
-use super::page::PageError;
+use super::page::{PageError, PageFetcher};
 use super::text::{PAGE_CHARS, select_passages};
+use super::url::port_problem;
 use crate::py::json::value::PyValue;
 use crate::py::{self, repr::repr_str};
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+/// Why a page was not fetched after the deadline.
+const OUT_OF_TIME: &str = "not checked: the page check ran out of time";
 
 /// The passages of one item, over all its pages.
 pub const ITEM_CHARS: usize = 12000;
@@ -127,7 +133,9 @@ fn allowed_urls<'a>(rows: &'a [PyValue], items: Items<'_>, max_urls: usize) -> V
 /// `_RowCheck`: the state of one `check_rows` run.
 struct RowCheck<'a, 'f> {
     items: Items<'a>,
-    fetch: &'f mut dyn FnMut(&str) -> Result<String, PageError>,
+    fetch: &'f mut dyn FnMut(&str, Instant) -> Result<String, PageError>,
+    now: &'f dyn Fn() -> Instant,
+    until: Instant,
     allowed: Vec<&'a str>,
     entries: Vec<Entry>,
     dropped: Vec<DroppedRow>,
@@ -148,7 +156,13 @@ impl RowCheck<'_, '_> {
 
     fn page(&mut self, url: &str) -> &Result<String, String> {
         if !self.fetched.contains_key(url) {
-            let got = (self.fetch)(url).map_err(|error| error.reason());
+            let got = if (self.now)() >= self.until {
+                Err(OUT_OF_TIME.to_owned())
+            } else if let Some(why) = port_problem(url) {
+                Err(PageError::Refused(why.to_owned()).reason())
+            } else {
+                (self.fetch)(url, self.until).map_err(|error| error.reason())
+            };
             self.fetch_order.push(url.to_owned());
             self.fetched.insert(url.to_owned(), got);
         }
@@ -224,11 +238,27 @@ impl RowCheck<'_, '_> {
 /// their page. Only the first `4 * max_urls` rows are considered and only the first `max_urls` distinct URLs among
 /// them are fetched, each once, after all rows are checked for shape: a row of any other URL is dropped before any
 /// fetch. A row whose page could not be fetched, or whose page shares no term with its item, is dropped with its
-/// reason.
+/// reason. A URL with a port other than 80 or 443 is refused. When `until` has passed, a page not yet fetched is
+/// `not checked`, so its rows are dropped and nothing more is fetched.
+#[must_use]
 pub fn check_rows(
     rows: &[PyValue],
     items: Items<'_>,
-    fetch: &mut dyn FnMut(&str) -> Result<String, PageError>,
+    fetcher: &PageFetcher<'_>,
+    until: Instant,
+    max_urls: usize,
+) -> Checked {
+    let mut fetch = |url: &str, until: Instant| fetcher.fetch(url, until);
+    check_with(rows, items, &mut fetch, &Instant::now, until, max_urls)
+}
+
+/// `check_rows` over any fetch function and clock: what the unit tests call.
+fn check_with(
+    rows: &[PyValue],
+    items: Items<'_>,
+    fetch: &mut dyn FnMut(&str, Instant) -> Result<String, PageError>,
+    now: &dyn Fn() -> Instant,
+    until: Instant,
     max_urls: usize,
 ) -> Checked {
     let mut dropped = Vec::new();
@@ -245,6 +275,8 @@ pub fn check_rows(
     let mut check = RowCheck {
         items,
         fetch,
+        now,
+        until,
         allowed: allowed_urls(rows, items, max_urls),
         entries: Vec::new(),
         dropped,
@@ -258,3 +290,6 @@ pub fn check_rows(
     }
     check.result()
 }
+
+#[cfg(test)]
+mod tests;

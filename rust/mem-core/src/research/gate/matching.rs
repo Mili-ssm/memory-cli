@@ -4,35 +4,97 @@
 //! 1. the plain fold of `mem remember` (case, accents, white space), but with every term counting whatever its kind;
 //! 2. the text with percent-escapes decoded and default-ignorable characters (soft hyphen, zero-width space and the
 //!    like) removed;
-//! 3. only for a term of at least [`MIN_LETTERS`] letters or digits: both sides reduced to letters and digits, with
-//!    the letters NFKD does not split folded (`ł`, `ø`...), so `acme-corp`, `AcmeCorp` and `Łódź` for `Lodz` match;
-//!    the match must start and end at a word boundary of the text, so a short term inside a longer word does not.
+//! 3. both sides reduced to letters and digits, with the letters NFKD does not split folded (`ł`, `ø`, `đ`, `æ`,
+//!    `œ`, `ß`): a term of at least [`MIN_LETTERS`] letters or digits is looked for across the text, so `acme-corp`
+//!    and `AcmeCorp` match, and a term of any length is looked for as a whole word, so `Łódź` matches `Lodz`; the
+//!    match must start and end at a word boundary of the text, so a short term inside a longer word does not.
 //!
-//! A word that mixes Latin with Cyrillic or Greek letters is refused outright when there is a term to hide: a
-//! look-alike letter defeats every comparison above and cannot be told from a typo.
+//! The Cyrillic and Greek letters that look like Latin ones are folded to those before any comparison (both the
+//! text and the term), so `Zorb\u{441}o` is `Zorbco`; a word that merely mixes scripts (`5μm`, `ΔT`) is not refused.
 //!
 //! Every function is stricter than Python 3.12 or equal, never more lenient.
 
+use super::super::chars::ignorable;
 use crate::memories::scan::{Term, Uncertain, fold, vouched};
 use unicode_normalization::{UnicodeNormalization, char::canonical_combining_class};
 
 /// Shorter terms are compared only as the plain fold does: reduced to letters and digits they would hide in words.
 const MIN_LETTERS: usize = 5;
 
-/// Why a text matched.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Match {
-    Term,
-    MixedScript,
-}
+/// Cyrillic and Greek letters that read as a Latin one, upper and lower case, and the Latin letter they stand for.
+const LOOKALIKES: &[(char, char)] = &[
+    ('\u{410}', 'A'),
+    ('\u{412}', 'B'),
+    ('\u{415}', 'E'),
+    ('\u{41a}', 'K'),
+    ('\u{41c}', 'M'),
+    ('\u{41d}', 'H'),
+    ('\u{41e}', 'O'),
+    ('\u{420}', 'P'),
+    ('\u{421}', 'C'),
+    ('\u{422}', 'T'),
+    ('\u{425}', 'X'),
+    ('\u{423}', 'Y'),
+    ('\u{406}', 'I'),
+    ('\u{408}', 'J'),
+    ('\u{405}', 'S'),
+    ('\u{51a}', 'Q'),
+    ('\u{51c}', 'W'),
+    ('\u{4c0}', 'I'),
+    ('\u{430}', 'a'),
+    ('\u{435}', 'e'),
+    ('\u{43e}', 'o'),
+    ('\u{440}', 'p'),
+    ('\u{441}', 'c'),
+    ('\u{445}', 'x'),
+    ('\u{443}', 'y'),
+    ('\u{456}', 'i'),
+    ('\u{458}', 'j'),
+    ('\u{455}', 's'),
+    ('\u{51b}', 'q'),
+    ('\u{51d}', 'w'),
+    ('\u{501}', 'd'),
+    ('\u{4cf}', 'l'),
+    ('\u{475}', 'v'),
+    ('\u{4bb}', 'h'),
+    ('\u{391}', 'A'),
+    ('\u{392}', 'B'),
+    ('\u{395}', 'E'),
+    ('\u{396}', 'Z'),
+    ('\u{397}', 'H'),
+    ('\u{399}', 'I'),
+    ('\u{39a}', 'K'),
+    ('\u{39c}', 'M'),
+    ('\u{39d}', 'N'),
+    ('\u{39f}', 'O'),
+    ('\u{3a1}', 'P'),
+    ('\u{3a4}', 'T'),
+    ('\u{3a5}', 'Y'),
+    ('\u{3a7}', 'X'),
+    ('\u{3f9}', 'C'),
+    ('\u{37f}', 'J'),
+    ('\u{3b1}', 'a'),
+    ('\u{3b9}', 'i'),
+    ('\u{3ba}', 'k'),
+    ('\u{3bd}', 'v'),
+    ('\u{3bf}', 'o'),
+    ('\u{3c1}', 'p'),
+    ('\u{3c4}', 't'),
+    ('\u{3c5}', 'u'),
+    ('\u{3c7}', 'x'),
+    ('\u{3f2}', 'c'),
+    ('\u{3f3}', 'j'),
+    ('\u{3b3}', 'y'),
+    ('\u{3c9}', 'w'),
+    ('\u{3b7}', 'n'),
+];
 
-/// Default-ignorable code points (Unicode `Default_Ignorable_Code_Point`): invisible, so a term may hide them.
-fn ignorable(c: char) -> bool {
-    matches!(u32::from(c),
-        0xad | 0x34f | 0x61c | 0x115f | 0x1160 | 0x17b4 | 0x17b5 | 0x180b..=0x180f
-        | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0x3164
-        | 0xfe00..=0xfe0f | 0xfeff | 0xffa0 | 0xfff0..=0xfff8
-        | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff)
+/// The Latin letter `c` looks like, or `c` itself.
+fn lookalike(c: char) -> char {
+    LOOKALIKES
+        .iter()
+        .find(|(from, _)| *from == c)
+        .map_or(c, |(_, to)| *to)
 }
 
 fn hex(byte: u8) -> Option<u8> {
@@ -70,11 +132,12 @@ fn percent_decoded(text: &str) -> String {
     current
 }
 
-/// The text as a reader sees it: escapes decoded, invisible characters gone.
+/// The text as a reader sees it: escapes decoded, invisible characters gone, look-alike letters made Latin.
 fn visible(text: &str) -> Vec<char> {
     percent_decoded(text)
         .chars()
         .filter(|c| !ignorable(*c))
+        .map(lookalike)
         .collect()
 }
 
@@ -92,6 +155,7 @@ fn reduced(c: char) -> Result<Vec<char>, Uncertain> {
     let mut out = Vec::new();
     for c in caseless::default_case_fold_str(&bare).chars() {
         match c {
+            '\u{df}' => out.extend(['s', 's']),
             '\u{142}' => out.push('l'),
             '\u{f8}' => out.push('o'),
             '\u{111}' => out.push('d'),
@@ -134,9 +198,21 @@ fn bounded(text: &[char], found: &Reduced, start: usize, len: usize) -> bool {
         && text.get(last + 1).is_none_or(|c| !c.is_alphanumeric())
 }
 
-/// Rule 3 for one term: its letters and digits occur in the text at word boundaries.
-fn spelled_apart(text: &[char], found: &Reduced, term: &str) -> Result<bool, Uncertain> {
+/// Rule 3 for one term: its letters and digits are a whole word of the text (any length), or occur across the text
+/// at word boundaries (a term of [`MIN_LETTERS`] or more).
+fn spelled_apart(
+    text: &[char],
+    found: &Reduced,
+    words: &[Vec<char>],
+    term: &str,
+) -> Result<bool, Uncertain> {
     let needle = reduce(&visible(term))?.chars;
+    if needle.is_empty() {
+        return Ok(false);
+    }
+    if words.contains(&needle) {
+        return Ok(true);
+    }
     if needle.len() < MIN_LETTERS || found.chars.len() < needle.len() {
         return Ok(false);
     }
@@ -147,32 +223,12 @@ fn spelled_apart(text: &[char], found: &Reduced, term: &str) -> Result<bool, Unc
         .any(|(at, window)| window == needle && bounded(text, found, at, needle.len())))
 }
 
-fn script(c: char) -> Option<&'static str> {
-    match u32::from(c) {
-        0x41..=0x5a
-        | 0x61..=0x7a
-        | 0xc0..=0x24f
-        | 0x1e00..=0x1eff
-        | 0xff21..=0xff3a
-        | 0xff41..=0xff5a => c.is_alphabetic().then_some("latin"),
-        // Greek, then Cyrillic
-        0x370..=0x3ff
-        | 0x1f00..=0x1fff
-        | 0x400..=0x52f
-        | 0x1c80..=0x1c8f
-        | 0x2de0..=0x2dff
-        | 0xa640..=0xa69f => Some("other"),
-        _ => None,
-    }
-}
-
-/// A word (a run of letters and digits) that holds a Latin letter and a Cyrillic or Greek one.
-fn mixes_scripts(text: &[char]) -> bool {
-    text.split(|c| !c.is_alphanumeric()).any(|word| {
-        let latin = word.iter().any(|c| script(*c) == Some("latin"));
-        let other = word.iter().any(|c| script(*c) == Some("other"));
-        latin && other
-    })
+/// The reduced form of each word (run of letters and digits) of the text.
+fn reduced_words(text: &[char]) -> Result<Vec<Vec<char>>, Uncertain> {
+    text.split(|c| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| reduce(word).map(|reduced| reduced.chars))
+        .collect()
 }
 
 /// Rule 1 and 2 for one term: its fold occurs in the fold of the text or of its visible form.
@@ -185,22 +241,24 @@ fn folded_in(texts: &[String], term: &str) -> Result<bool, Uncertain> {
     )
 }
 
-/// Why `text` may not go out, against `terms` of any kind and class.
+/// Whether `text` holds one of `terms`, so it may not go out: against `terms` of any kind and class.
 ///
 /// # Errors
 /// [`Uncertain`] for a character the Unicode tables of this build may not fold as Python 3.12 does.
-pub(super) fn egress_match(text: &str, terms: &[Term]) -> Result<Option<Match>, Uncertain> {
+pub(super) fn egress_match(text: &str, terms: &[Term]) -> Result<bool, Uncertain> {
     let seen = visible(text);
     let shown: String = seen.iter().collect();
     let texts = [fold(text)?, fold(&shown)?];
     if terms.is_empty() {
-        return Ok(None);
+        return Ok(false);
     }
-    let reduced_text = reduce(&seen)?;
+    let (reduced_text, words) = (reduce(&seen)?, reduced_words(&seen)?);
     for term in terms {
-        if folded_in(&texts, &term.text)? || spelled_apart(&seen, &reduced_text, &term.text)? {
-            return Ok(Some(Match::Term));
+        if folded_in(&texts, &term.text)?
+            || spelled_apart(&seen, &reduced_text, &words, &term.text)?
+        {
+            return Ok(true);
         }
     }
-    Ok(mixes_scripts(&seen).then_some(Match::MixedScript))
+    Ok(false)
 }

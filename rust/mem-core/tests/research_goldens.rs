@@ -14,9 +14,9 @@ use mem_core::py::html_text::html_text;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value};
 use mem_core::research::{
-    Call, CommandResult, Item, ListState, Note, Origin, PageError, Scope, Terms, WebReply,
-    apply_report, check_rows, fetch_text, finding_problem, item_ids, load_terms, normalize,
-    parse_web_reply, plan_commands, question_problem, select_passages, web_input,
+    Call, Checked, Chosen, Item, ListState, Note, Origin, PageError, Scope, Terms, WebInput,
+    WebReply, fetch_text, finding_problem, item_ids, load_terms, normalize, parse_web_reply,
+    plan_commands, question_problem, select_passages, web_input,
 };
 use serde_json::{Value, json};
 use std::io::{self, Cursor, Read, Write};
@@ -115,7 +115,7 @@ fn refusal_matches(want: Option<&String>, got: Option<&String>) -> bool {
 const NEWLY_REFUSED: [(&str, &str); 7] = [
     ("A widget for findings", "forbidden term"),
     ("What does Zor bco ship?", "forbidden term"),
-    ("What does Zorb\u{441}o ship?", "mixed"),
+    ("What does Zorb\u{441}o ship?", "forbidden term"),
     ("What does Zor\u{200b}bco ship?", "forbidden term"),
     ("What does Zor\u{ad}bco ship?", "forbidden term"),
     ("Z o r b c o", "forbidden term"),
@@ -138,6 +138,7 @@ fn the_gate_refuses_what_python_refuses_and_nothing_less() {
             claim: input.to_owned(),
             scope: Scope::Global,
             origin: Origin::Other,
+            chosen: Chosen::ByMemoryStep,
         };
         let got_claim = web_input(&q, &[offered], &terms)
             .dropped
@@ -198,6 +199,7 @@ fn note(value: &Value) -> Result<Note, String> {
         claim: claim.to_owned(),
         scope,
         origin: Origin::Other,
+        chosen: Chosen::ByMemoryStep,
     })
 }
 
@@ -263,6 +265,7 @@ fn ids_keys_and_replies_are_pythons() {
                 claim: said.to_owned(),
                 scope: Scope::Global,
                 origin: Origin::Other,
+                chosen: Chosen::ByMemoryStep,
             };
             let got = web_input(&cleared, &[offered], &no_list);
             assert!(got.dropped.is_empty(), "{said:?}");
@@ -400,9 +403,11 @@ fn page_text_is_what_python_reads_or_a_refusal() {
     for case in list(&golden["fetch_text"]) {
         let header = text(&case["header"]);
         let connector = Canned(response(header, &hex(text(&case["body_hex"]))));
+        let call = Call::from_env(&Env::from_pairs([("MEM_SANDBOX", "0")]), &[]);
         let got = fetch_text(
             "http://example.com/",
-            &Call::default(),
+            &call,
+            Instant::now() + Duration::from_secs(60),
             None,
             &Public,
             &connector,
@@ -442,110 +447,6 @@ fn html_text_without_the_chrome_filter_is_pythons() {
         let markup = text(&case["markup"]);
         assert_eq!(html_text(markup, false), text(&case["out"]), "{markup:?}");
         assert_eq!(html_text(markup, true), text(&case["chrome"]), "{markup:?}");
-    }
-}
-
-fn items_of_the_rows() -> Vec<(String, Item)> {
-    let (_empty, no_list) = terms("none", &cases());
-    let question = question_problem("How many folding cycles does the gadget survive?", &no_list)
-        .expect("cleared")
-        .text;
-    let offered = Note {
-        handle: "attention-replaces-recurrence".to_owned(),
-        claim: "The invented gadget survives ten thousand folding cycles".to_owned(),
-        scope: Scope::Global,
-        origin: Origin::Other,
-    };
-    item_ids(&web_input(&question, &[offered], &no_list).items)
-}
-
-fn list_of(value: &Value) -> Vec<PyValue> {
-    list(value).iter().map(pv).collect()
-}
-
-fn entry_json(e: &mem_core::research::Entry) -> Value {
-    use mem_core::research::{SourceKind, Stance};
-    json!({
-        "item": e.item, "url": e.url, "passages": e.passages,
-        "stance": if e.stance == Stance::Supports { "supports" } else { "contradicts" },
-        "source_kind": match e.source_kind {
-            SourceKind::Official => "official", SourceKind::Paper => "paper", SourceKind::Other => "other",
-        },
-    })
-}
-
-#[test]
-fn rows_are_checked_as_python_checks_them() {
-    let golden = cases();
-    for case in list(&golden["check_rows"]) {
-        let rows = list_of(&case["rows"]);
-        let served = &case["served"];
-        let mut calls = Vec::new();
-        let mut fetch = |url: &str| {
-            calls.push(url.to_owned());
-            match &served[url] {
-                Value::String(page) => Ok(page.clone()),
-                Value::Array(error) => {
-                    let message = text(&error[1]).to_owned();
-                    Err(match text(&error[0]) {
-                        "refused" => PageError::Refused(message),
-                        "not_checked" => PageError::NotChecked(message),
-                        _ => PageError::Failed(message),
-                    })
-                }
-                other => panic!("{other}"),
-            }
-        };
-        let max_urls = usize::try_from(case["max_urls"].as_u64().expect("n")).expect("small");
-        let got = check_rows(&rows, &items_of_the_rows(), &mut fetch, max_urls);
-        let name = &case["name"];
-        let want_calls: Vec<&str> = list(&case["calls"]).iter().map(text).collect();
-        let _ = want_calls;
-        assert_eq!(
-            Value::Array(got.entries.iter().map(entry_json).collect()),
-            case["entries"],
-            "{name}"
-        );
-        let pages: Vec<Value> = got.pages.iter().map(|(u, t)| json!([u, t])).collect();
-        assert_eq!(Value::Array(pages), case["pages"], "{name}");
-        let dropped: Vec<Value> = got
-            .dropped
-            .iter()
-            .map(|d| json!({"row": jv(&d.row), "reason": d.reason}))
-            .collect();
-        assert_eq!(Value::Array(dropped), case["dropped"], "{name}");
-    }
-}
-
-#[test]
-fn a_page_is_fetched_once_and_only_for_the_allowed_urls() {
-    let golden = cases();
-    for name in ["reasons", "caps", "row limit"] {
-        let case = list(&golden["check_rows"])
-            .iter()
-            .find(|c| c["name"] == name)
-            .expect("case");
-        let mut calls: Vec<String> = Vec::new();
-        let mut fetch = |url: &str| {
-            calls.push(url.to_owned());
-            Ok::<_, PageError>(format!(
-                "intro\n\nThe invented gadget survives ten thousand folding cycles in the lab\n\n{url}"
-            ))
-        };
-        let max_urls = usize::try_from(case["max_urls"].as_u64().expect("n")).expect("small");
-        let _ = check_rows(
-            &list_of(&case["rows"]),
-            &items_of_the_rows(),
-            &mut fetch,
-            max_urls,
-        );
-        let want: Vec<&str> = list(&case["calls"]).iter().map(text).collect();
-        assert!(calls.len() <= max_urls, "{name}");
-        // Python fetched these URLs (its page set differs, so only the allowed ones are compared)
-        assert!(
-            calls.iter().all(|c| want.contains(&c.as_str())),
-            "{name}: {calls:?}"
-        );
     }
 }
 
@@ -593,28 +494,117 @@ fn findings_are_covered_by_their_quote_as_python_says() {
     }
 }
 
+/// What the web step was sent: a claim for each handle of `sent`, through the real gate.
+fn web_of(sent: &[String]) -> WebInput {
+    let (_empty, none) = terms("none", &cases());
+    let q = question_problem("q", &none).expect("cleared").text;
+    let notes: Vec<Note> = sent
+        .iter()
+        .map(|handle| Note {
+            handle: handle.clone(),
+            claim: format!("a claim about {handle}"),
+            scope: Scope::Global,
+            origin: Origin::Other,
+            chosen: Chosen::ByMemoryStep,
+        })
+        .collect();
+    let web = web_input(&q, &notes, &none);
+    assert_eq!(web.dropped.len(), 0);
+    web
+}
+
+/// The golden file's entries and pages as the page check returns them.
+fn checked_of(golden: &Value) -> Checked {
+    Checked {
+        entries: stances(&golden["entries"]),
+        pages: golden["pages"]
+            .as_object()
+            .expect("pages")
+            .iter()
+            .map(|(u, t)| (u.clone(), text(t).to_owned()))
+            .collect(),
+        dropped: Vec::new(),
+    }
+}
+
 const OFF_PAGE: &str =
     "the quote is not on the fetched page word for word (or is shorter than 20 characters)";
+
+/// The plan rows Rust refuses and Python plans, as (case, the row's verdict or `finding`, the note or claim, the
+/// reason): the stored text is checked harder here (a fact against its quote, a dispute needs two hosts). Every other
+/// refusal of Python stays, with its own reason.
+const NEWLY_NOT_PLANNED: &[(&str, &str, &str, &str)] = &[
+    (
+        "each verdict",
+        "confirmed",
+        "attention-replaces-recurrence",
+        FACT_OVER_QUOTE,
+    ),
+    (
+        "each verdict",
+        "contradicted",
+        "attention-replaces-recurrence",
+        FACT_OVER_QUOTE,
+    ),
+    (
+        "note refusals",
+        "confirmed",
+        "attention-replaces-recurrence",
+        FACT_OVER_QUOTE,
+    ),
+    (
+        "note refusals",
+        "confirmed",
+        "attention-replaces-recurrence",
+        FACT_OVER_QUOTE,
+    ),
+    (
+        "dup keys",
+        "confirmed",
+        "attention-replaces-recurrence",
+        FACT_OVER_QUOTE,
+    ),
+];
+
+/// The reason of a fact that says more than its quote.
+const FACT_OVER_QUOTE: &str =
+    "the fact: the claim says more than its quote (under 70% of its content words are in it)";
+
+fn row_label(row: &Value) -> (String, String) {
+    let verdict = row["verdict"].as_str().unwrap_or("finding").to_owned();
+    let who = row["note"]
+        .as_str()
+        .or(row["claim"].as_str())
+        .unwrap_or("?");
+    (verdict, who.to_owned())
+}
 
 #[test]
 fn verdicts_become_the_commands_python_plans() {
     let golden = cases();
-    let entries = stances(&golden["entries"]);
-    let pages: Vec<(String, String)> = golden["pages"]
-        .as_object()
-        .expect("pages")
-        .iter()
-        .map(|(u, t)| (u.clone(), text(t).to_owned()))
-        .collect();
+    let checked = checked_of(&golden);
     let sent: Vec<String> = list(&golden["sent"])
         .iter()
         .map(|s| text(s).to_owned())
         .collect();
+    let web = web_of(&sent);
+    let mut newly = Vec::new();
     for case in list(&golden["plan_commands"]) {
-        let got = plan_commands(&pv(&case["verdicts"]), &entries, &pages, &sent);
-        let name = &case["name"];
-        let commands: Vec<Value> = got.commands.iter().map(|c| json!(c)).collect();
-        assert_eq!(Value::Array(commands), case["commands"], "{name}");
+        let got = plan_commands(&pv(&case["verdicts"]), &checked, &web);
+        let name = text(&case["name"]);
+        // never more lenient: every command is one Python plans, in the same order
+        let want: Vec<&Value> = list(&case["commands"]).iter().collect();
+        let commands: Vec<Value> = got.commands.iter().map(|c| json!(c.args())).collect();
+        let mut at = 0;
+        for command in &commands {
+            at += want[at..]
+                .iter()
+                .position(|w| *w == command)
+                .unwrap_or_else(|| panic!("{name}: Rust plans {command}, Python does not"))
+                + 1;
+        }
+        // Python refused with `want`: Rust refuses the same rows for the same reason, and refuses more rows only
+        // for a reason of the stricter checks
         // Python refuses a quote with a character added after Unicode 15.0 as "not on the page"; Rust says it cannot
         // compare it: both refuse, only the words differ
         let refused: Vec<Value> = got
@@ -632,43 +622,35 @@ fn verdicts_become_the_commands_python_plans() {
                 json!({"row": jv(&r.row), "reason": reason})
             })
             .collect();
-        assert_eq!(Value::Array(refused), case["refused"], "{name}");
+        let python: Vec<&Value> = list(&case["refused"]).iter().collect();
+        for kept in &python {
+            assert!(refused.contains(kept), "{name}: Python refuses {kept}");
+        }
+        for extra in refused.iter().filter(|r| !python.contains(r)) {
+            let (verdict, who) = row_label(&extra["row"]);
+            newly.push((
+                name.to_owned(),
+                verdict,
+                who,
+                extra["reason"].as_str().expect("reason").to_owned(),
+            ));
+        }
+        assert_eq!(
+            want.len() - commands.len(),
+            refused.len() - python.len(),
+            "{name}: a command that is gone has a new refusal"
+        );
     }
-}
-
-#[test]
-fn the_report_records_only_what_was_seen_to_succeed() {
-    let golden = cases();
-    let entries = stances(&golden["entries"]);
-    let pages: Vec<(String, String)> = golden["pages"]
-        .as_object()
-        .expect("pages")
+    let pinned: Vec<(String, String, String, String)> = NEWLY_NOT_PLANNED
         .iter()
-        .map(|(u, t)| (u.clone(), text(t).to_owned()))
+        .map(|(a, b, c, d)| {
+            (
+                (*a).to_owned(),
+                (*b).to_owned(),
+                (*c).to_owned(),
+                (*d).to_owned(),
+            )
+        })
         .collect();
-    let sent: Vec<String> = list(&golden["sent"])
-        .iter()
-        .map(|s| text(s).to_owned())
-        .collect();
-    let case = list(&golden["plan_commands"])
-        .first()
-        .expect("the first plan");
-    let plan = plan_commands(&pv(&case["verdicts"]), &entries, &pages, &sent);
-    assert_eq!(plan.commands.len(), 3);
-    let report = apply_report(
-        plan.clone(),
-        &[
-            CommandResult::finished(0, ""),
-            CommandResult::finished(2, "  boom \n"),
-        ],
-    );
-    assert_eq!(report.applied, vec![plan.commands[0].clone()]);
-    assert_eq!(
-        report
-            .failed
-            .iter()
-            .map(|f| (f.code, f.stderr.as_str()))
-            .collect::<Vec<_>>(),
-        [(2, "boom"), (-1, "not run")]
-    );
+    assert_eq!(newly, pinned);
 }

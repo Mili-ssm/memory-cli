@@ -13,7 +13,7 @@ mod tests;
 
 use super::items::Item;
 use crate::py;
-use matching::{Match, egress_match};
+use matching::egress_match;
 use secrets::egress_secret;
 pub use terms::{ListState, Terms, load_terms};
 
@@ -77,7 +77,8 @@ impl Scope {
     }
 }
 
-/// Where a note comes from; the owner's own experiments (`experience`) never go to the web.
+/// Where a note comes from; the owner's own experiments (`experience`) go to the web only when the owner named the
+/// note (`--contrast`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Experience,
@@ -96,6 +97,13 @@ impl Origin {
     }
 }
 
+/// Who chose a note for the web: the owner named it (`--contrast`), or the memory step picked it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    ByOwner,
+    ByMemoryStep,
+}
+
 /// A note offered to the web as a claim; every field is required, so a missing scope is the caller's to answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -103,6 +111,7 @@ pub struct Note {
     pub claim: String,
     pub scope: Scope,
     pub origin: Origin,
+    pub chosen: Chosen,
 }
 
 /// A note that does not go to the web, and why.
@@ -126,7 +135,6 @@ enum Cause {
     Secret(&'static str),
     ListUnreadable,
     Forbidden,
-    MixedScript,
     /// Stricter than Python: a character the Unicode tables of this build and Python 3.12's may fold differently.
     Unjudged(&'static str),
 }
@@ -141,9 +149,8 @@ fn screen(text: &str, terms: &Terms) -> Option<Cause> {
         return Some(Cause::ListUnreadable);
     };
     match egress_match(text, list) {
-        Ok(None) => None,
-        Ok(Some(Match::Term)) => Some(Cause::Forbidden),
-        Ok(Some(Match::MixedScript)) => Some(Cause::MixedScript),
+        Ok(false) => None,
+        Ok(true) => Some(Cause::Forbidden),
         Err(why) => Some(Cause::Unjudged(why.0)),
     }
 }
@@ -153,9 +160,6 @@ fn note_reason(cause: &Cause) -> String {
         Cause::Secret(name) => format!("looks like a secret ({name})"),
         Cause::ListUnreadable => "forbidden-terms list unreadable".to_owned(),
         Cause::Forbidden => "contains a forbidden term".to_owned(),
-        Cause::MixedScript => {
-            "has a word that mixes Latin with Cyrillic or Greek letters".to_owned()
-        }
         Cause::Unjudged(why) => format!("cannot be checked here ({why})"),
     }
 }
@@ -165,9 +169,6 @@ fn question_reason(cause: &Cause) -> String {
         Cause::Secret(name) => format!("the question looks like a secret ({name})"),
         Cause::ListUnreadable => "forbidden-terms list unreadable".to_owned(),
         Cause::Forbidden => "the question contains a forbidden term".to_owned(),
-        Cause::MixedScript => {
-            "the question has a word that mixes Latin with Cyrillic or Greek letters".to_owned()
-        }
         Cause::Unjudged(why) => format!("the question cannot be checked here ({why})"),
     }
 }
@@ -182,7 +183,7 @@ fn web_problem(note: &Note, claim: &str, terms: &Terms) -> Option<String> {
     if note.scope != Scope::Global {
         return Some("not a global record".to_owned());
     }
-    if note.origin == Origin::Experience {
+    if note.origin == Origin::Experience && note.chosen == Chosen::ByMemoryStep {
         return Some("own experience: not sent to the web".to_owned());
     }
     screen(claim, terms).map(|cause| note_reason(&cause))

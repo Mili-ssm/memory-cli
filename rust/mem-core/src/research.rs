@@ -12,11 +12,12 @@
 //! - [`text`]: `normalize` and `select_passages`.
 //! - [`rows`]: `check_rows`, the page check of the web session's rows (the fetch is a function it is given).
 //! - [`finding`]: `finding_problem`, a finding against its quote.
-//! - [`plan`]: `plan_commands` and the report of `apply`; the caller runs the `mem` calls.
+//! - [`plan`]: `plan_commands` and [`Plan::run`], the report of `apply`; the caller runs each `mem` call.
 //! - [`page`] and [`pdf`]: `fetch_text` over `net::fetch` and `pdftotext`.
 //!
 //! Not ported (ruling P4): `quote_found`, which only tests call.
 
+mod chars;
 pub mod finding;
 pub mod gate;
 pub mod items;
@@ -25,14 +26,15 @@ pub mod pdf;
 pub mod plan;
 pub mod rows;
 pub mod text;
+mod url;
 
 pub use finding::finding_problem;
 pub use gate::{
-    Cleared, Dropped, ListState, Note, Notice, Origin, Question, Scope, Terms, WebInput,
+    Chosen, Cleared, Dropped, ListState, Note, Notice, Origin, Question, Scope, Terms, WebInput,
     load_terms, question_problem, web_input,
 };
 pub use items::{Item, QUESTION, WebReply, item_ids, parse_web_reply};
-pub use page::{Call, PageError, fetch_text};
-pub use plan::{CommandResult, Plan, Refused, Report, apply_report, mem_argv, plan_commands};
+pub use page::{Call, PageError, PageFetcher, fetch_text};
+pub use plan::{Command, CommandResult, Failed, Plan, Refused, Report, mem_argv, plan_commands};
 pub use rows::{Checked, DroppedRow, Entry, SourceKind, Stance, check_rows};
 pub use text::{normalize, select_passages};

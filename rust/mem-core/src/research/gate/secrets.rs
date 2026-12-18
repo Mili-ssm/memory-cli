@@ -16,9 +16,16 @@ static JWT: LazyLock<Regex> =
 static GOOGLE_KEY: LazyLock<Regex> = LazyLock::new(|| pattern(r"AIza[0-9A-Za-z_-]{35}"));
 static GITLAB: LazyLock<Regex> = LazyLock::new(|| pattern(r"glpat-[0-9A-Za-z_-]{20,}"));
 static AWS_SESSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"ASIA[0-9A-Z]{16}"));
-/// `Bearer` (any case) and a value of 16 characters or more.
+/// `Bearer` (any case) and a value of 16 characters or more; it is a secret only with a digit in it (`Bearer
+/// authentication-header-field` is prose).
 static BEARER: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"[Bb][Ee][Aa][Rr][Ee][Rr][ \t\r\n]+[A-Za-z0-9._~+/=-]{16,}"));
+    LazyLock::new(|| pattern(r"[Bb][Ee][Aa][Rr][Ee][Rr][ \t\r\n]+([A-Za-z0-9._~+/=-]{16,})"));
+
+fn bearer(text: &str) -> bool {
+    BEARER
+        .captures_iter(text)
+        .any(|found| found[1].bytes().any(|b| b.is_ascii_digit()))
+}
 
 /// The name of the first secret found in `text`: the patterns of `mem remember` first, then the web-only ones.
 pub(super) fn egress_secret(text: &str) -> Option<&'static str> {
@@ -28,10 +35,10 @@ pub(super) fn egress_secret(text: &str) -> Option<&'static str> {
             ("Google API key", &*GOOGLE_KEY),
             ("GitLab token", &*GITLAB),
             ("AWS session key id", &*AWS_SESSION),
-            ("bearer token", &*BEARER),
         ]
         .into_iter()
         .find(|(_, pattern)| pattern.is_match(text))
         .map(|(name, _)| name)
+        .or_else(|| bearer(text).then_some("bearer token"))
     })
 }
