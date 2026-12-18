@@ -395,6 +395,22 @@ def test_a_dry_run_lists_the_topics_and_writes_nothing(tmp_path, tools, flags):
     assert pair.rs.fake.calls == [] and not list(pair.rs.state.glob("synthesize-*"))
 
 
+def test_a_dry_run_of_named_topics_needs_no_mem_beside_the_binary(tmp_path, tools):
+    """Python asks `mem` only for the topics nobody named; a real run still needs it."""
+    rs = sw.make(tmp_path / "rs", "rs", tools)
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    binary = shutil.copy2(rs.command[0], alone)
+    given = [str(binary), "--topic", "a", "--store", str(rs.store), "--claude", "x"]
+    done = [
+        subprocess.run([*given, *more], env=rs.env, capture_output=True, text=True, check=False)
+        for more in (["--dry-run"], [])
+    ]
+    assert done[0].returncode == 0 and "1 topics: a" in done[0].stdout
+    assert done[1].returncode == 2 and "cannot find the mem binary" in done[1].stderr
+    assert not list(rs.state.glob("synthesize-*"))
+
+
 def test_a_codex_runner_is_refused_before_anything_is_written(tmp_path, tools):
     pair = compare(tmp_path, tools, "--topic", "demo", "--runner", "codex", default={"never": True})
     assert pair.rs_out.code == 2 and "runs on Claude only" in pair.rs_out.err
