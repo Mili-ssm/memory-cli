@@ -12,7 +12,8 @@
 //! (`nohup`) stays ignored. The foreground `mem` never installs this, so its flag stays unset.
 //!
 //! Windows: console control events (Ctrl+C, Ctrl+Break, close, logoff, shutdown) map to SIGINT, SIGINT, SIGHUP and
-//! SIGTERM numbers. A console that started this process with Ctrl+C ignored cannot be told apart.
+//! SIGTERM numbers. Windows ends the process as soon as the handler of the last three returns, so the handler, which
+//! runs on a thread of its own, waits there while the driver kills its session and exits. A console that started this process with Ctrl+C ignored cannot be told apart.
 
 use std::error::Error;
 use std::fmt;
@@ -139,9 +140,13 @@ mod os {
 mod os {
     use super::{FLAG, SIGHUP, SIGINT, SIGTERM, record};
     use std::sync::atomic::AtomicI32;
+    use std::time::Duration;
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler,
     };
+
+    /// How long the handler holds back the end of the process; Windows itself allows about five seconds.
+    const GRACE: Duration = Duration::from_secs(10);
 
     /// The signal number of a console control event.
     pub(super) const fn signal_of(event: u32) -> i32 {
@@ -157,8 +162,17 @@ mod os {
         i32::from(record(flag, signal_of(event)))
     }
 
+    /// Whether Windows ends the process when the handler of `event` returns (close, logoff, shutdown).
+    pub(super) const fn ends_the_process(event: u32) -> bool {
+        !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT)
+    }
+
     extern "system" fn handle(event: u32) -> i32 {
-        on_event(&FLAG, event)
+        let handled = on_event(&FLAG, event);
+        if handled != 0 && ends_the_process(event) {
+            std::thread::sleep(GRACE); // the driver's exit cuts it short
+        }
+        handled
     }
 
     pub(super) fn install() {
@@ -205,6 +219,8 @@ mod tests {
         assert_eq!(os::signal_of(CTRL_C_EVENT), SIGINT);
         assert_eq!(os::signal_of(2), SIGHUP);
         assert_eq!(os::signal_of(6), SIGTERM);
+        assert!(!os::ends_the_process(CTRL_C_EVENT));
+        assert!(os::ends_the_process(2) && os::ends_the_process(6));
         let flag = AtomicI32::new(0);
         assert_eq!(os::on_event(&flag, CTRL_C_EVENT), 1);
         assert_eq!(os::on_event(&flag, CTRL_C_EVENT), 0);
