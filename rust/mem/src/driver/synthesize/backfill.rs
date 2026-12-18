@@ -250,9 +250,6 @@ pub(super) fn run(args: &Args, handles: &[String], store: &Path, env: &Env) -> i
         ));
         return 2;
     }
-    let Some(setup) = Setup::of(env, store) else {
-        return 2;
-    };
     let Some(state) = config::state_dir(env) else {
         return crashed(&PyError::new("RuntimeError", "no state folder"));
     };
@@ -281,6 +278,9 @@ pub(super) fn run(args: &Args, handles: &[String], store: &Path, env: &Env) -> i
     }
     let Some(claude) = claude_of(args, env) else {
         complain("mem-synthesize: no claude binary (use --claude, or CLAUDE_CODE_EXECPATH)");
+        return 2;
+    };
+    let Some(setup) = Setup::of(env, store) else {
         return 2;
     };
     interrupt::install();
