@@ -28,7 +28,7 @@ mod search_eval;
 mod show;
 mod split;
 mod stats;
-mod synthesis;
+pub(crate) mod synthesis;
 #[cfg(test)]
 mod test_support;
 mod topic_tree;

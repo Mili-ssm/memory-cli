@@ -1,9 +1,12 @@
 //! A session on Codex (`codex_session` and `codex_pass.ask`): a session through `codex exec`, with the run folder as
 //! its whole sandbox and its home.
 
-use mem_core::files::io_error;
+use super::refuse;
+use mem_core::config::{self, Env};
+use mem_core::files::{io_error, spawn_error};
+use mem_core::platform::text_mode;
 use mem_core::py::PyError;
-use mem_core::runner::{self, NO_CODEX, auth, parse_codex};
+use mem_core::runner::{self, NO_CODEX, Runner, auth, parse_codex};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -43,7 +46,7 @@ pub(crate) fn ask(
             .map_err(|error| io_error(&link, &error))
             .and_then(|env| {
                 runner::run_codex(&cmd, &session.prompt, work, &env, timeout, &Instant::now)
-                    .map_err(|error| io_error(Path::new(&codex), &error))
+                    .map_err(|error| spawn_error(Path::new(&codex), &error))
             });
         // a refreshed token must not be lost, success or not; no credential copy outlives the run
         let _synced = auth::sync_auth(process, work);
@@ -73,4 +76,42 @@ pub(crate) fn write_log(log: &Path, done: &Done) -> std::io::Result<()> {
             b""
         },
     )
+}
+
+/// `codex_pass.refuse_codex` with its default reason: for a pass that stays on Claude. An explicit `codex` (the
+/// pass's own `--runner`) prints the refusal and gives the exit code to end with; an explicit `claude` ends the
+/// question; a `codex` that only comes from a default (`MEM_RUNNER`, the `runner` config file, `MEM_RUNNER_OPTION`)
+/// is ignored with one line on stderr; a malformed default is ignored silently.
+#[must_use]
+pub(crate) fn refuse_codex(pass: &str, explicit: Option<&str>, env: &Env) -> Option<i32> {
+    match explicit {
+        Some("codex") => Some(refuse(
+            pass,
+            "runs on Claude only (ADR 0037: Codex cannot remove the shell from this step); set runner=claude or pass --runner claude",
+        )),
+        Some("claude") => None,
+        _ => {
+            let line = config::config_line(env, "runner");
+            let chosen = runner::resolve(&[
+                (
+                    "MEM_RUNNER",
+                    env.get_exact("MEM_RUNNER").unwrap_or_default(),
+                ),
+                (
+                    "the runner config file",
+                    line.as_deref().unwrap_or_default(),
+                ),
+                (
+                    "MEM_RUNNER_OPTION",
+                    env.get_exact("MEM_RUNNER_OPTION").unwrap_or_default(),
+                ),
+            ]);
+            if chosen == Ok(Runner::Codex) {
+                text_mode::write_stderr(&format!(
+                    "{pass}: the default runner codex is ignored for this pass; it runs on Claude (ADR 0037)\n"
+                ));
+            }
+            None
+        }
+    }
 }

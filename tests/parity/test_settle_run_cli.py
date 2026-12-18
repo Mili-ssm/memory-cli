@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import time
@@ -631,6 +632,115 @@ def test_a_busy_settle_lock_ends_the_run_silently(tmp_path, tools):
             locks.release(fd)
 
 
+SESSION_PID = "session.pid"
+# The fake session records its own pid in its folder, then sleeps: only a kill from the driver ends it early.
+SLEEPING_SESSION = {
+    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)",
+}
+BOUND = 30.0  # every wait in an interrupt case is bounded: a driver that fails to react must not hang the suite
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def session_pid(each: rw.World) -> int:
+    """The pid the fake session recorded, or 0 before it did."""
+    for found in each.state.glob(f"runs/*/work/{SESSION_PID}"):
+        if text := found.read_text(encoding="utf-8"):
+            return int(text)
+    return 0
+
+
+def wait_for(condition: Callable[[], object], what: str) -> None:
+    end = time.monotonic() + BOUND
+    while not condition():
+        assert time.monotonic() < end, f"timed out waiting for {what}"
+        time.sleep(0.05)
+
+
+class Interrupted(NamedTuple):
+    code: int
+    session_gone: bool
+    lock_free: bool
+    left: dict
+
+
+def interrupted_run(each: rw.World, sig: int) -> Interrupted:
+    """Starts a run whose session sleeps, signals the driver once the session is up, and reports what is left."""
+    each.fake.plan(default=SLEEPING_SESSION)
+    command = [
+        *each.command,
+        "run",
+        "--store",
+        str(each.store),
+        "--claude",
+        str(each.fake.binary),
+    ]
+    env = {**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})}
+    driver = subprocess.Popen(
+        command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    session = 0
+    try:
+        wait_for(lambda: session_pid(each), "the session to start")
+        session = session_pid(each)
+        driver.send_signal(sig)
+        code = driver.wait(timeout=BOUND)
+        gone = not alive(session)
+        fd = jobs.take_run_lock(each.state)
+        if fd is not None:
+            locks.release(fd)
+        status = rw.status(each)
+        left = {
+            "status": {key: status.get(key) for key in ("state", "finished", "cost", "reason")},
+            "files": sorted(
+                str(found.relative_to(each.state).parts[2:])
+                for found in each.state.glob("runs/*/**/*")
+                if found.is_file() and found.name != SESSION_PID
+            ),
+        }
+        return Interrupted(code, gone, fd is not None, left)
+    finally:  # leftovers: the session and the driver, by pid, whatever the case did
+        for pid in (session, driver.pid):
+            if pid and alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        driver.communicate(timeout=BOUND)
+
+
+@pytest.mark.skipif(
+    WINDOWS, reason="a POSIX signal; the console events are covered by the unit tests"
+)
+def test_an_interrupted_run_kills_its_session_and_leaves_python_s_state(tmp_path, tools):
+    """SIGINT: the session is gone, the lock is free, the status stays `running` (Python's `KeyboardInterrupt` is no
+    `Exception`, so `cmd_run` writes no end status) and the run folder holds the same files; Python ends by the
+    signal, Rust by exit code 130."""
+    py, rs = rw.seeded(tmp_path, tools)
+    ended_py = interrupted_run(py, signal.SIGINT)
+    ended_rs = interrupted_run(rs, signal.SIGINT)
+    assert not rs.deferred_to_python
+    for ended in (ended_py, ended_rs):
+        assert ended.session_gone and ended.lock_free
+        assert ended.left["status"]["state"] == "running"
+    assert ended_py.code in {130, -signal.SIGINT} and ended_rs.code == 130
+    assert ended_rs.left == ended_py.left
+
+
+@pytest.mark.skipif(WINDOWS, reason="a POSIX signal")
+@pytest.mark.parametrize(("name", "code"), [("SIGINT", 130), ("SIGTERM", 143), ("SIGHUP", 129)])
+def test_the_rust_driver_ends_its_session_on_each_signal(tmp_path, tools, name, code):
+    """Python dies at once on SIGTERM and SIGHUP and leaves the session running; the Rust driver ends it."""
+    _, rs = rw.seeded(tmp_path, tools)
+    # by name: Windows has no SIGHUP, and a parametrize list is read at import
+    ended = interrupted_run(rs, getattr(signal, name))
+    assert (ended.code, ended.session_gone, ended.lock_free) == (code, True, True)
+    assert ended.left["status"]["state"] == "running"
+
+
 def age(each: rw.World, seconds: float) -> None:
     """The last run ended `seconds` earlier than it says."""
     data = rw.status(each)
@@ -1173,3 +1283,70 @@ def test_the_end_of_a_path_is_compared_by_its_parts():
     )
     assert dw.ends_with("a\\work\\home\\", "work", "home")
     assert not dw.ends_with("a/network", "work") and not dw.ends_with("home", "work", "home")
+
+
+def test_a_permission_rule_names_the_world_path_in_its_own_spelling():
+    """The fake `claude` records `Read(//c/Users/...)`: `//`, the drive in lower case, forward slashes."""
+    rule = "Read(//c/Users/ci/pytest/run-1/data/settle/ab12/runs/20260101-000000-5/work/**)"
+    assert (
+        dw.mask_paths(rule, WIN_STATE, WIN_ROOT)
+        == "Read(//drive/<STATE>/runs/20260101-000000-5/work/**)"
+    )
+    assert dw.mask_paths("Read(//c/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
+        "Read(//drive/<ROOT>/store/x)"
+    )
+    # a rule in the plain spelling does not work: it must not read as the right one
+    assert dw.mask_paths("Read(C:/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
+        "Read(<ROOT>/store/x)"
+    )
+    assert (
+        dw.mask_paths("Read(//c/Users/other/x)", WIN_STATE, WIN_ROOT) == "Read(//c/Users/other/x)"
+    )
+    # a POSIX path has no drive: no such spelling
+    assert dw.rule_spelling("/tmp/w/data") is None
+
+
+def tree_world(tmp_path: Path) -> dw.World:
+    state = tmp_path / "data" / "settle" / "ab12"
+    state.mkdir(parents=True)
+    return dw.World(tmp_path, "rs", "mem-settle", None, tmp_path / "store", state, None, {})  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("pids", [(5, 90), (90, 5)])
+def test_run_folders_that_mask_alike_all_stay_in_the_tree(tmp_path, pids):
+    """Two runs read `<RUN>` once masked: neither may hide the other, and the order of their pids is no matter."""
+    world = tree_world(tmp_path)
+    for stamp, pid in zip(("20260101-000000", "20260101-000001"), pids, strict=True):
+        run = world.state / "runs" / f"{stamp}-{pid}"
+        run.mkdir(parents=True)
+        (run / "log.txt").write_text(
+            f"run {stamp}-{pid}\nwhich: {'first' if stamp.endswith('0') else 'second'}\n"
+        )
+    found = dw.tree(world, world.state)
+    assert [each[2] for each in found["runs/<RUN>/log.txt"]] == [
+        "run <RUN>\nwhich: first\n",
+        "run <RUN>\nwhich: second\n",
+    ]
+    assert found["runs/<RUN>"] == [("dir", found["runs/<RUN>"][0][1], None)] * 2
+    assert found["runs"][0] == "dir"  # a name that is alone keeps its single form
+
+
+def test_the_tree_shows_a_held_lock_by_a_marker_on_windows_only(tmp_path, monkeypatch):
+    """A Windows lock is mandatory: its reader is refused. That one case reads as a marker; no other refusal does."""
+    world = tree_world(tmp_path)
+    lock, other = world.state / "run.lock", world.state / "status.json"
+    for each in (lock, other):
+        each.write_text("x")
+        each.chmod(0)
+    try:
+        if os.access(lock, os.R_OK):
+            pytest.skip("the file is readable despite its mode (root)")
+        with pytest.raises(PermissionError):
+            dw.entry(world, lock)  # not Windows: the refusal is a real one
+        monkeypatch.setattr(dw, "WINDOWS", True)
+        assert dw.entry(world, lock)[2] == dw.LOCKED
+        with pytest.raises(PermissionError):
+            dw.entry(world, other)
+    finally:
+        for each in (lock, other):
+            each.chmod(0o600)

@@ -1,12 +1,15 @@
 //! The `mem` calls of a run (`mem_child.mem`): the sibling `mem` binary with the store as its working folder,
 //! again while it exits busy on the write lock.
 
+use super::Step;
 use super::jobs::truncate_failure;
 use mem_core::platform::write_lock::run_retrying;
+use mem_core::platform::{executables, interrupt};
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
@@ -27,16 +30,29 @@ fn text(bytes: &[u8]) -> String {
 }
 
 impl Mem<'_> {
-    fn once(&self, args: &[&str]) -> Option<Done> {
-        let output = Command::new(PathBuf::from(self.exe))
+    /// One start; `input` is written to the child's standard input, else the child inherits ours.
+    fn once(&self, args: &[&str], input: Option<&str>) -> Option<Done> {
+        let mut child = Command::new(PathBuf::from(self.exe))
             .args(args)
             .current_dir(self.store)
-            .stdin(std::process::Stdio::inherit())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::inherit()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .env_clear()
             .envs(self.env)
             .env("MEM_STORE", self.store)
-            .output()
+            .spawn()
             .ok()?;
+        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+            // a thread, so a child that fills its output pipe before it reads cannot block both sides
+            let text = text.to_owned();
+            std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+        }
+        let output = child.wait_with_output().ok()?;
         Some(Done {
             // a call ended by a signal has no code; Python shows a negative one: any code but 0, 1 and 6 reads alike
             code: output.status.code().unwrap_or(-1),
@@ -48,11 +64,77 @@ impl Mem<'_> {
     /// `mem_child.mem`: `args` is the argv after `mem`; `MEM_STORE` names the store, whatever `env` holds.
     ///
     /// # Errors
-    /// `OSError: mem could not run` when the binary cannot start.
+    /// `KeyboardInterrupt` once an interrupt is pending; `OSError: mem could not run` when the binary cannot start.
     pub(crate) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
-        run_retrying(|| self.once(args), |done| done.code, |_| {}, sleep)
-            .ok_or_else(|| PyError::new("OSError", "mem could not run"))
+        self.call_with(args, None)
     }
+
+    /// [`Mem::call`] with `input` on the child's standard input (`mem_child.mem(..., stdin=input)`), the same text on
+    /// every retry.
+    ///
+    /// # Errors
+    /// `KeyboardInterrupt` once an interrupt is pending; `OSError: mem could not run` when the binary cannot start.
+    pub(crate) fn call_with(&self, args: &[&str], input: Option<&str>) -> Result<Done, PyError> {
+        self.call_unless(args, input, interrupt::check, sleep)
+    }
+
+    /// No child starts once `check` fails, a retry included. It is asked after the child too: Ctrl+C at a terminal
+    /// reaches the child as well, and its exit is then no failure of the run.
+    fn call_unless(
+        &self,
+        args: &[&str],
+        input: Option<&str>,
+        check: impl Fn() -> std::io::Result<()>,
+        pause: impl FnMut(std::time::Duration),
+    ) -> Result<Done, PyError> {
+        let once = || check().ok().and_then(|()| self.once(args, input));
+        let done = run_retrying(once, |done| done.code, |_| {}, pause);
+        check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+        done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
+    }
+}
+
+/// `mem_child.history_commit`: `mem history commit -m message` when the store is a git repository; `log` hears what
+/// it said.
+///
+/// # Errors
+/// What `log` fails with, or `OSError: mem could not run`.
+pub(crate) fn history_commit(mem: &Mem, message: &str, log: &dyn Fn(&str) -> Step<()>) -> Step<()> {
+    if !mem.store.join(".git").exists() {
+        return Ok(());
+    }
+    let done = mem.call(&["history", "commit", "-m", message])?;
+    log(&format!(
+        "history commit ({message}): exit {} {} {}",
+        done.code,
+        py::strip(&done.stdout),
+        py::strip(&done.stderr)
+    ))
+}
+
+/// `subprocess.run([git, "init", "-q"], cwd=folder, check=True)`.
+///
+/// # Errors
+/// `FileNotFoundError` for no `git`, `CalledProcessError` for a failed init, `OSError` for a start that fails.
+pub(crate) fn git_init(folder: &Path) -> Step<()> {
+    let git = executables::program("git", std::env::var("PATH").ok().as_deref(), false)
+        .map_err(|error| mem_core::files::io_error(Path::new("git"), &error))?;
+    let status = Command::new(&git)
+        .args(["init", "-q"])
+        .current_dir(folder)
+        .status()
+        .map_err(|error| mem_core::files::io_error(Path::new(&git), &error))?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(PyError::new(
+        "CalledProcessError",
+        format!(
+            "Command '[{}, 'init', '-q']' returned non-zero exit status {}.",
+            py::repr(&git),
+            status.code().unwrap_or(-1)
+        ),
+    ))
 }
 
 /// `_problem`: `{what} failed: {(stderr or stdout).strip()[:150]}`.
@@ -64,4 +146,58 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
         &done.stderr
     };
     format!("{what} failed: {}", truncate_failure(py::strip(said)))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::Mem;
+    use mem_core::platform::interrupt;
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    /// A child that is busy (exit 6) and is interrupted: in its own run, or in the pause before the retry.
+    #[test]
+    fn an_interrupt_stops_the_retries_and_is_no_failure_of_the_child() {
+        let env = HashMap::new();
+        let folder = std::env::temp_dir();
+        let mem = Mem {
+            exe: Path::new("/bin/sh"),
+            store: &folder,
+            env: &env,
+        };
+        let (pauses, pending) = (Cell::new(0), Cell::new(false));
+        let check = || {
+            if pending.get() {
+                Err(interrupt::error(2))
+            } else {
+                Ok(())
+            }
+        };
+        let pause = |_| {
+            pauses.set(pauses.get() + 1);
+            pending.set(true);
+        };
+        let ended = mem.call_unless(&["-c", "exit 6"], None, check, pause);
+        assert_eq!(
+            ended.err().map(|error| error.name),
+            Some("KeyboardInterrupt")
+        );
+        assert_eq!(pauses.get(), 1);
+
+        let asked = Cell::new(0);
+        let during = || {
+            asked.set(asked.get() + 1);
+            if asked.get() > 1 {
+                Err(interrupt::error(2))
+            } else {
+                Ok(())
+            }
+        };
+        let ended = mem.call_unless(&["-c", "exit 130"], None, during, |_| {});
+        assert_eq!(
+            ended.err().map(|error| error.name),
+            Some("KeyboardInterrupt")
+        );
+    }
 }

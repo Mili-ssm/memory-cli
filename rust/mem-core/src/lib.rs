@@ -13,6 +13,7 @@ pub mod research;
 pub mod runner;
 pub mod session;
 pub mod store_history;
+pub mod synthesize;
 pub mod usage;
 pub mod yaml;
 
