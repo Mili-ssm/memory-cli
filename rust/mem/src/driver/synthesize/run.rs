@@ -80,9 +80,14 @@ fn make_root(env: &Env) -> Step<PathBuf> {
     if let Some(parent) = root.parent() {
         fs::create_dir_all(parent).map_err(os(parent))?;
     }
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        let mut builder = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
     builder.create(&root).map_err(os(&root))?;
     Ok(root)
 }

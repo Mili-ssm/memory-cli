@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub(super) const NOT_GIVEN: &str = "(not given)";
 /// Effort of every Haiku checker and fixer.
 pub(super) const CHEAP: &str = "high";
-const SESSION_TIMEOUT: Duration = Duration::from_secs(1500);
+const SESSION_TIMEOUT: Duration = Duration::from_mins(25);
 const CHECKER: &str = include_str!("../../../../../memory_cli/synthesize/briefs/checker-brief.md");
 const FIXER: &str = include_str!("../../../../../memory_cli/synthesize/briefs/fixer-brief.md");
 

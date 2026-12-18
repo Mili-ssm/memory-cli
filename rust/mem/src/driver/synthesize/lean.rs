@@ -267,7 +267,9 @@ impl Loop<'_> {
         };
         if !lines.is_empty() {
             let proposals = self.work.join(format!("refs-{n}.txt"));
-            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            let text = lines
+                .iter()
+                .fold(String::new(), |all, line| all + line + "\n");
             fs::write(&proposals, text).map_err(os(&proposals))?;
             let target = format!("s:{}", self.topic);
             match self.ctx.mem().call(&[
@@ -351,7 +353,7 @@ impl Loop<'_> {
         match second {
             None => "scoped check report unreadable".clone_into(&mut self.out.why),
             Some(second) if second.unsupported.as_str() != "0" => {
-                self.delete_only(&text, &second)?
+                self.delete_only(&text, &second)?;
             }
             Some(_) => {}
         }

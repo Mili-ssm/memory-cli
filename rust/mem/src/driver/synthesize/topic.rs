@@ -30,7 +30,7 @@ fn failure(error: &PyError) -> String {
 struct Topic<'a> {
     ctx: &'a Context,
     base: PathBuf,
-    topic: &'a str,
+    name: &'a str,
     /// USD still allowed when the topic starts.
     budget: f64,
     row: TopicRow,
@@ -46,7 +46,7 @@ impl Topic<'_> {
         self.ctx
             .store
             .join("syntheses")
-            .join(format!("{}.md", self.topic))
+            .join(format!("{}.md", self.name))
     }
 
     fn left(&self) -> f64 {
@@ -86,7 +86,7 @@ impl Topic<'_> {
             skill
                 .as_ref()
                 .map_or_else(|| NOT_GIVEN.to_owned(), |path| path.display().to_string()),
-            topic = self.topic,
+            topic = self.name,
         );
         let roots = pipeline::session_roots(&self.ctx.store, &self.ctx.env, &self.work());
         let log = self.base.join("01-writer.jsonl");
@@ -127,12 +127,12 @@ impl Topic<'_> {
         let work = self.work();
         let done = lean_loop(
             self.ctx,
-            (&self.base, &work, self.topic),
+            (&self.base, &work, self.name),
             &mut self.sessions,
             self.budget,
         )?;
         self.ctx
-            .log(&format!("{}: loop {}", self.topic, done.json()))?;
+            .log(&format!("{}: loop {}", self.name, done.json()))?;
         if !done.why.is_empty() {
             self.row.status = format!("failed: {}", done.why);
             return Ok(false);
@@ -165,15 +165,15 @@ impl Topic<'_> {
         let note = self.ctx.store.join(rel);
         if !note.is_file() {
             self.ctx
-                .log(&format!("{}: attach skipped, no note {rel}", self.topic))?;
+                .log(&format!("{}: attach skipped, no note {rel}", self.name))?;
             return Ok(false);
         }
         if let Some(current) = part_of(&read_text(&note)?)
-            && !current.starts_with(&format!("{}#", self.topic))
+            && !current.starts_with(&format!("{}#", self.name))
         {
             self.ctx.log(&format!(
                 "{}: attach skipped, {rel} is part of s:{current}",
-                self.topic
+                self.name
             ))?;
             return Ok(false);
         }
@@ -181,7 +181,7 @@ impl Topic<'_> {
         if out.code != 0 {
             self.ctx.log(&format!(
                 "{}: attach failed {rel} {target}: {}",
-                self.topic,
+                self.name,
                 py::strip(&out.stderr)
             ))?;
         }
@@ -197,7 +197,7 @@ impl Topic<'_> {
         for s in &self.sessions {
             self.ctx.log(&format!(
                 "{}: {} {} ok={} cost={:.3} wall={:.0}s denied={} tool_errors={}",
-                self.topic,
+                self.name,
                 s.role,
                 s.model,
                 python_bool(s.ok),
@@ -225,7 +225,7 @@ pub(super) fn run_topic(ctx: &Context, root: &Path, topic: &str, budget: f64) ->
     let mut run = Topic {
         ctx,
         base,
-        topic,
+        name: topic,
         budget,
         row: new_row(topic, "ok"),
         sessions: Vec::new(),

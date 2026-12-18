@@ -131,10 +131,10 @@ fn checked(found: &ArgMatches) -> Result<Args, String> {
 
 /// What the argv asks for; help and usage errors end here with argparse's exit codes.
 pub(super) fn parse(args: &[OsString]) -> Parsed {
-    let argv = std::iter::once(OsString::from(NAME)).chain(args.iter().cloned());
-    match command().try_get_matches_from(argv) {
+    let line = std::iter::once(OsString::from(NAME)).chain(args.iter().cloned());
+    match command().try_get_matches_from(line) {
         Ok(found) => match checked(&found) {
-            Ok(args) => Parsed::Run(args),
+            Ok(ask) => Parsed::Run(ask),
             Err(message) => refuse(&message),
         },
         Err(error) => {

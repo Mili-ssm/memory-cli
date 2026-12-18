@@ -94,6 +94,6 @@ mod tests {
     fn a_heading_twice_is_repeated() {
         let text = "---\n---\n## Summary\n\nx\n\n## Alpha\n\n## Beta\n\n## alpha!\n";
         assert_eq!(repeated_handles(text), ["alpha"]);
-        assert!(repeated_handles("## A\n\n## B\n").is_empty());
+        assert_eq!(repeated_handles("## A\n\n## B\n"), Vec::<String>::new());
     }
 }
