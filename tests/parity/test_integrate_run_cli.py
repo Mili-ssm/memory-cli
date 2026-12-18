@@ -11,21 +11,25 @@ now; the recovery of a killed run (`reconcile`) has Rust unit tests, because onl
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from memory_cli.core import jobs
 from memory_cli.core.platform import locks
 from memory_cli.integrate import state as run_state
 from parity import driver_world as dw
 from parity import integrate_run_world as iw
-from parity.integrate_run_world import GROUP, GROUP2, RUN, World, compare
+from parity.integrate_run_world import GROUP, GROUP2, RUN, compare
 from support import process_mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from parity.integrate_run_world import World
 
 pytestmark = pytest.mark.slow
 
@@ -40,7 +44,7 @@ def tools(tmp_path_factory) -> dw.Install:
         pytest.skip(f"the Rust binary or the launcher is not available: {exc}")
 
 
-def one_group(world: World, **fields: object) -> None:
+def one_group(world: World, **fields: Any) -> None:
     """A run with one applied group."""
     world.apply("n-new", GROUP)
     world.record(groups=[world.group(GROUP)], cost=0.04, **fields)
@@ -52,8 +56,10 @@ def two_groups(world: World) -> None:
     world.record(groups=[world.group(GROUP), world.group(GROUP2)], cost=0.1)
 
 
-def setup_status(kind: str) -> Callable[[World], None]:
-    def setup(world: World) -> None:
+def setup_status(  # ruff: ignore[complex-structure] - one branch per state of a run
+    kind: str,
+) -> Callable[[World], None]:
+    def setup(world: World) -> None:  # ruff: ignore[complex-structure]
         match kind:
             case "finished":
                 one_group(world)
@@ -62,7 +68,8 @@ def setup_status(kind: str) -> Callable[[World], None]:
             case "running":  # started, nothing recorded yet, an intent on disk
                 world.record()
                 run_state.write_intent(
-                    world.folder, run_state.Intent(GROUP, "alpha", [{"handle": "n", "digest": "d"}], RUN)
+                    world.folder,
+                    run_state.Intent(GROUP, "alpha", [{"handle": "n", "digest": "d"}], RUN),
                 )
             case "stale":
                 world.record("20250101-000000-1")
@@ -101,16 +108,14 @@ def test_status_names_the_run_and_its_cost(tmp_path: Path, tools: dw.Install) ->
 
 @pytest.mark.parametrize("budget", [None, "2", "0", "x"])
 def test_dry_run(tmp_path: Path, tools: dw.Install, budget: str | None) -> None:
-    args = ("run", "--dry-run", *(("--budget", budget) if budget in ("2",) else ()))
-    pair = compare(tmp_path, tools, *args, setup=lambda world: world.record())
+    args = ("run", "--dry-run", *(("--budget", budget) if budget == "2" else ()))
+    pair = compare(tmp_path, tools, *args, setup=lambda world: world.record() and None)
     assert "alpha: 2 notes" in pair.rs_out.out or "notes," in pair.rs_out.out
 
 
 def test_dry_run_skips_the_notes_the_done_list_holds(tmp_path: Path, tools: dw.Install) -> None:
     def setup(world: World) -> None:
         found = world.mem("synthesis", "integrate", "--candidates").stdout
-        import json
-
         for note in json.loads(found)[0]["notes"]:
             run_state.mark_done(world.folder, note["handle"], note["digest"])
 
@@ -120,8 +125,6 @@ def test_dry_run_skips_the_notes_the_done_list_holds(tmp_path: Path, tools: dw.I
 
 def test_dry_run_says_a_run_holds_the_lock(tmp_path: Path, tools: dw.Install) -> None:
     def setup(world: World) -> None:
-        from memory_cli.core import jobs
-
         # held until the process ends: both sides see the same lock
         held.append(jobs.take_run_lock(world.auto))
 
@@ -159,7 +162,9 @@ def test_undo_of_an_unknown_run_refuses(tmp_path: Path, tools: dw.Install) -> No
     assert pair.rs_out.code == 2 and "no record of run nope" in pair.rs_out.err
 
 
-def test_undo_refuses_after_a_later_change_to_the_synthesis(tmp_path: Path, tools: dw.Install) -> None:
+def test_undo_refuses_after_a_later_change_to_the_synthesis(
+    tmp_path: Path, tools: dw.Install
+) -> None:
     def setup(world: World) -> None:
         one_group(world)
         path = world.store / "syntheses" / "alpha.md"
@@ -167,7 +172,9 @@ def test_undo_refuses_after_a_later_change_to_the_synthesis(tmp_path: Path, tool
 
     pair = compare(tmp_path, tools, "--undo", RUN, setup=setup)
     assert pair.rs_out.code == 2 and "changed since group" in pair.rs_out.err
-    assert "Added by hand." in (pair.rs.store / "syntheses" / "alpha.md").read_text(encoding="utf-8")
+    assert "Added by hand." in (pair.rs.store / "syntheses" / "alpha.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_undo_refuses_when_a_newer_change_is_logged(tmp_path: Path, tools: dw.Install) -> None:
@@ -188,7 +195,9 @@ def test_undo_of_a_group_partly_undone_refuses(tmp_path: Path, tools: dw.Install
     assert pair.rs_out.code == 2 and "partly restored" in pair.rs_out.err
 
 
-def test_undo_after_a_hand_restore_of_the_whole_group_says_so(tmp_path: Path, tools: dw.Install) -> None:
+def test_undo_after_a_hand_restore_of_the_whole_group_says_so(
+    tmp_path: Path, tools: dw.Install
+) -> None:
     def setup(world: World) -> None:
         one_group(world)
         world.mem("restore", "s:alpha")
@@ -210,8 +219,6 @@ def test_undo_waits_for_no_run(tmp_path: Path, tools: dw.Install) -> None:
     held: list[int | None] = []
 
     def setup(world: World) -> None:
-        from memory_cli.core import jobs
-
         one_group(world)
         held.append(jobs.take_run_lock(world.auto))
 
@@ -230,7 +237,9 @@ def test_undo_of_a_record_with_wrong_types_is_refused_and_writes_nothing(
     def setup(world: World) -> None:
         one_group(world)
         path = world.folder / RUN / run_state.RECORD_FILE
-        path.write_text(path.read_text(encoding="utf-8").replace('"undone": false', '"undone": "no"'))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace('"undone": false', '"undone": "no"')
+        )
 
     worlds = [iw.make(tmp_path / impl, impl, tools) for impl in ("rs",)]
     (rs,) = worlds
@@ -284,7 +293,9 @@ def test_a_run_python_recorded_is_undone_by_rust_and_the_rest_by_python(
         ["--help"],
     ],
 )
-def test_a_form_that_is_no_call_ends_like_python(tmp_path: Path, tools: dw.Install, argv: list[str]) -> None:
+def test_a_form_that_is_no_call_ends_like_python(
+    tmp_path: Path, tools: dw.Install, argv: list[str]
+) -> None:
     compare(tmp_path, tools, *argv, stream_only=True, store=False)
 
 

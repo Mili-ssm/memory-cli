@@ -6,16 +6,17 @@ binary on two equal worlds."""
 from __future__ import annotations
 
 import hashlib
-import shutil
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from integrate.integrate_store import NEW_CLAIM, PART
 from memory_cli.core import resources
 from memory_cli.integrate import state as run_state
+from memory_cli.memories.journal import entry_keys
 from parity import driver_world as dw
 from support.fakes.claude import FakeClaude
 
@@ -33,7 +34,9 @@ CLAIMS = {
 RUN = "20261201-100000-111"
 GROUP = "a" * 32
 GROUP2 = "b" * 32
-KEYS = re.compile(r'"undone": "[0-9a-f]{16}(#[0-9]+)?"')  # a hash of the log line, which holds its time
+KEYS = re.compile(
+    r'"undone": "[0-9a-f]{16}(#[0-9]+)?"'
+)  # a hash of the log line, which holds its time
 
 
 class World(dw.World):
@@ -93,18 +96,23 @@ class World(dw.World):
         rows = self.write(f"rows-{group}.txt", row + "\n")
         self.mem("synthesis", "integrate", rows, "--group", group)
 
-    def record(self, run_id: str = RUN, **fields: object) -> run_state.RunRecord:
+    def record(self, run_id: str = RUN, **fields: Any) -> run_state.RunRecord:
         """Writes the record of run `run_id` through Python's `state` (what Python's `run` leaves)."""
         found = run_state.RunRecord(run_id, "2026-12-01T10:00:00+0000", **fields)  # type: ignore[arg-type]
         run_state.write_record(self.folder, found)
         return found
 
-    def group(self, group: str, handle: str = "s:alpha", **fields: bool) -> run_state.GroupRecord:
+    @staticmethod
+    def group(group: str, handle: str = "s:alpha", **fields: bool) -> run_state.GroupRecord:
         return run_state.GroupRecord([handle], group, "integrate", **fields)
 
     def history(self) -> list[str]:
         done = subprocess.run(
-            ["git", "log", "--format=%s"], cwd=self.store, capture_output=True, text=True, check=True
+            ["git", "log", "--format=%s"],
+            cwd=self.store,
+            capture_output=True,
+            text=True,
+            check=True,
         )
         return done.stdout.splitlines()
 
@@ -161,19 +169,23 @@ def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
     """`driver_world.snapshot` without the git objects, and the history of the store."""
     shown = dw.snapshot(world, outcome)
     shown["store"] = {
-        name: (found[0], found[1], KEYS.sub('"undone": "<KEY>"', found[2]) if found[2] else found[2])
+        name: (
+            found[0],
+            found[1],
+            KEYS.sub('"undone": "<KEY>"', found[2]) if found[2] else found[2],
+        )
         for name, found in shown["store"].items()
         if name != ".git" and not name.startswith(".git/")
     }
-    ident = world.folder.name  # the folder of a store is named after the store's path: the two worlds differ
-    shown["state"] = {
-        name.replace(ident, "<ID>"): found for name, found in shown["state"].items()
-    }
+    ident = (
+        world.folder.name
+    )  # the folder of a store is named after the store's path: the two worlds differ
+    shown["state"] = {name.replace(ident, "<ID>"): found for name, found in shown["state"].items()}
     shown["history"] = world.history()
     return shown
 
 
-def compare(
+def compare(  # ruff: ignore[complex-structure, too-many-arguments] - one keyword per way a case changes the run
     tmp_path: Path,
     tools: dw.Install,
     *args: str,
@@ -218,11 +230,11 @@ def compare(
 
 def cancel_one_entry_of(world: World, group: str) -> None:
     """A restore marker for the first log entry of `group` only: the group is partly restored."""
-    from memory_cli.memories.journal import entry_keys
-
     log = world.store / ".curation-log"
     lines = log.read_text(encoding="utf-8").split("\n")
-    number = next(n for n, line in enumerate(lines) if line and json.loads(line).get("group") == group)
+    number = next(
+        n for n, line in enumerate(lines) if line and json.loads(line).get("group") == group
+    )
     marker = {
         "t": "2026-12-01T10:00:00Z",
         "action": "restore",
