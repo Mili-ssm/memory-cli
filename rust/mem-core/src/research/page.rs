@@ -21,6 +21,9 @@ pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 /// `MAX_PDF_BYTES`.
 pub const MAX_PDF_BYTES: usize = 8 * 1024 * 1024;
 
+/// The only ports a page is fetched on: a redirect must not turn the fetch into a request to another service.
+const WEB_PORTS: [u16; 2] = [80, 443];
+
 /// A page that could not be used, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageError {
@@ -179,6 +182,7 @@ pub fn fetch_text(
         sandboxed: call.sandboxed,
         deadline: left.min(TOTAL_DEADLINE),
         allow_hosts: call.allow_hosts,
+        ports: Some(&WEB_PORTS),
         ..Options::default()
     };
     let (raw, header) = fetch_raw(url, &limit_for, &options, resolver, connector)?;

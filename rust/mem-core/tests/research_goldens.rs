@@ -442,6 +442,39 @@ fn page_text_is_what_python_reads_or_a_refusal() {
 }
 
 #[test]
+fn a_page_is_fetched_on_the_web_ports_only_even_after_a_redirect() {
+    let call = Call::from_env(&Env::from_pairs([("MEM_SANDBOX", "0")]), &[]);
+    let until = Instant::now() + Duration::from_secs(60);
+    // the first page redirects to another port of the same public host; the connector would answer there too
+    for location in ["http://example.com:6379/", "http://example.com:63\t79/"] {
+        let moved =
+            format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n");
+        let got = fetch_text(
+            "http://example.com/",
+            &call,
+            until,
+            None,
+            &Public,
+            &Canned(moved.into_bytes()),
+        );
+        assert_eq!(
+            got,
+            Err(PageError::Refused("port not allowed".to_owned())),
+            "{location:?}"
+        );
+    }
+    let got = fetch_text(
+        "http://example.com:8080/",
+        &call,
+        until,
+        None,
+        &Public,
+        &Canned(response("text/plain", b"x")),
+    );
+    assert_eq!(got, Err(PageError::Refused("port not allowed".to_owned())));
+}
+
+#[test]
 fn html_text_without_the_chrome_filter_is_pythons() {
     for case in list(&cases()["html_text"]) {
         let markup = text(&case["markup"]);
