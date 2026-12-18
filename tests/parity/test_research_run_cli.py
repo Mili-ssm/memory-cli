@@ -12,7 +12,6 @@ this half does not serve (`contrast`, `deep`, `--self-check`) is refused with a 
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
@@ -136,7 +135,13 @@ def test_a_dry_run_says_what_would_start_for_each_depth(tmp_path, tools, depth, 
 
 
 def test_a_dry_run_reads_the_budget_the_way_python_reads_a_float(tmp_path, tools):
-    for budget, shown in [("1e1", "10.00"), (" 0.3 ", "0.30"), ("-1", "0.50"), ("x", "0.50"), ("nan", "0.50")]:
+    for budget, shown in [
+        ("1e1", "10.00"),
+        (" 0.3 ", "0.30"),
+        ("-1", "0.50"),
+        ("x", "0.50"),
+        ("nan", "0.50"),
+    ]:
         pair = compare(
             tmp_path / budget.strip().replace(".", "_"),
             tools,
@@ -201,10 +206,14 @@ def test_an_unreadable_list_stops_a_dry_run_and_the_memory_depth_does_not_ask(tm
     for each in (py, rs):
         broken(each)
         outs.append(each.ask("--dry-run"))
-    assert all(out.code == 0 and "would stop: forbidden-terms list unreadable" in out.out for out in outs)
+    assert all(
+        out.code == 0 and "would stop: forbidden-terms list unreadable" in out.out for out in outs
+    )
     assert_answered_by_rust(py, rs)
     memory = [each.ask("--dry-run", "--depth", "memory") for each in (py, rs)]
-    assert memory[0] == memory[1] or memory[0].out.replace(str(py.root), "") == memory[1].out.replace(str(rs.root), "")
+    assert memory[0] == memory[1] or memory[0].out.replace(str(py.root), "") == memory[
+        1
+    ].out.replace(str(rs.root), "")
     assert all("would start" in out.out for out in memory)
 
 
@@ -222,14 +231,19 @@ def test_no_question_is_refused_with_no_write(tmp_path, tools, args, question):
 
 def test_no_store_is_refused_with_no_write(tmp_path, tools):
     py, rs = rw.both(tmp_path, tools)
-    outs = [each.run(rw.QUESTION, "--store", str(each.root / "nowhere"), "--depth", "memory") for each in (py, rs)]
+    outs = [
+        each.run(rw.QUESTION, "--store", str(each.root / "nowhere"), "--depth", "memory")
+        for each in (py, rs)
+    ]
     assert outs[0].code == outs[1].code == 2 and not outs[0].out and not outs[1].out
     assert all("no store at" in out.err and "nowhere" in out.err for out in outs)
     assert not any(each.state.exists() and list(each.state.glob("research*")) for each in (py, rs))
     assert_answered_by_rust(py, rs)
 
 
-@pytest.mark.parametrize("args", [["--depth", "contrast"], ["--depth", "deep"], [], ["--self-check"]])
+@pytest.mark.parametrize(
+    "args", [["--depth", "contrast"], ["--depth", "deep"], [], ["--self-check"]]
+)
 def test_what_this_build_does_not_serve_is_refused_with_no_write(tmp_path, tools, args):
     _, rs = rw.both(tmp_path, tools)
     out = rs.ask(*args)
@@ -257,7 +271,10 @@ def test_the_codex_runner_is_refused(tmp_path, tools):
 
 def test_no_claude_binary_is_refused_after_the_store_check(tmp_path, tools):
     py, rs = rw.both(tmp_path, tools)
-    outs = [each.run(rw.QUESTION, "--depth", "memory", "--store", str(each.store), "--claude", "") for each in (py, rs)]
+    outs = [
+        each.run(rw.QUESTION, "--depth", "memory", "--store", str(each.store), "--claude", "")
+        for each in (py, rs)
+    ]
     assert outs[0].code == outs[1].code == 2
     assert all("no claude binary" in out.err for out in outs)
     assert not list(rs.state.glob("research*"))
@@ -268,7 +285,9 @@ def test_no_claude_binary_is_refused_after_the_store_check(tmp_path, tools):
 
 
 def test_the_memory_depth_runs_from_start_to_report(tmp_path, tools):
-    pair = compare(tmp_path, tools, "--depth", "memory", steps=(rw.need(contrast=["attention-note"]),))
+    pair = compare(
+        tmp_path, tools, "--depth", "memory", steps=(rw.need(contrast=["attention-note"]),)
+    )
     out = pair.rs_out
     assert out.code == 0 and len(pair.rs.fake.calls) == 1
     assert "From memory (covers the question: yes)\n  It does (alpha)." in out.out
@@ -276,7 +295,11 @@ def test_the_memory_depth_runs_from_start_to_report(tmp_path, tools):
     folder = pair.rs.run_folders()[0]
     assert (folder / "report.txt").read_text(encoding="utf-8") == out.out.removesuffix("\n")
     status = pair.rs.status()
-    assert status["state"] == "ok" and status["depth"] == "memory" and status["budget"] == 0.25
+    assert (
+        status["state"] == "ok"
+        and status["depth"] == "memory"
+        and status["budget"] == pytest.approx(0.25)
+    )
     assert [s["step"] for s in status["sessions"]] == ["memory-1"]
     results = (folder / "memory-1" / "work" / "results.txt").read_text(encoding="utf-8")
     assert "## search: How does attention replace recurrence?" in results and "## show: " in results
@@ -309,10 +332,22 @@ def test_more_searches_run_once_each_as_one_argument_and_there_is_no_third_round
     ("step", "said"),
     [
         ({"result": "ok"}, "the memory session wrote no valid need.json"),
-        ({"write": {"need.json": "{"}, "result": "ok"}, "the memory session wrote no valid need.json"),
-        ({"write": {"need.json": "[]"}, "result": "ok"}, "need.json lacks an answer or a covers flag"),
-        ({"write": {"need.json": '{"answer": 1, "covers": true}'}}, "need.json lacks an answer or a covers flag"),
-        ({"write": {"need.json": '{"answer": "x", "covers": 1}'}}, "need.json lacks an answer or a covers flag"),
+        (
+            {"write": {"need.json": "{"}, "result": "ok"},
+            "the memory session wrote no valid need.json",
+        ),
+        (
+            {"write": {"need.json": "[]"}, "result": "ok"},
+            "need.json lacks an answer or a covers flag",
+        ),
+        (
+            {"write": {"need.json": '{"answer": 1, "covers": true}'}},
+            "need.json lacks an answer or a covers flag",
+        ),
+        (
+            {"write": {"need.json": '{"answer": "x", "covers": 1}'}},
+            "need.json lacks an answer or a covers flag",
+        ),
     ],
 )
 def test_a_need_file_that_is_missing_or_of_a_wrong_shape_stops_the_run(tmp_path, tools, step, said):
@@ -325,7 +360,10 @@ def test_a_need_file_that_is_missing_or_of_a_wrong_shape_stops_the_run(tmp_path,
 @pytest.mark.parametrize(
     ("step", "said"),
     [
-        ({"error": True, "result": "it   broke\nbadly"}, "the memory-1 session failed: it broke badly"),
+        (
+            {"error": True, "result": "it   broke\nbadly"},
+            "the memory-1 session failed: it broke badly",
+        ),
         ({"silent": True}, "a session ended without a cost report"),
         ({"exit": 3}, "a session ended without a cost report"),
         ({"stderr": "boom", "silent": True}, "a session ended without a cost report"),
@@ -340,7 +378,15 @@ def test_a_session_that_fails_or_reports_nothing_stops_the_run(tmp_path, tools, 
 def test_a_claude_that_cannot_start_stops_the_run_with_the_os_error(tmp_path, tools):
     py, rs = rw.both(tmp_path, tools)
     outs = [
-        each.run(rw.QUESTION, "--depth", "memory", "--store", str(each.store), "--claude", str(each.root / "no-claude"))
+        each.run(
+            rw.QUESTION,
+            "--depth",
+            "memory",
+            "--store",
+            str(each.store),
+            "--claude",
+            str(each.root / "no-claude"),
+        )
         for each in (py, rs)
     ]
     assert outs[0].code == outs[1].code == 0
@@ -378,7 +424,9 @@ def test_old_runs_are_pruned_and_recent_ones_kept(tmp_path, tools):
     assert "20200101-000000-1" not in names and "20990101-000000-2" in names and len(names) == 2
 
 
-def test_the_environment_of_the_sessions_has_no_mem_or_plugin_variable_and_no_mem_on_its_path(tmp_path, tools):
+def test_the_environment_of_the_sessions_has_no_mem_or_plugin_variable_and_no_mem_on_its_path(
+    tmp_path, tools
+):
     def with_mem_folder(each: rw.World) -> None:
         folder = each.root / "withmem"
         folder.mkdir()
@@ -402,9 +450,11 @@ def test_the_environment_of_the_sessions_has_no_mem_or_plugin_variable_and_no_me
             "CLAUDE_ENV_FILE": "/env",
         }
 
-    pair = compare(tmp_path, tools, "--depth", "memory", steps=(record,), setup=with_mem_folder, env=env)
+    pair = compare(
+        tmp_path, tools, "--depth", "memory", steps=(record,), setup=with_mem_folder, env=env
+    )
     work = pair.rs.run_folders()[0] / "memory-1" / "work"
-    assert (work / "vars.txt").read_text(encoding="utf-8") == ""
+    assert not (work / "vars.txt").read_text(encoding="utf-8")
     assert "withmem" not in (work / "path.txt").read_text(encoding="utf-8")
     assert pair.rs.fake.calls[0]["env"].keys() <= {"HOME"}
 
@@ -421,7 +471,9 @@ def test_a_control_character_a_model_wrote_is_shown_escaped(tmp_path, tools):
     assert outs[0].code == outs[1].code == 0
     assert "\x1b" in outs[0].out and "\x07" in outs[0].out
     assert "\x1b" not in outs[1].out and "\x07" not in outs[1].out
-    assert "  clean\\x1b[2Jtext\\x07more\n(second line)" in outs[1].out.replace("\n  (second", "\n(second")
+    assert "  clean\\x1b[2Jtext\\x07more\n(second line)" in outs[1].out.replace(
+        "\n  (second", "\n(second"
+    )
     report = (rs.run_folders()[0] / "report.txt").read_text(encoding="utf-8")
     assert "\x1b" not in report and "\\x1b" in report
     assert_answered_by_rust(py, rs)
@@ -430,7 +482,9 @@ def test_a_control_character_a_model_wrote_is_shown_escaped(tmp_path, tools):
 # ---- the interrupt ----
 
 SESSION_PID = "session.pid"
-SLEEPING = {"py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"}
+SLEEPING = {
+    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"
+}
 
 
 def alive(pid: int) -> bool:
@@ -464,9 +518,20 @@ class Interrupted(NamedTuple):
 
 def interrupted_run(each: rw.World, sig: int) -> Interrupted:
     each.fake.plan(default=SLEEPING)
-    command = [*each.command, rw.QUESTION, "--depth", "memory", "--store", str(each.store), "--claude", str(each.fake.binary)]
+    command = [
+        *each.command,
+        rw.QUESTION,
+        "--depth",
+        "memory",
+        "--store",
+        str(each.store),
+        "--claude",
+        str(each.fake.binary),
+    ]
     env = {**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})}
-    driver = subprocess.Popen(command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    driver = subprocess.Popen(
+        command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
     session = 0
     try:
         wait_for(lambda: session_pid(each), "the session to start")

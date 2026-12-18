@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from memory_cli.core import resources
 from parity import driver_world as dw
@@ -126,7 +127,7 @@ def both(tmp_path: Path, tools: dw.Install) -> tuple[World, World]:
     )
 
 
-def unhash(value):
+def unhash(value: Any) -> Any:
     """`value` with the hash of the store path in a state folder's name, and the seconds a session took, masked."""
     if isinstance(value, str):
         return WALL.sub('"wall": <t>', HASH.sub(r"\1<H>", value))
