@@ -73,7 +73,8 @@ fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
             "a judged value Python cannot put in a set",
         ));
     }
-    let judged: HashSet<&str> = state.judged().into_iter().collect();
+    let handles = state.judged_handles();
+    let judged: HashSet<&str> = handles.iter().map(String::as_str).collect();
     let found = pending(&memories, &judged, request.today);
     let fresh = unjudged(&memories, &judged);
     let offered = offer(&state, &found, fresh, request.now)?;

@@ -137,6 +137,15 @@ impl State {
         }
     }
 
+    /// The judged stems as the loaded handles spell them ([`PyValue::handle_text`]): a lone text that names no file
+    /// is left out (it stays in the state).
+    pub(in crate::session::settle) fn judged_handles(&self) -> Vec<String> {
+        match self.get("judged") {
+            Some(PyValue::List(items)) => items.iter().filter_map(PyValue::handle_text).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// `json.dumps(state)` (default separators, `ensure_ascii`), the bytes `jobs.write_json` writes.
     pub(in crate::session::settle) fn dumps(&self) -> String {
         PyValue::dumps_pairs(&self.0, Mode::AsciiSurrogateEscape)

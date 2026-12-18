@@ -382,6 +382,24 @@ impl PyValue {
         }
     }
 
+    /// The text of a `str` as the loaders of file names hold it: a [`PyValue::LoneStr`] whose lone surrogates all
+    /// are U+DC80..=U+DCFF (invalid bytes) is the text with their stand-ins ([`super::ESCAPE_BASE`]), so it equals
+    /// the handle of that file. `None` for anything else (another lone surrogate names no file).
+    #[must_use]
+    pub fn handle_text(&self) -> Option<String> {
+        match self {
+            PyValue::Str(text) => Some(text.clone()),
+            PyValue::LoneStr(points) => points
+                .iter()
+                .map(|&p| match p {
+                    0xdc80..=0xdcff => char::from_u32(super::ESCAPE_BASE + (p - 0xdc00)),
+                    p => char::from_u32(p),
+                })
+                .collect(),
+            _ => None,
+        }
+    }
+
     /// The text of a `str`.
     #[must_use]
     pub fn as_text(&self) -> Option<&str> {
@@ -631,6 +649,24 @@ mod tests {
         assert_eq!(
             value.dumps(Mode::AsciiSurrogateEscape),
             r#"["\udbfc\udc00", "\udbfd\udc80"]"#
+        );
+    }
+
+    #[test]
+    fn a_lone_text_of_invalid_bytes_is_the_handle_of_their_file() {
+        let read = |text: &str| parse_value_state(text).unwrap().unwrap();
+        let PyValue::List(items) = read(r#"["a\udc80", "\udcff", "\ud800", "plain"]"#) else {
+            panic!("a list")
+        };
+        let handles: Vec<_> = items.iter().map(PyValue::handle_text).collect();
+        assert_eq!(
+            handles,
+            [
+                Some("a\u{10ff80}".to_owned()),
+                Some("\u{10ffff}".to_owned()),
+                None,
+                Some("plain".to_owned())
+            ]
         );
     }
 

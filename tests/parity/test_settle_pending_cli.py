@@ -17,6 +17,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -593,3 +594,23 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
 @pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])
 def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(env, lone, machine, tmp_path):
     run_one(lone, machine, tmp_path, [PENDING], seeded(state_text()), env=ENVIRONMENTS[env])
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a file name with an invalid byte is POSIX only"
+)
+def test_a_judged_memory_whose_file_name_holds_an_invalid_byte_stays_judged(
+    lone, machine, tmp_path
+):
+    def setup(work: Path) -> None:
+        text = record("Tomatoes need staking before the first frost")
+        with open(os.fsencode(memories(work)) + b"/new-z\x80.md", "wb") as out:
+            out.write(text.encode("utf-8"))
+        judged = [*JUDGED, "new-z\udc80"]
+        (memories(work) / STATE).write_text(
+            state_text(judged=judged), encoding="utf-8", newline="\n"
+        )
+
+    results, files, _ = run_one(lone, machine, tmp_path, [PENDING, PENDING], setup)
+    assert results[0][0] == 0
+    assert b"new-z" in state_bytes(files)
