@@ -16,7 +16,7 @@ use mem_core::research::{
 };
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BRIEF: &str = include_str!("../../../../../memory_cli/synthesize/briefs/verdict-brief.md");
 /// One applied `mem` call (`ApplyOptions.timeout`).
@@ -109,44 +109,73 @@ pub(super) fn step(run: &mut Run, ctx: &Context, data: &PyValue) -> Flow<PyValue
     }
 }
 
-/// What applying the verdicts came to; `Interrupted` leaves nothing recorded, as Python leaves it.
+/// What applying the verdicts came to.
+pub(super) struct Applied {
+    pub report: Report,
+    /// Planned commands that never started: the run's time was over, or an interrupt came first. They are in no list
+    /// of `report`, and `apply.json` and the run's report show them as left out.
+    pub unrun: Vec<Command>,
+    pub interrupted: bool,
+}
+
+/// The apply: each command runs with at most [`APPLY_TIMEOUT`], and none starts once `until` has passed.
 pub(super) fn apply(
     ctx: &Context,
     verdicts: &PyValue,
     checked: &Checked,
     web: &WebInput,
-) -> Result<Report, Halt> {
+    until: Instant,
+) -> Applied {
     let plan = plan_commands(verdicts, checked, web);
     let runner = ctx.mem();
     let root = ctx.store.to_string_lossy().into_owned();
     let mut applier = Applier::default();
-    let report = plan.run(|command: &Command| {
-        applier.one(|| {
+    let mut report = plan.run(|command: &Command| {
+        applier.one(until, |timeout| {
             let argv = mem_argv(&[], Some(&root), command);
             let pieces: Vec<&str> = argv.iter().map(String::as_str).collect();
-            runner.call_bounded(&pieces, APPLY_TIMEOUT)
+            runner.call_bounded(&pieces, timeout)
         })
     });
-    if applier.interrupted {
-        Err(Halt::Interrupted)
-    } else {
-        Ok(report)
+    // A command that did not start is a failure to `Plan::run`; once one is skipped every later one is, so they are
+    // the last entries of `failed`.
+    let first = report.failed.len() - applier.unrun;
+    let unrun = report
+        .failed
+        .split_off(first)
+        .into_iter()
+        .map(|each| each.args)
+        .collect();
+    Applied {
+        report,
+        unrun,
+        interrupted: applier.interrupted,
     }
 }
 
-/// The commands of one apply, one at a time: once an interrupt is seen no later command starts, and what the earlier
-/// ones did stays as it is (Python's `KeyboardInterrupt` leaves `apply` the same way).
+/// The commands of one apply, one at a time: once an interrupt is seen or the run's time is over no later command
+/// starts, and what the earlier ones did stays as it is (Python's `KeyboardInterrupt` leaves `apply` the same way).
 #[derive(Default)]
 struct Applier {
     interrupted: bool,
+    /// How many commands were asked for and did not start.
+    unrun: usize,
 }
 
 impl Applier {
-    fn one(&mut self, call: impl FnOnce() -> Result<Done, NotRun>) -> CommandResult {
-        if self.interrupted {
-            return CommandResult::not_run("KeyboardInterrupt", "not run");
+    /// `call` gets the time it may take: `min(`[`APPLY_TIMEOUT`]`, time left of the run)`. A command that did not
+    /// start answers like a failure (which `Plan::run` files) and is counted in `unrun` for the caller to take back.
+    fn one(
+        &mut self,
+        until: Instant,
+        call: impl FnOnce(Duration) -> Result<Done, NotRun>,
+    ) -> CommandResult {
+        let left = until.saturating_duration_since(Instant::now());
+        if self.interrupted || left.is_zero() {
+            self.unrun += 1;
+            return CommandResult::not_run("NotRun", "not started");
         }
-        match call() {
+        match call(left.min(APPLY_TIMEOUT)) {
             Ok(done) => CommandResult::finished(Some(done.code), &done.stderr),
             Err(NotRun::Interrupted) => {
                 self.interrupted = true;
@@ -163,7 +192,7 @@ fn command_json(command: &Command) -> PyValue {
 
 /// `apply.json`: the commands applied, the rows refused and the commands that failed (and, past the limit of a run,
 /// those left out).
-pub(super) fn report_json(report: &Report) -> PyValue {
+pub(super) fn report_json(report: &Report, unrun: &[Command]) -> PyValue {
     let mut pairs = vec![
         (
             "applied".to_owned(),
@@ -201,10 +230,17 @@ pub(super) fn report_json(report: &Report) -> PyValue {
             ),
         ),
     ];
-    if !report.left_out.is_empty() {
+    if !report.left_out.is_empty() || !unrun.is_empty() {
         pairs.push((
             "left_out".to_owned(),
-            PyValue::List(report.left_out.iter().map(command_json).collect()),
+            PyValue::List(
+                report
+                    .left_out
+                    .iter()
+                    .chain(unrun)
+                    .map(command_json)
+                    .collect(),
+            ),
         ));
     }
     PyValue::Dict(pairs)
@@ -212,7 +248,7 @@ pub(super) fn report_json(report: &Report) -> PyValue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Applier, Done, NotRun};
+    use super::{APPLY_TIMEOUT, Applier, Done, Duration, Instant, NotRun};
 
     fn done(code: i32) -> Done {
         Done {
@@ -222,16 +258,21 @@ mod tests {
         }
     }
 
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(3600)
+    }
+
     #[test]
     fn an_interrupt_between_two_calls_starts_no_later_command_and_keeps_the_applied_one() {
         let mut applier = Applier::default();
-        assert_eq!(applier.one(|| Ok(done(0))).code, 0);
+        assert_eq!(applier.one(far(), |_| Ok(done(0))).code, 0);
         assert!(!applier.interrupted);
-        let cut = applier.one(|| Err(NotRun::Interrupted));
+        let cut = applier.one(far(), |_| Err(NotRun::Interrupted));
         assert_ne!(cut.code, 0);
         assert!(applier.interrupted);
-        let later = applier.one(|| panic!("a command started after the interrupt"));
+        let later = applier.one(far(), |_| panic!("a command started after the interrupt"));
         assert_ne!(later.code, 0);
+        assert_eq!(applier.unrun, 1);
     }
 
     #[test]
@@ -239,11 +280,32 @@ mod tests {
         let mut applier = Applier::default();
         assert_ne!(
             applier
-                .one(|| Err(NotRun::Failed("OSError", "x".to_owned())))
+                .one(far(), |_| Err(NotRun::Failed("OSError", "x".to_owned())))
                 .code,
             0
         );
-        assert_eq!(applier.one(|| Ok(done(0))).code, 0);
+        assert_eq!(applier.one(far(), |_| Ok(done(0))).code, 0);
+        assert!(!applier.interrupted);
+        assert_eq!(applier.unrun, 0);
+    }
+
+    #[test]
+    fn no_command_starts_past_the_deadline_and_each_one_gets_the_time_left_at_most() {
+        let mut applier = Applier::default();
+        let mut given = None;
+        applier.one(far(), |timeout| {
+            given = Some(timeout);
+            Ok(done(0))
+        });
+        assert_eq!(given, Some(APPLY_TIMEOUT));
+        applier.one(Instant::now() + Duration::from_secs(5), |timeout| {
+            given = Some(timeout);
+            Ok(done(0))
+        });
+        assert!(given.is_some_and(|got| got <= Duration::from_secs(5) && !got.is_zero()));
+        let late = applier.one(Instant::now(), |_| panic!("started past the deadline"));
+        assert_ne!(late.code, 0);
+        assert_eq!(applier.unrun, 1);
         assert!(!applier.interrupted);
     }
 }

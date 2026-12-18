@@ -222,11 +222,16 @@ fn judge_and_apply(
         _ => String::new(),
     };
     state.judged = true;
-    let report = apply(ctx, &verdicts, checked, input)?;
+    let applied = apply(ctx, &verdicts, checked, input, run.until());
+    let (report, unrun) = (applied.report, applied.unrun);
+    // also after an interrupt: what was applied before it is the record of what changed
     write(
         &run.folder.join("apply.json"),
-        &web::dumps_ascii(&report_json(&report)),
+        &web::dumps_ascii(&report_json(&report, &unrun)),
     )?;
+    if applied.interrupted {
+        return Err(Halt::Interrupted);
+    }
     state.dropped.extend(
         report
             .refused
@@ -238,6 +243,12 @@ fn judge_and_apply(
             "{} more commands were not run: over the limit of {} in one run",
             report.left_out.len(),
             mem_core::research::plan::MAX_COMMANDS
+        ));
+    }
+    if !unrun.is_empty() {
+        state.dropped.push(format!(
+            "{} commands were not run: the run's time was over",
+            unrun.len()
         ));
     }
     state.applied = report.applied;
