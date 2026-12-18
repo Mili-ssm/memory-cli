@@ -93,16 +93,11 @@ pub fn read_done(folder: &Path) -> Result<Done, Unmodeled> {
 /// `mark_done`: the note is handled at this digest.
 ///
 /// # Errors
-/// [`Unmodeled`] for a list this port cannot hold (nothing is written), or the write's `OSError`.
-pub fn mark_done(
-    folder: &Path,
-    handle: &str,
-    digest: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut done = read_done(folder).map_err(|Unmodeled(why)| why)?;
+/// A `ValueError` for a list this port cannot hold (nothing is written), or the write's `OSError`.
+pub fn mark_done(folder: &Path, handle: &str, digest: &str) -> Result<(), PyError> {
+    let mut done = read_done(folder).map_err(|Unmodeled(why)| PyError::value(why))?;
     done.set(handle, digest);
-    write_json(&folder.join(DONE_FILE), &PyValue::Dict(done.0)).map_err(|error| error.text())?;
-    Ok(())
+    write_json(&folder.join(DONE_FILE), &PyValue::Dict(done.0))
 }
 
 /// One group a command wrote: the files it changed (`s:<handle>` for a synthesis).

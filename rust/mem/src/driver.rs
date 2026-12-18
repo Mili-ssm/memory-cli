@@ -10,6 +10,7 @@
 
 mod codex;
 mod env;
+pub mod integrate;
 mod jobs;
 mod mem_child;
 mod paths;

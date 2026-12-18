@@ -42,8 +42,8 @@ RUST_ONLY_MODE = "rust-only"  # `rust` with no `mem-py` beside the binary
 RUST_BINARIES = hatch_binaries.read()  # `hatch_build.BINARIES`
 # Driver binaries that are written and tested but not registered (not in `BINARIES`, `NATIVE_ENTRIES` or the wheel):
 # the harness builds and lays them out, and only `mem_command(entry, native=True)` reaches one; every other caller
-# still gets Python for that entry. A binary leaves this list when its last pull request registers it. Now: none.
-UNROUTED_BINARIES: tuple[str, ...] = ()
+# still gets Python for that entry. A binary leaves this list when its last pull request registers it. Now: mem-integrate.
+UNROUTED_BINARIES: tuple[str, ...] = ("mem-integrate",)
 STARTS_LOG = (
     "starts.log"  # the Python starts of the Windows driver install (`support.driver_install`)
 )

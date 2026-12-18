@@ -78,6 +78,7 @@ fn parse_line(line: &str) -> Option<Row> {
 }
 
 /// `parse_rows`: the rows and the messages of the malformed lines; blank lines and `#` lines are ignored.
+#[must_use]
 pub fn parse_rows(raw: &str) -> (Vec<Row>, Vec<String>) {
     let mut rows = Vec::new();
     let mut bad = Vec::new();

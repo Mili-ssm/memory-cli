@@ -224,10 +224,7 @@ fn scan(rows: &[Row], check_answer: &str) -> Scan {
 #[must_use]
 pub fn agreed(rows: &[Row], check_answer: &str) -> Option<Vec<Row>> {
     let found = scan(rows, check_answer);
-    if found.prose
-        || (found.none && !found.accepted.is_empty())
-        || !(found.none || !found.accepted.is_empty())
-    {
+    if found.prose || found.none != found.accepted.is_empty() {
         return None;
     }
     Some(

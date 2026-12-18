@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn an_entry_without_a_text_handle_is_no_entry_and_an_odd_marker_refuses() {
-        assert!(entries_of(r#"{"handle": 3}"#).unwrap().is_empty());
+        assert_eq!(entries_of(r#"{"handle": 3}"#).unwrap().len(), 0);
         let odd = r#"{"action": "restore", "handle": "a", "undone": true}"#;
         assert!(entries_of(odd).is_err());
     }
