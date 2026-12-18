@@ -5,7 +5,7 @@
 //! Reads `src/` as text, with `std` only. Every file or folder of `src/driver/` that is not a shared module is an
 //! entry. Rules it cannot see: a path through an alias (`use crate::driver as d; d::settle`), a glob
 //! (`driver::*`), a `super::super::super` path from a deeper folder, and a process started through a re-exported
-//! name other than `Command`.
+//! name other than `Command`. `clap::Command` (full path or imported from clap) is not a process.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -116,6 +116,23 @@ fn names_module(text: &str, module: &str) -> bool {
         .any(|prefix| names_after(text, prefix).contains(&module))
 }
 
+/// Whether `text` imports clap's `Command`: `use clap::Command`, or `Command` in a `use clap::{...}` list.
+fn imports_clap_command(text: &str) -> bool {
+    names_after(text, "use clap::").contains(&"Command")
+}
+
+/// The uses of `token` in `text` that can start a process: a `Command` path through clap, or a bare `Command` in a
+/// file that imports clap's, is the argument parser.
+fn uses_of(text: &str, token: &str) -> usize {
+    let bare_is_clap = token.starts_with("Command") && imports_clap_command(text);
+    text.match_indices(token)
+        .filter(|(at, _)| {
+            let through_clap = text[..*at].ends_with("clap::");
+            !(through_clap || bare_is_clap && !text[..*at].ends_with("::"))
+        })
+        .count()
+}
+
 /// The breaches of both rules in `files`.
 fn violations(files: &[(String, String)]) -> Vec<String> {
     let mut entries: Vec<&str> = files
@@ -138,7 +155,7 @@ fn violations(files: &[(String, String)]) -> Vec<String> {
             }
         }
         for (token, home) in ONLY_IN {
-            let uses = text.matches(token).count();
+            let uses = uses_of(text, token);
             let allowed = EXCEPTIONS
                 .iter()
                 .find(|e| e.0 == *token && e.1 == path)
@@ -202,6 +219,19 @@ fn the_check_names_a_breach_of_either_rule() {
             "use std::process::Command as Cmd;\nCmd::new(\"x\")",
         ),
         file("driver/new_entry/run.rs", "use crate::driver::settle::run;"),
+        file(
+            "driver/research/parser.rs",
+            "use clap::Command;\nCommand::new(\"x\"); clap::Command::new(\"y\");",
+        ),
+        file(
+            "driver/research/grouped.rs",
+            "use clap::{Arg, Command};\nCommand::new(\"x\");",
+        ),
+        file("driver/research/full.rs", "clap::Command::new(\"y\")"),
+        file(
+            "driver/research/both.rs",
+            "use clap::Command;\nCommand::new(\"p\"); std::process::Command::new(\"q\");",
+        ),
         file("driver/mem_child.rs", "Command::new(exe)"),
         file(
             "driver/settle/self_check.rs",
@@ -222,6 +252,7 @@ fn the_check_names_a_breach_of_either_rule() {
             "driver/research/run.rs: `Command::new` belongs in driver/mem_child.rs",
             "driver/research/alias.rs: `Command as` belongs in driver/mem_child.rs",
             "driver/new_entry/run.rs: driver new_entry uses driver settle",
+            "driver/research/both.rs: `Command::new` belongs in driver/mem_child.rs",
             "driver/settle/self_check.rs: `Command::new` used 2 times, 1 allowed",
             "driver.rs: `Command::new` used 2 times, 1 allowed",
         ]
@@ -235,7 +266,7 @@ fn every_exception_still_matches_a_use() {
         let found = files
             .iter()
             .find(|(p, _)| p == path)
-            .map_or(0, |(_, text)| text.matches(token).count());
+            .map_or(0, |(_, text)| uses_of(text, token));
         assert_eq!(
             found, *uses,
             "the exception for {token} in {path} ({why}) allows {uses} uses: update or remove it"

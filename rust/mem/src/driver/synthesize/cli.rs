@@ -27,11 +27,8 @@ pub(super) enum Parsed {
     Exit(i32),
 }
 
-/// The argument parser: clap's builder, named apart from a process `Command` the layout test looks for.
-type ArgParser = clap::Command;
-
-fn command() -> ArgParser {
-    ArgParser::new(NAME)
+fn command() -> clap::Command {
+    clap::Command::new(NAME)
         .about("write syntheses for topics that have none, quietly, one headless session per step")
         .disable_version_flag(true)
         .infer_long_args(true)
