@@ -18,7 +18,7 @@ const RANKS: &[&[&str]] = &[
     &["store_history"],
     &["memories"],
     &["notes"],
-    &["session", "synthesize", "integrate"],
+    &["session", "synthesize", "integrate", "split_auto"],
 ];
 
 /// Crates that bind to the operating system; only `platform` may name them.

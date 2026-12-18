@@ -12,6 +12,7 @@ pub mod platform;
 pub mod py;
 pub mod runner;
 pub mod session;
+pub mod split_auto;
 pub mod store_history;
 pub mod synthesize;
 pub mod usage;
