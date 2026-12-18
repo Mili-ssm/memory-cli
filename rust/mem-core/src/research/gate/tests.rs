@@ -120,23 +120,11 @@ fn a_list_with_no_term_in_it_says_so_like_a_missing_one() {
     }
 }
 
-/// A home variable that is not text: the bytes `ff fe` on Unix, an unpaired surrogate (read as wide text) on
-/// Windows. The test covers the system it runs on: Unix here, Windows in the Windows build of the suite.
-fn not_text() -> std::ffi::OsString {
-    #[cfg(unix)]
-    {
-        std::os::unix::ffi::OsStringExt::from_vec(vec![0xff, 0xfe])
-    }
-    #[cfg(windows)]
-    {
-        std::os::windows::ffi::OsStringExt::from_wide(&[0xd800])
-    }
-}
-
 #[test]
 fn a_home_variable_that_is_not_text_refuses_instead_of_reading_no_list() {
     for name in ["HOME", "XDG_CONFIG_HOME"] {
-        let vars = [(std::ffi::OsString::from(name), not_text())];
+        // Unix: bytes that are no UTF-8; Windows: an unpaired surrogate in the wide text (see `platform::not_text`)
+        let vars = [(std::ffi::OsString::from(name), crate::platform::not_text())];
         let terms = load_terms(&Env::from_vars(cfg!(windows), vars));
         assert_eq!(terms.state(), ListState::Unreadable, "{name}");
         assert!(both_refused("fine", &terms), "{name}");

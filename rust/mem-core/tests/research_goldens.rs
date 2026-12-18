@@ -12,11 +12,11 @@ use mem_core::net::connect::{Connector, Stream};
 use mem_core::net::resolver::Resolver;
 use mem_core::py::html_text::html_text;
 use mem_core::py::json::Mode;
-use mem_core::py::json::value::{PyValue, parse_value};
+use mem_core::py::json::value::PyValue;
 use mem_core::research::{
-    Call, Checked, Chosen, Item, ListState, Note, Origin, PageError, Scope, Terms, WebInput,
-    WebReply, fetch_text, finding_problem, item_ids, load_terms, normalize, parse_web_reply,
-    plan_commands, question_problem, select_passages, web_input,
+    Call, Chosen, Item, ListState, Note, Origin, PageError, Scope, Terms, WebReply, fetch_text,
+    finding_problem, item_ids, load_terms, normalize, parse_web_reply, question_problem,
+    select_passages, web_input,
 };
 use serde_json::{Value, json};
 use std::io::{self, Cursor, Read, Write};
@@ -28,16 +28,6 @@ fn cases() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/research/cases.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).expect("the golden file is JSON")
-}
-
-fn pv(value: &Value) -> PyValue {
-    parse_value(&value.to_string())
-        .expect("held")
-        .expect("json")
-}
-
-fn jv(value: &PyValue) -> Value {
-    serde_json::from_str(&value.dumps(Mode::AsciiSurrogateEscape)).expect("JSON")
 }
 
 fn text(value: &Value) -> &str {

@@ -37,6 +37,20 @@ pub mod sandbox;
 pub mod text_mode;
 pub mod write_lock;
 
+/// An environment value that is not text, for tests: the bytes `ff fe` on Unix, an unpaired surrogate (the wide text
+/// Windows keeps) on Windows. It covers the system the tests run on.
+#[cfg(test)]
+pub(crate) fn not_text() -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        std::os::unix::ffi::OsStringExt::from_vec(vec![0xff, 0xfe])
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::ffi::OsStringExt::from_wide(&[0xd800])
+    }
+}
+
 /// The system the engine runs on (`platform/system.py` `WINDOWS`).
 pub const WINDOWS: bool = cfg!(windows);
 /// `platform/system.py` `LINUX`.
