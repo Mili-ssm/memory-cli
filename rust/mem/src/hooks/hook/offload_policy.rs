@@ -28,6 +28,27 @@ const FIRST_MATCH: [(&[u8], &[u8]); 2] = [
 const CODEX_TAIL: &[u8] =
     b"\nUse a listed role when available. If it is unavailable, do that work inline with mem.\n";
 
+/// The variables the hook reads (its own and those of `config::config_line`): one whose value is not text is read by
+/// Python as its bytes, which this port does not hold.
+const READS: [&str; 11] = [
+    "MEM_PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_ROOT",
+    "PLUGIN_ROOT",
+    OPTION,
+    "CODEX_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_EVAL_CONFINED",
+    "EVAL_OFFLOAD_HOOK",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "LOCALAPPDATA",
+];
+
+/// Whether a variable the hook reads holds bytes that are not text: Python then answers.
+pub(crate) fn needs_python(env: &Env) -> bool {
+    READS.iter().any(|name| env.is_unreadable(name))
+}
+
 /// `haystack` with `old` replaced by `new` at its first match (`count=1`), or every match.
 fn replace(haystack: &[u8], old: &[u8], new: &[u8], all: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(haystack.len());

@@ -149,14 +149,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if hook != "hook" {
         return cli::not_mine();
     }
-    if !cli::environment_is_text() {
-        return cli::unported("an environment that is not text"); // an environment that is not text: Python reads it as bytes, this port does not
+    // Python names the event in a refusal, so it must be text; the other words are only compared
+    if rest.first().is_some_and(|event| event.to_str().is_none()) {
+        return cli::unported("a hook event that is not text");
     }
-    let words: Vec<&str> = rest
+    let owned: Vec<String> = rest
         .iter()
-        .map(|w| w.to_str())
-        .collect::<Option<_>>()
-        .or_unported("a hook argument that is not text")?;
+        .map(|w| w.to_string_lossy().into_owned())
+        .collect();
+    let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let started = Instant::now();
     let env = Env::from_process();
     if let Some(message) = refusal(&words, &env) {
@@ -164,6 +165,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(0);
     }
     let native = plan(&words, &env).or_unported(cli::UNPARSED)?;
+    // an environment that is not text: Python reads it as bytes; only what the handler reads matters for a pure one
+    let unreadable = match native {
+        Native::OffloadPolicy { .. } => offload_policy::needs_python(&env),
+        _ => !cli::environment_is_text(),
+    };
+    if unreadable {
+        return cli::unported("an environment that is not text");
+    }
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
         Native::SessionEnd => {
