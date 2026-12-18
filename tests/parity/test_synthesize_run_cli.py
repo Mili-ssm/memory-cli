@@ -104,10 +104,12 @@ def compare_run(
     unless `same_err` is false, where Python prints its own usage), nothing written, and the Rust binary answered."""
     py, rs = sw.both(tmp_path, tools)
     outs = [each.run(*args(each)) for each in (py, rs)]
-    assert outs[0].code == outs[1].code == 2 and outs[0].out == outs[1].out == ""
+    assert outs[0].code == outs[1].code == 2 and not outs[0].out and not outs[1].out
     assert all(text in out.err for text in said for out in outs)
     if same_err:
-        masked = [o.err.replace(str(each.root), "<root>") for o, each in zip(outs, (py, rs), strict=True)]
+        masked = [
+            o.err.replace(str(each.root), "<root>") for o, each in zip(outs, (py, rs), strict=True)
+        ]
         assert masked[0] == masked[1]
     assert not list(rs.state.glob("synthesize-*")) and rs.fake.calls == []
     assert_answered_by_rust(py, rs)
@@ -286,7 +288,9 @@ def test_the_global_memories_folder_is_readable_by_the_sessions(tmp_path, tools,
         "demo",
         steps=[sw.writer(), sw.checker()],
         setup=configure,
-        env=lambda each: {"MEM_MEMORIES": str(each.root / "ignored")} if where == "variable" else {},
+        env=lambda each: (
+            {"MEM_MEMORIES": str(each.root / "ignored")} if where == "variable" else {}
+        ),
     )
     rules = [arg for arg in pair.rs.fake.argvs[0] if arg.startswith("Read(")]
     folder = pair.rs.root / ("global" if where == "file-absolute" else "home/global-memories")
@@ -447,7 +451,15 @@ def test_a_run_needs_a_claude_binary(tmp_path, tools):
     compare_run(
         tmp_path,
         tools,
-        lambda each: ("--topic", "a", "--no-references", "--store", str(each.store), "--claude", ""),
+        lambda each: (
+            "--topic",
+            "a",
+            "--no-references",
+            "--store",
+            str(each.store),
+            "--claude",
+            "",
+        ),
         ("no claude binary",),
     )
 
