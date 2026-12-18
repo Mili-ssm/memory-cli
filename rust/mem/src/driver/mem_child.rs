@@ -51,12 +51,21 @@ impl Mem<'_> {
     /// # Errors
     /// `KeyboardInterrupt` once an interrupt is pending; `OSError: mem could not run` when the binary cannot start.
     pub(crate) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
-        // no new child once an interrupt is pending; the run unwinds and `start` tells it from a failure
-        if let Err(error) = interrupt::check() {
-            return Err(PyError::new("KeyboardInterrupt", error.to_string()));
-        }
-        run_retrying(|| self.once(args), |done| done.code, |_| {}, sleep)
-            .ok_or_else(|| PyError::new("OSError", "mem could not run"))
+        self.call_unless(args, interrupt::check, sleep)
+    }
+
+    /// No child starts once `check` fails, a retry included. It is asked after the child too: Ctrl+C at a terminal
+    /// reaches the child as well, and its exit is then no failure of the run.
+    fn call_unless(
+        &self,
+        args: &[&str],
+        check: impl Fn() -> std::io::Result<()>,
+        pause: impl FnMut(std::time::Duration),
+    ) -> Result<Done, PyError> {
+        let once = || check().ok().and_then(|()| self.once(args));
+        let done = run_retrying(once, |done| done.code, |_| {}, pause);
+        check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+        done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
     }
 }
 
@@ -69,4 +78,58 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
         &done.stderr
     };
     format!("{what} failed: {}", truncate_failure(py::strip(said)))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::Mem;
+    use mem_core::platform::interrupt;
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    /// A child that is busy (exit 6) and is interrupted: in its own run, or in the pause before the retry.
+    #[test]
+    fn an_interrupt_stops_the_retries_and_is_no_failure_of_the_child() {
+        let env = HashMap::new();
+        let folder = std::env::temp_dir();
+        let mem = Mem {
+            exe: Path::new("/bin/sh"),
+            store: &folder,
+            env: &env,
+        };
+        let (pauses, pending) = (Cell::new(0), Cell::new(false));
+        let check = || {
+            if pending.get() {
+                Err(interrupt::error(2))
+            } else {
+                Ok(())
+            }
+        };
+        let pause = |_| {
+            pauses.set(pauses.get() + 1);
+            pending.set(true);
+        };
+        let ended = mem.call_unless(&["-c", "exit 6"], check, pause);
+        assert_eq!(
+            ended.err().map(|error| error.name),
+            Some("KeyboardInterrupt")
+        );
+        assert_eq!(pauses.get(), 1);
+
+        let asked = Cell::new(0);
+        let during = || {
+            asked.set(asked.get() + 1);
+            if asked.get() > 1 {
+                Err(interrupt::error(2))
+            } else {
+                Ok(())
+            }
+        };
+        let ended = mem.call_unless(&["-c", "exit 130"], during, |_| {});
+        assert_eq!(
+            ended.err().map(|error| error.name),
+            Some("KeyboardInterrupt")
+        );
+    }
 }

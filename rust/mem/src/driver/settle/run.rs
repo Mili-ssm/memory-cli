@@ -455,9 +455,9 @@ fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
 
 /// `cmd_run`: the exit code (always 0, as Python's), or 128 plus the signal of an interrupt. An interrupt is not a
 /// failure of the run: as with Python's `KeyboardInterrupt`, which `except Exception` does not catch, the `running`
-/// status stays as it is, the lock is released, and nothing after the interrupted step starts.
+/// status stays as it is, the lock is released, and nothing after the interrupted step starts. The entry installs the handlers, not this function: the self-check calls it
+/// too, and Ctrl+C ends that one at once.
 pub(super) fn start(plan: &RunPlan) -> i32 {
-    interrupt::install();
     let lock = match jobs::take_lock(&plan.dir) {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
