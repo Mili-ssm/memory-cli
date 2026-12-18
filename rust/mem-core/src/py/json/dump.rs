@@ -1,25 +1,88 @@
-//! `json.dumps(value, indent=2, ensure_ascii=False)` of a [`PyValue`], byte for byte: two spaces a level, `,` at the
-//! end of a line and `": "` after a key, `{}` and `[]` for an empty container, floats as `float.__repr__` words them
-//! (`NaN`, `Infinity` and `-Infinity` for the three values with no JSON form), integers in full.
+//! `json.dumps` of a [`PyValue`] in the layouts the stores and jobs write, byte for byte: [`Layout`] names the
+//! `indent`, `sort_keys` and `separators` arguments, [`Mode`] `ensure_ascii`. Floats are `float.__repr__` (`NaN`,
+//! `Infinity` and `-Infinity` for the three values with no JSON form), integers in full, `{}` and `[]` for an empty
+//! container.
 
 use super::value::PyValue;
 use crate::py::json::{Mode, write_code_points, write_string};
 use crate::py::repr::repr_float;
 
+/// The layout arguments of `json.dumps` (the default is `json.dumps(value)`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Layout {
+    /// `indent=n`; none writes one line.
+    pub indent: Option<usize>,
+    /// `sort_keys=True`.
+    pub sort_keys: bool,
+    /// `separators=(",", ":")`; only for one line.
+    pub compact: bool,
+}
+
+impl Layout {
+    /// `indent=n`.
+    #[must_use]
+    pub const fn indented(width: usize) -> Self {
+        Self {
+            indent: Some(width),
+            sort_keys: false,
+            compact: false,
+        }
+    }
+
+    /// `sort_keys=True`.
+    #[must_use]
+    pub const fn sorted(self) -> Self {
+        Self {
+            sort_keys: true,
+            ..self
+        }
+    }
+
+    /// `separators=(",", ":")`.
+    #[must_use]
+    pub const fn compact(self) -> Self {
+        Self {
+            compact: true,
+            ..self
+        }
+    }
+}
+
 /// `json.dumps(value, indent=2, ensure_ascii=False)`, without the closing newline Python's callers add.
 #[must_use]
 pub fn dumps_indented(value: &PyValue) -> String {
+    dumps_with(value, Mode::Utf8, Layout::indented(2))
+}
+
+/// `json.dumps(value, ...)` as `mode` and `layout` say.
+#[must_use]
+pub fn dumps_with(value: &PyValue, mode: Mode, layout: Layout) -> String {
     let mut out = String::new();
-    write_value(&mut out, value, 0);
+    write_value(&mut out, value, mode, layout, 0);
     out
 }
 
-fn indent(out: &mut String, level: usize) {
-    out.push('\n');
-    out.extend(std::iter::repeat_n("  ", level));
+/// Where the next element of a container starts: after `,` or `, ` on one line, on its own line when indented.
+fn element(out: &mut String, first: bool, layout: Layout, level: usize) {
+    match layout.indent {
+        Some(width) => {
+            out.push_str(if first { "\n" } else { ",\n" });
+            out.extend(std::iter::repeat_n(' ', width * (level + 1)));
+        }
+        None if first => {}
+        None => out.push_str(if layout.compact { "," } else { ", " }),
+    }
 }
 
-fn write_value(out: &mut String, value: &PyValue, level: usize) {
+fn close(out: &mut String, layout: Layout, level: usize, mark: char) {
+    if let Some(width) = layout.indent {
+        out.push('\n');
+        out.extend(std::iter::repeat_n(' ', width * level));
+    }
+    out.push(mark);
+}
+
+fn write_value(out: &mut String, value: &PyValue, mode: Mode, layout: Layout, level: usize) {
     match value {
         PyValue::Null => out.push_str("null"),
         PyValue::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
@@ -30,36 +93,32 @@ fn write_value(out: &mut String, value: &PyValue, level: usize) {
             out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
         }
         PyValue::Float(f) => out.push_str(&repr_float(*f)),
-        PyValue::Str(text) => write_string(out, text, Mode::Utf8),
-        // only the settle state holds one, and it is never written through here
+        PyValue::Str(text) => write_string(out, text, mode),
+        // Python's own `ensure_ascii` text; a UTF-8 file cannot hold one (the write raises), so no caller dumps it so
         PyValue::LoneStr(points) => write_code_points(out, points),
         PyValue::List(items) if items.is_empty() => out.push_str("[]"),
         PyValue::List(items) => {
             out.push('[');
             for (at, item) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push(',');
-                }
-                indent(out, level + 1);
-                write_value(out, item, level + 1);
+                element(out, at == 0, layout, level);
+                write_value(out, item, mode, layout, level + 1);
             }
-            indent(out, level);
-            out.push(']');
+            close(out, layout, level, ']');
         }
         PyValue::Dict(pairs) if pairs.is_empty() => out.push_str("{}"),
         PyValue::Dict(pairs) => {
-            out.push('{');
-            for (at, (key, item)) in pairs.iter().enumerate() {
-                if at > 0 {
-                    out.push(',');
-                }
-                indent(out, level + 1);
-                write_string(out, key, Mode::Utf8);
-                out.push_str(": ");
-                write_value(out, item, level + 1);
+            let mut order: Vec<&(String, PyValue)> = pairs.iter().collect();
+            if layout.sort_keys {
+                order.sort_by(|a, b| a.0.cmp(&b.0));
             }
-            indent(out, level);
-            out.push('}');
+            out.push('{');
+            for (at, (key, item)) in order.into_iter().enumerate() {
+                element(out, at == 0, layout, level);
+                write_string(out, key, mode);
+                out.push_str(if layout.compact { ":" } else { ": " });
+                write_value(out, item, mode, layout, level + 1);
+            }
+            close(out, layout, level, '}');
         }
     }
 }
