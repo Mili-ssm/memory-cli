@@ -47,7 +47,10 @@ pub(super) fn command(places: &Places, env: &Env, run_id: &str) -> i32 {
     locks::release(lock);
     match result {
         Err(stopped) => {
-            complain(&stopped.0);
+            if stopped.undone > 0 {
+                say(&format!("undone: {}", stopped.undone));
+            }
+            complain(&stopped.text);
             REFUSED
         }
         Ok(result) => {

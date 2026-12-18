@@ -32,12 +32,14 @@ fn text_of(map: &serde_json::Map<String, Value>, field: &str) -> Option<String> 
     }
 }
 
-/// `log_entries` over the log's text, split on a line feed only.
+/// `log_entries` over the log's text, split on a line feed only after `read_text`'s newline translation (a CRLF and a
+/// lone CR are line ends).
 ///
 /// # Errors
 /// The reason when a line is one only Python's `json` reads, holds a lone surrogate, or a restore marker names its
 /// entry in a form this port does not tell apart: the caller must not guess.
 pub fn entries_of(text: &str) -> Result<Vec<LogEntry>, &'static str> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
     let keys = entry_keys(&lines);
     let mut objects = Vec::new();
@@ -71,16 +73,16 @@ pub fn entries_of(text: &str) -> Result<Vec<LogEntry>, &'static str> {
         .collect())
 }
 
-/// `log_entries(store)`: a log that cannot be read is no entry (`OSError` is swallowed, as Python does; so is a text
-/// that is no UTF-8).
+/// `log_entries(store)`: a log that cannot be read is no entry (`OSError` is swallowed, as Python does); a text that is
+/// no UTF-8 is an error (Python's `UnicodeDecodeError`), never an empty log.
 ///
 /// # Errors
-/// As [`entries_of`].
+/// As [`entries_of`], and when the log is no UTF-8.
 pub fn log_entries(store: &Path) -> Result<Vec<LogEntry>, &'static str> {
     match std::fs::read(store.join(CURATION_LOG)) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(text) => entries_of(&text),
-            Err(_) => Ok(Vec::new()),
+            Err(_) => Err("the curation log is not UTF-8 text"),
         },
         Err(_) => Ok(Vec::new()),
     }
@@ -88,7 +90,7 @@ pub fn log_entries(store: &Path) -> Result<Vec<LogEntry>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::entries_of;
+    use super::{entries_of, log_entries};
 
     #[test]
     fn a_marker_cancels_the_entry_it_names_by_key_or_by_line() {
@@ -109,5 +111,23 @@ mod tests {
         assert_eq!(entries_of(r#"{"handle": 3}"#).unwrap().len(), 0);
         let odd = r#"{"action": "restore", "handle": "a", "undone": true}"#;
         assert!(entries_of(odd).is_err());
+    }
+
+    #[test]
+    fn crlf_and_a_lone_cr_end_a_line_as_python_read_text_does() {
+        let a = r#"{"handle": "a", "group": "g"}"#;
+        let b = r#"{"handle": "b", "group": "g"}"#;
+        let got = entries_of(&format!("{a}\r\n{b}\rnot json")).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].line, got[1].line), (0, 1));
+        assert_eq!(got[1].handle, "b");
+    }
+
+    #[test]
+    fn a_log_that_is_no_utf8_is_an_error_not_an_empty_log() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(log_entries(dir.path()), Ok(Vec::new()));
+        std::fs::write(dir.path().join(super::CURATION_LOG), b"\xff{}\n").unwrap();
+        assert!(log_entries(dir.path()).is_err());
     }
 }

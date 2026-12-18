@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.core import jobs
 from memory_cli.core.platform import locks
+from memory_cli.entry.integrate import MAX_INPUT_BYTES, place_input
 from memory_cli.integrate import state as run_state
 from parity import driver_world as dw
 from parity import integrate_run_world as iw
@@ -460,6 +461,56 @@ def test_a_session_without_a_cost_stops_the_run(tmp_path: Path, tools: dw.Instal
 
     pair = compare(tmp_path, tools, "run", **run_with(setup))
     assert "without a cost report" in pair.rs_out.out and len(pair.rs.fake.calls) == 1
+
+
+def pad_place_input(world: World, size: int) -> None:
+    """Lengthens the second unit of `alpha#basics` by whole bytes until the place session's input is `size` bytes."""
+    found = json.loads(world.mem("synthesis", "integrate", "--candidates").stdout)[0]
+    have = len(json.dumps(place_input(found), ensure_ascii=False, indent=1).encode("utf-8"))
+    path = world.store / "syntheses" / "alpha.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("Borrowing ", "Borrowing" + "x" * (size - have) + " ", 1), "utf-8")
+    found = json.loads(world.mem("synthesis", "integrate", "--candidates").stdout)[0]
+    assert len(json.dumps(place_input(found), ensure_ascii=False, indent=1).encode("utf-8")) == size
+
+
+@pytest.mark.parametrize(("extra", "refused"), [(0, False), (1, True)])
+def test_an_input_at_the_cap_is_asked_and_one_byte_over_is_refused(
+    tmp_path: Path, tools: dw.Install, extra: int, refused: bool
+) -> None:
+    def setup(world: World) -> None:
+        pad_place_input(world, MAX_INPUT_BYTES + extra)
+        world.fake.plan({"result": "none"}, default={"result": "none"})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert ("input refused" in pair.rs_out.out) is refused
+    assert bool(pair.rs.fake.calls) is not refused
+
+
+def test_a_failing_history_commit_is_logged_and_the_run_goes_on(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        agree(world)
+        (world.store / ".git" / "index.lock").write_text(
+            "", encoding="utf-8"
+        )  # git refuses to commit
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    logs = "".join(p.read_text("utf-8") for p in pair.rs.state.rglob("log.txt"))
+    assert "history commit (mem-integrate: before): exit 0" not in logs
+    assert "history commit (mem-integrate: before): exit" in logs
+    assert "n-new" in pair.rs.done_list()
+
+
+def test_a_session_that_dies_without_a_result_ends_the_run_like_python(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        world.fake.plan({"exit": 3})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert not pair.rs.done_list() and "failed" in pair.rs_out.out
 
 
 def test_a_run_that_finds_the_lock_taken_starts_nothing(tmp_path: Path, tools: dw.Install) -> None:

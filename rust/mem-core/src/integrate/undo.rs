@@ -32,10 +32,23 @@ pub struct UndoResult {
 
 /// An undo that cannot go on and has not decided: the owner's files are left as they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stopped(pub String);
+pub struct Stopped {
+    pub text: String,
+    /// Groups undone and marked before it stopped: they stay undone, and the caller reports them.
+    pub undone: usize,
+}
+
+impl Stopped {
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            undone: 0,
+        }
+    }
+}
 
 fn entries(store: &Path) -> Result<Vec<LogEntry>, Stopped> {
-    let all = log_entries(store).map_err(|why| Stopped(why.to_owned()))?;
+    let all = log_entries(store).map_err(Stopped::new)?;
     Ok(all.into_iter().filter(|e| e.has_before).collect())
 }
 
@@ -186,10 +199,13 @@ fn undo_group(
         return Ok(Some(refusal));
     }
     let Some(handle) = group.handles.first() else {
-        return Err(Stopped(format!("group {} names no file", group.group_id)));
+        return Err(Stopped::new(format!(
+            "group {} names no file",
+            group.group_id
+        )));
     };
     let expected = of_group(&live(&all), group).len();
-    let done = mem(&["restore", handle]).map_err(Stopped)?;
+    let done = mem(&["restore", handle]).map_err(Stopped::new)?;
     Ok(restore_verdict(&done, handle, group, expected))
 }
 
@@ -203,18 +219,21 @@ pub fn undo(
     run_id: &str,
     mem: &mut dyn FnMut(&[&str]) -> Result<MemDone, String>,
 ) -> Result<UndoResult, Stopped> {
-    let mut record: RunRecord = match state::read_record(folder, run_id)
-        .map_err(|e| Stopped(e.0))?
-    {
-        Read::Record(record) => record,
-        Read::Missing => {
-            return Ok(UndoResult {
-                refusal: Some(format!("no record of run {run_id}")),
-                ..UndoResult::default()
-            });
-        }
-        Read::Odd(why) => return Err(Stopped(format!("the record of run {run_id} is odd: {why}"))),
-    };
+    let mut record: RunRecord =
+        match state::read_record(folder, run_id).map_err(|e| Stopped::new(e.0))? {
+            Read::Record(record) => record,
+            Read::Missing => {
+                return Ok(UndoResult {
+                    refusal: Some(format!("no record of run {run_id}")),
+                    ..UndoResult::default()
+                });
+            }
+            Read::Odd(why) => {
+                return Err(Stopped::new(format!(
+                    "the record of run {run_id} is odd: {why}"
+                )));
+            }
+        };
     let todo: Vec<usize> = (0..record.groups.len())
         .rev()
         .filter(|&i| !record.groups[i].undone)
@@ -225,12 +244,19 @@ pub fn undo(
     };
     for index in todo {
         let group = record.groups[index].clone();
-        if let Some(refusal) = undo_group(store, &group, mem, &mut result)? {
+        let before = result.undone;
+        let stopped = |stopped: Stopped| Stopped {
+            undone: before,
+            ..stopped
+        };
+        if let Some(refusal) = undo_group(store, &group, mem, &mut result).map_err(stopped)? {
             result.refusal = Some(refusal);
             return Ok(result);
         }
         record.groups[index].undone = true;
-        state::write_record(folder, &record).map_err(|e| Stopped(e.text()))?;
+        state::write_record(folder, &record)
+            .map_err(|e| Stopped::new(e.text()))
+            .map_err(stopped)?;
         result.undone += 1;
         result.remaining -= 1;
     }
@@ -326,5 +352,37 @@ mod tests {
         let odd = r#"{"action": "restore", "handle": "a.md", "undone": true}"#;
         std::fs::write(store.path().join(".curation-log"), odd).unwrap();
         assert!(undo(store.path(), state.path(), "r1", &mut mem).is_err());
+    }
+
+    #[test]
+    fn a_stop_after_some_groups_were_undone_says_how_many() {
+        let (store, state) = world(true);
+        std::fs::write(store.path().join("b.md"), "new").unwrap();
+        let log = store.path().join(".curation-log");
+        let second = format!(
+            "{}{{\"handle\": \"b.md\", \"group\": \"g0\", \"before\": \"old\", \"after\": \"{}\"}}\n",
+            std::fs::read_to_string(&log).unwrap(),
+            sha256_hex(b"new")
+        );
+        std::fs::write(&log, second).unwrap();
+        let Read::Record(mut record) = read_record(state.path(), "r1").unwrap() else {
+            panic!("a record")
+        };
+        let mut older = record.groups[0].clone();
+        (older.group_id, older.handles) = ("g0".into(), vec!["b.md".into()]);
+        record.groups.insert(0, older);
+        write_record(state.path(), &record).unwrap();
+        // The first restore succeeds; then the log turns unreadable for the next group.
+        let mut mem = |_: &[&str]| {
+            let odd = r#"{"action": "restore", "handle": "a.md", "undone": true}"#;
+            std::fs::write(&log, odd).unwrap();
+            Ok(MemDone {
+                code: 0,
+                stdout: "restored to before integrate of d (1 files)\n".into(),
+                stderr: String::new(),
+            })
+        };
+        let stopped = undo(store.path(), state.path(), "r1", &mut mem).unwrap_err();
+        assert_eq!(stopped.undone, 1);
     }
 }

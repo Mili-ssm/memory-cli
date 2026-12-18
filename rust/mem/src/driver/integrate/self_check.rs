@@ -258,7 +258,7 @@ fn intents(tmp: &Path) -> Check {
             && read_intent(&folder) == Ok(None),
         "a committed intent was not recorded and marked done",
     )?;
-    delete_intent(&folder);
+    delete_intent(&folder).map_err(|error| error.text())?;
     require(
         calls.get() == 0,
         "reconcile called mem with no pending journal",

@@ -426,7 +426,7 @@ impl Run<'_> {
         for note in &cand.notes {
             mark_done(&self.job.folder, &note.handle, &note.digest)?;
         }
-        delete_intent(&self.job.folder);
+        delete_intent(&self.job.folder)?;
         Ok(())
     }
 
@@ -620,11 +620,10 @@ pub(super) fn check_input(cand: &Candidate, rows: &[Row]) -> Step<PyValue> {
                 item.push(pair("part", text(row.target.clone())));
             }
             Action::Unit(number) => {
-                let at: usize = number.parse().map_err(|_| key_error(number))?;
-                let unit = part
-                    .units
-                    .get(at.wrapping_sub(1))
-                    .ok_or_else(|| PyError::new("IndexError", "list index out of range"))?;
+                // The number is digits only (`[1-9][0-9]*`): one too big for `usize` is past the list as well.
+                let index_error = || PyError::new("IndexError", "list index out of range");
+                let at: usize = number.parse().map_err(|_| index_error())?;
+                let unit = part.units.get(at.wrapping_sub(1)).ok_or_else(index_error)?;
                 item.push(pair(
                     "unit",
                     PyValue::Int(i128::try_from(at).unwrap_or(i128::MAX)),
@@ -883,5 +882,18 @@ mod tests {
             "{dumped}"
         );
         assert!(dumped.contains(r#""parts": {}"#));
+    }
+
+    #[test]
+    fn a_unit_number_past_the_list_is_an_index_error_however_large() {
+        let cand = candidate();
+        for number in ["3", "99999999999999999999999999"] {
+            let error = check_input(&cand, &[row(Action::Unit(number.into()))]).unwrap_err();
+            assert_eq!(
+                error.text(),
+                "IndexError: list index out of range",
+                "{number}"
+            );
+        }
     }
 }

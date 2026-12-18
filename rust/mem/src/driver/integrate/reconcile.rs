@@ -14,11 +14,10 @@ use mem_core::integrate::state::{
     GroupRecord, INTENT_FILE, Intent, RunRecord, delete_intent, mark_done, read_intent,
     write_record,
 };
+use mem_core::notes::INTEGRATE_FOLDER;
 use mem_core::platform::file_journal::{FileJournal, SPLIT_VERSION};
 use mem_core::py;
 use std::path::{Path, PathBuf};
-
-const JOURNAL_FOLDER: &str = ".integrate-recovery";
 
 /// One run being settled: the store, its state folder, its record and the run's own folder for the log.
 pub(super) struct Job<'a> {
@@ -46,7 +45,7 @@ impl Job<'_> {
     fn recover(&mut self) -> Step<bool> {
         let journal = FileJournal::new(
             &mem_core::files::resolve(self.store),
-            JOURNAL_FOLDER,
+            INTEGRATE_FOLDER,
             SPLIT_VERSION,
         )?;
         if !journal.pending()? {
@@ -127,7 +126,7 @@ pub(super) fn reconcile(job: &mut Job) -> Step<bool> {
     if committed {
         job.adopt(&intent)?;
     }
-    delete_intent(&job.folder);
+    delete_intent(&job.folder)?;
     let state = if committed {
         "committed"
     } else {
@@ -144,6 +143,7 @@ mod tests {
     use mem_core::integrate::state::{
         INTENT_FILE, Intent, RunRecord, read_done, read_intent, write_intent,
     };
+    use mem_core::notes::INTEGRATE_FOLDER;
     use mem_core::platform::file_journal::{FileJournal, SPLIT_VERSION};
     use std::cell::RefCell;
     use std::path::Path;
@@ -199,7 +199,7 @@ mod tests {
     }
 
     fn pending_journal(store: &Path) {
-        let journal = FileJournal::new(store, ".integrate-recovery", SPLIT_VERSION).unwrap();
+        let journal = FileJournal::new(store, INTEGRATE_FOLDER, SPLIT_VERSION).unwrap();
         std::fs::create_dir_all(journal.journal_path().parent().unwrap()).unwrap();
         std::fs::write(journal.journal_path(), "{}").unwrap();
     }
@@ -280,5 +280,43 @@ mod tests {
         let (ok, record, calls) = settle(&world, 0);
         assert!(ok && calls == ["synthesis integrate --recover"] && record.failures.is_empty());
         assert!(!world.state.path().join(INTENT_FILE).exists());
+    }
+
+    #[test]
+    fn a_log_that_is_no_utf8_keeps_the_intent_and_marks_nothing() {
+        let world = world();
+        write_intent(world.state.path(), &intent()).unwrap();
+        std::fs::write(world.store.path().join(".curation-log"), b"\xff\xfe{}\n").unwrap();
+        let (ok, record, _) = settle(&world, 0);
+        assert!(!ok && record.failures.len() == 1);
+        assert!(world.state.path().join(INTENT_FILE).exists());
+        assert!(read_done(world.state.path()).unwrap().is_empty());
+    }
+
+    /// Python's `unlink(missing_ok=True)` raises for a file it cannot remove: the settling fails, it does not go on.
+    #[cfg(unix)]
+    #[test]
+    fn an_intent_that_cannot_be_removed_fails_the_settling() {
+        use std::os::unix::fs::PermissionsExt;
+        let world = world();
+        write_intent(world.state.path(), &intent()).unwrap();
+        log(&world, "");
+        let locked = std::fs::Permissions::from_mode(0o500);
+        std::fs::set_permissions(world.state.path(), locked).unwrap();
+        if std::fs::write(world.state.path().join("probe"), "").is_ok() {
+            return; // running as root: the folder cannot be locked
+        }
+        let mem = |_: &[&str]| Ok(answer(0));
+        let mut job = Job {
+            store: world.store.path(),
+            folder: world.state.path().to_owned(),
+            root: world.state.path().join("run"),
+            record: RunRecord::new("run", "t"),
+            mem: &mem,
+        };
+        let outcome = reconcile(&mut job);
+        std::fs::set_permissions(world.state.path(), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        assert!(outcome.is_err());
     }
 }

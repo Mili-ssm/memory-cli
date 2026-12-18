@@ -398,9 +398,16 @@ pub fn read_intent(folder: &Path) -> Result<Option<Intent>, IntentError> {
     }
 }
 
-/// `delete_intent`.
-pub fn delete_intent(folder: &Path) {
-    let _ = std::fs::remove_file(folder.join(INTENT_FILE));
+/// `delete_intent` (`unlink(missing_ok=True)`).
+///
+/// # Errors
+/// The `OSError` for anything but a missing file: the intent stays, and the caller must not go on.
+pub fn delete_intent(folder: &Path) -> Result<(), PyError> {
+    let path = folder.join(INTENT_FILE);
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io_error(&path, &error)),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -529,8 +536,16 @@ mod tests {
         write_intent(dir.path(), &intent).unwrap();
         assert!(matches!(write_intent(dir.path(), &intent), Err(Ok(_))));
         assert_eq!(read_intent(dir.path()), Ok(Some(intent)));
-        delete_intent(dir.path());
+        delete_intent(dir.path()).unwrap();
         assert_eq!(read_intent(dir.path()), Ok(None));
+    }
+
+    #[test]
+    fn an_intent_that_cannot_be_removed_is_an_error_and_a_missing_one_is_not() {
+        let dir = folder();
+        assert!(delete_intent(dir.path()).is_ok());
+        std::fs::create_dir(dir.path().join(INTENT_FILE)).unwrap();
+        assert!(delete_intent(dir.path()).is_err());
     }
 
     #[test]
