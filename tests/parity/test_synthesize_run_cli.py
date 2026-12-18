@@ -1,11 +1,9 @@
 """Differential test of the Rust `mem-synthesize` (topics, `--no-references`) against the Python entry.
 
-The Rust binary is not registered yet (`process_mode.UNROUTED_BINARIES`): each case starts it as a process in an
-install of its own and Python's entry on an equal store, with the fake `claude` answering the same plan, then compares
+Each case starts the Rust binary as a process in an install of its own and Python's entry on an equal store, with the fake `claude` answering the same plan, then compares
 the exit code, both streams, the run folder (every file, byte for byte, with the clock masked), the store (the git
 objects aside), its history and every call the fake recorded (arguments, environment, folder, settings). Every
-native case proves with `ran_natively` that the binary answered. What this half does not serve is refused with a
-message and no write. `--self-check` is answered by the binary, with Python's last line and exit code.
+native case proves with `ran_natively` that the binary answered. `--self-check` is answered by the binary, with Python's last line and exit code.
 """
 
 from __future__ import annotations
@@ -18,6 +16,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from memory_cli.synthesize import cli
 from parity import driver_world as dw
 from parity import synthesize_run_world as sw
 from parity.synthesize_run_world import Pair, assert_answered_by_rust, compare
@@ -285,6 +284,21 @@ def test_a_synthesis_that_exists_is_not_written_again(tmp_path, tools):
 
     pair = compare(tmp_path, tools, "--topic", "demo", default={"never": True}, setup=existing)
     assert "a synthesis exists already" in pair.rs_out.out and pair.rs.fake.calls == []
+
+
+def test_a_stopped_writer_leaves_its_note_in_the_closing_commit(tmp_path, tools):
+    """Python's `--self-check` proves this with a fake `claude`; the binary's has no interpreter to run one."""
+    note = (
+        "folder = os.path.join(store, 'knowledge', 'notes')\n"
+        "os.makedirs(folder, exist_ok=True)\n"
+        f"open(os.path.join(folder, 'touched.md'), 'w', newline='\\n').write({cli.FAKE_NOTE!r})\n"
+    )
+    step = sw.writer(answer="STOP: fake", synthesis=False, extra=note)
+    pair = compare(tmp_path, tools, "--topic", "one", "--topic", "two", steps=[step], default=step)
+    assert pair.rs_out.code == 1 and "STOP: fake" in pair.rs_out.out
+    for each in (pair.py, pair.rs):
+        assert any("after one, two" in line for line in each.history())
+        assert "knowledge/notes/touched.md" in each.last_commit_files()
 
 
 def test_an_unknown_topic_gets_a_session_and_no_synthesis(tmp_path, tools):

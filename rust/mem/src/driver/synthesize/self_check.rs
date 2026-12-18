@@ -1,8 +1,9 @@
 //! `mem-synthesize --self-check` (`synthesize/cli.py::self_check`): no model, no network. In a temporary folder it
 //! proves, on this driver's own code, the parsers, the dry-run lines, the scope guard (against a real store and the
 //! `mem` beside this binary) and the budget rule of a run. Python also starts a fake `claude` script for a whole run;
-//! a shipped binary has no interpreter to run one, so the rules that run proves are checked in process: a run whose
-//! budget is spent starts no session and marks every topic "not started: budget". The environment is built here and
+//! a shipped binary has no interpreter to run one, so in its place a run whose budget is spent must start no session and
+//! mark every topic "not started: budget". What the fake run proves (a stopped topic, the closing commit) is in the
+//! parity tests. The environment is built here and
 //! passed on, never set in the process; no signal handler is installed.
 
 use super::guard::guard;
@@ -158,7 +159,7 @@ fn guard_holds(mem: &Mem, store: &Path) -> Check {
     )?;
     let checked = mem.call(&["check"]).map_err(|_| "mem check")?;
     holds(
-        !checked.stdout.contains("demo.md"),
+        checked.code == 0 && !checked.stdout.contains("demo.md"),
         "mem check on the guarded synthesis",
     )?;
     call(&["restore", "s:demo"], None).ok_or("the put-back is not one undoable step")?;
@@ -213,7 +214,6 @@ fn checks(setup: &Setup, env: &Env, vars: &HashMap<String, String>, tmp: &Path) 
         "mem history init",
     )?;
     dry_runs_hold()?;
-    holds(!tmp.join("data").exists(), "a dry run wrote something")?;
     guard_holds(&mem, &store)?;
     spent_budget_starts_nothing(setup, &store, env, tmp)
 }
