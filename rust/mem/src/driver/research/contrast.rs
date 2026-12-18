@@ -229,7 +229,8 @@ fn judge_and_apply(
         &run.folder.join("apply.json"),
         &web::dumps_ascii(&report_json(&report, &unrun)),
     )?;
-    if applied.interrupted {
+    // an interrupt during the last command, which had ended well, is seen only here
+    if applied.interrupted || interrupt::requested().is_some() {
         return Err(Halt::Interrupted);
     }
     state.dropped.extend(

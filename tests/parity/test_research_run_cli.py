@@ -1,7 +1,8 @@
 """Differential test of the Rust `mem-research` (the command line, `--dry-run`, and `--depth memory` whole) against the
 Python entry.
 
-Each case starts the Rust binary as a process in an install of its own and Python's entry on an equal store, with the fake `claude` answering the same plan, then compares
+Each case starts the Rust binary as a process in an install of its own and Python's entry on an equal store, with the
+fake `claude` answering the same plan, then compares
 the exit code, both streams, the run folder (every file, byte for byte, with the clock, the hash of the store path and
 the seconds of a session masked) and every call the fake recorded (arguments, environment, folder, settings). Every
 native case proves with `ran_natively` that the binary answered. Where Rust is meant to differ, the case says so: the
@@ -545,7 +546,7 @@ def killed_midway(each: rw.World) -> tuple[Path, int]:
 @pytest.mark.parametrize(
     ("first", "second"), [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"]
 )
-def test_a_run_killed_with_its_tree_by_one_version_is_finished_by_the_other(
+def test_a_run_killed_with_its_tree_by_one_version_does_not_stop_the_next_run_of_the_other(
     tmp_path, tools, first, second
 ):
     """The state the two versions share: the runs folder of the store (one folder per run, named by its second and

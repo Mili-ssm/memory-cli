@@ -168,28 +168,34 @@ impl Mem<'_> {
                 NotRun::Failed("OSError", error.to_string())
             }
         })?;
-        if requested().is_some() {
-            return Err(NotRun::Interrupted);
-        }
-        if done.timed_out {
-            let seconds = timeout.as_secs();
-            return Err(NotRun::Failed(
-                "TimeoutExpired",
-                format!("mem timed out after {seconds} seconds"),
-            ));
-        }
-        if done.over_cap {
-            return Err(NotRun::Failed(
-                "OSError",
-                "mem wrote more than 1 MiB".to_owned(),
-            ));
-        }
-        Ok(Done {
-            code: done.code.unwrap_or(-1),
-            stdout: text(&done.stdout),
-            stderr: text(&done.stderr),
-        })
+        bounded(&done, timeout, requested().is_some())
     }
+}
+
+/// What an ended child of [`Mem::call_bounded`] comes to; `interrupted` is whether an interrupt is pending by then.
+fn bounded(done: &capture::Captured, timeout: Duration, interrupted: bool) -> Result<Done, NotRun> {
+    // Ctrl+C reaches the child as well, and its exit is then no failure; one that had ended well did its work
+    if interrupted && (done.timed_out || done.code != Some(0)) {
+        return Err(NotRun::Interrupted);
+    }
+    if done.timed_out {
+        let seconds = timeout.as_secs();
+        return Err(NotRun::Failed(
+            "TimeoutExpired",
+            format!("mem timed out after {seconds} seconds"),
+        ));
+    }
+    if done.over_cap {
+        return Err(NotRun::Failed(
+            "OSError",
+            "mem wrote more than 1 MiB".to_owned(),
+        ));
+    }
+    Ok(Done {
+        code: done.code.unwrap_or(-1),
+        stdout: text(&done.stdout),
+        stderr: text(&done.stderr),
+    })
 }
 
 /// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
@@ -358,5 +364,24 @@ mod tests {
         let cut = mem.call_bounded_until(&["-c", "sleep 30"], Duration::from_secs(25), &during);
         assert!(matches!(cut, Err(NotRun::Interrupted)));
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_call_that_ended_well_as_the_interrupt_came_is_counted_as_done() {
+        let ended = |code: Option<i32>, timed_out: bool| capture::Captured {
+            stdout: b"written".to_vec(),
+            stderr: Vec::new(),
+            timed_out,
+            over_cap: false,
+            code,
+            signal: None,
+        };
+        let limit = Duration::from_secs(1);
+        let done = bounded(&ended(Some(0), false), limit, true);
+        assert!(matches!(done, Ok(Done { code: 0, .. })));
+        for (code, timed_out) in [(Some(130), false), (None, false), (None, true)] {
+            let cut = bounded(&ended(code, timed_out), limit, true);
+            assert!(matches!(cut, Err(NotRun::Interrupted)), "{code:?}");
+        }
     }
 }

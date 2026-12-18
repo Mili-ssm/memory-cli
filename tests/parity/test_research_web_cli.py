@@ -358,6 +358,26 @@ def test_contradicted_from_an_official_source_needs_two_hosts_in_rust_but_one_in
     assert_answered_by_rust(py, rs)
 
 
+def test_a_confirmation_whose_fact_its_quote_does_not_cover_is_refused_in_rust_and_kept_in_python(
+    tmp_path, tools, pages
+):
+    """Rule: what is written as confirmed may not say more than the quote it rests on."""
+    url = pages.url()
+    py, rs = rw.both(tmp_path, tools)
+    outs = []
+    for each in (py, rs):
+        rw.add_note(each, NOTE_HANDLE)
+        each.fake.plan(
+            rw.need(contrast=[NOTE_HANDLE]),
+            web(row(url), seen=(url,)),
+            verdicts(notes=[confirmed(url, fact="the paper states it")]),
+        )
+        outs.append(each.ask(*HOST))
+    assert "confirmed: the paper states it" in note_text(py)
+    assert "confirmed:" not in note_text(rs) and "the fact: " in outs[1].out
+    assert_answered_by_rust(py, rs)
+
+
 @pytest.mark.skipif(WINDOWS, reason="needs the loopback address 127.0.0.2")
 def test_two_sources_on_two_hosts_dispute_the_note(tmp_path, tools, pages):
     if not pages.second_host:
