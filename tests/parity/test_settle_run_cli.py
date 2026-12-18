@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import time
@@ -629,6 +630,115 @@ def test_a_busy_settle_lock_ends_the_run_silently(tmp_path, tools):
     finally:
         for fd in held:
             locks.release(fd)
+
+
+SESSION_PID = "session.pid"
+# The fake session records its own pid in its folder, then sleeps: only a kill from the driver ends it early.
+SLEEPING_SESSION = {
+    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)",
+}
+BOUND = 30.0  # every wait in an interrupt case is bounded: a driver that fails to react must not hang the suite
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def session_pid(each: rw.World) -> int:
+    """The pid the fake session recorded, or 0 before it did."""
+    for found in each.state.glob(f"runs/*/work/{SESSION_PID}"):
+        if text := found.read_text(encoding="utf-8"):
+            return int(text)
+    return 0
+
+
+def wait_for(condition: Callable[[], object], what: str) -> None:
+    end = time.monotonic() + BOUND
+    while not condition():
+        assert time.monotonic() < end, f"timed out waiting for {what}"
+        time.sleep(0.05)
+
+
+class Interrupted(NamedTuple):
+    code: int
+    session_gone: bool
+    lock_free: bool
+    left: dict
+
+
+def interrupted_run(each: rw.World, sig: int) -> Interrupted:
+    """Starts a run whose session sleeps, signals the driver once the session is up, and reports what is left."""
+    each.fake.plan(default=SLEEPING_SESSION)
+    command = [
+        *each.command,
+        "run",
+        "--store",
+        str(each.store),
+        "--claude",
+        str(each.fake.binary),
+    ]
+    env = {**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})}
+    driver = subprocess.Popen(
+        command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    session = 0
+    try:
+        wait_for(lambda: session_pid(each), "the session to start")
+        session = session_pid(each)
+        driver.send_signal(sig)
+        code = driver.wait(timeout=BOUND)
+        gone = not alive(session)
+        fd = jobs.take_run_lock(each.state)
+        if fd is not None:
+            locks.release(fd)
+        status = rw.status(each)
+        left = {
+            "status": {key: status.get(key) for key in ("state", "finished", "cost", "reason")},
+            "files": sorted(
+                str(found.relative_to(each.state).parts[2:])
+                for found in each.state.glob("runs/*/**/*")
+                if found.is_file() and found.name != SESSION_PID
+            ),
+        }
+        return Interrupted(code, gone, fd is not None, left)
+    finally:  # leftovers: the session and the driver, by pid, whatever the case did
+        for pid in (session, driver.pid):
+            if pid and alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        driver.communicate(timeout=BOUND)
+
+
+@pytest.mark.skipif(
+    WINDOWS, reason="a POSIX signal; the console events are covered by the unit tests"
+)
+def test_an_interrupted_run_kills_its_session_and_leaves_python_s_state(tmp_path, tools):
+    """SIGINT: the session is gone, the lock is free, the status stays `running` (Python's `KeyboardInterrupt` is no
+    `Exception`, so `cmd_run` writes no end status) and the run folder holds the same files; Python ends by the
+    signal, Rust by exit code 130."""
+    py, rs = rw.seeded(tmp_path, tools)
+    ended_py = interrupted_run(py, signal.SIGINT)
+    ended_rs = interrupted_run(rs, signal.SIGINT)
+    assert not rs.deferred_to_python
+    for ended in (ended_py, ended_rs):
+        assert ended.session_gone and ended.lock_free
+        assert ended.left["status"]["state"] == "running"
+    assert ended_py.code in {130, -signal.SIGINT} and ended_rs.code == 130
+    assert ended_rs.left == ended_py.left
+
+
+@pytest.mark.skipif(WINDOWS, reason="a POSIX signal")
+@pytest.mark.parametrize(("name", "code"), [("SIGINT", 130), ("SIGTERM", 143), ("SIGHUP", 129)])
+def test_the_rust_driver_ends_its_session_on_each_signal(tmp_path, tools, name, code):
+    """Python dies at once on SIGTERM and SIGHUP and leaves the session running; the Rust driver ends it."""
+    _, rs = rw.seeded(tmp_path, tools)
+    # by name: Windows has no SIGHUP, and a parametrize list is read at import
+    ended = interrupted_run(rs, getattr(signal, name))
+    assert (ended.code, ended.session_gone, ended.lock_free) == (code, True, True)
+    assert ended.left["status"]["state"] == "running"
 
 
 def age(each: rw.World, seconds: float) -> None:

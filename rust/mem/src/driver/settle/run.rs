@@ -10,8 +10,8 @@ use crate::driver::paths::{make_private_dir, permission_rule};
 use crate::driver::session::{self, answer_line, python_bool};
 use crate::driver::{Step, codex, os};
 use mem_core::headless::{self, Session};
-use mem_core::platform::locks;
 use mem_core::platform::text_mode;
+use mem_core::platform::{interrupt, locks};
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::{PyValue, parse_value_wide};
@@ -445,7 +445,10 @@ fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
     finish(plan, out)
 }
 
-/// `cmd_run`: the exit code (always 0, as Python's).
+/// `cmd_run`: the exit code (always 0, as Python's), or 128 plus the signal of an interrupt. An interrupt is not a
+/// failure of the run: as with Python's `KeyboardInterrupt`, which `except Exception` does not catch, the `running`
+/// status stays as it is, the lock is released, and nothing after the interrupted step starts. The entry installs the handlers, not this function: the self-check calls it
+/// too, and Ctrl+C ends that one at once.
 pub(super) fn start(plan: &RunPlan) -> i32 {
     let lock = match jobs::take_lock(&plan.dir) {
         Ok(Some(lock)) => lock,
@@ -456,7 +459,9 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
         }
     };
     let mut out = Outcome::default();
-    if let Err(error) = attempt(plan, &mut out) {
+    let attempted = attempt(plan, &mut out);
+    let interrupted = interrupt::requested();
+    if let (Err(error), None) = (attempted, interrupted) {
         out.failures.push(truncate_failure(&format!(
             "{}: {}",
             error.name, error.message
@@ -464,5 +469,11 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
         let _ = finish(plan, &out);
     }
     locks::release(lock);
-    0
+    interrupted.map_or(0, |signal| {
+        text_mode::write_stderr(&format!(
+            "mem-settle: interrupted by {}\n",
+            interrupt::name(signal)
+        ));
+        interrupt::exit_code(signal)
+    })
 }

@@ -11,7 +11,7 @@
     reason = "a `HashMap` with the default hasher is what callers hold; a generic hasher would only add noise"
 )]
 
-use super::processes;
+use super::{interrupt, processes};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -80,12 +80,13 @@ impl Reader {
 
 /// Runs `cmd` in `cwd` with exactly `env`, `stdin` on its standard input (none: closed), and returns what it wrote.
 /// A timeout kills the whole tree, drains for `DRAIN` and reaps; the bytes read so far come back with `timed_out`.
+/// An interrupt (`platform::interrupt`) kills the tree, reaps, and comes out as an error `interrupt::of` recognizes.
 ///
 /// `clock` is monotonic: one that never advances never times out (the wait ends with the child); the drain after a
 /// kill is bounded by its poll count as well.
 ///
 /// # Errors
-/// The spawn error, a failed kill after a timeout (the child is reaped first, as Python's `finally`), or a wait error (the tree is killed and reaped first).
+/// The interrupt error, the spawn error, a failed kill after a timeout (the child is reaped first, as Python's `finally`), or a wait error (the tree is killed and reaped first).
 ///
 /// # Panics
 /// Never: the pipes it takes were requested piped.
@@ -113,6 +114,7 @@ pub fn run_captured(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    interrupt::check()?; // no new child once an interrupt is pending
     let deadline = clock() + timeout;
     let mut child = processes::spawn_detached(&mut command)?;
     let out = Reader::start(child.stdout.take().expect("piped stdout"), true);
@@ -124,7 +126,13 @@ pub fn run_captured(
             let _ = pipe.write_all(&bytes);
         });
     }
-    match wait_all(&mut child, [&out, &err], deadline, clock) {
+    match wait_all(
+        &mut child,
+        [&out, &err],
+        deadline,
+        clock,
+        &interrupt::requested,
+    ) {
         Ok(Wait::Exited(status)) => Ok(Captured {
             stdout: out.snapshot(),
             stderr: err.snapshot(),
@@ -150,14 +158,19 @@ fn signal_of(_: ExitStatus) -> Option<i32> {
     None
 }
 
-/// Waits for both pipes to end and the child to exit, or for the deadline.
+/// Waits for both pipes to end and the child to exit, or for the deadline. `interrupted` is read at every poll: a
+/// signal makes it an `interrupt::error`, and the caller kills the tree and reaps (Python's `except BaseException`).
 fn wait_all(
     child: &mut Child,
     readers: [&Reader; 2],
     deadline: Instant,
     clock: &dyn Fn() -> Instant,
+    interrupted: &dyn Fn() -> Option<i32>,
 ) -> io::Result<Wait> {
     loop {
+        if let Some(signal) = interrupted() {
+            return Err(interrupt::error(signal));
+        }
         let piped = readers.iter().all(|reader| reader.handle.is_finished());
         if piped && let Some(status) = child.try_wait()? {
             return Ok(Wait::Exited(status));
@@ -283,5 +296,55 @@ mod tests {
         assert!(started.elapsed() < DRAIN * 30);
         drop(hold);
         stuck.handle.join().unwrap();
+    }
+
+    /// A pending interrupt ends the wait at the first poll with an error `interrupt::of` reads; the child is the
+    /// caller's to kill (`run_captured` does). The flag is a parameter: no test signals the process.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupt_ends_the_wait_with_its_signal() {
+        let mut command = Command::new("sleep");
+        command
+            .arg("30")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = processes::spawn_detached(&mut command).unwrap();
+        let out = Reader::start(child.stdout.take().unwrap(), true);
+        let err = Reader::start(child.stderr.take().unwrap(), true);
+        let started = Instant::now();
+        let ended = wait_all(
+            &mut child,
+            [&out, &err],
+            Instant::now() + Duration::from_secs(60),
+            &Instant::now,
+            &|| Some(2),
+        );
+        let error = ended.err().expect("the wait must fail");
+        assert_eq!(interrupt::of(&error), Some(2));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "still the caller's to kill"
+        );
+        kill_and_reap(&mut child);
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_interrupt_leaves_the_wait_to_the_child() {
+        let mut command = Command::new("true");
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = processes::spawn_detached(&mut command).unwrap();
+        let out = Reader::start(child.stdout.take().unwrap(), true);
+        let err = Reader::start(child.stderr.take().unwrap(), true);
+        let ended = wait_all(
+            &mut child,
+            [&out, &err],
+            Instant::now() + Duration::from_secs(60),
+            &Instant::now,
+            &|| None,
+        );
+        assert!(matches!(ended, Ok(Wait::Exited(status)) if status.success()));
     }
 }

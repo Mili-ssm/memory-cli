@@ -52,7 +52,11 @@ fn on_store(command: Command, given: &cli::Args, env: &Env) -> Option<i32> {
         Command::Status => status::show(&store, env),
         Command::Ack => status::ack(&store, env),
         Command::Run if given.dry_run => dry_run::show(&plan::run_plan(&store, given, env, true)?),
-        Command::Run => Some(run::start(&plan::run_plan(&store, given, env, false)?)),
+        Command::Run => {
+            let plan = plan::run_plan(&store, given, env, false)?;
+            mem_core::platform::interrupt::install();
+            Some(run::start(&plan))
+        }
     }
 }
 
