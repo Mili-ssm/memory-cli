@@ -5,14 +5,19 @@ Each case builds two equal worlds (a store with the synthesis `alpha`, its part 
 applied through Python's own `mem` and recorded through Python's own `state` functions, since Rust does not run
 yet), calls Python's entry on one and the Rust binary of an install on the other, and compares the exit code, both
 streams, the state folder, the store (git objects aside) and its history. Each native case proves with
-`ran_natively` that the binary answered and no Python driver did. A real `run` and `--self-check` are refused for
-now; the recovery of a killed run (`reconcile`) has Rust unit tests, because only `run` reaches it.
+`ran_natively` that the binary answered and no Python driver did. A real `run` is compared on the arguments and
+environment of every session (the fake `claude` logs them), the work folders, the run folder, the store, the record
+and the done list; a group id and a session's wall time are masked, everything else is compared. The kill cases stop
+a run at a step through a `mem` that kills its parent there (a wrapper for the binary, a `sitecustomize` hook for
+Python), and finish it with each version.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import signal
+import stat
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +29,7 @@ from parity import driver_world as dw
 from parity import integrate_run_world as iw
 from parity.integrate_run_world import GROUP, GROUP2, RUN, compare
 from support import process_mode
+from support.executables import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -304,11 +310,343 @@ def test_a_missing_store_is_refused_like_python(tmp_path: Path, tools: dw.Instal
     assert pair.rs_out.code == 2
 
 
-def test_a_real_run_and_self_check_are_refused_before_anything_is_written(
+def agree(world: World) -> None:
+    row = world.rows("n-new")
+    world.fake.plan({"result": row, "cost": 0.03}, {"result": row, "cost": 0.02})
+
+
+def run_with(setup: Callable[[World], None] | None = None, **flags: Any) -> dict:
+    return {"setup": setup, "claude": True, **flags}
+
+
+def test_both_sessions_agree_and_the_row_is_applied(tmp_path: Path, tools: dw.Install) -> None:
+    pair = compare(tmp_path, tools, "run", **run_with(agree))
+    assert (
+        pair.rs_out.code == 0
+        and "alpha" in pair.rs_out.out
+        and "cost: 0.050 USD" in pair.rs_out.out
+    )
+    note = next(pair.rs.store.glob("knowledge/*/n-new.md")).read_text(encoding="utf-8")
+    assert "part_of" in note and "n-new" in pair.rs.done_list()
+    assert len(pair.rs.fake.calls) == 2
+
+
+def test_the_sessions_read_the_same_arguments_environment_and_work_folder(
     tmp_path: Path, tools: dw.Install
 ) -> None:
+    pair = compare(tmp_path, tools, "run", "--budget", "1.25", **run_with(agree))
+    first, second = pair.rs.fake.calls
+    assert "place.json" in first["files"] and "check.json" not in first["files"]
+    assert {"place.json", "check.json"} <= set(second["files"])
+    assert "--max-budget-usd" in first["argv"] and "1.2500" in first["argv"]
+    assert "--max-budget-usd" in second["argv"] and "1.2200" in second["argv"]
+    assert "Bash" in first["argv"][first["argv"].index("--disallowedTools") + 1 :]
+    assert first["settings"] == '{"disableAllHooks": true}'
+
+
+def test_a_run_started_from_a_claude_session_drops_its_variables(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        agree(world)
+        world.env.update({"CLAUDE_PROJECT_DIR": "/leftover", "CLAUDE_CODE_SESSION_ID": "s"})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert all("CLAUDE_PROJECT_DIR" not in call["env"] for call in pair.rs.fake.calls)
+
+
+@pytest.mark.parametrize(
+    ("kind", "place", "check"),
+    [
+        ("the check lists one of two rows", ("n-new", "n-two"), ("n-new",)),
+        ("the check lists only a row place never proposed", ("n-new",), ("n-two",)),
+        ("the check says none", ("n-new",), ()),
+    ],
+)
+def test_two_sessions_that_disagree_apply_only_what_both_listed(
+    tmp_path: Path, tools: dw.Install, kind: str, place: tuple[str, ...], check: tuple[str, ...]
+) -> None:
+    def setup(world: World) -> None:
+        answer = world.rows(*check) if check else "none"
+        world.fake.plan({"result": world.rows(*place)}, {"result": answer})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    note = lambda name: next(pair.rs.store.glob(f"knowledge/*/{name}.md")).read_text("utf-8")
+    both = set(place) & set(check)
+    for name in place:
+        assert ("part_of" in note(name)) == (name in both), (kind, name)
+
+
+def test_an_answer_that_is_no_rows_applies_nothing(tmp_path: Path, tools: dw.Install) -> None:
+    def setup(world: World) -> None:
+        world.fake.plan({"result": "I think n-new fits."})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert "the place answer is not rows or none" in pair.rs_out.out and not pair.rs.done_list()
+
+
+def test_rows_for_a_changed_part_are_refused_and_the_rest_goes_on(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        both = world.rows("n-new") + "\n" + world.rows("n-two", fingerprint="0" * 10)
+        world.fake.plan({"result": both}, {"result": world.rows("n-new")})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert "refused" in pair.rs_out.out.splitlines()[0]
+    assert any(
+        "place refusals: n-two: part changed" in p.read_text("utf-8")
+        for p in pair.rs.state.rglob("log.txt")
+    )
+
+
+def test_an_answer_that_says_the_file_could_not_be_read_is_asked_again_next_run(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        row = world.rows("n-new")
+        world.fake.plan(
+            {"result": row},
+            {"result": "I could not read the input file."},
+            {"result": row},
+            {"result": row},
+        )
+
+    def again(world: World) -> dw.Outcome:
+        assert not world.done_list()  # the first run marked nothing done
+        return world.start("run", *world.claude())
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup, after=again))
+    assert "n-new" in pair.rs.done_list() and len(pair.rs.fake.calls) == 4
+
+
+def test_a_mem_that_refuses_the_apply_marks_nothing_done_and_leaves_no_intent(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        row = world.rows("n-new")
+        edit = (
+            "p = os.path.join(os.environ['MEM_STORE'], 'syntheses', 'alpha.md')\n"
+            "open(p, 'a').write('\\nChanged by hand.\\n')"
+        )
+        world.fake.plan({"result": row}, {"result": row, "py": edit})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert not (pair.rs.folder / run_state.INTENT_FILE).exists()
+
+
+def test_the_budget_left_is_passed_from_one_synthesis_to_the_next_and_stops_the_run(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def setup(world: World) -> None:
+        world.add_beta()
+        row = world.rows("n-new")
+        beta = world.rows("n-bio", synthesis="beta")
+        world.fake.plan(
+            {"result": row, "cost": 0.2},
+            {"result": row, "cost": 0.2},
+            {"result": beta, "cost": 0.2},
+        )
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    budgets = [c["argv"][c["argv"].index("--max-budget-usd") + 1] for c in pair.rs.fake.calls]
+    assert budgets == ["0.5000", "0.3000", "0.1000"] and "failed: budget spent" in pair.rs_out.out
+
+
+def test_a_session_without_a_cost_stops_the_run(tmp_path: Path, tools: dw.Install) -> None:
+    def setup(world: World) -> None:
+        world.add_beta()
+        world.fake.plan({"silent": True})
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert "without a cost report" in pair.rs_out.out and len(pair.rs.fake.calls) == 1
+
+
+def test_a_run_that_finds_the_lock_taken_starts_nothing(tmp_path: Path, tools: dw.Install) -> None:
+    held: list[int | None] = []
+
+    def setup(world: World) -> None:
+        agree(world)
+        held.append(jobs.take_run_lock(world.auto))
+
+    try:
+        pair = compare(tmp_path, tools, "run", **run_with(setup))
+    finally:
+        for fd in held:
+            if fd is not None:
+                locks.release(fd)
+    assert pair.rs_out.code == 0 and "a run holds the lock" in pair.rs_out.out
+    assert not pair.rs.folder.exists() and not pair.rs.fake.calls
+
+
+def test_a_run_with_nothing_new_starts_no_session(tmp_path: Path, tools: dw.Install) -> None:
+    def setup(world: World) -> None:
+        for note in json.loads(world.mem("synthesis", "integrate", "--candidates").stdout)[0][
+            "notes"
+        ]:
+            run_state.mark_done(world.folder, note["handle"], note["digest"])
+
+    pair = compare(tmp_path, tools, "run", **run_with(setup))
+    assert pair.rs_out.code == 0 and not pair.rs.fake.calls and "cost: 0.000" in pair.rs_out.out
+
+
+def test_no_claude_binary_is_a_failure_line(tmp_path: Path, tools: dw.Install) -> None:
+    pair = compare(tmp_path, tools, "run", "--claude", "")
+    assert "no claude binary" in pair.rs_out.out
+
+
+SESSION_PID = "session.pid"
+SLEEPING = {
+    "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)"
+}
+
+
+def session_pid(each: World) -> int:
+    for found in each.state.glob(f"integrate/*/*/work/*/{SESSION_PID}"):
+        if text := found.read_text(encoding="utf-8"):
+            return int(text)
+    return 0
+
+
+def interrupted(each: World, sig: int, *steps: dict) -> tuple[dw.Signalled, dict]:
+    """A run signalled once its sleeping session is up, and what it left: the record, the intent, the done list,
+    the store and its history (Python still commits in its `finally`)."""
+    each.fake.plan(*steps, default=SLEEPING)
+    ended, cleanup = dw.signal_run(
+        each, ("run", "--store", str(each.store), *each.claude()), sig, lambda: session_pid(each)
+    )
+    try:
+        left = iw.snapshot(each)
+        for name in [n for n in left["state"] if n.endswith(SESSION_PID)]:
+            del left["state"][name]
+        left.pop("calls")
+    finally:
+        cleanup()
+    return ended, left
+
+
+def both_worlds(tmp_path: Path, tools: dw.Install) -> tuple[World, World]:
+    return tuple(iw.make(tmp_path / impl, impl, tools) for impl in dw.IMPLS)  # type: ignore[return-value]
+
+
+@pytest.mark.skipif(
+    WINDOWS, reason="a POSIX signal; the console events are covered by the unit tests"
+)
+@pytest.mark.parametrize("session", ["place", "check"])
+def test_an_interrupted_run_leaves_what_python_leaves(
+    tmp_path: Path, tools: dw.Install, session: str
+) -> None:
+    """SIGINT in each session: the session is gone, no second session or apply starts, the record has no failure
+    and no group, the closing commit is made; Python dies by the signal, Rust exits 130."""
+    py, rs = both_worlds(tmp_path, tools)
+    steps = () if session == "place" else ({"result": py.rows("n-new")},)
+    ended_py, left_py = interrupted(py, signal.SIGINT, *steps)
+    steps = () if session == "place" else ({"result": rs.rows("n-new")},)
+    ended_rs, left_rs = interrupted(rs, signal.SIGINT, *steps)
+    assert not rs.deferred_to_python
+    assert ended_py.session_gone and ended_rs.session_gone
+    assert ended_py.code in {130, -signal.SIGINT} and ended_rs.code == 130
+    assert left_rs == left_py
+    assert iw.run_state.read_intent(rs.folder) is None and not rs.done_list()
+
+
+@pytest.mark.skipif(WINDOWS, reason="a POSIX signal")
+@pytest.mark.parametrize(("name", "code"), [("SIGTERM", 143), ("SIGHUP", 129)])
+def test_the_rust_driver_ends_its_session_on_each_other_signal(
+    tmp_path: Path, tools: dw.Install, name: str, code: int
+) -> None:
     rs = iw.make(tmp_path / "rs", "rs", tools)
-    for args in (("run",), ("--self-check",)):
-        out = rs.start(*args)
-        assert out.code == 2 and len(out.err.strip().splitlines()) == 1, out
-    assert not rs.folder.exists() and not rs.auto.exists()
+    ended, left = interrupted(rs, getattr(signal, name))
+    assert ended.session_gone and ended.code == code
+    assert left["state"]
+    assert not rs.done_list()
+
+
+# A kill at a step: `mem` stops the driver right before (`intent`) or right after (`apply`) the `mem synthesis
+# integrate` of the apply. The binary's sibling `mem` is a wrapper; Python's `mem` children load a `sitecustomize`.
+KILLING_MEM = """#!/bin/sh
+case "$*" in
+  *"synthesis integrate"*"--group"*)
+    [ "$KILL_AT" = intent ] && kill -9 $PPID && exit 1
+    "$(dirname "$0")/mem-real" "$@"
+    code=$?
+    [ "$KILL_AT" = apply ] && kill -9 $PPID
+    exit $code ;;
+esac
+exec "$(dirname "$0")/mem-real" "$@"
+"""
+KILLING_HOOK = """
+if os.environ.get("KILL_AT") and {"synthesis", "integrate", "--group"} <= set(sys.argv):
+    import atexit, signal
+    if os.environ["KILL_AT"] == "intent":
+        os.kill(os.getppid(), signal.SIGKILL)
+        os._exit(1)
+    atexit.register(os.kill, os.getppid(), signal.SIGKILL)
+"""
+
+
+def killing_install(folder: Path) -> dw.Install:
+    kit = dw.install(folder, entries=(iw.ENTRY,))
+    mem = kit.binary("mem")
+    mem.rename(mem.with_name("mem-real"))
+    mem.write_text(KILLING_MEM, encoding="utf-8", newline="\n")
+    mem.chmod(mem.stat().st_mode | stat.S_IEXEC)
+    hook = kit.hook / "sitecustomize.py"
+    hook.write_text(hook.read_text(encoding="utf-8") + KILLING_HOOK, encoding="utf-8", newline="\n")
+    return kit
+
+
+def resume_with(world: World, impl: str) -> dw.Outcome:
+    return (
+        world.python_start("run", *world.claude())
+        if impl == "py"
+        else world.native_start("run", *world.claude())
+    )
+
+
+@pytest.mark.skipif(
+    WINDOWS, reason="the stop is a shell wrapper around the binary's `mem` and a SIGKILL"
+)
+@pytest.mark.parametrize("at", ["intent", "apply"])
+def test_a_run_killed_at_a_step_is_settled_by_the_next_run_of_either_version(  # ruff: ignore[complex-structure] - four worlds, two comparisons
+    tmp_path: Path, at: str
+) -> None:
+    """Killed by each version right before the apply (the intent is on disk) or right after it (the group is in the
+    log, not in the record, the notes not done), then taken up by each version: the four worlds leave the same
+    state at the kill and the same state at the end: before the apply the notes are offered again and applied; after
+    it the group is recorded, the notes are done, and no second apply happens."""
+    kit = killing_install(tmp_path / "kit")
+    ended: dict[tuple[str, str], tuple[dict, dict]] = {}
+    for killer in dw.IMPLS:
+        for finisher in dw.IMPLS:
+            world = iw.make(tmp_path / f"{killer}-{finisher}", killer, kit)
+            row = world.rows("n-new")
+            world.fake.plan({"result": row}, {"result": row}, {"result": row}, {"result": row})
+            world.env["KILL_AT"] = at
+            killed = world.start("run", *world.claude())
+            world.env.pop("KILL_AT")
+            assert killed.code == -signal.SIGKILL, killed
+            intent = (world.folder / run_state.INTENT_FILE).exists()
+            assert intent, "the intent is on disk at the kill"
+            at_kill = iw.snapshot(world, killed)
+            assert ("n-new" in world.done_list()) is False
+            final = resume_with(world, finisher)
+            assert final.code == 0, final
+            assert not (world.folder / run_state.INTENT_FILE).exists()
+            assert "n-new" in world.done_list()
+            ended[killer, finisher] = (at_kill, iw.snapshot(world, final))
+    base_kill, base_final = ended["py", "py"]
+    for key, (at_kill, final) in ended.items():
+        for part, value in base_kill.items():
+            if part != "calls":
+                assert at_kill[part] == value, ("at the kill", key, part)
+        for part, value in base_final.items():
+            if part not in {"calls", "outcome"}:
+                assert final[part] == value, ("at the end", key, part)
+    expected_calls = 4 if at == "intent" else 2
+    assert len(world_calls(tmp_path / "py-py")) == expected_calls
+
+
+def world_calls(root: Path) -> list[str]:
+    log = root / "fake" / "claude-log.jsonl"
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []

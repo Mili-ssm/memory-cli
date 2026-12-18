@@ -34,6 +34,13 @@ CLAIMS = {
 RUN = "20261201-100000-111"
 GROUP = "a" * 32
 GROUP2 = "b" * 32
+GROUPS = re.compile(r"\b[0-9a-f]{32}\b")  # `uuid4().hex`: a new one on every apply
+COMMITS = re.compile(
+    r"(history commit \([^)]*\): exit \d+) [0-9a-f]{7,40}"
+)  # a commit id depends on the time
+STARTED = re.compile(r'"started": "[^"]*"')  # the time a run began
+IDENT = re.compile(r"integrate/[0-9a-f]{12}")  # the state folder is named after the store's path
+WALL = re.compile(r"wall=[0-9.]+s")  # the time a session took, in the run's log
 KEYS = re.compile(
     r'"undone": "[0-9a-f]{16}(#[0-9]+)?"'
 )  # a hash of the log line, which holds its time
@@ -87,6 +94,57 @@ class World(dw.World):
             cwd=self.root,
         )
         return dw.Outcome(done.returncode, done.stdout, done.stderr)
+
+    def native_start(self, *args: str) -> dw.Outcome:
+        """The same call through the Rust binary of this world's install, whatever this world's side is."""
+        assert self.tools is not None
+        self.commands.append([str(self.tools.binary(ENTRY)), *args])
+        done = subprocess.run(
+            [str(self.tools.binary(ENTRY)), *args, "--store", str(self.store)],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=self.root,
+        )
+        return dw.Outcome(done.returncode, done.stdout, done.stderr)
+
+    def claude(self) -> tuple[str, str]:
+        """`--claude` with this world's fake."""
+        return ("--claude", str(self.fake.binary))
+
+    def rows(self, *notes: str, fingerprint: str | None = None, synthesis: str = "alpha") -> str:
+        """The place or check answer that lists `notes` as appends to the part of `synthesis`."""
+        found = json.loads(self.mem("synthesis", "integrate", "--candidates").stdout)
+        part = next(p for c in found if c["synthesis"] == synthesis for p in c["parts"])
+        fingerprint = fingerprint or part["fingerprint"]
+        return "\n".join(
+            f"{n} | s:{synthesis}#{part['section']} | append | {fingerprint}" for n in notes
+        )
+
+    def add_beta(self) -> None:
+        """A second synthesis `beta` (topic biology) and a loose note `n-bio` on it, so that a run has two to work
+        through."""
+        body = (
+            "## Claim\n\nCells divide.\n\n## Evidence\n\nObserved.\n\n"
+            "## Applies when\n\nAlways.\n\n## Does not apply when\n\nNever.\n"
+        )
+        self.mem(
+            "new", "knowledge", "--slug", "n-bio", "--claim", "Cells divide.", "--topics", "biology",
+            "--confidence", "low", "--level", "basic", "--origin", "experience",
+            "--body-file", self.write("n-bio.md", body),
+        )  # fmt: skip
+        self.mem(
+            "synthesis", "new", "--title", "Beta", "--topics", "biology", "--slug", "beta",
+            "--summary-file", self.write("summary-beta.md", "Cells.\n"),
+        )  # fmt: skip
+        self.mem("synthesis", "add", "s:beta", "--section", "Basics", "--body-file", self.write("part-beta.md", PART + "\n"))  # fmt: skip
+        self.mem("synthesis", "attach", "existing-note", "s:beta#basics")
+        self.mem("check")
+
+    def done_list(self) -> str:
+        path = self.folder / run_state.DONE_FILE
+        return path.read_text(encoding="utf-8") if path.exists() else ""
 
     def apply(self, note: str, group: str) -> None:
         """One group: `note` joined to `s:alpha#basics` by `mem synthesis integrate --group GROUP`."""
@@ -165,6 +223,22 @@ class Pair(NamedTuple):
     rs_out: dw.Outcome
 
 
+def hide_variable(text: str | None) -> str | None:
+    """A group id and a session's wall time differ on every run: they never decide a comparison."""
+    if text is None:
+        return None
+    text = STARTED.sub('"started": "<T>"', GROUPS.sub("<GROUP>", text))
+    return COMMITS.sub(r"\1 <COMMIT>", WALL.sub("wall=<S>", text))
+
+
+def hidden(found):
+    """An entry, or the sorted entries of run folders that mask to one name, without what varies per run (the
+    entries are sorted again: the first sort saw the text before it was masked)."""
+    if isinstance(found, list):
+        return sorted((hidden(each) for each in found), key=repr)
+    return (found[0], found[1], hide_variable(found[2]))
+
+
 def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
     """`driver_world.snapshot` without the git objects, and the history of the store."""
     shown = dw.snapshot(world, outcome)
@@ -180,7 +254,14 @@ def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
     ident = (
         world.folder.name
     )  # the folder of a store is named after the store's path: the two worlds differ
-    shown["state"] = {name.replace(ident, "<ID>"): found for name, found in shown["state"].items()}
+    shown["state"] = {
+        name.replace(ident, "<ID>"): hidden(found) for name, found in shown["state"].items()
+    }
+    shown["store"] = {
+        name: (found[0], found[1], hide_variable(found[2]))
+        for name, found in shown["store"].items()
+    }
+    shown["calls"] = json.loads(IDENT.sub("integrate/<ID>", json.dumps(shown["calls"])))
     shown["history"] = world.history()
     return shown
 
@@ -194,6 +275,7 @@ def compare(  # ruff: ignore[complex-structure, too-many-arguments] - one keywor
     stream_only: bool = False,
     store: bool = True,
     mixed: bool = False,
+    claude: bool = False,
 ) -> Pair:
     """One call on two identical worlds: the Python entry on one, the Rust binary on the other. Every part of the
     two snapshots (exit code, both streams, the state folder, the store, its history) must be equal, and the binary
@@ -207,7 +289,8 @@ def compare(  # ruff: ignore[complex-structure, too-many-arguments] - one keywor
     for each in worlds:
         if setup is not None:
             setup(each)
-        outs.append(each.start(*args) if store else each.run(*args))
+        given = (*args, *each.claude()) if claude else args
+        outs.append(each.start(*given) if store else each.run(*given))
     if after is not None:
         outs = [after(each) for each in worlds]
     py_snap, rs_snap = snapshot(py, outs[0]), snapshot(rs, outs[1])
@@ -218,7 +301,12 @@ def compare(  # ruff: ignore[complex-structure, too-many-arguments] - one keywor
         rs_part = rs_snap[part]
         if isinstance(py_part, dict):
             for name in sorted(py_part.keys() | rs_part.keys()):
-                assert py_part.get(name) == rs_part.get(name), f"{part}: {name}"
+                assert py_part.get(name) == rs_part.get(name), (
+                    part,
+                    name,
+                    py_part.get(name),
+                    rs_part.get(name),
+                )
         assert py_part == rs_part, (part, py_part, rs_part)
     assert py.python_drivers, "the log of Python starts shows no Python driver in the Python world"
     if mixed:
