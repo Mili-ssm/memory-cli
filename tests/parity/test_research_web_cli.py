@@ -15,7 +15,7 @@ import os
 import signal
 import subprocess
 import time
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 from parity import driver_world as dw
@@ -270,7 +270,7 @@ def test_a_web_reply_that_is_not_json_writes_nothing(tmp_path, tools, pages):
 
 
 def run_pages(
-    tmp_path: Path, tools: dw.Install, pages: rw.Pages, rows: list, verdict: dict, **options: object
+    tmp_path: Path, tools: dw.Install, pages: rw.Pages, rows: list, verdict: dict, **options: Any
 ) -> rw.Pair:
     return contrasted(
         tmp_path,
