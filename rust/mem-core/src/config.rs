@@ -387,7 +387,8 @@ pub fn local_time(seconds: f64, format: &str) -> Option<String> {
 pub fn today(env: &Env) -> String {
     match (env.get("MEM_TEST_CLOCK"), env.get("MEM_TODAY")) {
         // `core/today._day`: an empty `MEM_TODAY` is no pin
-        // `date.fromisoformat` also reads the basic and the week spellings: the day is always written `YYYY-MM-DD`
+        // `date.fromisoformat` also reads the basic and the week spellings: the day is written `YYYY-MM-DD`; the
+        // callers have refused a pin that is no day, so the text is only a fallback
         (Some("1"), Some(day)) if !day.is_empty() => {
             py::dates::iso_date(day).unwrap_or_else(|_| day.to_owned())
         }

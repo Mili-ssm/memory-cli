@@ -124,12 +124,19 @@ PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "protocol-zeros": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "00"}}, True),
     "protocol-underscore": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "1_0"}}, True),
     "protocol-negative": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "-2"}}, True),
+    "protocol-too-many-digits": (
+        summary("x"),
+        {"env": {"MEM_REQUIRE_PROTOCOL": "0" * 5000 + "1"}},
+        True,
+    ),
     "bad-clock-pin": (
         summary("x"),
         {"env": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}},
         True,
     ),
 }
+# JSON text Python keeps and the reader cannot: the binary hands it to Python after standard input is read
+LONE_SURROGATE = {"compact_summary": "\ud800"}
 # a bad `--host` is Python's usage refusal, answered natively (`test_a_bad_host_is_refused_natively`)
 BAD_HOST = {
     "host-other": ("post-compact", "--host", "other"),

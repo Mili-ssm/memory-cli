@@ -1,8 +1,9 @@
 //! The revisions `core/protocol.py` serves (`PROTOCOLS`, `HOOK_EVENTS`; `mem protocol` prints them) and the check
 //! every entry point of Python runs first, `protocol.require` ([`preflight`]): a clock pin that is not a day (exit 2,
 //! `core/today.py`), then a `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision (exit 78).
-//! Both are judged with Python's own readers (`date.fromisoformat`, `int`): [`Preflight::Defer`] is left for a variable
-//! that is not text.
+//! Both are judged by Rust ports of Python's readers (`py::dates::iso_date` for `date.fromisoformat`, `py::int::int`
+//! for `int`), so the answer is Python's without a hand-over; [`Preflight::Defer`] is only for a variable that is not
+//! text (Python decodes it with its own file-system encoding).
 
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
@@ -40,8 +41,8 @@ enum Wanted {
 }
 
 /// Python's `int(text)` read by [`py::int::int`] (surrounding whitespace, a sign, digits of any script, single
-/// underscores); a number of more than 4300 digits makes `int()` raise `ValueError` too, which the refusal words like
-/// any number above the revisions, so the size needs no check.
+/// underscores); like Python it refuses more than 4300 digits (leading zeros counted), which the refusal words like
+/// any number above the revisions.
 fn wanted(text: &str) -> Wanted {
     match py::int::int(text) {
         None => Wanted::NotAnInteger,
@@ -166,6 +167,9 @@ mod tests {
         assert_eq!(wanted("\u{662}"), Wanted::Served);
         assert_eq!(wanted("2\u{a0}2"), Wanted::NotAnInteger);
         assert_eq!(wanted(&"1".repeat(4001)), Wanted::Other);
+        // `int()` raises "Exceeds the limit" past 4300 digits, leading zeros included
+        assert_eq!(wanted(&("0".repeat(4299) + "2")), Wanted::Served);
+        assert_eq!(wanted(&("0".repeat(5000) + "2")), Wanted::NotAnInteger);
     }
 
     #[test]
