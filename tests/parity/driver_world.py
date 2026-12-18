@@ -52,6 +52,7 @@ STAMP = re.compile(r"\d{8}-\d{6}-\d+")
 TEMP = re.compile(r"\.[A-Za-z0-9_]{6,8}\.tmp")  # the random name of a temporary file
 CLOCK = re.compile(r"(?m)^\d\d:\d\d:\d\d ")
 TIMES = re.compile(r'"(started|finished|at|last_apply)": [0-9][0-9.e+-]*|"t": "[0-9TZ:-]+"')
+LOCKED = "<held lock: unreadable>"
 IMPLS = ("py", "rs")
 LAUNCHER = "mem-py.exe" if WINDOWS else "mem-py"
 
@@ -209,9 +210,14 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
 
 def spellings(path: str) -> list[str]:
     """The ways a path shows up in text: as is, with forward slashes (Windows) and as a JSON string holds it (every
-    backslash doubled), longest first so that a longer spelling is never cut by a shorter one."""
+    backslash doubled), longest first so that a longer spelling is never cut by a shorter one. A Windows drive path
+    also shows in the form of a permission rule (`Read(//c/Users/...)`): `//`, the drive in lower case, forward
+    slashes."""
     escaped = (json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1])
-    return sorted({path, path.replace("\\", "/"), *escaped}, key=len, reverse=True)
+    found = {path, path.replace("\\", "/"), *escaped}
+    if re.match(r"[A-Za-z]:[\\/]", path):
+        found.add("//" + path[0].lower() + path[2:].replace("\\", "/"))
+    return sorted(found, key=len, reverse=True)
 
 
 def mask_paths(text: str, state: str, root: str) -> str:
@@ -259,24 +265,35 @@ def ends_with(path: str, *names: str) -> bool:
     return parts[-len(names) :] == list(names)
 
 
-def tree(world: World, folder: Path) -> dict[str, tuple[str, int | None, str | None]]:
-    """Every entry under `folder`: kind, POSIX permission bits and masked content, by masked relative path."""
-    out: dict[str, tuple[str, int | None, str | None]] = {}
-    if not folder.exists():
-        return out
-    for path in [folder, *sorted(folder.rglob("*"))]:
-        info = path.lstat()
-        mode = (
-            None if WINDOWS else stat.S_IMODE(info.st_mode)
-        )  # Windows has no POSIX bits to compare
-        name = STAMP.sub("<RUN>", path.relative_to(folder).as_posix())
-        if path.is_symlink():
-            out[name] = ("link", None, norm(world, os.readlink(path)))
-        elif path.is_dir():
-            out[name] = ("dir", mode, None)
-        else:
-            out[name] = ("file", mode, masked(world, path.read_bytes()))
-    return out
+def tree(world: World, folder: Path) -> dict[str, tuple | list[tuple]]:
+    """Every entry under `folder`: kind, POSIX permission bits and masked content, by masked relative path. Entries
+    that mask to one name (the run folders `<stamp>-<pid>` all read `<RUN>`) keep all their contents, in a list sorted
+    by what they hold, not by the stamp or the pid."""
+    found: dict[str, list[tuple]] = {}
+    if folder.exists():
+        for path in [folder, *sorted(folder.rglob("*"))]:
+            name = STAMP.sub("<RUN>", path.relative_to(folder).as_posix())
+            found.setdefault(name, []).append(entry(world, path))
+    return {
+        name: entries[0] if len(entries) == 1 else sorted(entries, key=repr)
+        for name, entries in found.items()
+    }
+
+
+def entry(world: World, path: Path) -> tuple[str, int | None, str | None]:
+    """Kind, POSIX permission bits (none on Windows) and masked content of one path."""
+    mode = None if WINDOWS else stat.S_IMODE(path.lstat().st_mode)
+    if path.is_symlink():
+        return ("link", None, norm(world, os.readlink(path)))
+    if path.is_dir():
+        return ("dir", mode, None)
+    try:
+        return ("file", mode, masked(world, path.read_bytes()))
+    except PermissionError:
+        # a held lock file: Windows locks mandatorily, so even its reader is refused
+        if WINDOWS and path.suffix == ".lock":
+            return ("file", mode, LOCKED)
+        raise
 
 
 def calls(world: World) -> list[dict]:

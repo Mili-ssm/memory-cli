@@ -1173,3 +1173,65 @@ def test_the_end_of_a_path_is_compared_by_its_parts():
     )
     assert dw.ends_with("a\\work\\home\\", "work", "home")
     assert not dw.ends_with("a/network", "work") and not dw.ends_with("home", "work", "home")
+
+
+def test_a_permission_rule_names_the_world_path_in_its_own_spelling():
+    """The fake `claude` records `Read(//c/Users/...)`: `//`, the drive in lower case, forward slashes."""
+    rule = "Read(//c/Users/ci/pytest/run-1/data/settle/ab12/runs/20260101-000000-5/work/**)"
+    assert (
+        dw.mask_paths(rule, WIN_STATE, WIN_ROOT) == "Read(<STATE>/runs/20260101-000000-5/work/**)"
+    )
+    assert dw.mask_paths("Read(//c/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
+        "Read(<ROOT>/store/x)"
+    )
+    assert (
+        dw.mask_paths("Read(//c/Users/other/x)", WIN_STATE, WIN_ROOT) == "Read(//c/Users/other/x)"
+    )
+    # a POSIX path has no drive: no such spelling
+    assert dw.spellings("/tmp/w/data") == ["/tmp/w/data"]
+
+
+def tree_world(tmp_path: Path) -> dw.World:
+    state = tmp_path / "data" / "settle" / "ab12"
+    state.mkdir(parents=True)
+    return dw.World(tmp_path, "rs", "mem-settle", None, tmp_path / "store", state, None, {})  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("pids", [(5, 90), (90, 5)])
+def test_run_folders_that_mask_alike_all_stay_in_the_tree(tmp_path, pids):
+    """Two runs read `<RUN>` once masked: neither may hide the other, and the order of their pids is no matter."""
+    world = tree_world(tmp_path)
+    for stamp, pid in zip(("20260101-000000", "20260101-000001"), pids, strict=True):
+        run = world.state / "runs" / f"{stamp}-{pid}"
+        run.mkdir(parents=True)
+        (run / "log.txt").write_text(
+            f"run {stamp}-{pid}\nwhich: {'first' if stamp.endswith('0') else 'second'}\n"
+        )
+    found = dw.tree(world, world.state)
+    assert [each[2] for each in found["runs/<RUN>/log.txt"]] == [
+        "run <RUN>\nwhich: first\n",
+        "run <RUN>\nwhich: second\n",
+    ]
+    assert found["runs/<RUN>"] == [("dir", found["runs/<RUN>"][0][1], None)] * 2
+    assert found["runs"][0] == "dir"  # a name that is alone keeps its single form
+
+
+def test_the_tree_shows_a_held_lock_by_a_marker_on_windows_only(tmp_path, monkeypatch):
+    """A Windows lock is mandatory: its reader is refused. That one case reads as a marker; no other refusal does."""
+    world = tree_world(tmp_path)
+    lock, other = world.state / "run.lock", world.state / "status.json"
+    for each in (lock, other):
+        each.write_text("x")
+        each.chmod(0)
+    try:
+        if os.access(lock, os.R_OK):
+            pytest.skip("the file is readable despite its mode (root)")
+        with pytest.raises(PermissionError):
+            dw.entry(world, lock)  # not Windows: the refusal is a real one
+        monkeypatch.setattr(dw, "WINDOWS", True)
+        assert dw.entry(world, lock)[2] == dw.LOCKED
+        with pytest.raises(PermissionError):
+            dw.entry(world, other)
+    finally:
+        for each in (lock, other):
+            each.chmod(0o600)
