@@ -5,7 +5,7 @@
 //! Served so far, the first half: the whole command line, `--dry-run` for every depth (the question check included),
 //! the run folder, and `--depth memory` from start to report. Not served yet, each ended with a message and exit 2
 //! before anything is written: the depths `contrast` and `deep` (the web, check and verdict steps, and `--contrast`
-//! and `--allow-host`, which are read and kept for them) and `--self-check`.
+//! and `--allow-host`) and `--self-check`.
 //!
 //! A model's answer, its files and its report are untrusted: an odd one gives what Python gives (a stop, a failed
 //! run), never a panic, and what a model or `mem` wrote is shown with its control characters escaped.
@@ -17,6 +17,7 @@ mod memory;
 mod notes;
 mod report;
 mod run;
+mod self_check;
 mod text;
 mod verdict;
 mod web;
@@ -93,23 +94,28 @@ fn mem_env(vars: &HashMap<String, String>, store: &Path) -> HashMap<String, Stri
     env
 }
 
-/// `entry/research.py::main` for the argv `args`: the exit code.
+/// `entry/research.py::main` for the argv `args`: the exit code, or `None` for what Python must answer (a
+/// `--self-check` in an installation this port cannot read).
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> i32 {
+pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return refusal.print(),
+        Preflight::Refused(refusal) => return Some(refusal.print()),
         Preflight::Defer(_) => {
-            return refuse(
+            return Some(refuse(
                 NAME,
                 "an environment variable is not text this build can read",
-            );
+            ));
         }
     }
-    let args = match cli::parse(args, env) {
-        Parsed::Run(args) => args,
-        Parsed::Exit(code) => return code,
-    };
+    match cli::parse(args, env) {
+        Parsed::Run(args) => Some(serve(&args, env)),
+        Parsed::SelfCheck => self_check::answer(env, env::process_vars()?),
+        Parsed::Exit(code) => Some(code),
+    }
+}
+
+fn serve(args: &Args, env: &Env) -> i32 {
     if let Some(code) = crate::driver::codex::refuse_codex(NAME, args.runner.as_deref(), env) {
         return code;
     }
@@ -120,15 +126,15 @@ pub fn answer(args: &[OsString], env: &Env) -> i32 {
     {
         return refuse(NAME, "error: a question is required");
     }
-    let Some(store) = store_of(&args, env) else {
+    let Some(store) = store_of(args, env) else {
         return EXIT_USAGE;
     };
     let limits = limits(&args.depth);
     let budget = budget_of(args.budget.as_deref(), limits.budget);
     if args.dry_run {
-        return dry_run::show(&args, &limits, budget, &store, env);
+        return dry_run::show(args, &limits, budget, &store, env);
     }
-    research(&args, &store, &limits, budget, env)
+    research(args, &store, &limits, budget, env)
 }
 
 /// The store the run is about, when it is one; else the message is printed and `None` returned.

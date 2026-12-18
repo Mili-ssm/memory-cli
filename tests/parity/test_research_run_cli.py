@@ -6,9 +6,7 @@ install of its own and Python's entry on an equal store, with the fake `claude` 
 the exit code, both streams, the run folder (every file, byte for byte, with the clock, the hash of the store path and
 the seconds of a session masked) and every call the fake recorded (arguments, environment, folder, settings). Every
 native case proves with `ran_natively` that the binary answered. Where Rust is meant to differ, the case says so: the
-notice of a gate that checked no terms, and the escape of a control character in what a model or `mem` wrote. What
-this half does not serve (`contrast`, `deep`, `--self-check`) is refused with a message and no write.
-"""
+notice of a gate that checked no terms, and the escape of a control character in what a model or `mem` wrote."""
 
 from __future__ import annotations
 
@@ -33,6 +31,7 @@ from support.executables import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
@@ -182,13 +181,20 @@ def test_no_store_is_refused_with_no_write(tmp_path, tools):
     assert_answered_by_rust(py, rs)
 
 
-@pytest.mark.parametrize("args", [["--self-check"]])
-def test_what_this_build_does_not_serve_is_refused_with_no_write(tmp_path, tools, args):
-    _, rs = rw.both(tmp_path, tools)
-    out = rs.ask(*args)
-    assert out.code == 2 and not out.out and "not served by this build yet" in out.err
-    assert rs.run_folders() == [] and rs.fake.calls == [] and not list(rs.state.glob("research*"))
-    assert rs.native_drivers and not rs.deferred_to_python
+def temp_env(folder: Path) -> dict[str, str]:
+    folder.mkdir()
+    return {name: str(folder) for name in ("TMPDIR", "TMP", "TEMP")}
+
+
+def test_self_check_passes_as_python_does_and_leaves_nothing_behind(tmp_path, tools):
+    """No model, no network: the last line and the exit code are Python's, the temporary folder is empty again and
+    nothing of the caller's is written."""
+    py, rs = rw.both(tmp_path, tools)
+    outs = [each.run("--self-check", env=temp_env(each.root / "tmp")) for each in (py, rs)]
+    assert outs[0] == outs[1] == dw.Outcome(0, "self-check passed\n", "")
+    assert not list((rs.root / "tmp").iterdir()) and rs.fake.calls == []
+    assert rs.run_folders() == [] and not list(rs.state.glob("research*"))
+    assert_answered_by_rust(py, rs)
 
 
 @pytest.mark.parametrize("args", [["--bogus"], ["--depth", "x"], ["--runner", "other"], ["a", "b"]])

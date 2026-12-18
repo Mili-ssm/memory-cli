@@ -2,7 +2,7 @@
 //! environment, and the forms this build does not serve yet, each refused with a message and exit 2.
 
 use super::NAME;
-use crate::driver::{EXIT_USAGE, refuse};
+use crate::driver::EXIT_USAGE;
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches};
 use mem_core::config::Env;
@@ -29,7 +29,9 @@ pub(super) struct Args {
 
 pub(super) enum Parsed {
     Run(Args),
-    /// The exit code of a call that ends here: help, a usage error, a form not served.
+    /// `--self-check`: no model, no store of the caller's.
+    SelfCheck,
+    /// The exit code of a call that ends here: help or a usage error.
     Exit(i32),
 }
 
@@ -141,9 +143,7 @@ fn read(found: &ArgMatches, env: &Env) -> Args {
 pub(super) fn parse(args: &[OsString], env: &Env) -> Parsed {
     let line = std::iter::once(OsString::from(NAME)).chain(args.iter().cloned());
     match command().try_get_matches_from(line) {
-        Ok(found) if found.get_flag("self_check") => {
-            Parsed::Exit(refuse(NAME, "--self-check is not served by this build yet"))
-        }
+        Ok(found) if found.get_flag("self_check") => Parsed::SelfCheck,
         Ok(found) => Parsed::Run(read(&found, env)),
         Err(error) => {
             let _ = error.print();
@@ -170,6 +170,7 @@ mod tests {
         match parse(&argv(items), env) {
             Parsed::Run(args) => args,
             Parsed::Exit(code) => panic!("ended with {code}"),
+            Parsed::SelfCheck => panic!("a self-check"),
         }
     }
 
@@ -236,11 +237,10 @@ mod tests {
     }
 
     #[test]
-    fn a_form_this_build_does_not_serve_or_that_is_wrong_ends_with_exit_2() {
+    fn a_wrong_form_ends_with_exit_2() {
         let env = Env::from_pairs([]);
         for case in [
-            &["--self-check"][..],
-            &["--bogus"],
+            &["--bogus"][..],
             &["--depth", "x"],
             &["--runner", "other"],
             &["a", "b"],
@@ -250,5 +250,14 @@ mod tests {
                 "{case:?}"
             );
         }
+    }
+
+    #[test]
+    fn self_check_is_its_own_form() {
+        let env = Env::from_pairs([]);
+        assert!(matches!(
+            parse(&argv(&["--self-check"]), &env),
+            Parsed::SelfCheck
+        ));
     }
 }

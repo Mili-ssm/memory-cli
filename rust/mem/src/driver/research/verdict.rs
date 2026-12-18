@@ -214,18 +214,18 @@ pub(super) fn report_json(report: &Report) -> PyValue {
 mod tests {
     use super::{Applier, Done, NotRun};
 
-    fn done(code: i32) -> Result<Done, NotRun> {
-        Ok(Done {
+    fn done(code: i32) -> Done {
+        Done {
             code,
             stdout: String::new(),
             stderr: "said".to_owned(),
-        })
+        }
     }
 
     #[test]
     fn an_interrupt_between_two_calls_starts_no_later_command_and_keeps_the_applied_one() {
         let mut applier = Applier::default();
-        assert_eq!(applier.one(|| done(0)).code, 0);
+        assert_eq!(applier.one(|| Ok(done(0))).code, 0);
         assert!(!applier.interrupted);
         let cut = applier.one(|| Err(NotRun::Interrupted));
         assert_ne!(cut.code, 0);
@@ -243,7 +243,7 @@ mod tests {
                 .code,
             0
         );
-        assert_eq!(applier.one(|| done(0)).code, 0);
+        assert_eq!(applier.one(|| Ok(done(0))).code, 0);
         assert!(!applier.interrupted);
     }
 }
