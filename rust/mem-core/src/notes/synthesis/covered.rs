@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// A synthesis file this port does not read as Python does.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unjudged;
+pub(crate) struct Unjudged;
 
 /// The topics a synthesis covers, with its handle (the file name without `.md`).
 #[derive(Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ fn covering(text: &str) -> Result<Option<Vec<String>>, Unjudged> {
 /// that loads, `Err` for one this reader cannot judge (a YAML error it cannot word, a lone carriage return in the
 /// frontmatter). A byte order mark opens the file as `frontmatter.split` takes it. A carriage return elsewhere changes nothing: Python splits the lines at `\n` and
 /// takes the frontmatter's `\r\n` as `\n`.
-pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
+pub(crate) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
     let Some(parts) = frontmatter::split(text) else {
         return Ok(Some("ValueError: no YAML frontmatter".to_owned()));
     };

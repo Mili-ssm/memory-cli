@@ -24,7 +24,7 @@ fn fence_marker(line: &str) -> Option<char> {
 /// `section_handle`: NFKD, the characters that are not ASCII dropped (`encode("ascii", "ignore")`), lower case, runs of
 /// anything but `a-z0-9` as one hyphen. A character unassigned in Unicode 15.0 (Python 3.12's tables, which wrote the
 /// existing stores) drops out before NFKD, whatever the newer tables of this build say, so every OS reads one handle.
-pub(in crate::notes) fn handle_of(heading: &str) -> String {
+pub(crate) fn handle_of(heading: &str) -> String {
     let mut handle = String::new();
     for c in heading
         .chars()
@@ -43,7 +43,7 @@ pub(in crate::notes) fn handle_of(heading: &str) -> String {
 }
 
 /// `_scan`: the index and heading of each `## ` line from line `first` on (`lines` split at `\n`), outside code.
-pub(in crate::notes) fn headings<'a>(lines: &[&'a str], first: usize) -> Vec<(usize, &'a str)> {
+pub(crate) fn headings<'a>(lines: &[&'a str], first: usize) -> Vec<(usize, &'a str)> {
     let mut fence: Option<char> = None;
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate().skip(first) {

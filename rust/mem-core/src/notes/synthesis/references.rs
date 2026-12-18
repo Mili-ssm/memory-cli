@@ -18,7 +18,7 @@ const MIN_NOTE_PARTS: usize = 2;
 
 /// What the body holds: the targets of its references in order, and whether one has no owner.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Found {
+pub(crate) struct Found {
     pub targets: Vec<String>,
     pub orphan: bool,
     /// A link target with a `%`: the guards of an edit (`guard.rs`) leave such a part to Python.
@@ -37,7 +37,7 @@ pub(super) struct Found {
 
 /// One reference link in the text (`units._Ref`).
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct RefSpan {
+pub(crate) struct RefSpan {
     pub start: usize,
     pub end: usize,
     /// End of the label: the label is `text[start + 1..label_end]`.
@@ -94,7 +94,7 @@ pub(super) fn file_part(target: &str) -> Option<String> {
 
 /// `units._file_part` as Python computes it: cut at the first `#`, then unquoted, so the result may hold a `#` (from
 /// `%23`) or a NUL. A caller that Python feeds the result to a second time applies this again.
-pub(super) fn unquoted_file(target: &str) -> String {
+pub(crate) fn unquoted_file(target: &str) -> String {
     unquote(target.split('#').next().unwrap_or(""))
 }
 
@@ -118,7 +118,7 @@ pub(super) fn normal_parts(path: &str) -> Vec<&str> {
 }
 
 /// `units._is_ref`: a relative link into a note folder (the folders may be reached through leading `..`).
-pub(super) fn is_ref(target: &str) -> bool {
+pub(crate) fn is_ref(target: &str) -> bool {
     if target.starts_with(['#', '/']) || target.starts_with("mailto:") || has_scheme(target) {
         return false;
     }
@@ -511,7 +511,7 @@ impl Parser<'_> {
 
 /// `units._parse` for the references: those of the body of a `text`, whether one is an
 /// orphan, and the spans of the units. The body is everything before a closing `Sources:` line.
-pub(super) fn parse(text: &str) -> Found {
+pub(crate) fn parse(text: &str) -> Found {
     let lines: Vec<&str> = text.split('\n').collect();
     let offsets: Vec<usize> = lines
         .iter()

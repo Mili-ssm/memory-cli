@@ -29,7 +29,7 @@ pub(in crate::notes) fn unit_texts(text: &str) -> Option<Vec<&str>> {
 }
 
 /// `units._remove(text, lo, hi, refs)`: the references dropped when trailing, else reduced to their label.
-pub(super) fn without_references(
+pub(crate) fn without_references(
     text: &str,
     (lo, end): (usize, usize),
     mut refs: Vec<&RefSpan>,
@@ -69,7 +69,7 @@ pub(super) fn without_all_references(text: &str) -> Option<String> {
 }
 
 /// The first ten hex digits of the SHA-256 of `bytes` (`_hash`, and the digest of a note's file).
-pub(in crate::notes) fn short_digest(bytes: &[u8]) -> String {
+pub(crate) fn short_digest(bytes: &[u8]) -> String {
     format!("{:.1$x}", Sha256::digest(bytes), DIGEST_LENGTH)
 }
 

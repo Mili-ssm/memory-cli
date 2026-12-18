@@ -37,7 +37,7 @@ const SOURCES: &str = "Sources:";
 const UNJUDGED: &str = "a part this port does not judge";
 
 /// `[label](target)` as `document._LINK` finds it: the byte range of each match and its target.
-pub(super) fn links(line: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+pub(crate) fn links(line: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(open) = line[at..].find('[').map(|n| n + at) {
@@ -62,7 +62,7 @@ fn link_at(line: &str, open: usize) -> Option<(usize, &str)> {
 }
 
 /// `units._relative`: not an anchor, a `mailto:` or a link with a scheme.
-pub(super) fn is_relative(target: &str) -> bool {
+pub(crate) fn is_relative(target: &str) -> bool {
     if target.starts_with('#') || target.starts_with("mailto:") {
         return false;
     }
