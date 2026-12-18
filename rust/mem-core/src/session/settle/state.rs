@@ -19,7 +19,7 @@ use crate::files::{code_points, decode_utf8, io_error};
 use crate::memories::{Outcome, defer_byte_exact, done};
 use crate::py::json::Mode;
 use crate::py::json::syntax::{self, Check, TOO_DEEP};
-use crate::py::json::value::{Beyond, PyValue, build, parse_value, parse_value_wide};
+use crate::py::json::value::{Beyond, PyValue, build, parse_value, parse_value_state};
 use crate::py::universal_newlines;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -73,13 +73,13 @@ impl State {
     }
 
     /// [`State::parse`] for the commands that keep the state as it is and write it back (`pending`): the integers
-    /// past 128 bits and the lone surrogates are held ([`parse_value_wide`]) and the judged list may hold values that
+    /// past 128 bits and the lone surrogates are held ([`parse_value_state`]) and the judged list may hold values that
     /// are no texts (see [`State::judged_hashable`]).
     ///
     /// # Errors
     /// [`Unreadable`] unless it is an object with a list of judged values.
     pub(in crate::session::settle) fn parse_wide(text: &str) -> Result<Self, Unreadable> {
-        match parse_value_wide(text) {
+        match parse_value_state(text) {
             Ok(Some(PyValue::Dict(pairs))) => {
                 let state = Self(pairs);
                 match state.get("judged") {
@@ -104,8 +104,16 @@ impl State {
     /// Whether every judged value is a text (what `apply` and `undo` read).
     pub(in crate::session::settle) fn judged_all_texts(&self) -> bool {
         match self.get("judged") {
-            Some(PyValue::List(items)) => items.iter().all(|item| item.as_text().is_some()),
+            Some(PyValue::List(items)) => items.iter().all(|item| item.code_points().is_some()),
             _ => false,
+        }
+    }
+
+    /// The judged texts as code points, a lone surrogate among them (what `sorted` compares).
+    pub(in crate::session::settle) fn judged_points(&self) -> Vec<Vec<u32>> {
+        match self.get("judged") {
+            Some(PyValue::List(items)) => items.iter().filter_map(PyValue::code_points).collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -140,6 +148,13 @@ pub(in crate::session::settle) fn sorted_unique(mut texts: Vec<String>) -> Vec<S
     texts.sort_by(|a, b| code_points(a).cmp(code_points(b)));
     texts.dedup();
     texts
+}
+
+/// [`sorted_unique`] of texts held as code points (a lone surrogate among them), as a list of texts.
+pub(in crate::session::settle) fn sorted_unique_points(mut texts: Vec<Vec<u32>>) -> PyValue {
+    texts.sort();
+    texts.dedup();
+    PyValue::List(texts.into_iter().map(PyValue::from_code_points).collect())
 }
 
 /// The state file: the state, or the first use when there is no file.

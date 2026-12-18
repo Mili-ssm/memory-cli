@@ -552,6 +552,11 @@ ENVIRONMENTS = {
 KEPT_STATES = {
     "state-past-128-bits": seeded(raw_state('"acked": ' + "9" * 40)),
     "state-lone-surrogate": seeded(raw_state('"x": "\\ud800"')),
+    # a real U+10F000 (the pair) next to lone surrogates, in a state with pairs to offer and in one with none
+    "judged-pair-and-lone": seeded(state_text(judged=[*JUDGED, "\U0010f000", "\ud800", "\udc80"])),
+    "judged-pair-and-lone-sorted": seeded(
+        state_text(judged=[*RECORDS, "\U0010f480", "\U0010f000", "\ud800", "\udc80", "\udfff"])
+    ),
     "state-deep": seeded(raw_state('"x": ' + "[" * 990 + "]" * 990)),
     "state-judged-numbers": seeded('{"judged": [1, 2]}'),
     "judged-past-128-bits": seeded('{"judged": [' + "9" * 40 + "]}"),
@@ -561,7 +566,9 @@ KEPT_STATES = {
 
 
 @pytest.mark.parametrize("name", list(KEPT_STATES))
-def test_a_state_value_python_keeps_is_read_and_written_back_natively(name, lone, machine, tmp_path):
+def test_a_state_value_python_keeps_is_read_and_written_back_natively(
+    name, lone, machine, tmp_path
+):
     run_one(lone, machine, tmp_path, [PENDING], KEPT_STATES[name])
 
 

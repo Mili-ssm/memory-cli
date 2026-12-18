@@ -17,8 +17,9 @@ mod tests;
 
 use super::first_use::{self, Init, replace_state};
 use super::found::{self, Found, pair_key, pending, sides, unjudged};
-use super::state::{State, Stored, read_state_wide, sorted_unique, strings};
+use super::state::{State, Stored, read_state_wide, sorted_unique_points, strings};
 use super::{Request, lock};
+use crate::files::code_points;
 use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
 use crate::py::int::int_text;
 use crate::py::json::value::PyValue;
@@ -103,10 +104,10 @@ fn offer(
             // `sorted(judged | set(unjudged))` over values that are no texts: raises, or sorts by their type
             return defer_unported("a judged list of values that are no texts, sorted");
         }
-        let judged = state.judged().into_iter().map(str::to_owned);
-        let all = sorted_unique(judged.chain(unjudged).collect());
+        let mut all = state.judged_points();
+        all.extend(unjudged.iter().map(|stem| code_points(stem).collect()));
         return Ok(vec![
-            ("judged", strings(all)),
+            ("judged", sorted_unique_points(all)),
             ("offered", PyValue::Null),
             ("offered_pairs", PyValue::Null),
             ("offers", PyValue::Dict(Vec::new())),

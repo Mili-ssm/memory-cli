@@ -6,7 +6,9 @@
 //! (a Rust string cannot hold it) and nesting past [`syntax`]'s bound.
 
 use super::syntax::{self, Check, TRAILING_COMMA, UNIT_AT_END};
-use super::{Mode, write_string};
+use std::fmt::Write as _;
+
+use super::{Mode, write_code_points, write_string};
 use crate::py::repr::{repr, repr_float};
 
 /// A text Python reads and this model cannot hold; the reason says which.
@@ -17,9 +19,6 @@ const BIG_INT: Beyond = Beyond("an integer past 128 bits");
 /// The most digits a wide read holds: Python refuses more than `sys.get_int_max_str_digits()`, never set below 640.
 const WIDE_DIGITS: usize = 640;
 const SURROGATE: Beyond = Beyond("a lone surrogate escape");
-/// Where the stand-ins of the lone surrogates U+D800 to U+DFFF that are not U+DC80 to U+DCFF start (those have theirs
-/// in [`super::ESCAPE_BASE`]), so a text that holds one keeps it, dumps it as Python does and orders as it does.
-pub(super) const LONE_BASE: u32 = 0x10_f000;
 
 /// A JSON value as Python holds it.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +31,9 @@ pub enum PyValue {
     Big(String),
     Float(f64),
     Str(String),
+    /// A text that holds a lone surrogate (Python's `str` does, a Rust string cannot), as its code points; only
+    /// [`parse_value_state`] makes one, and it is a value, never a dict key.
+    LoneStr(Vec<u32>),
     List(Vec<PyValue>),
     Dict(Vec<(String, PyValue)>),
 }
@@ -41,22 +43,38 @@ pub enum PyValue {
 /// # Errors
 /// [`Beyond`] for a text Python may read and this model cannot hold, or whose refusal depends on a setting.
 pub fn parse_value(text: &str) -> Result<Option<PyValue>, Beyond> {
-    parse(text, false)
+    parse(text, Hold::Narrow)
 }
 
-/// [`parse_value`] for a file this port rewrites whole (the registry, the settle state): an integer past 128 bits (up
-/// to 640 digits, below every limit `PYTHONINTMAXSTRDIGITS` can set) is held as [`PyValue::Big`], and a lone
-/// surrogate as its stand-in ([`super::surrogate_of`]), so each is written back as read.
+/// [`parse_value`] for a file this port rewrites whole (the registry): an integer past 128 bits (up to 640 digits,
+/// below every limit `PYTHONINTMAXSTRDIGITS` can set) is held as [`PyValue::Big`], so it is written back as read.
 ///
 /// # Errors
-/// [`Beyond`] as [`parse_value`] (but for a lone surrogate), and for an integer of more than 640 digits.
+/// [`Beyond`] as [`parse_value`], and for an integer of more than 640 digits.
 pub fn parse_value_wide(text: &str) -> Result<Option<PyValue>, Beyond> {
-    parse(text, true)
+    parse(text, Hold::Big)
 }
 
-fn parse(text: &str, wide: bool) -> Result<Option<PyValue>, Beyond> {
+/// [`parse_value_wide`] for the settle state, which also holds a lone surrogate in a text value as
+/// [`PyValue::LoneStr`] (in a dict key it stays [`Beyond`]).
+///
+/// # Errors
+/// [`Beyond`] as [`parse_value_wide`], and for a lone surrogate in a key.
+pub fn parse_value_state(text: &str) -> Result<Option<PyValue>, Beyond> {
+    parse(text, Hold::BigAndLone)
+}
+
+/// What a read holds beyond the narrow model.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    Narrow,
+    Big,
+    BigAndLone,
+}
+
+fn parse(text: &str, hold: Hold) -> Result<Option<PyValue>, Beyond> {
     match syntax::check(text) {
-        Check::Valid => build_with(text, wide).map(Some),
+        Check::Valid => build_with(text, hold).map(Some),
         Check::Refused(_) => Ok(None),
         // a grammar error whose words the Python versions differ on is an error for all of them
         Check::Beyond(why) if why == TRAILING_COMMA || why == UNIT_AT_END => Ok(None),
@@ -69,14 +87,14 @@ fn parse(text: &str, wide: bool) -> Result<Option<PyValue>, Beyond> {
 /// # Errors
 /// [`Beyond`] for what the model does not hold.
 pub fn build(text: &str) -> Result<PyValue, Beyond> {
-    build_with(text, false)
+    build_with(text, Hold::Narrow)
 }
 
-fn build_with(text: &str, wide: bool) -> Result<PyValue, Beyond> {
+fn build_with(text: &str, hold: Hold) -> Result<PyValue, Beyond> {
     let mut read = Read {
         chars: text.chars().collect(),
         at: 0,
-        wide,
+        hold,
     };
     read.space();
     read.value()
@@ -85,7 +103,19 @@ fn build_with(text: &str, wide: bool) -> Result<PyValue, Beyond> {
 struct Read {
     chars: Vec<char>,
     at: usize,
-    wide: bool,
+    hold: Hold,
+}
+
+/// A text as read: whole, or with a lone surrogate (its code points).
+enum Text {
+    Plain(String),
+    Lone(Vec<u32>),
+}
+
+/// What an escape reads.
+enum Escaped {
+    Char(char),
+    Lone(u32),
 }
 
 impl Read {
@@ -112,7 +142,12 @@ impl Read {
 
     fn value(&mut self) -> Result<PyValue, Beyond> {
         match self.peek() {
-            Some('"') => return self.string().map(PyValue::Str),
+            Some('"') => {
+                return Ok(match self.string()? {
+                    Text::Plain(text) => PyValue::Str(text),
+                    Text::Lone(points) => PyValue::LoneStr(points),
+                });
+            }
             Some('[') => return self.list(),
             Some('{') => return self.dict(),
             _ => {}
@@ -153,7 +188,10 @@ impl Read {
         } else {
             match token.parse() {
                 Ok(n) => Ok(PyValue::Int(n)),
-                Err(_) if self.wide && token.trim_start_matches('-').len() <= WIDE_DIGITS => {
+                Err(_)
+                    if self.hold != Hold::Narrow
+                        && token.trim_start_matches('-').len() <= WIDE_DIGITS =>
+                {
                     Ok(PyValue::Big(token))
                 }
                 Err(_) => Err(BIG_INT),
@@ -161,16 +199,33 @@ impl Read {
         }
     }
 
-    fn string(&mut self) -> Result<String, Beyond> {
+    fn string(&mut self) -> Result<Text, Beyond> {
         self.at += 1;
         let mut out = String::new();
+        let mut lone: Option<Vec<u32>> = None;
         loop {
             let c = self.peek().expect("a checked string ends");
             self.at += 1;
-            match c {
-                '"' => return Ok(out),
-                '\\' => out.push(self.escape()?),
-                c => out.push(c),
+            let point = match c {
+                '"' => {
+                    return Ok(match lone {
+                        Some(points) => Text::Lone(points),
+                        None => Text::Plain(out),
+                    });
+                }
+                '\\' => match self.escape()? {
+                    Escaped::Char(c) => c,
+                    Escaped::Lone(unit) => {
+                        let held = lone.get_or_insert_with(|| out.chars().map(u32::from).collect());
+                        held.push(unit);
+                        continue;
+                    }
+                },
+                c => c,
+            };
+            match &mut lone {
+                Some(held) => held.push(u32::from(point)),
+                None => out.push(point),
             }
         }
     }
@@ -181,10 +236,10 @@ impl Read {
         u32::from_str_radix(&digits, 16).expect("a checked escape")
     }
 
-    fn escape(&mut self) -> Result<char, Beyond> {
+    fn escape(&mut self) -> Result<Escaped, Beyond> {
         let c = self.peek().expect("a checked escape");
         self.at += 1;
-        Ok(match c {
+        Ok(Escaped::Char(match c {
             'b' => '\u{8}',
             'f' => '\u{c}',
             'n' => '\n',
@@ -192,11 +247,11 @@ impl Read {
             't' => '\t',
             'u' => return self.code_point(),
             plain => plain,
-        })
+        }))
     }
 
     /// `\uXXXX`, a high surrogate joined with the low one that follows it.
-    fn code_point(&mut self) -> Result<char, Beyond> {
+    fn code_point(&mut self) -> Result<Escaped, Beyond> {
         let first = self.unit();
         let mut point = first;
         if (0xd800..0xdc00).contains(&first)
@@ -213,8 +268,8 @@ impl Read {
             }
         }
         match char::from_u32(point) {
-            Some(c) => Ok(c),
-            None if self.wide => Ok(super::stand_in_of(point)),
+            Some(c) => Ok(Escaped::Char(c)),
+            None if self.hold == Hold::BigAndLone => Ok(Escaped::Lone(point)),
             None => Err(SURROGATE),
         }
     }
@@ -263,7 +318,9 @@ impl Read {
 
     /// A key and the colon after it, ready for the value.
     fn key(&mut self) -> Result<String, Beyond> {
-        let key = self.string()?;
+        let Text::Plain(key) = self.string()? else {
+            return Err(SURROGATE);
+        };
         self.space();
         self.at += 1; // the colon
         self.space();
@@ -302,6 +359,29 @@ impl PyValue {
         }
     }
 
+    /// The code points of a `str`, a lone surrogate among them (`None` for any other value).
+    #[must_use]
+    pub fn code_points(&self) -> Option<Vec<u32>> {
+        match self {
+            PyValue::Str(text) => Some(
+                text.chars()
+                    .map(|c| super::surrogate_of(c).unwrap_or_else(|| u32::from(c)))
+                    .collect(),
+            ),
+            PyValue::LoneStr(points) => Some(points.clone()),
+            _ => None,
+        }
+    }
+
+    /// The `str` of these code points: a [`PyValue::LoneStr`] when one is a lone surrogate.
+    #[must_use]
+    pub fn from_code_points(points: Vec<u32>) -> PyValue {
+        match points.iter().map(|&p| char::from_u32(p)).collect() {
+            Some(text) => PyValue::Str(text),
+            None => PyValue::LoneStr(points),
+        }
+    }
+
     /// The text of a `str`.
     #[must_use]
     pub fn as_text(&self) -> Option<&str> {
@@ -328,7 +408,7 @@ impl PyValue {
             PyValue::Null => false,
             PyValue::Bool(b) => *b,
             PyValue::Int(n) => *n != 0,
-            PyValue::Big(_) => true,
+            PyValue::Big(_) | PyValue::LoneStr(_) => true,
             PyValue::Float(f) => *f != 0.0,
             PyValue::Str(s) => !s.is_empty(),
             PyValue::List(items) => !items.is_empty(),
@@ -366,6 +446,7 @@ impl PyValue {
             }
             PyValue::Float(f) => out.push_str(&repr_float(*f)),
             PyValue::Str(text) => write_string(out, text, mode),
+            PyValue::LoneStr(points) => write_code_points(out, points),
             PyValue::List(items) => {
                 out.push('[');
                 for (at, item) in items.iter().enumerate() {
@@ -429,14 +510,29 @@ impl PyValue {
             PyValue::Big(digits) => digits.clone(),
             PyValue::Float(f) => repr_float(*f),
             PyValue::Str(text) => text.clone(),
+            PyValue::LoneStr(points) => lone_text(points),
             container => container.repr(),
         }
     }
 }
 
+/// A text with a lone surrogate as `\uXXXX`: Python cannot print one either, so this is only for diagnostics.
+fn lone_text(points: &[u32]) -> String {
+    let mut out = String::new();
+    for &point in points {
+        match char::from_u32(point) {
+            Some(c) => out.push(c),
+            None => {
+                let _ = write!(out, "\\u{point:04x}");
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Beyond, Mode, PyValue, parse_value, parse_value_wide};
+    use super::{Beyond, Mode, PyValue, parse_value, parse_value_state, parse_value_wide};
 
     fn read(text: &str) -> PyValue {
         parse_value(text).expect("held").expect("read")
@@ -499,19 +595,58 @@ mod tests {
         assert_eq!(past, Err(Beyond("an integer past 128 bits")));
     }
 
+    fn state_dumps(text: &str) -> String {
+        parse_value_state(text)
+            .expect("held")
+            .expect("read")
+            .dumps(Mode::AsciiSurrogateEscape)
+    }
+
     #[test]
-    fn a_wide_read_keeps_a_lone_surrogate_as_its_stand_in() {
-        let value = parse_value_wide(r#"["\ud800", "\udc80", "\udfff", "\ud83d\ude00"]"#)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            value.dumps(Mode::AsciiSurrogateEscape),
-            r#"["\ud800", "\udc80", "\udfff", "\ud83d\ude00"]"#
+    fn a_state_read_keeps_a_lone_surrogate_and_writes_it_back_as_python_does() {
+        for text in [
+            r#"["\ud800"]"#,
+            r#"["\udc80"]"#,
+            r#"["\udfff", "a\udc80b\ud83d\ude00"]"#,
+            // a real pair (U+10F000, U+10F480) is no lone surrogate: written as the pair it is
+            r#"["\udbfc\udc00", "\udbfd\udc80"]"#,
+            r#"["\ud800", "\udbfc\udc00"]"#,
+        ] {
+            assert_eq!(state_dumps(text), text);
+        }
+        // narrow and wide reads still refuse one
+        assert!(parse_value(r#"["\ud800"]"#).is_err());
+        assert!(parse_value_wide(r#"["\ud800"]"#).is_err());
+        // a key holds none
+        assert!(parse_value_state(r#"{"\ud800": 1}"#).is_err());
+    }
+
+    #[test]
+    fn a_real_character_of_the_old_stand_in_ranges_is_no_lone_surrogate() {
+        let text = "[\"\u{10f000}\", \"\u{10f480}\"]";
+        let value = parse_value_state(text).expect("held").expect("read");
+        assert!(
+            matches!(&value, PyValue::List(items) if items.iter().all(|i| i.as_text().is_some()))
         );
         assert_eq!(
-            value.dumps(Mode::Ascii).matches("\\ud800").count(),
-            0,
-            "a stand-in is no surrogate to Ascii"
+            value.dumps(Mode::AsciiSurrogateEscape),
+            r#"["\udbfc\udc00", "\udbfd\udc80"]"#
+        );
+    }
+
+    #[test]
+    fn lone_texts_order_by_code_point() {
+        let value = parse_value_state(r#"["\ud800", "a", "\udc80", "\udbfc\udc00"]"#)
+            .expect("held")
+            .expect("read");
+        let PyValue::List(items) = value else {
+            panic!("a list")
+        };
+        let mut points: Vec<_> = items.iter().filter_map(PyValue::code_points).collect();
+        points.sort();
+        assert_eq!(
+            points,
+            [vec![0x61], vec![0xd800], vec![0xdc80], vec![0x10_f000]]
         );
     }
 

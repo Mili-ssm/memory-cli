@@ -3,7 +3,7 @@
 //! (`NaN`, `Infinity` and `-Infinity` for the three values with no JSON form), integers in full.
 
 use super::value::PyValue;
-use crate::py::json::{Mode, write_string};
+use crate::py::json::{Mode, write_code_points, write_string};
 use crate::py::repr::repr_float;
 
 /// `json.dumps(value, indent=2, ensure_ascii=False)`, without the closing newline Python's callers add.
@@ -31,6 +31,8 @@ fn write_value(out: &mut String, value: &PyValue, level: usize) {
         }
         PyValue::Float(f) => out.push_str(&repr_float(*f)),
         PyValue::Str(text) => write_string(out, text, Mode::Utf8),
+        // only the settle state holds one, and it is never written through here
+        PyValue::LoneStr(points) => write_code_points(out, points),
         PyValue::List(items) if items.is_empty() => out.push_str("[]"),
         PyValue::List(items) => {
             out.push('[');
