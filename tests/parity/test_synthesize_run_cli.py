@@ -53,6 +53,7 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
     notes: dict[str, int] | None = None,
     setup: Callable[[sw.World], None] | None = None,
     env: dict[str, str] | Callable[[sw.World], dict[str, str]] | None = None,
+    same_err: bool = True,
 ) -> Pair:
     """One run on two identical worlds; the whole snapshot of each must be equal, and the Rust side must have been
     answered by the binary, no Python driver."""
@@ -66,6 +67,8 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
     py_snap, rs_snap = sw.snapshot(py, outs[0]), sw.snapshot(rs, outs[1])
     for part, a in py_snap.items():
         b = rs_snap[part]
+        if part == "outcome" and not same_err:  # a crash: Python prints a traceback, Rust one line
+            a, b = a[:2], b[:2]
         if isinstance(a, dict):
             for name in sorted(a.keys() | b.keys()):
                 assert a.get(name) == b.get(name), f"{part}: {name}"
@@ -249,7 +252,13 @@ def test_several_topics_run_in_order(tmp_path, tools):
 
 def test_the_same_topic_twice_raises_as_python_does(tmp_path, tools):
     pair = compare(
-        tmp_path, tools, "--topic", "one", "--topic", "one", steps=[sw.writer(), sw.checker()]
+        tmp_path, tools,
+        "--topic",
+        "one",
+        "--topic",
+        "one",
+        steps=[sw.writer(), sw.checker()],
+        same_err=False,
     )
     assert pair.py_out.code == pair.rs_out.code == 1 and "File exists" in pair.rs_out.err
 
