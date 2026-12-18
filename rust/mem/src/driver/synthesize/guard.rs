@@ -3,7 +3,8 @@
 
 use crate::driver::Step;
 use crate::driver::mem_child::Mem;
-use mem_core::py;
+use mem_core::platform::interrupt;
+use mem_core::py::{self, PyError};
 use mem_core::synthesize::sections::{changed_outside, section_handle, split_parts};
 
 /// What the guard found.
@@ -34,23 +35,24 @@ fn repeated_handles(text: &str) -> Vec<String> {
 }
 
 /// `_put_back`: the part's old text through `mem synthesis edit --shrink`.
+///
+/// An interrupt cannot cut it: the caller asked the flag before the first put-back, and a put-back that has begun is
+/// completed with the ones after it, so no part is left with its neighbours still changed.
 fn put_back(mem: &Mem, topic: &str, handle: &str, old_part: &str) -> Step<bool> {
     let text = old_part
         .split_once('\n')
         .map_or("", |(_, rest)| rest.trim_matches('\n'));
     let target = format!("s:{topic}#{handle}");
-    let done = mem.call_with(
-        &[
-            "synthesis",
-            "edit",
-            &target,
-            "--body-file",
-            "-",
-            "--shrink",
-            "--drop-references",
-        ],
-        Some(&format!("{text}\n")),
-    )?;
+    let args = [
+        "synthesis",
+        "edit",
+        &target,
+        "--body-file",
+        "-",
+        "--shrink",
+        "--drop-references",
+    ];
+    let done = mem.call_finishing(&args, Some(&format!("{text}\n")))?;
     Ok(done.code == 0)
 }
 
@@ -67,6 +69,7 @@ pub(super) fn guard(
     let (old, new) = (split_parts(before), split_parts(after));
     let twice: Vec<String> = [repeated_handles(before), repeated_handles(after)].concat();
     let mut found = Guarded::default();
+    let mut begun = false;
     for handle in &violations {
         let texts = |parts: &[(String, String)]| {
             parts
@@ -76,10 +79,15 @@ pub(super) fn guard(
         };
         if twice.contains(handle) {
             found.repeated.get_or_insert_with(|| handle.clone());
-        } else if let (Some(was), Some(_)) = (texts(&old), texts(&new))
-            && put_back(mem, topic, handle, &was)?
-        {
-            found.reverted.push(handle.clone());
+        } else if let (Some(was), Some(_)) = (texts(&old), texts(&new)) {
+            if !begun {
+                interrupt::check()
+                    .map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+                begun = true;
+            }
+            if put_back(mem, topic, handle, &was)? {
+                found.reverted.push(handle.clone());
+            }
         }
     }
     found.violations = violations;

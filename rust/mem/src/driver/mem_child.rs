@@ -79,6 +79,19 @@ impl Mem<'_> {
         self.call_unless(args, input, interrupt::check, sleep)
     }
 
+    /// [`Mem::call_with`] that no pending interrupt cuts short: a step that has begun and must be completed (the
+    /// put-back of the scope guard) or that Python runs in a `finally` (the `mem check` after a backfill session).
+    ///
+    /// # Errors
+    /// `OSError: mem could not run` when the binary cannot start.
+    pub(crate) fn call_finishing(
+        &self,
+        args: &[&str],
+        input: Option<&str>,
+    ) -> Result<Done, PyError> {
+        self.call_unless(args, input, || Ok(()), sleep)
+    }
+
     /// No child starts once `check` fails, a retry included. It is asked after the child too: Ctrl+C at a terminal
     /// reaches the child as well, and its exit is then no failure of the run.
     fn call_unless(
@@ -162,6 +175,18 @@ impl Mem<'_> {
             stderr: text(&done.stderr),
         })
     }
+}
+
+/// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
+pub(crate) fn init_store(exe: &Path, store: &Path, env: &HashMap<String, String>) -> bool {
+    Command::new(exe)
+        .arg("init")
+        .arg(store)
+        .stdin(Stdio::null())
+        .env_clear()
+        .envs(env)
+        .output()
+        .is_ok_and(|done| done.status.success())
 }
 
 /// `mem_child.history_commit`: `mem history commit -m message` when the store is a git repository; `log` hears what

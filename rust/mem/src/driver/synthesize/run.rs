@@ -10,21 +10,22 @@ use crate::driver::paths::{make_dirs, make_private_dir};
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
 use mem_core::headless::{NO_COST, mem_child_env};
-use mem_core::platform::{executables, text_mode};
+use mem_core::platform::{executables, interrupt, text_mode};
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError, repr, repr_float};
 use mem_core::synthesize::table::MemCheck;
 use mem_core::synthesize::topics::{
     TopicRow, dry_run_line, new_row, table, topics_without_synthesis,
 };
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn say(text: &str) {
+pub(super) fn say(text: &str) {
     text_mode::write_stdout(&format!("{text}\n"));
 }
 
-fn complain(text: &str) {
+pub(super) fn complain(text: &str) {
     text_mode::write_stderr(&format!("{text}\n"));
 }
 
@@ -52,7 +53,12 @@ fn row_repr(row: &TopicRow) -> String {
 }
 
 /// The topics, one after the other, with the budget they share (`_TopicBatch`).
-fn batch(ctx: &Context, root: &Path, topics: &[String], budget: f64) -> Step<(Vec<TopicRow>, f64)> {
+pub(super) fn batch(
+    ctx: &Context,
+    root: &Path,
+    topics: &[String],
+    (budget, references): (f64, bool),
+) -> Step<(Vec<TopicRow>, f64)> {
     let (mut rows, mut spent, mut unknown) = (Vec::new(), 0.0_f64, false);
     for topic in topics {
         if spent >= budget || unknown {
@@ -60,7 +66,7 @@ fn batch(ctx: &Context, root: &Path, topics: &[String], budget: f64) -> Step<(Ve
             continue;
         }
         ctx.log(&format!("{topic}: start (spent {spent:.3})"))?;
-        let row = run_topic(ctx, root, topic, budget - spent)?;
+        let row = run_topic(ctx, root, topic, (budget - spent, references))?;
         spent += row.cost;
         ctx.log(&format!("{topic}: {}", row_repr(&row)))?;
         unknown = row.status.contains(NO_COST);
@@ -90,7 +96,7 @@ fn synthesize(
     ctx_of: impl FnOnce(&Path) -> Context,
     root: &Path,
     topics: &[String],
-    budget: f64,
+    (budget, references): (f64, bool),
 ) -> Step<i32> {
     let ctx = ctx_of(root);
     say(&format!(
@@ -119,7 +125,7 @@ fn synthesize(
     let label = topics.join(", ");
     let log = |text: &str| ctx.log(text);
     history_commit(&ctx.mem(), &format!("mem-synthesize: before {label}"), &log)?;
-    let (rows, spent) = batch(&ctx, root, topics, budget)?;
+    let (rows, spent) = batch(&ctx, root, topics, (budget, references))?;
     history_commit(&ctx.mem(), &format!("mem-synthesize: after {label}"), &log)?;
     say(&table(&rows));
     say(&format!(
@@ -132,24 +138,77 @@ fn synthesize(
     Ok(i32::from(!passed))
 }
 
+/// What a run needs of the environment: the environment of the sessions, the one of the `mem` calls, the binary.
+pub(super) struct Setup {
+    session_env: HashMap<String, String>,
+    child_env: HashMap<String, String>,
+    mem: PathBuf,
+}
+
+impl Setup {
+    /// `None` (the message printed) when the `mem` binary is not beside this one.
+    pub(super) fn of(env: &Env, store: &Path) -> Option<Self> {
+        let session_env = mem_child_env(env.vars(), store, &[]);
+        let package = env::package_of(env).unwrap_or(Package::Absent);
+        let child_env = env::child_env(session_env.clone(), package.parent());
+        let Some(mem) = env::sibling_mem() else {
+            complain("mem-synthesize: cannot find the mem binary beside this one");
+            return None;
+        };
+        Some(Self {
+            session_env,
+            child_env,
+            mem,
+        })
+    }
+
+    fn mem<'a>(&'a self, store: &'a Path) -> Mem<'a> {
+        Mem {
+            exe: &self.mem,
+            store,
+            env: &self.child_env,
+        }
+    }
+
+    /// The context of a run whose folder is `root`.
+    pub(super) fn context(
+        &self,
+        claude: String,
+        store: &Path,
+        env: &Env,
+        (root, done_file): (&Path, &Path),
+    ) -> Context {
+        Context {
+            claude,
+            store: store.to_owned(),
+            env: self.session_env.clone(),
+            child_env: self.child_env.clone(),
+            mem: self.mem.clone(),
+            plugin: config::plugin_root(env),
+            settings: root.join("settings.json"),
+            log: root.join("log.txt"),
+            done_file: done_file.to_owned(),
+        }
+    }
+}
+
+/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`; `None` when it is empty or not found.
+pub(super) fn claude_of(args: &Args, env: &Env) -> Option<String> {
+    args.claude
+        .clone()
+        .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
+        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
+        .filter(|claude| !claude.is_empty())
+}
+
 /// `topics.run` for the arguments of a call and the store it names: the exit code.
 pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
-    let session_env = mem_child_env(env.vars(), store, &[]);
-    let package = env::package_of(env).unwrap_or(Package::Absent);
-    let child_env = env::child_env(session_env.clone(), package.parent());
-    let Some(mem) = env::sibling_mem() else {
-        complain("mem-synthesize: cannot find the mem binary beside this one");
+    let Some(setup) = Setup::of(env, store) else {
         return 2;
     };
     let mut topics = args.topics.clone();
     if topics.is_empty() {
-        let found = Mem {
-            exe: &mem,
-            store,
-            env: &child_env,
-        }
-        .call(&["curate", "--notes"]);
-        match found {
+        match setup.mem(store).call(&["curate", "--notes"]) {
             Ok(done) if done.code == 0 => topics = topics_without_synthesis(&done.stdout),
             Ok(done) => {
                 complain(&format!(
@@ -169,40 +228,37 @@ pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
         say(&dry_run_line(&topics, args.budget, args.references));
         return 0;
     }
-    let claude = args
-        .claude
-        .clone()
-        .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-        .filter(|claude| !claude.is_empty());
-    let Some(claude) = claude else {
+    let Some(claude) = claude_of(args, env) else {
         complain("mem-synthesize: no claude binary (use --claude, or CLAUDE_CODE_EXECPATH)");
         return 2;
     };
-    if args.references {
-        complain(
-            "mem-synthesize: the reference step is not served by this build yet: pass --no-references (nothing was written)",
-        );
-        return 2;
-    }
+    interrupt::install();
     let made = make_root(env).and_then(|root| {
-        let ctx = |root: &Path| Context {
-            claude,
-            store: store.to_owned(),
-            env: session_env,
-            child_env,
-            mem,
-            plugin: config::plugin_root(env),
-            settings: root.join("settings.json"),
-            log: root.join("log.txt"),
-        };
-        synthesize(ctx, &root, &topics, args.budget)
+        let done_file =
+            config::state_dir(env).map_or_else(PathBuf::new, |dir| dir.join("backfill-done.json"));
+        let ctx = |root: &Path| setup.context(claude, store, env, (root, &done_file));
+        synthesize(ctx, &root, &topics, (args.budget, args.references))
     });
-    made.unwrap_or_else(|error| crashed(&error))
+    made.unwrap_or_else(|error| ended(&error))
+}
+
+/// The exit code of a run that raised: the signal's when an interrupt ended it (one line, no failure), else Python's
+/// traceback exit 1.
+pub(super) fn ended(error: &PyError) -> i32 {
+    match interrupt::requested() {
+        Some(signal) => {
+            complain(&format!(
+                "mem-synthesize: interrupted by {}",
+                interrupt::name(signal)
+            ));
+            interrupt::exit_code(signal)
+        }
+        None => crashed(error),
+    }
 }
 
 /// An error Python lets out of the run: its traceback ends the process with 1.
-fn crashed(error: &PyError) -> i32 {
+pub(super) fn crashed(error: &PyError) -> i32 {
     complain(&format!("mem-synthesize: {}", error.text()));
     1
 }

@@ -637,15 +637,6 @@ SESSION_PID = "session.pid"
 SLEEPING_SESSION = {
     "py": f"import time\nopen({SESSION_PID!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)",
 }
-BOUND = 30.0  # every wait in an interrupt case is bounded: a driver that fails to react must not hang the suite
-
-
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 def session_pid(each: rw.World) -> int:
@@ -654,13 +645,6 @@ def session_pid(each: rw.World) -> int:
         if text := found.read_text(encoding="utf-8"):
             return int(text)
     return 0
-
-
-def wait_for(condition: Callable[[], object], what: str) -> None:
-    end = time.monotonic() + BOUND
-    while not condition():
-        assert time.monotonic() < end, f"timed out waiting for {what}"
-        time.sleep(0.05)
 
 
 class Interrupted(NamedTuple):
@@ -673,25 +657,9 @@ class Interrupted(NamedTuple):
 def interrupted_run(each: rw.World, sig: int) -> Interrupted:
     """Starts a run whose session sleeps, signals the driver once the session is up, and reports what is left."""
     each.fake.plan(default=SLEEPING_SESSION)
-    command = [
-        *each.command,
-        "run",
-        "--store",
-        str(each.store),
-        "--claude",
-        str(each.fake.binary),
-    ]
-    env = {**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})}
-    driver = subprocess.Popen(
-        command, env=env, cwd=each.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    session = 0
+    args = ("run", "--store", str(each.store), "--claude", str(each.fake.binary))
+    ended, cleanup = dw.signal_run(each, args, sig, lambda: session_pid(each))
     try:
-        wait_for(lambda: session_pid(each), "the session to start")
-        session = session_pid(each)
-        driver.send_signal(sig)
-        code = driver.wait(timeout=BOUND)
-        gone = not alive(session)
         fd = jobs.take_run_lock(each.state)
         if fd is not None:
             locks.release(fd)
@@ -704,12 +672,9 @@ def interrupted_run(each: rw.World, sig: int) -> Interrupted:
                 if found.is_file() and found.name != SESSION_PID
             ),
         }
-        return Interrupted(code, gone, fd is not None, left)
-    finally:  # leftovers: the session and the driver, by pid, whatever the case did
-        for pid in (session, driver.pid):
-            if pid and alive(pid):
-                os.kill(pid, signal.SIGKILL)
-        driver.communicate(timeout=BOUND)
+        return Interrupted(ended.code, ended.session_gone, fd is not None, left)
+    finally:
+        cleanup()
 
 
 @pytest.mark.skipif(
