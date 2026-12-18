@@ -231,6 +231,9 @@ def _lay_out(folder: str, binaries: dict[str, Path], launcher: Path | None) -> N
         driver_install.create(Path(folder) / "venv", Path(folder) / STARTS_LOG)
     for name, binary in binaries.items():
         shutil.copy2(binary, _binary_path(folder, name))
+    if os.name == "nt" and len(binaries) > 1 and "mem" in binaries:
+        # the drivers look for `mem` beside them, where an install has it
+        shutil.copy2(binaries["mem"], Path(folder, "venv", "Scripts"))
     if launcher:
         shutil.copy2(launcher, folder)
 

@@ -203,6 +203,11 @@ pub(super) fn claude_of(args: &Args, env: &Env) -> Option<String> {
 
 /// `topics.run` for the arguments of a call and the store it names: the exit code.
 pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
+    if args.dry_run && !args.topics.is_empty() {
+        // nothing to ask `mem`: an installation without it can still say what a run would cost
+        say(&dry_run_line(&args.topics, args.budget, args.references));
+        return 0;
+    }
     let Some(setup) = Setup::of(env, store) else {
         return 2;
     };
