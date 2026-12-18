@@ -385,32 +385,14 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "equals-form": (HOOKS["strong-and-possible"], {"args": ("signal", "--hook=1")}, True),
     "double-dash": (HOOKS["strong-and-possible"], {"args": ("signal", "--")}, True),
     "root-is-an-option": (HOOKS["strong-and-possible"], {"args": ("--root", "-x", *HOOK)}, True),
-    "lone-surrogate-in-the-prompt": (
+    "non-utf8-in-a-key": (
         None,
-        {"raw": b'{"tool_name": "Agent", "tool_input": {"prompt": "\\ud800"}}'},
+        {"raw": b'{"tool_name": "Agent", "tool_input": {"\xff": 1, "prompt": "x"}}'},
         False,
     ),
-    "integer-past-128-bits": (
+    "bad-byte-after-a-backslash": (
         None,
-        {"raw": b'{"tool_name": "Agent", "tool_input": {"prompt": "x", "n": ' + b"9" * 50 + b"}}"},
-        False,
-    ),
-    "non-utf8-input": (
-        None,
-        {"raw": b'{"tool_name": "Agent", "tool_input": {"prompt": "\xff"}}'},
-        False,
-    ),
-    "c-locale-non-ascii-input": (
-        None,
-        {
-            "raw": json.dumps(hook_input(CAFE), ensure_ascii=False).encode(),
-            "env": {"PYTHONUTF8": None, "LC_ALL": "C", "LANG": None, "PYTHONCOERCECLOCALE": "0"},
-        },
-        False,
-    ),
-    "non-ascii-handle-printed-without-hook": (
-        UNICODE_BRIEF,
-        {"args": ("signal",)},
+        {"raw": b'{"tool_name": "Agent", "tool_input": {"prompt": "a\\\xff"}}'},
         False,
     ),
 }
@@ -426,6 +408,93 @@ def test_on_windows_every_call_is_python_s_with_nothing_written(args, commands, 
     code, out, err, _ = side(commands["lone"], tmp_path / "lone", data, **kw)
     assert code != 0 and out == b""
     assert "mem-py" in err
+
+
+def _agent_call(prompt: bytes, tail: bytes = b"") -> bytes:
+    return b'{"tool_name": "Agent", "tool_input": {"prompt": "' + prompt + b'"' + tail + b"}}"
+
+
+# Input Python reads with a lone surrogate or a big integer: native, with the log line and the printed JSON as Python's
+# (`logged`: the hook log gets its line; `printed`: the signal is printed).
+ODD_INPUT: dict[str, tuple[Any, dict[str, Any], bool, bool]] = {
+    "lone-surrogate-in-the-prompt": (None, {"raw": _agent_call(b"\\ud800")}, True, False),
+    "integer-past-128-bits": (
+        None,
+        {"raw": _agent_call(b"x", b', "n": ' + b"9" * 50)},
+        True,
+        False,
+    ),
+    "big-integer-in-a-printed-input": (
+        None,
+        {"raw": _agent_call(STRONG_BRIEF.encode(), b', "n": -' + b"9" * 50)},
+        True,
+        True,
+    ),
+    "non-utf8-input": (None, {"raw": _agent_call(b"\xff")}, True, False),
+    "non-utf8-in-a-printed-input": (
+        None,
+        {
+            "raw": _agent_call(
+                STRONG_BRIEF.encode() + b" \xff\xe2\x82 ", b', "subagent_type": "a\xfe"'
+            )
+        },
+        True,
+        True,
+    ),
+    "non-utf8-outside-a-string": (None, {"raw": b'{"tool_name": \xff}'}, False, False),
+    "non-utf8-in-a-plain-brief": (
+        STRONG_BRIEF,
+        {"args": ("signal",), "raw": STRONG_BRIEF.encode() + b" \xff"},
+        False,
+        True,
+    ),
+    "c-locale-non-ascii-input": (
+        None,
+        {
+            "raw": json.dumps(hook_input(CAFE), ensure_ascii=False).encode(),
+            "env": {"PYTHONUTF8": None, "LC_ALL": "C", "LANG": None, "PYTHONCOERCECLOCALE": "0"},
+        },
+        True,
+        True,
+    ),
+    "c-locale-non-utf8-input": (
+        None,
+        {
+            "raw": _agent_call(STRONG_BRIEF.encode() + b"\xff"),
+            "env": {"PYTHONUTF8": None, "LC_ALL": "C", "LANG": None},
+        },
+        True,
+        True,
+    ),
+    "strict-input-that-is-not-utf8": (
+        None,
+        {"raw": _agent_call(b"\xff"), "env": {"PYTHONIOENCODING": "utf-8"}},
+        False,
+        False,
+    ),
+    "non-ascii-handle-printed-without-hook": (UNICODE_BRIEF, {"args": ("signal",)}, False, True),
+}
+
+
+@POSIX
+@pytest.mark.parametrize("case", ODD_INPUT, ids=list(ODD_INPUT))
+def test_input_python_reads_with_odd_characters_is_native(case, commands, tmp_path):
+    data, kw, logged, printed = ODD_INPUT[case]
+    _, out, err, files = native(commands, tmp_path, data, **kw)
+    assert not err
+    assert ("data/hooks/log.jsonl" in files) == logged
+    assert bool(out) == printed
+
+
+@POSIX
+def test_a_lone_surrogate_is_printed_and_logged_as_python_prints_it(commands, tmp_path):
+    _, out, _, files = native(
+        commands, tmp_path, None, **ODD_INPUT["non-utf8-in-a-printed-input"][1]
+    )
+    prompt = json.loads(out)["hookSpecificOutput"]["updatedInput"]
+    assert prompt["prompt"].startswith(STRONG_BRIEF + " \udcff\udce2\udc82 \n\n[memory]")
+    assert prompt["subagent_type"] == "a\udcfe"
+    assert b'"subagent_type": "a\\udcfe"' in files["data/hooks/log.jsonl"]
 
 
 @POSIX

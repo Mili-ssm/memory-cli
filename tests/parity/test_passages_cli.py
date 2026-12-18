@@ -75,10 +75,8 @@ DEFERRED = [
     ["--help"],
     ["smith", "-x"],
     ["--", "smith", "alpha"],
-    ["missing.", "alpha"],
-    ["..", "alpha"],
-    [".hidden", "alpha"],
 ]
+STEM_NAMES = ["missing.", "..", ".hidden"]
 LOREM = [
     *("alpha", "beta", "gamma", "delta", "epsilon", "zeta9", "eta", "theta", "iota", "kappa"),
     *("lambda", "mu", "the", "of", "and", "a", "to", "in", "word", "words", "wordy"),
@@ -274,6 +272,21 @@ def test_what_argparse_or_pathlib_words_is_left_to_python(args, beside, store, t
     same(beside, store, tmp_path, args)
 
 
+@pytest.mark.parametrize("name", STEM_NAMES)
+def test_a_note_name_pathlib_words_its_own_way_is_refused_as_python_refuses_it(
+    name, lone, store, tmp_path
+):
+    """Python 3.12 and 3.15 differ on the stem of `missing.`: the exit status, the streams' emptiness, the name and
+    the log hold on both."""
+    before = listing(store)
+    python = run([str(LAUNCHER)], store, [name, "alpha"], tmp_path / "python")
+    rust = run(lone, store, [name, "alpha"], tmp_path / "rust")
+    assert (rust[0], rust[1], rust[3]) == (python[0], python[1], python[3]) == (1, "", None)
+    assert f"no source text for {name}:" in rust[2]
+    assert f"no source text for {name}:" in python[2]
+    assert listing(store) == before
+
+
 @pytest.mark.parametrize("variable", PRINT_VARIABLES)
 def test_a_usage_error_where_the_print_may_differ_is_left_to_python(
     variable, beside, store, tmp_path
@@ -295,11 +308,22 @@ def _store_with_odd_names(root: Path, chosen: bool) -> None:
         pytest.skip("this file system refuses a name that is not UTF-8")
 
 
-def test_a_source_name_that_is_not_utf8_is_left_to_python(beside, tmp_path):
+@pytest.mark.parametrize("query", ["alpha", "zzzz"], ids=["found", "no-passage"])
+def test_a_source_name_that_is_not_utf8_prints_as_python_prints_it(query, lone, tmp_path):
+    r"""The name's byte reaches standard output as it is; standard error spells it `\udcff` escaped."""
     root = tmp_path / "store"
     _store_with_odd_names(root, chosen=True)
-    code, out, _, log = same(beside, root, tmp_path / "run", ["odd", "alpha"])
-    assert code == 0 and "big" in out and log is not None
+    code, out, err, log = same(lone, root, tmp_path / "run", ["odd", query])
+    assert code == 0 and log is not None
+    assert ("big\udcff" in out) if query == "alpha" else ("big\\udcff" in err)
+
+
+def test_a_source_name_that_is_not_utf8_is_left_to_python_where_the_streams_do_not_escape_it(
+    beside, tmp_path
+):
+    root = tmp_path / "store"
+    _store_with_odd_names(root, chosen=True)
+    same(beside, root, tmp_path / "run", ["odd", "alpha"], {"PYTHONUTF8": "0", "LC_ALL": "C"})
 
 
 def test_a_name_that_is_not_utf8_and_not_chosen_changes_nothing(lone, tmp_path):

@@ -5,10 +5,16 @@
 use mem_core::config::Env;
 use mem_core::usage::{Json, hook_log};
 
+/// The hook's `source` when it is text: whole, or with a lone surrogate (input that was not UTF-8) as code points.
+pub(in crate::hooks) enum Source<'a> {
+    Text(&'a str),
+    Lone(&'a [u32]),
+}
+
 /// What `session_start` records for a `session-index` hook run.
 pub(in crate::hooks) struct Entry<'a> {
     pub host: &'a str,
-    pub source: Option<&'a str>,
+    pub source: Option<Source<'a>>,
     pub millis: i64,
     pub chars: usize,
     pub stats: mem_core::memories::rules::Stats,
@@ -20,7 +26,11 @@ fn number(count: usize) -> Json {
 
 /// What `hook_log.append` is given.
 fn fields<'a>(entry: &'a Entry) -> Vec<(&'a str, Json)> {
-    let source = entry.source.map_or(Json::Null, |s| Json::Str(s.to_owned()));
+    let source = match &entry.source {
+        Some(Source::Text(text)) => Json::Str((*text).to_owned()),
+        Some(Source::Lone(points)) => Json::Lone(points.to_vec()),
+        None => Json::Null,
+    };
     vec![
         ("hook", Json::Str("session-index".to_owned())),
         ("host", Json::Str(entry.host.to_owned())),
@@ -40,7 +50,7 @@ pub(in crate::hooks) fn append(env: &Env, entry: &Entry) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, fields};
+    use super::{Entry, Source, fields};
     use mem_core::memories::rules::Stats;
     use mem_core::usage::hook_log::line;
 
@@ -48,7 +58,7 @@ mod tests {
     fn the_line_is_what_json_dumps_writes() {
         let entry = Entry {
             host: "claude",
-            source: Some("st\u{e9}\"\u{1f600}\n"),
+            source: Some(Source::Text("st\u{e9}\"\u{1f600}\n")),
             millis: 12,
             chars: 345,
             stats: Stats {
@@ -72,5 +82,10 @@ mod tests {
             ..entry
         };
         assert!(line(&fields(&none), "").contains("\"source\": null, "));
+        let lone = Entry {
+            source: Some(Source::Lone(&[0x61, 0xdcff])),
+            ..none
+        };
+        assert!(line(&fields(&lone), "").contains("\"source\": \"a\\udcff\", "));
     }
 }
