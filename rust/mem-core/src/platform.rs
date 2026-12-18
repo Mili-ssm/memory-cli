@@ -26,6 +26,7 @@ pub mod capture;
 pub mod executables;
 pub mod file_journal;
 pub mod files;
+pub mod interrupt;
 pub mod locks;
 pub mod modes;
 pub mod processes;
