@@ -1,5 +1,6 @@
 //! Engine logic shared by the `mem` binary; ported module by module from `memory_cli`.
 
+pub mod capture;
 pub mod config;
 pub mod files;
 pub mod frontmatter;
