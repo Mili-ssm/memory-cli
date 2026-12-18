@@ -117,7 +117,7 @@ pub(super) fn apply(
     web: &WebInput,
 ) -> Result<Report, Halt> {
     let plan = plan_commands(verdicts, checked, web);
-    let mem = ctx.mem();
+    let runner = ctx.mem();
     let root = ctx.store.to_string_lossy().into_owned();
     let mut interrupted = false;
     let report = plan.run(|command: &Command| {
@@ -125,8 +125,8 @@ pub(super) fn apply(
             return CommandResult::not_run("KeyboardInterrupt", "not run");
         }
         let argv = mem_argv(&[], Some(&root), command);
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        match mem.call_bounded(&args, APPLY_TIMEOUT) {
+        let pieces: Vec<&str> = argv.iter().map(String::as_str).collect();
+        match runner.call_bounded(&pieces, APPLY_TIMEOUT) {
             Ok(done) => CommandResult::finished(Some(done.code), &done.stderr),
             Err(NotRun::Interrupted) => {
                 interrupted = true;

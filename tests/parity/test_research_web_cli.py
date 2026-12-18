@@ -305,18 +305,9 @@ def test_a_quote_not_on_the_page_is_dropped(tmp_path, tools, pages):
     url = pages.url()
     bad = confirmed(url, quote="Attention replaces recurrence everywhere, the paper claims")
     pair = run_pages(tmp_path, tools, pages, [row(url)], verdicts(notes=[bad]))
-    assert note_text(pair.rs) == note_text_unmarked(pair.rs)
+    assert "confirmed: " not in note_text(pair.rs)
     assert "| no source (the quote is not on the fetched page" in pair.rs_out.out
     assert "Dropped" in pair.rs_out.out
-
-
-def note_text_unmarked(world: rw.World) -> str:
-    """The note as the world wrote it."""
-    other = world.store / "knowledge/papers" / "recurrence-copy.md"
-    del other
-    folder = world.store / "knowledge" / "papers"
-    rw.add_note(world, "pristine")
-    return (folder / "pristine.md").read_text(encoding="utf-8")
 
 
 def test_contradicted_from_a_source_of_kind_other_becomes_no_source(tmp_path, tools, pages):
@@ -446,38 +437,22 @@ def test_a_failed_verdict_step_says_not_judged(tmp_path, tools, pages):
 
 def test_a_mem_call_that_refuses_is_reported_and_marks_nothing(tmp_path, tools, pages):
     url = pages.url()
-    gone = (
-        "import glob\nfor f in glob.glob(os.path.join(sys.argv[argv.index('--store') + 1 "
-        "if '--store' in argv else '.', '..'), '*')):\n    pass"
-    )
-    del gone
-
-    def remove(each: rw.World) -> None:
-        (each.store / "knowledge/papers" / f"{NOTE_HANDLE}.md").unlink()
-
-    # the verdict session deletes the note before the mem call runs
-    removal = {"py": "os.remove({path!r})"}
-    del removal
-    pair = None
-    for _ in range(1):
-        py, rs = rw.both(tmp_path, tools)
-        outs = []
-        for each in (py, rs):
-            rw.add_note(each, NOTE_HANDLE)
-            target = str(each.store / "knowledge/papers" / f"{NOTE_HANDLE}.md")
-            each.fake.plan(
-                rw.need(contrast=[NOTE_HANDLE]),
-                web(row(url), seen=(url,)),
-                verdicts(notes=[confirmed(url)], py=f"os.remove({target!r})"),
-            )
-            outs.append(each.ask(*HOST))
-        pair = (py, rs, outs)
-    py, rs, outs = pair
+    py, rs = rw.both(tmp_path, tools)
+    outs = []
+    for each in (py, rs):
+        rw.add_note(each, NOTE_HANDLE)
+        target = str(each.store / "knowledge/papers" / f"{NOTE_HANDLE}.md")
+        # the verdict session deletes the note before the mem call runs
+        each.fake.plan(
+            rw.need(contrast=[NOTE_HANDLE]),
+            web(row(url), seen=(url,)),
+            verdicts(notes=[confirmed(url)], py=f"os.remove({target!r})"),
+        )
+        outs.append(each.ask(*HOST))
     assert outs[0].code == outs[1].code == 0
     assert f"| {NOTE_HANDLE} | failed to write |" in outs[1].out
     assert json.loads((folder_of(rs) / "apply.json").read_text(encoding="utf-8"))["failed"]
     assert_answered_by_rust(py, rs)
-    remove(py) if False else None
 
 
 # ---- the budget ----
@@ -617,18 +592,21 @@ def interrupted_run(each: rw.World, sig: int, step: str, url: str) -> Interrupte
         driver.communicate(timeout=BOUND)
 
 
+SIGNAL_EXIT = {"SIGINT": 130, "SIGTERM": 143}
+
+
 @pytest.mark.skipif(WINDOWS, reason="a POSIX signal")
 @pytest.mark.parametrize("step", ["web", "verdict"])
-@pytest.mark.parametrize(("name", "code"), [("SIGINT", 130), ("SIGTERM", 143)])
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM"])
 def test_an_interrupted_run_kills_its_session_and_does_nothing_more(
-    tmp_path, tools, pages, step, name, code
+    tmp_path, tools, pages, step, name
 ):
     """The session is gone, nothing more is fetched, judged or applied, the status stays `running` and there is no
     report: what Python leaves after Ctrl+C. Only SIGINT is compared (Python dies at once on SIGTERM)."""
     py, rs = rw.both(tmp_path, tools)
     sig = getattr(signal, name)
     ended = interrupted_run(rs, sig, step, pages.url())
-    assert (ended.code, ended.session_gone) == (code, True)
+    assert (ended.code, ended.session_gone) == (SIGNAL_EXIT[name], True)
     assert ended.status["state"] == "running" and f"interrupted by {name}" in ended.err
     assert not any(file.endswith(("report.txt", "apply.json")) for file in ended.files)
     assert (step == "verdict") == any(file.endswith("check.json") for file in ended.files)

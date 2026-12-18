@@ -20,7 +20,7 @@ from parity import driver_world as dw
 from support.fakes.claude import FakeClaude
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator
 
 ENTRY = "mem-research"
 QUESTION = "How does attention replace recurrence?"
@@ -232,7 +232,7 @@ class Pages:
 
 
 @contextmanager
-def serving() -> Iterator[Pages]:
+def serving() -> Generator[Pages]:
     pages = Pages()
     try:
         yield pages

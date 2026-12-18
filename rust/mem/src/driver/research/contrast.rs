@@ -95,7 +95,8 @@ fn row_line(kind: &str, row: &PyValue, reason: &str) -> String {
     format!("{kind} {}: {reason}", head(&row.dumps(Mode::Utf8), 120))
 }
 
-/// `web_and_verdicts`.
+/// `web_and_verdicts`: the notes that may leave (step 1), the web session (2), the page checks (3), the verdicts and
+/// their application (4).
 pub(super) fn step(
     run: &mut Run,
     ctx: &Context,
@@ -103,6 +104,33 @@ pub(super) fn step(
     web: &Web,
     state: &mut State,
 ) -> Flow<()> {
+    let input = sendable_input(ctx, web, state);
+    write(&run.folder.join("web-input.json"), &web::input_json(&input))?;
+
+    let reply = web::step(run, ctx, &input, web.pages, web.deep)?;
+    state.web_ran = true;
+    let rows = match reply {
+        WebReply::Rows(rows) => rows,
+        WebReply::NoRows => {
+            state.dropped.push(
+                "the web session's reply was not the expected JSON list: no web results".to_owned(),
+            );
+            return Ok(());
+        }
+        WebReply::Unreadable(_) => {
+            return Err(Halt::Stop(
+                "the web session's reply holds JSON this build cannot read".to_owned(),
+            ));
+        }
+    };
+    let Some(checked) = check_pages(run, web, &input, &rows, state)? else {
+        return Ok(());
+    };
+    judge_and_apply(run, ctx, question, &input, &checked, state)
+}
+
+/// The notes the web session may see: the gate, the true scope and origin of each note, and what it refused.
+fn sendable_input(ctx: &Context, web: &Web, state: &mut State) -> mem_core::research::WebInput {
     let own: Vec<String> = state
         .need
         .as_ref()
@@ -137,30 +165,18 @@ pub(super) fn step(
             mem_core::research::Item::Question { .. } => None,
         })
         .collect();
-    write(&run.folder.join("web-input.json"), &web::input_json(&input))?;
+    input
+}
 
-    let reply = web::step(run, ctx, &input, web.pages, web.deep)?;
-    state.web_ran = true;
-    let rows = match reply {
-        WebReply::Rows(rows) => rows,
-        WebReply::NoRows => {
-            state.dropped.push(
-                "the web session's reply was not the expected JSON list: no web results".to_owned(),
-            );
-            return Ok(());
-        }
-        WebReply::Unreadable(_) => {
-            return Err(Halt::Stop(
-                "the web session's reply holds JSON this build cannot read".to_owned(),
-            ));
-        }
-    };
-    interrupt::check().map_err(|error| {
-        Halt::from(mem_core::py::PyError::new(
-            "KeyboardInterrupt",
-            error.to_string(),
-        ))
-    })?;
+/// The program reads each page itself and keeps the rows whose quote is on it; `None` when no page could be used.
+fn check_pages(
+    run: &Run,
+    web: &Web,
+    input: &mem_core::research::WebInput,
+    rows: &[PyValue],
+    state: &mut State,
+) -> Flow<Option<mem_core::research::Checked>> {
+    interrupt::check().map_err(|error| interrupted(&error))?;
     let pdf = pdf::locate(web.env);
     let fetcher = PageFetcher::new(
         Call::from_env(web.env, web.allow_hosts),
@@ -168,13 +184,8 @@ pub(super) fn step(
         &Unless,
         &Direct,
     );
-    let checked = check_rows(&rows, &input, &fetcher, run.until(), web.pages as usize);
-    interrupt::check().map_err(|error| {
-        Halt::from(mem_core::py::PyError::new(
-            "KeyboardInterrupt",
-            error.to_string(),
-        ))
-    })?;
+    let checked = check_rows(rows, input, &fetcher, run.until(), web.pages as usize);
+    interrupt::check().map_err(|error| interrupted(&error))?;
     state.dropped.extend(
         checked
             .dropped()
@@ -184,16 +195,34 @@ pub(super) fn step(
     write(&run.folder.join("check.json"), &check_json(&checked))?;
     if checked.entries().is_empty() {
         state.dropped.push("no web page could be used".to_owned());
-        return Ok(());
+        return Ok(None);
     }
+    Ok(Some(checked))
+}
 
-    let verdicts = verdict::step(run, ctx, &verdict::input(question, &input, &checked))?;
+fn interrupted(error: &std::io::Error) -> Halt {
+    Halt::from(mem_core::py::PyError::new(
+        "KeyboardInterrupt",
+        error.to_string(),
+    ))
+}
+
+/// Step 4: the verdict session, then the verdicts through `Plan::run`.
+fn judge_and_apply(
+    run: &mut Run,
+    ctx: &Context,
+    question: &str,
+    input: &mem_core::research::WebInput,
+    checked: &mem_core::research::Checked,
+    state: &mut State,
+) -> Flow<()> {
+    let verdicts = verdict::step(run, ctx, &verdict::input(question, input, checked))?;
     state.web_answer = match verdicts.get("answer") {
         Some(PyValue::Str(answer)) => answer.clone(),
         _ => String::new(),
     };
     state.judged = true;
-    let report = apply(ctx, &verdicts, &checked, &input)?;
+    let report = apply(ctx, &verdicts, checked, input)?;
     write(
         &run.folder.join("apply.json"),
         &dumps_utf8(&report_json(&report)),

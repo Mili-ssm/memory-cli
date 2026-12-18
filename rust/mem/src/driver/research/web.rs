@@ -1,5 +1,5 @@
-//! Step 2, the web session (`web_cmd`, `web_events`, `web_prompt`, `web_step`): one Haiku session with only WebSearch
-//! and WebFetch, no store and no plugin, whose prompt holds the question and the claims that passed the gate and
+//! Step 2, the web session (`web_cmd`, `web_events`, `web_prompt`, `web_step`): one Haiku session with only `WebSearch`
+//! and `WebFetch`, no store and no plugin, whose prompt holds the question and the claims that passed the gate and
 //! nothing else. It answers with rows; a program reads each page itself.
 
 use super::run::{Context, Flow, Halt, Run};
@@ -22,7 +22,7 @@ pub(super) const WEB_SHARE: f64 = 0.55;
 const PAPERS: &str =
     " Ask for scientific papers too: prefer them to blogs, and give them `source_kind` `paper`.";
 
-/// `web_cmd`: only WebSearch and WebFetch exist and are allowed; no MCP server, no plugin.
+/// `web_cmd`: only `WebSearch` and `WebFetch` exist and are allowed; no MCP server, no plugin.
 pub(super) fn command(claude: &str, prompt: &str, settings: &Path, max_budget: f64) -> Vec<String> {
     let tools = ["WebSearch", "WebFetch"].map(str::to_owned).to_vec();
     headless::command(&Session {
@@ -269,7 +269,7 @@ mod tests {
             r#"{"message": {"content": [{"type": "tool_use", "name": "WebSearch", "input": {"query": "q1", "url": "http://x/1"}}, {"type": "tool_use", "name": "WebFetch", "input": {"query": "no", "url": "http://x/1"}}, 3]}}"#,
             "not json",
             r#"{"message": {"content": [{"type": "tool_result", "content": [{"text": "a http://y/2 b"}, "x", {"text": 1}]}, {"type": "tool_result", "content": "http://z/3)"}]}}"#,
-            r#"[1]"#,
+            "[1]",
         ]
         .join("\n");
         let got = events(&raw);

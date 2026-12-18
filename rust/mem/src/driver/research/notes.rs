@@ -14,6 +14,10 @@ pub(super) const MAX_NOTES: usize = 8;
 
 /// `knowledge_notes`: the stem of each `knowledge/<folder>/<name>.md` (not `README.md`) to its path; a later path of
 /// the sorted list wins a repeated stem.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "Python's `endswith('.md')`: `X.MD` is no note"
+)]
 pub(super) fn knowledge_notes(store: &Path) -> HashMap<String, PathBuf> {
     let mut found: Vec<(String, String, PathBuf)> = Vec::new();
     let folders = fs::read_dir(store.join("knowledge")).into_iter().flatten();
