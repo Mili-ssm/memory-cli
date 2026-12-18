@@ -22,7 +22,7 @@ mod section_note;
 
 use self::plan::{Args, Refused, listed_topics, plan};
 pub(in crate::notes) use self::section_note::{
-    Held, NoteFields, Prepared, Section, prepare, write as write_section_note,
+    Held, NoteFields, Prepared, Section, prepare, reason, write as write_section_note,
 };
 use super::check::{check, text_is_judged};
 use super::discover::{read_text, split};
@@ -431,6 +431,19 @@ fn failed(message: &str) -> Outcome {
 
 /// The side effects in Python's order: the folder, the note, the index blocks, the restamp.
 fn write_note(root: &Path, decided: &Decided) -> Result<(), Outcome> {
+    write_note_saying(root, decided, |rel, why| {
+        format!(
+            "{rel} was created but the index was not updated ({why}): fix it, then run mem index"
+        )
+    })
+}
+
+/// [`write_note`] with the wording of a refused index render: a caller that removes the note again says so.
+fn write_note_saying(
+    root: &Path,
+    decided: &Decided,
+    index_refused: impl Fn(&str, &str) -> String,
+) -> Result<(), Outcome> {
     let planned = &decided.plan;
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
@@ -453,10 +466,7 @@ fn write_note(root: &Path, decided: &Decided) -> Result<(), Outcome> {
                 Stop::Message(message) => message,
                 Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
             };
-            return Err(failed(&format!(
-                "{} was created but the index was not updated ({why}): fix it, then run mem index",
-                planned.rel
-            )));
+            return Err(failed(&index_refused(&planned.rel, &why)));
         }
         Ok(rendered) => {
             if let Err(message) = rendered.write() {

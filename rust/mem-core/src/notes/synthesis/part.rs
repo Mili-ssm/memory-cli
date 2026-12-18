@@ -33,7 +33,7 @@ use crate::files;
 use crate::files::body::{Unread, body_text};
 use crate::memories::{Outcome, Screened, done, log_text_before, screen_refusing, writable_store};
 use crate::notes::new::{
-    Held, NoteFields, Prepared, Section as NoteSection, prepare, write_section_note,
+    Held, NoteFields, Prepared, Section as NoteSection, prepare, reason, write_section_note,
 };
 use crate::platform::safe_io;
 use crate::py;
@@ -373,17 +373,32 @@ impl Snapshot {
         })
     }
 
-    /// `undo`: the synthesis and its log as they were.
-    fn restore(&self) {
+    /// `undo`: the synthesis and its log as they were. Both are attempted; `Err` names every file left changed.
+    fn restore(&self) -> Result<(), String> {
         let log = self.path.with_file_name(CURATION_LOG);
-        let _ = safe_io::replace_file(&self.path, &self.before, None);
+        let mut left = Vec::new();
+        let mut note = |result: std::io::Result<()>, path: &Path| {
+            if let Err(error) = result {
+                left.push(files::io_error(path, &error).message);
+            }
+        };
+        note(
+            safe_io::replace_file(&self.path, &self.before, None),
+            &self.path,
+        );
         match &self.log_before {
-            None => {
-                let _ = std::fs::remove_file(&log);
-            }
-            Some(bytes) => {
-                let _ = safe_io::replace_file(&log, bytes, None);
-            }
+            None => match std::fs::remove_file(&log) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    note(Err(error), &log);
+                }
+                _ => {}
+            },
+            Some(bytes) => note(safe_io::replace_file(&log, bytes, None), &log),
+        }
+        if left.is_empty() {
+            Ok(())
+        } else {
+            Err(left.join("; "))
         }
     }
 }
@@ -434,7 +449,20 @@ fn write_all(
     };
     write_section_note(root, prepared)
         .map(Some)
-        .inspect_err(|_| snapshot.restore())
+        .map_err(|outcome| after_failed_note(&snapshot, outcome))
+}
+
+/// The answer once the note failed: the synthesis and its log are put back first. A hand-over is only safe after
+/// a rollback that worked (Python would add the section a second time); one that failed is a failure naming what
+/// was left changed.
+fn after_failed_note(snapshot: &Snapshot, outcome: Outcome) -> Outcome {
+    match snapshot.restore() {
+        Ok(()) => outcome,
+        Err(left) => failed(&format!(
+            "{}; the synthesis could not be put back: {left}",
+            reason(&outcome)
+        )),
+    }
 }
 
 /// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
@@ -538,3 +566,6 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         0,
     )
 }
+
+#[cfg(test)]
+mod tests;

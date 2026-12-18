@@ -7,7 +7,8 @@
 //! `mem new` does and requires that `check` finds no problem in it, as Python does; on any failure it removes the
 //! note (and its domain folder when it made it) and puts the index back, and the caller puts the synthesis back.
 
-use super::{Args, Decided, Decision, Link, failed, judge, write_note};
+use super::{Args, Decided, Decision, Link, failed, judge, write_note_saying};
+use crate::files;
 use crate::memories::Outcome;
 use crate::notes::check::check;
 use crate::notes::render_pending;
@@ -104,14 +105,32 @@ fn unported(why: &'static str) -> Outcome {
 }
 
 /// Writes the note and requires `check` to find nothing in it; returns its path below the store. On a failure the
-/// note is removed again (`_synthesis_note_discard`) and the answer is the failure.
+/// note is removed again (`_synthesis_note_discard`) and the answer is the failure; a note or folder that cannot be
+/// removed is a native failure that names it (never a hand-over, which would write the section a second time).
 pub(in crate::notes) fn write(root: &Path, prepared: &Prepared) -> Result<String, Outcome> {
     let rel = prepared.decided.plan.rel.as_str();
-    let outcome = write_note(root, &prepared.decided).and_then(|()| found_clean(root, rel));
-    if outcome.is_err() {
-        discard(root, prepared);
+    let outcome = write_note_saying(root, &prepared.decided, |_, why| {
+        format!("nothing was written: the index was not updated ({why}): fix it, then retry")
+    })
+    .and_then(|()| found_clean(root, rel));
+    let Err(original) = outcome else {
+        return Ok(rel.to_owned());
+    };
+    match discard(root, prepared) {
+        Ok(()) => Err(original),
+        Err(left) => Err(failed(&format!(
+            "{}; the note could not be removed again: {left}",
+            reason(&original)
+        ))),
     }
-    outcome.map(|()| rel.to_owned())
+}
+
+/// What an outcome that ended the call says, for a message that adds to it.
+pub(in crate::notes) fn reason(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Defer(deferral) => deferral.why.to_string(),
+        Outcome::Done { stderr, .. } => stderr.trim_end().trim_start_matches("mem: ").to_owned(),
+    }
 }
 
 /// `_synthesis_note_checked`: no problem of `check` in the note.
@@ -134,14 +153,39 @@ fn found_clean(root: &Path, rel: &str) -> Result<(), Outcome> {
     )))
 }
 
-/// `_synthesis_note_discard`: the note, its folder when the add made it, and the listings made right again.
-fn discard(root: &Path, prepared: &Prepared) {
+/// `_synthesis_note_discard`: the note, its folder when the add made it and nothing else is in it (a file another
+/// process put there survives), and the listings made right again. `Err` names what could not be removed.
+fn discard(root: &Path, prepared: &Prepared) -> Result<(), String> {
     let target = root.join(&prepared.decided.plan.rel);
-    let _ = std::fs::remove_file(&target);
+    let mut left = Vec::new();
+    let mut remove = |result: std::io::Result<()>, path: &Path| match result {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            left.push(files::io_error(path, &error).message);
+        }
+        _ => {}
+    };
+    remove(std::fs::remove_file(&target), &target);
     if prepared.folder_is_new {
-        let _ = std::fs::remove_dir_all(target.parent().unwrap_or(root));
+        let folder = target.parent().unwrap_or(root);
+        // a folder that still holds another process's file stays with it
+        let emptied = std::fs::remove_dir(folder).or_else(|error| {
+            if error.kind() == std::io::ErrorKind::DirectoryNotEmpty {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        });
+        remove(emptied, folder);
     }
     if let Ok(rendered) = render_pending(root) {
         let _ = rendered.write();
     }
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(left.join("; "))
+    }
 }
+
+#[cfg(test)]
+mod tests;
