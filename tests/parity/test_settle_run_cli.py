@@ -1179,16 +1179,21 @@ def test_a_permission_rule_names_the_world_path_in_its_own_spelling():
     """The fake `claude` records `Read(//c/Users/...)`: `//`, the drive in lower case, forward slashes."""
     rule = "Read(//c/Users/ci/pytest/run-1/data/settle/ab12/runs/20260101-000000-5/work/**)"
     assert (
-        dw.mask_paths(rule, WIN_STATE, WIN_ROOT) == "Read(<STATE>/runs/20260101-000000-5/work/**)"
+        dw.mask_paths(rule, WIN_STATE, WIN_ROOT)
+        == "Read(//drive/<STATE>/runs/20260101-000000-5/work/**)"
     )
     assert dw.mask_paths("Read(//c/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
+        "Read(//drive/<ROOT>/store/x)"
+    )
+    # a rule in the plain spelling does not work: it must not read as the right one
+    assert dw.mask_paths("Read(C:/Users/ci/pytest/run-1/store/x)", WIN_STATE, WIN_ROOT) == (
         "Read(<ROOT>/store/x)"
     )
     assert (
         dw.mask_paths("Read(//c/Users/other/x)", WIN_STATE, WIN_ROOT) == "Read(//c/Users/other/x)"
     )
     # a POSIX path has no drive: no such spelling
-    assert dw.spellings("/tmp/w/data") == ["/tmp/w/data"]
+    assert dw.rule_spelling("/tmp/w/data") is None
 
 
 def tree_world(tmp_path: Path) -> dw.World:

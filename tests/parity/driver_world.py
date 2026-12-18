@@ -210,22 +210,30 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
 
 def spellings(path: str) -> list[str]:
     """The ways a path shows up in text: as is, with forward slashes (Windows) and as a JSON string holds it (every
-    backslash doubled), longest first so that a longer spelling is never cut by a shorter one. A Windows drive path
-    also shows in the form of a permission rule (`Read(//c/Users/...)`): `//`, the drive in lower case, forward
-    slashes."""
+    backslash doubled), longest first so that a longer spelling is never cut by a shorter one."""
     escaped = (json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1])
-    found = {path, path.replace("\\", "/"), *escaped}
-    if re.match(r"[A-Za-z]:[\\/]", path):
-        found.add("//" + path[0].lower() + path[2:].replace("\\", "/"))
-    return sorted(found, key=len, reverse=True)
+    return sorted({path, path.replace("\\", "/"), *escaped}, key=len, reverse=True)
+
+
+def rule_spelling(path: str) -> str | None:
+    """A Windows drive path as a permission rule names it (`Read(//c/Users/...)`), None for any other path."""
+    if not re.match(r"[A-Za-z]:[\\/]", path):
+        return None
+    return "//" + path[0].lower() + path[2:].replace("\\", "/")
 
 
 def mask_paths(text: str, state: str, root: str) -> str:
-    """`text` with the state folder as `<STATE>` and the world's folder as `<ROOT>`, in every spelling."""
+    """`text` with the state folder as `<STATE>` and the world's folder as `<ROOT>`, in every spelling. The
+    spelling of a permission rule keeps its own label: a rule that names `C:/...` does not work, so it must differ."""
     pairs = [
         (spelled, label)
         for label, path in (("<STATE>", state), ("<ROOT>", root))
         for spelled in spellings(path)
+    ]
+    pairs += [
+        (rule, f"//drive/{label}")
+        for label, path in (("<STATE>", state), ("<ROOT>", root))
+        if (rule := rule_spelling(path))
     ]
     for spelled, label in sorted(pairs, key=lambda pair: len(pair[0]), reverse=True):
         text = text.replace(spelled, label)
