@@ -5,6 +5,7 @@ use super::Step;
 use super::os;
 use mem_core::files::spawn_error;
 use mem_core::headless::{self, Errors, ParseError, Parsed, RunError};
+use mem_core::platform::interrupt;
 use mem_core::py::{self, PyError};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -29,13 +30,62 @@ pub(crate) fn run(
         },
     )?;
     fs::write(log, raw.stdout.as_bytes()).map_err(os(log))?;
-    headless::parse(&raw.stdout).map_err(|error| match error {
+    read(&raw.stdout)
+}
+
+/// The facts of a session's stream.
+fn read(stdout: &str) -> Step<Parsed> {
+    headless::parse(stdout).map_err(|error| match error {
         ParseError::Raises(raised) => PyError::new(raised.class, raised.message),
         // Python reads what this port cannot (`NaN`, a lone surrogate, nesting past 128): see the report
         ParseError::OnlyPython => PyError::new(
             "ValueError",
             "the session output holds JSON this build does not read",
         ),
+    })
+}
+
+/// A session that ended, and why it did not run to its result when it did not.
+pub(crate) struct Ended {
+    pub parsed: Parsed,
+    /// A session that could not start (`cannot start claude: <OSError>`) or ran past its time
+    /// (`time limit reached`): the run stops with this text, after it has counted the spend.
+    pub failed: Option<String>,
+}
+
+/// `Run.session` of `research/pipeline.py`: like [`run`], but a start that fails or a timeout is an outcome and not
+/// an error, and the log is written (empty for a start that failed) before the stream is read.
+///
+/// # Errors
+/// `KeyboardInterrupt` when an interrupt is pending once the session ended (nothing is written then), a log that
+/// cannot be written, or a stream Python raises on.
+pub(crate) fn run_until(
+    cmd: &[String],
+    work: &Path,
+    env: &HashMap<String, String>,
+    timeout: Duration,
+    log: &Path,
+) -> Step<Ended> {
+    let ran = headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now);
+    interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+    let (raw, failed) = match ran {
+        Ok(raw) => {
+            let failed = raw.timed_out.then(|| "time limit reached".to_owned());
+            (raw.stdout, failed)
+        }
+        Err(RunError::Io(error)) => {
+            let program = Path::new(cmd.first().map_or("", String::as_str));
+            let why = spawn_error(program, &error).message;
+            (String::new(), Some(format!("cannot start claude: {why}")))
+        }
+        Err(RunError::Decode(error)) => {
+            return Err(PyError::new("UnicodeDecodeError", error.to_string()));
+        }
+    };
+    fs::write(log, raw.as_bytes()).map_err(os(log))?;
+    Ok(Ended {
+        parsed: read(&raw)?,
+        failed,
     })
 }
 

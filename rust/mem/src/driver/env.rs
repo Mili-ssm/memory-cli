@@ -4,7 +4,8 @@
 
 use crate::fallback;
 use crate::installation;
-use mem_core::config::Env;
+use mem_core::config::{self, Env};
+use mem_core::files;
 use mem_core::platform::executables;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,33 @@ const SESSION_VARS: [&str; 8] = [
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
 ];
+/// `headless.SESSION_VARS`: the shorter list `mem-research` pops from its own environment.
+const HEADLESS_VARS: [&str; 6] = [
+    "CLAUDE_ENV_FILE",
+    "CLAUDE_PID",
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+];
+
+/// `for name in headless.SESSION_VARS: os.environ.pop(name)`: the variables of the session that started this process.
+pub(crate) fn without_headless_vars(vars: &mut HashMap<String, String>) {
+    vars.retain(|name, _| !HEADLESS_VARS.contains(&name.as_str()));
+}
+
+/// The store a call names: `--store` (`~` expanded, resolved), else the one `mem` resolves (`config.resolve_store`).
+/// It is not yet known to be a store: the caller looks for its marker. `None` for a `~` form this port does not
+/// expand.
+pub(crate) fn resolve_store(given: Option<&str>, env: &Env) -> Option<PathBuf> {
+    match given {
+        Some(raw) => config::expand_user(raw, env)
+            .ok()
+            .map(|path| files::resolve(&path)),
+        None => config::resolve_store(None, env).ok().flatten(),
+    }
+}
+
 /// The session's leftovers dropped from `vars`.
 pub(crate) fn without_session_vars(vars: &mut HashMap<String, String>) {
     vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
