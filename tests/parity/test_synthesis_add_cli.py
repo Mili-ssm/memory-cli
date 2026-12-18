@@ -7,9 +7,10 @@ runs the Rust binary; exit code, stdout, stderr and every file and folder under 
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
 over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
-binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a `%` escape that decodes to a replacement character, a `#`, a `%`, a NUL or a backslash; a character whose class
-the port does not know) and a file Python cannot load are Python's; every refusal of Python's for the call is the binary's own, worded as
-Python words it.
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a backslash; a
+character whose class the port does not know) and a file Python cannot load are Python's; every refusal of Python's
+for the call is the binary's own, worded as Python words it. Escapes in link targets (`%23`, `%25xx`) are judged as
+Python judges them, and a target that unquotes to a NUL is refused by the binary.
 """
 
 from __future__ import annotations
@@ -173,6 +174,9 @@ def test_a_section_is_added_with_a_log_line_a_new_date_and_a_usage_line(lone, ma
         ("Hot path", "x" * 3000 + "\n\n" + SOURCES + "\n"),
         ("Hot path", part(sources="Sources: [1](https://example.org/x)")),
         ("Hot path", "A\rB.\r\n\r\n" + SOURCES + "\r\n"),
+        ("Hot path", "B claim.\r\nC claim.\r\n\r\n" + SOURCES + "\n"),
+        ("Hot path", "\r\n\r\n" + part().replace("\n", "\r\n")),
+        ("Hot path", "\n" + part() + "\r\n\n"),
         ("Hot path", part(sources="Sources: [x](https://)")),
         ("Hot path", part(sources="Sources: experience 2026-12-01 [open")),
         ("Hot path", part(sources="Sources: see https://example.org/, then")),
@@ -322,6 +326,10 @@ def test_text_is_appended_to_a_section_before_its_sources(lone, machine, tmp_pat
         ("s:shards#summary", "More.\n"),
         ("s:queues#basics", "- item\n- item two\n\nSources: experience 2026-12-01"),
         ("s:queues#basics", "Línea con acento.\n"),
+        ("s:queues#basics", "B claim.\r\nC claim."),
+        ("s:queues#basics", "\r\n\r\nB claim.\r\n\r\n"),
+        ("s:queues#basics", "B claim.\rC claim.\n"),
+        ("s:queues#basics", "B claim.\r\nC claim.\r\n\r\nSources: experience 2026-12-01\r\n"),
     ],
     ids=str,
 )
@@ -412,7 +420,6 @@ def log_is_a_link(work: Path) -> None:
 
 
 DEFERRED_ADD = {
-    "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
     "missing-section-option": (
         ["synthesis", "add", "s:queues", "--body-file", "body.md"],
         part(),
@@ -555,11 +562,6 @@ def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
 
 DEFERRED_APPEND = {
     "section-option": (append("s:queues#basics", "--section", "H"), "More.\n", {}),
-    "accent-in-the-sources": (
-        append(),
-        "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
-        {},
-    ),
     "log-is-a-folder": (append(), "More.\n", {"setup": log_is_a_folder, "oracle": False}),
 }
 
@@ -790,6 +792,8 @@ REFERENCED = {
     "the-same-note-twice": part(f"One.[LRU]({LRU}) Two.[LRU]({LRU}#a)", CITED),
     "reference-and-experience": part(f"One.[LRU]({LRU})", f"{CITED}, experience 2026-12-01"),
     "literature": part(f"One.[Paper]({PAPER})", f"Sources: [P]({PAPER})"),
+    "level-three-heading": part("### Inner\n\ntext"),
+    "hashes-without-a-space": part("##Inner\n\ntext"),
 }
 
 
@@ -807,6 +811,11 @@ APPENDED = {
         {},
     ),
     "the-note-is-already-on-the-line": (append("s:queues#cited"), f"More.[LRU]({LRU})\n", {}),
+    "accent-in-the-sources": (
+        append(),
+        "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
+        {},
+    ),
     "a-second-note": (
         append("s:queues#cited"),
         f"More.[Paper]({PAPER})\n\nSources: [P]({PAPER})\n",
@@ -959,25 +968,39 @@ def test_a_part_with_code_accents_or_carriage_returns_is_judged_as_python_judges
     assert (code != 0) == is_refused, (code, out, err)
 
 
-UNJUDGED_ADD = {
+# `%23` makes a `#` in the file name, and Python unquotes a reference twice (`references()` then `_resolved`)
+ESCAPED_ADD = {
     "escaped-into-a-hash": part("One.[x](../knowledge/cache/lru.md%23x)", CITED),
-    "escaped-nul": part("One.[x](../knowledge/cache/l%00u.md)", CITED),
-    # Python unquotes a reference twice (`references()` then `_resolved`): `l%2572u` names `lru.md`
     "reference-escaped-twice-names-a-listed-note": part(
         "One.[x](../knowledge/cache/l%2572u.md)", CITED
     ),
     "reference-escaped-twice-names-an-unlisted-note": part(
         "One.[x](../knowledge/cache/l%2572u.md)", UNLISTED
     ),
+    "escaped-twice-into-a-hash": part("One.[x](../knowledge/cache/lru.md%2523x)", CITED),
     "escaped-source-into-a-hash": part("One.", "Sources: [x](../knowledge/cache/lru.md%23x)"),
 }
 
 
-@pytest.mark.parametrize("case", list(UNJUDGED_ADD))
-def test_a_part_with_a_link_or_text_the_port_does_not_judge_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
+@pytest.mark.parametrize("case", list(ESCAPED_ADD))
+def test_a_part_with_an_escape_that_makes_a_hash_is_judged_as_python_judges_it(
+    case, lone, machine, tmp_path
 ):
-    defers((lone, beside, machine, tmp_path), add(), UNJUDGED_ADD[case])
+    run_one(lone, machine, tmp_path, add(), ESCAPED_ADD[case])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        part("One.[x](../knowledge/cache/l%00u.md)", CITED),
+        part("One.", "Sources: [x](../knowledge/cache/l%00u.md)"),
+    ],
+    ids=["reference", "source"],
+)
+def test_a_link_that_unquotes_to_a_nul_is_refused_where_python_crashes(
+    text, lone, beside, machine, tmp_path
+):
+    refused_naming((lone, beside, machine, tmp_path), add(), together(body(text)), "mem:", "%00")
 
 
 REFUSED_APPEND = {
@@ -1149,8 +1172,8 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     )
     work = reset(machine, tmp_path / "work")
     before = snapshot(work)
-    # a text only Python takes: a level-three heading, which the port leaves to it after reading the input
-    text = "### Inner\n\n" + part("x" * (1 << 20))
+    # a text the port leaves to Python after reading it: a `##` line beside a code fence
+    text = "```\n## Inner\n```\n\n" + part("x" * (1 << 20))
     out = tmp_path / "out"
     calls = [Call(DASH_ADD, env={"STUB_OUT": str(out), **UTF8}, stdin=text)]
     [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)

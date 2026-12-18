@@ -101,15 +101,15 @@ pub(super) fn split_ref(reference: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The file a link of a part names, as `_target_problem` sees it (`target` is the file part, already unquoted):
+/// The file a link of a part names, as `_target_problem` sees it (`target` is the file part, unquoted, whole: a `#`
+/// in it came from `%23` and belongs to the name):
 /// where it resolves and whether that is a note of the store. `None` for a target this port cannot resolve as Python does.
 pub(super) fn target_of(root: &Path, target: &str) -> Option<Target> {
     if target.contains(['\\', '\0']) {
         return None;
     }
-    let file = target.split('#').next().unwrap_or("");
     let base = files::resolve(&root.join(FOLDER));
-    let resolved = files::resolve(&base.join(file));
+    let resolved = files::resolve(&base.join(target));
     let Ok(inside) = resolved.strip_prefix(files::resolve(root)) else {
         return Some(Target {
             path: resolved,
@@ -312,6 +312,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
             _ => return Outcome::unported(section::UNREAD),
         },
         Err(Refused::Message(message)) => return refusal(&screened, &message),
+        Err(Refused::Crash(message)) => return failed(message),
         Err(Refused::Unjudged(why)) => return Outcome::unported(why),
     };
     if let Some(refusal) = linked_log_refusal(&path.with_file_name(CURATION_LOG), 1) {

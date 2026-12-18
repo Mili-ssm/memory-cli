@@ -504,8 +504,9 @@ def test_a_sandboxed_call_is_answered_natively(args, commands, tmp_path):
     native(commands, tmp_path, args, env={"MEM_SANDBOX": "1"}, stdin=b"{}")
 
 
-# `cli::environment_is_text` and the argv check: what Python reads as bytes the binary leaves to Python, whole, before
-# anything is written. The surrogate `\udcff` is the raw byte `\xff` of a POSIX environment or argument.
+# Bytes that are not text in the environment or the arguments (the surrogate `\udcff` is the raw byte `\xff` of a
+# POSIX environment or argument): the offload policy reads none of them, so the call is answered natively; one it does
+# read (`HOME`) or an event that is not text goes whole to Python.
 RAW_BYTES = {
     "environment-variable": ({"NOT_TEXT": "caf\udcff"}, []),
     "environment-name": ({"NOT\udcff_TEXT": "x"}, []),
@@ -515,13 +516,36 @@ RAW_BYTES = {
 
 @pytest.mark.skipif(os.name == "nt", reason="a raw-byte environment is POSIX")
 @pytest.mark.parametrize("case", RAW_BYTES, ids=list(RAW_BYTES))
-def test_a_call_with_raw_bytes_in_the_environment_or_argv_goes_whole_to_python(
-    case, commands, tmp_path
-):
+def test_raw_bytes_the_hook_does_not_read_are_answered_natively(case, commands, tmp_path):
     env, extra = RAW_BYTES[case]
-    args = ["offload-policy", *extra]
-    expected = compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env)
-    assert expected[:3] == (0, POLICY, "")
+    result = native(commands, tmp_path, ["offload-policy", *extra], env=env)
+    assert result[1] == POLICY
+
+
+# Every variable `READS` in `offload_policy.rs` names; keep the two lists equal.
+READ_VARIABLES = [
+    "MEM_PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_ROOT",
+    "PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_OPTION_OFFLOAD_TABLE",
+    "CODEX_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_EVAL_CONFINED",
+    "EVAL_OFFLOAD_HOOK",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "LOCALAPPDATA",
+]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a raw-byte environment is POSIX")
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [(["offload-policy"], {name: "/h\udcff"}) for name in READ_VARIABLES] + [(["caf\udcff"], {})],
+    ids=[f"variable-{name}" for name in READ_VARIABLES] + ["event"],
+)
+def test_raw_bytes_the_hook_reads_go_whole_to_python(args, env, commands, tmp_path):
+    compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env)
     lone = side(commands["lone"], tmp_path / "lone", args, env=env)
     assert lone[0] != 0
     assert "mem-py" in lone[2]

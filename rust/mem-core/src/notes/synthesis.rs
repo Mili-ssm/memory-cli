@@ -38,6 +38,7 @@ mod refs;
 mod retopic;
 mod safe_attach;
 mod section;
+mod shown;
 mod sources;
 mod structure;
 mod units;
@@ -63,6 +64,7 @@ pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};
 pub use self::safe_attach::judge_attach;
 pub(in crate::notes) use self::section::bumped;
+pub(in crate::notes) use self::shown::shown_file;
 pub use self::structure::{Action as SectionAction, SectionRequest, restructure_section};
 pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,

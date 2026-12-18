@@ -47,7 +47,7 @@ pub(super) struct RefSpan {
 }
 
 /// `[label](target)` at `open` (`units._REF_LINK`): where it ends and its target.
-fn link_at(raw: &str, open: usize) -> Option<(usize, &str)> {
+pub(super) fn link_at(raw: &str, open: usize) -> Option<(usize, &str)> {
     let close = open + raw[open..].find(']')?;
     let rest = raw[close + 1..].strip_prefix('(')?;
     let length = rest.find(|c: char| c == ')' || py::is_space(c))?;
@@ -88,8 +88,14 @@ fn inline(raw: &str) -> Vec<(usize, usize, Option<&str>)> {
 /// `units._file_part`: the file of a target, unquoted; `None` where this port does not read the escapes as Python
 /// does (a `#` the escape makes: Python cut at the first `#` before it unquoted).
 pub(super) fn file_part(target: &str) -> Option<String> {
-    let file = unquote(target.split('#').next().unwrap_or(""));
+    let file = unquoted_file(target);
     (!file.contains('#')).then_some(file)
+}
+
+/// `units._file_part` as Python computes it: cut at the first `#`, then unquoted, so the result may hold a `#` (from
+/// `%23`) or a NUL. A caller that Python feeds the result to a second time applies this again.
+pub(super) fn unquoted_file(target: &str) -> String {
+    unquote(target.split('#').next().unwrap_or(""))
 }
 
 fn is_undecodable(target: &str) -> bool {

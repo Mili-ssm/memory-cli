@@ -11,6 +11,7 @@ use super::headings::{handle_of, headings};
 use crate::frontmatter;
 use crate::py;
 use crate::py::repr::repr_str;
+use std::borrow::Cow;
 
 pub(super) const SUMMARY: &str = "summary";
 /// Why an edit hands the call over when the file does not load as this port reads it ([`Refused::Unjudged`]); a
@@ -23,6 +24,9 @@ const SOURCES: &str = "Sources:";
 pub(in crate::notes) enum Refused {
     /// Python refuses, with this message (`ValueError`).
     Message(String),
+    /// Python dies on this input (a traceback); the command refuses with these words and writes nothing, not even
+    /// what Python wrote before it died.
+    Crash(&'static str),
     /// This port does not judge the case: Python may accept or refuse.
     Unjudged(&'static str),
 }
@@ -131,7 +135,7 @@ fn heading_title(line: &str) -> Option<&str> {
 }
 
 /// `_check_body`: the text holds no `## ` line outside code. A text with a fence or a carriage return and a line
-/// that starts with `##` is not judged, nor is a `##` line that is no heading (Python takes it as text).
+/// that starts with `##` is not judged; a `##` line that is no heading (`### x`, `##x`) is text for Python too.
 fn without_headings(text: &str) -> Result<(), Refused> {
     let marked = |line: &&str| line.starts_with("##");
     if !text.split('\n').any(|line| marked(&line)) {
@@ -144,13 +148,17 @@ fn without_headings(text: &str) -> Result<(), Refused> {
         Some(title) => refuse(format!(
             "the text contains a `## {title}` heading: a section is one heading and its text"
         )),
-        None => Err("a line that starts with two hashes".into()),
+        None => Ok(()),
     }
 }
 
-/// `edit._clean`: the text without its line ends at both ends.
-fn cleaned(text: &str) -> &str {
-    text.trim_matches('\n')
+/// `edit._clean`: `\r\n` as `\n` (a lone `\r` stays), then without its line ends at both ends.
+fn cleaned(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n").trim_matches('\n').to_owned())
+    } else {
+        Cow::Borrowed(text.trim_matches('\n'))
+    }
 }
 
 /// `prepare_add`: the file with `## heading` and the text added, after `check` found the part a good one
@@ -175,7 +183,8 @@ pub(super) fn add(
             "a section with the handle '{handle}' already exists"
         ));
     }
-    let text = cleaned(body);
+    let owned = cleaned(body);
+    let text = &*owned;
     if text.is_empty() {
         return refuse("the section text is empty");
     }
@@ -220,14 +229,14 @@ fn without_sources(text: &str, src: Option<&str>) -> String {
 
 /// Whether the text at `rest` opens an entry of a `Sources:` line: `[`, `experience` as a word, `http://` or `https://`.
 fn opens_entry(rest: &str) -> bool {
-    let word = |after: &str| !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    let word = |after: &str| !after.starts_with(py::chars::is_word);
     rest.starts_with('[')
         || rest.starts_with("http://")
         || rest.starts_with("https://")
         || rest.strip_prefix("experience").is_some_and(word)
 }
 
-/// `re.split(r",\s*(?=\[|experience\b|https?://)", line)` for an ASCII line.
+/// `re.split(r",\s*(?=\[|experience\b|https?://)", line)`.
 fn entries(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut start = 0;
@@ -275,19 +284,13 @@ pub(super) fn appended(
     summary: bool,
     check: Check,
 ) -> Result<String, Refused> {
-    let text = cleaned(text);
+    let owned = cleaned(text);
+    let text = &*owned;
     if text.is_empty() {
         return refuse("the text to append is empty");
     }
     without_headings(text)?;
     let (old_src, new_src) = (sources_line(section), sources_line(text));
-    if [old_src, new_src]
-        .iter()
-        .flatten()
-        .any(|line| !line.is_ascii())
-    {
-        return Err("a Sources line with an accent".into());
-    }
     let main = without_sources(section, old_src);
     let added = without_sources(text, new_src);
     let items = new_source_items(old_src, new_src);
@@ -373,7 +376,8 @@ pub(super) fn edit(
     }
     let doc = parse(file).map_err(|_| UNREAD)?;
     let target = target_of(&doc, name, handle)?;
-    let text = cleaned(body);
+    let owned = cleaned(body);
+    let text = &*owned;
     if text.is_empty() {
         return refuse("the section text is empty");
     }

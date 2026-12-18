@@ -311,7 +311,7 @@ impl From<Refused> for Stop {
     fn from(refusal: Refused) -> Self {
         match refusal {
             Refused::Message(message) => Stop::Refused(message),
-            Refused::Unjudged(why) => Stop::Outcome(Outcome::unported(why)),
+            Refused::Unjudged(why) | Refused::Crash(why) => Stop::Outcome(Outcome::unported(why)),
         }
     }
 }

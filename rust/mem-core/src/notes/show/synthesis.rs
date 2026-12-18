@@ -2,13 +2,12 @@
 //! `_synthesis_body_lines`; `document.split_ref`, `document.path_of`): a synthesis printed whole (its outline with
 //! line ranges, its outline, chosen sections or the file), or one of its sections.
 //!
-//! Python prints a reader's form of the file (`document.shown_file`: a reference as `[n]`). This port prints the
-//! file as stored, so a call that would differ (a file with a link, without `--stored`) is [`Answer::Defer`]; so is
-//! a file that does not load cleanly, which Python words itself.
+//! Python prints a reader's form of the file (`document.shown_file`: a reference as `[n]`) unless `--stored`; a file
+//! that does not load cleanly is [`Answer::Defer`], which Python words itself.
 
 use super::{Mode, headings, outline_ranges, sections};
 use crate::frontmatter;
-use crate::notes::synthesis::{is_handle, load_one};
+use crate::notes::synthesis::{is_handle, load_one, shown_file};
 use std::path::Path;
 
 /// The flags of `mem show` a synthesis reads besides the [`Mode`].
@@ -82,11 +81,12 @@ pub fn synthesis_block(root: &Path, reference: &str, mode: &Mode, flags: Flags) 
     let Some((loaded, text)) = found else {
         return not_found();
     };
-    if !flags.stored && text.contains("](") {
-        return Answer::Defer(
-            "a synthesis with links shown in the reader's form (`[n]` references)",
-        );
-    }
+    // a reader gets `[n]`, the note's place on the `Sources:` line; line numbers stay
+    let text = if flags.stored {
+        text
+    } else {
+        shown_file(&text)
+    };
     let lines: Vec<&str> = text.split('\n').collect();
     if let Some(section) = section {
         let Some(found) = loaded.sections.iter().find(|s| s.handle == section) else {

@@ -1,7 +1,7 @@
 //! The hook's input as `hooks/input.py` reads it: the decoded text, the JSON object in it and the folder it names.
 
 pub(super) use super::input::decode;
-use super::session_env::prints_as_written;
+use mem_core::platform::WINDOWS;
 use mem_core::py::json::{OnlyPython, has_lone_surrogate, parse_wide};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -29,8 +29,8 @@ pub(in crate::hooks) fn source(payload: Option<&Map<String, Value>>) -> Option<&
     payload?.get("source")?.as_str()
 }
 
-/// `cwd_of`: the payload's `cwd` when it is an existing folder, else the current folder. `None` when the folder named
-/// would be spelled differently by Python's `Path` (relative, `//`, `.`, a trailing slash): Python answers then.
+/// `cwd_of`: the payload's `cwd` when it is an existing folder (spelled as Python's `Path` does), else the current
+/// folder. `None` for a relative folder, or a path this port cannot spell: Python answers then.
 pub(in crate::hooks) fn project_folder(
     payload: Option<&Map<String, Value>>,
     current: &Path,
@@ -72,17 +72,36 @@ pub(in crate::hooks) fn folder_named(named: Option<&str>, current: &Path) -> Opt
         .filter(|folder| folder.is_dir());
     match named {
         None => Some(current.to_owned()),
-        Some(folder) => {
-            (folder.is_absolute() && prints_as_written(folder)).then(|| folder.to_owned())
-        }
+        Some(folder) => folder
+            .is_absolute()
+            .then(|| pathlib_spelling(folder.to_str()?))
+            .flatten(),
     }
+}
+
+/// `str(Path(text))` of an absolute POSIX path: empty and `.` components and a trailing slash dropped, and a root of
+/// exactly two slashes kept (`None` on Windows, whose separators and drive rules this port does not model).
+fn pathlib_spelling(text: &str) -> Option<PathBuf> {
+    if WINDOWS {
+        return None;
+    }
+    let root = if text.starts_with("//") && !text.starts_with("///") {
+        "//"
+    } else {
+        "/"
+    };
+    let parts: Vec<&str> = text
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    Some(PathBuf::from(format!("{root}{}", parts.join("/"))))
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use super::project_folder;
     use super::{decode, object, source};
+    #[cfg(unix)]
+    use super::{pathlib_spelling, project_folder};
     #[cfg(unix)]
     use std::path::Path;
 
@@ -127,8 +146,31 @@ mod tests {
         assert_eq!(with(folder).as_deref(), Some(here.path()));
         assert_eq!(with("/no/such/folder").as_deref(), Some(current));
         assert_eq!(with("").as_deref(), Some(current));
-        assert_eq!(with(&format!("{folder}/")), None);
-        assert_eq!(with(&format!("{folder}/.")), None);
+        assert_eq!(with(&format!("{folder}/")).as_deref(), Some(here.path()));
+        assert_eq!(with(&format!("{folder}/.")).as_deref(), Some(here.path()));
+        assert_eq!(with(&format!("{folder}//./")).as_deref(), Some(here.path()));
         assert_eq!(project_folder(None, current).as_deref(), Some(current));
+    }
+
+    /// Expected values are `str(PurePosixPath(text))` of Python 3.12.
+    #[cfg(unix)]
+    #[test]
+    fn the_spelling_is_pathlibs_for_roots_and_dot_dot() {
+        for (text, spelled) in [
+            ("//a", "//a"),
+            ("//", "//"),
+            ("///a", "/a"),
+            ("////a/b", "/a/b"),
+            ("//a/./b/", "//a/b"),
+            ("/a//b/.", "/a/b"),
+            ("/a/../b", "/a/../b"),
+            ("/..", "/.."),
+        ] {
+            assert_eq!(
+                pathlib_spelling(text).as_deref(),
+                Some(Path::new(spelled)),
+                "{text}"
+            );
+        }
     }
 }

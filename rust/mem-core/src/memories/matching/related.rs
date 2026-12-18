@@ -2,12 +2,11 @@
 //! argument are empty for every caller this port has): those whose claim is largely contained in the text, split into
 //! strong and possible matches.
 //!
-//! Python's "already named" test is the regular expression `(?<![\w-])HANDLE(?![\w-])`. Where a non-ASCII character
-//! sits beside an occurrence of a handle and its `\w` class is not sure, the answer is [`Unsupported`].
+//! Python's "already named" test is the regular expression `(?<![\w-])HANDLE(?![\w-])`, with `\w` of Python 3.12.
 
 use super::{STRONG, containment, terms, token_set};
 use crate::memories::{Memory, Unsupported};
-use crate::py::is_space;
+use crate::py::chars::is_word;
 use std::cmp::Ordering;
 
 /// `POSSIBLE`: counted only, never named.
@@ -20,21 +19,9 @@ pub struct Related {
     pub score: f64,
 }
 
-/// Whether `c` is a character of `[\w-]`: `Ok(true)` or `Ok(false)` where the class is sure, else [`Unsupported`]
-/// (a non-ASCII alphanumeric character other than a Latin, Greek or Cyrillic letter).
-fn in_class(c: char) -> Result<bool, Unsupported> {
-    if c.is_ascii() {
-        return Ok(c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    }
-    if is_space(c) || !c.is_alphanumeric() {
-        return Ok(false);
-    }
-    if matches!(c, '\u{c0}'..='\u{24f}' | '\u{370}'..='\u{52f}') {
-        return Ok(true);
-    }
-    Err(Unsupported::fixed(
-        "a character beside a memory handle whose word class this port does not know",
-    ))
+/// Whether `c` is a character of `[\w-]` (`\w` of Python 3.12).
+fn in_class(c: char) -> bool {
+    c == '-' || is_word(c)
 }
 
 /// `re.search(rf"(?<![\w-]){re.escape(handle)}(?![\w-])", text)` is a match.
@@ -42,30 +29,24 @@ fn names(text: &str, handle: &str) -> Result<bool, Unsupported> {
     if handle.is_empty() {
         return Err(Unsupported::fixed("a memory with an empty handle"));
     }
-    let mut unsure = None;
     for (start, _) in text.char_indices() {
         if !text[start..].starts_with(handle) {
             continue;
         }
         let before = text[..start].chars().next_back();
         let after = text[start + handle.len()..].chars().next();
-        let sides: Vec<_> = before.into_iter().chain(after).map(in_class).collect();
-        if sides.iter().any(|side| matches!(side, Ok(true))) {
-            continue; // a word character beside it: not this occurrence
-        }
-        match sides.into_iter().find_map(Result::err) {
-            None => return Ok(true),
-            Some(why) => unsure = Some(why),
+        if !before.into_iter().chain(after).any(in_class) {
+            return Ok(true);
         }
     }
-    unsure.map_or(Ok(false), Err)
+    Ok(false)
 }
 
 /// `related_records`: `(strong, possible)`, best first (ties by handle), of the memories live on `today` whose claim
 /// is contained in `text` with at least `POSSIBLE`; a memory whose handle `text` already names is left out.
 ///
 /// # Errors
-/// [`Unsupported`] where the "already named" test needs a character class this port lacks.
+/// [`Unsupported`] for a memory with an empty handle.
 pub fn related_records(
     memories: &[&Memory],
     today: &str,
@@ -113,7 +94,7 @@ mod tests {
             assert_eq!(names(text, "retry-keys"), Ok(false), "{text}");
         }
         assert_eq!(names("aa", "aa"), Ok(true));
-        assert!(names("retry-keys\u{5d0}", "retry-keys").is_err());
+        assert_eq!(names("retry-keys\u{5d0}", "retry-keys"), Ok(false));
         assert_eq!(names("retry-keys\u{3b1}", "retry-keys"), Ok(false));
         assert_eq!(names("retry-keys\u{2014}", "retry-keys"), Ok(true));
     }

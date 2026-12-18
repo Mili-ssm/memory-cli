@@ -25,7 +25,7 @@ pub(in crate::notes) fn append_claim(
     match section::appended(text, add, false, &check_in(root)) {
         Ok(new) => Some(Ok(new)),
         Err(Refused::Message(why)) => Some(Err(why)),
-        Err(Refused::Unjudged(_)) => None,
+        Err(Refused::Unjudged(_) | Refused::Crash(_)) => None,
     }
 }
 
@@ -47,7 +47,7 @@ pub(in crate::notes) fn with_reference(
         Added::Text(new) => match check_in(root)(&new) {
             Ok(()) => Some(Added::Text(new)),
             Err(Refused::Message(problems)) => Some(Added::Refused(problems)),
-            Err(Refused::Unjudged(_)) => None,
+            Err(Refused::Unjudged(_) | Refused::Crash(_)) => None,
         },
         refused @ Added::Refused(_) => Some(refused),
     }

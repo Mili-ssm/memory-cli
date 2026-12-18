@@ -11,7 +11,6 @@
 //! does, and a proposals file Python decodes differently, go to Python before any write.
 
 use super::change::{Proposal, change_references};
-use super::covered::Unjudged;
 use super::join::apply_part_text;
 use super::logged::Change;
 use super::part::{split_ref, target_of};
@@ -203,7 +202,7 @@ impl Where<'_> {
             return Ok((text, why_not, Some(why.to_owned())));
         }
         let found = sources::problems(&text, &|target| target_of(self.root, target))
-            .map_err(|Unjudged| unported("a part this port does not judge"))?;
+            .map_err(|_| unported("a part this port does not judge"))?;
         let problem = (!found.is_empty())
             .then(|| format!("the part would fail its checks: {}", found.join("; ")));
         Ok((text, why_not, problem))
