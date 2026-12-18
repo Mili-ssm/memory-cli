@@ -75,7 +75,7 @@ pub use split::{
 };
 pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
 pub use synthesis::{
-    AttachRequest, DetachRequest, Library, Lifted, PartRequest, RefsRequest,
+    AttachRequest, DetachRequest, Library, Lifted, NoteRequest, PartRequest, RefsRequest,
     Request as NewSynthesisRequest, SectionAction, SectionHit, SectionRequest, TopicsRequest, Verb,
     attach_note, change_refs, detach_note, judge_attach, list_syntheses, new_synthesis,
     replace_topics, restructure_section, write_part,

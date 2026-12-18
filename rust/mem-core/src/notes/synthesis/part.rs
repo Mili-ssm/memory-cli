@@ -23,12 +23,16 @@
 
 use super::FOLDER;
 use super::covered::broken_reason;
-use super::section::{self, Refused};
-use super::sources::{self, State, Target};
+use super::covered::topics_of;
+use super::section::{self, Refused, cleaned};
+use super::sources::{self, State, Target, note_origin};
 use crate::config::Env;
 use crate::files;
 use crate::files::body::{Unread, body_text};
 use crate::memories::{Outcome, Screened, done, log_text_before, screen_refusing, writable_store};
+use crate::notes::new::{
+    Held, NoteFields, Prepared, Section as NoteSection, prepare, write_section_note,
+};
 use crate::platform::safe_io;
 use crate::py;
 use crate::usage::{self, Json};
@@ -82,7 +86,20 @@ pub struct PartRequest<'a> {
     pub approved: bool,
     /// `edit --shrink` and `edit --drop-references`: the guards of `edit` they lift.
     pub lifted: Lifted,
+    /// `add` with the note options: the section and the note that summarizes it, both or neither.
+    pub note: Option<NoteRequest<'a>>,
     pub today: &'a str,
+}
+
+/// The five options of `add` that write the note (`--note-slug`, `--note-claim`, `--note-body-file`, `--confidence`,
+/// `--level`) and `--origin`, which only chooses the note's origin.
+pub struct NoteRequest<'a> {
+    pub slug: &'a str,
+    pub claim: &'a str,
+    pub body_file: &'a str,
+    pub confidence: &'a str,
+    pub level: &'a str,
+    pub origin: Option<&'a str>,
 }
 
 /// The guards of `edit` the caller lifted.
@@ -243,6 +260,132 @@ fn refusal(screened: &Screened, message: &str) -> Outcome {
     }
 }
 
+/// `_synthesis_note_texts`: the text of the note `add` also writes. `None` without note options.
+fn note_text(call: &PartRequest) -> Result<Option<String>, Outcome> {
+    let Some(note) = &call.note else {
+        return Ok(None);
+    };
+    if note.body_file == "-" {
+        // Python reads standard input a second time for the note and finds it empty.
+        return Err(Outcome::unported("a note body on standard input"));
+    }
+    match body_text(note.body_file, call.stdin) {
+        Ok(text) => Ok(Some(text)),
+        Err(Unread::Refused(message)) => Err(failed(&message)),
+        Err(Unread::Unjudged) => Err(Outcome::unported("a text Python reads differently")),
+    }
+}
+
+/// `_synthesis_refused`: the secret scan over every text, the forbidden terms of the section (`synthesis`) and of the
+/// note (`note`: Python made the list in the first scan, so a refusal of the second makes it too).
+fn screened(
+    call: &PartRequest,
+    heading: &str,
+    body: &str,
+    note_body: Option<&str>,
+) -> Result<Screened, Outcome> {
+    let claim = call.note.as_ref().map_or("", |note| note.claim);
+    let texts: Vec<&str> = [heading, body]
+        .into_iter()
+        .chain(note_body.map(|_| claim))
+        .chain(note_body)
+        .collect();
+    let screened = screen_refusing(
+        call.env,
+        (&texts, &[heading, body]),
+        "synthesis",
+        true,
+        call.approved,
+    )?;
+    if let (Some(note), Some(note_body)) = (&call.note, note_body)
+        && let Err(outcome) = screen_refusing(
+            call.env,
+            (&[], &[note.claim, note_body, note.slug]),
+            "note",
+            true,
+            call.approved,
+        )
+    {
+        if matches!(outcome, Outcome::Done { .. }) {
+            screened.make_list()?;
+        }
+        return Err(outcome);
+    }
+    Ok(screened)
+}
+
+/// The note `add` writes with its section, decided before anything is written; `None` without note options.
+fn prepared_note(
+    call: &PartRequest,
+    (root, handle): (&Path, &str),
+    file: &str,
+    (edited, body, note_body): (&section::Edited, &str, Option<&str>),
+) -> Result<Option<Prepared>, Held> {
+    let (Some(note), Some(note_body)) = (&call.note, note_body) else {
+        return Ok(None);
+    };
+    let text = cleaned(body);
+    let held = |why: &'static str| Held::Outcome(Outcome::unported(why));
+    let origin = match note.origin {
+        Some(origin) => origin,
+        None => {
+            note_origin(&text).ok_or_else(|| held("a Sources line Python reads differently"))?
+        }
+    };
+    let topics = topics_of(file).map_err(|_| held(section::UNREAD))?;
+    let fields = NoteFields {
+        slug: note.slug,
+        claim: note.claim,
+        confidence: note.confidence,
+        level: note.level,
+        origin,
+    };
+    let linked = NoteSection {
+        part_of: format!("{handle}#{}", edited.handle),
+        text: &text,
+    };
+    let today = call.today;
+    prepare((root, today), &topics, (&fields, note_body), &linked).map(Some)
+}
+
+/// What `add` reads of the synthesis and its log before it writes, to put them back when the note fails.
+struct Snapshot {
+    path: PathBuf,
+    before: Vec<u8>,
+    log_before: Option<Vec<u8>>,
+}
+
+impl Snapshot {
+    /// `synthesis_edit.snapshot`; `None` for a file or log that cannot be read.
+    fn take(path: &Path) -> Option<Self> {
+        let log = path.with_file_name(CURATION_LOG);
+        let log_before = match std::fs::read(&log) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return None,
+        };
+        Some(Self {
+            path: path.to_owned(),
+            before: std::fs::read(path).ok()?,
+            log_before,
+        })
+    }
+
+    /// `undo`: the synthesis and its log as they were.
+    fn restore(&self) {
+        let log = self.path.with_file_name(CURATION_LOG);
+        let _ = safe_io::replace_file(&self.path, &self.before, None);
+        match &self.log_before {
+            None => {
+                let _ = std::fs::remove_file(&log);
+            }
+            Some(bytes) => {
+                let _ = safe_io::replace_file(&log, bytes, None);
+            }
+        }
+    }
+}
+
 /// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn write_part(call: &PartRequest) -> Outcome {
@@ -261,14 +404,12 @@ pub fn write_part(call: &PartRequest) -> Outcome {
             return Outcome::unported("a text Python reads differently");
         }
     };
+    let note_body = match note_text(call) {
+        Ok(text) => text,
+        Err(outcome) => return outcome,
+    };
     let heading = call.heading.unwrap_or("");
-    let screened = match screen_refusing(
-        call.env,
-        (&[heading, &body], &[heading, &body]),
-        "synthesis",
-        true,
-        call.approved,
-    ) {
+    let screened = match screened(call, heading, &body, note_body.as_deref()) {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
@@ -315,6 +456,16 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         Err(Refused::Crash(message)) => return failed(message),
         Err(Refused::Unjudged(why)) => return Outcome::unported(why),
     };
+    let prepared = match prepared_note(
+        call,
+        (root, handle),
+        &file,
+        (&edited, &body, note_body.as_deref()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(Held::Refused(message)) => return refusal(&screened, &message),
+        Err(Held::Outcome(outcome)) => return outcome,
+    };
     if let Some(refusal) = linked_log_refusal(&path.with_file_name(CURATION_LOG), 1) {
         return refusal;
     }
@@ -326,8 +477,21 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     }
     let now = usage::utc_stamp(call.env);
     let action = call.verb.name();
+    let Some(snapshot) = Snapshot::take(&path) else {
+        return Outcome::unported("a synthesis or log Python cannot read");
+    };
     if let Err(outcome) = write(&path, (handle, action), (&file, &edited.text), &now) {
         return outcome;
+    }
+    let mut note_rel = None;
+    if let Some(prepared) = &prepared {
+        match write_section_note(root, prepared) {
+            Ok(rel) => note_rel = Some(rel),
+            Err(outcome) => {
+                snapshot.restore();
+                return outcome;
+            }
+        }
     }
     usage::log_usage(
         Some(root),
@@ -340,7 +504,12 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         call.cwd,
     );
     done(
-        format!("s:{handle}#{}\t{}\n", edited.handle, call.verb.done_word()),
+        format!(
+            "s:{handle}#{}\t{}\n{}",
+            edited.handle,
+            call.verb.done_word(),
+            note_rel.map_or_else(String::new, |rel| format!("{rel}\n"))
+        ),
         long_note(handle, &edited.handle, &edited.text),
         0,
     )

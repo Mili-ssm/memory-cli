@@ -105,8 +105,8 @@ fn has_bare_url(loose: &str) -> bool {
     })
 }
 
-/// `_has_citation`: a note link, a date of experience or an `https` URL.
-fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: usize) -> bool {
+/// `line` without its links (`_LINK.sub("", line)`).
+fn without_links(line: &str, found: &[(std::ops::Range<usize>, &str)]) -> String {
     let mut loose = String::new();
     let mut at = 0;
     for (range, _) in found {
@@ -114,12 +114,58 @@ fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: u
         at = range.end;
     }
     loose.push_str(&line[at..]);
+    loose
+}
+
+/// `_has_citation`: a note link, a date of experience or an `https` URL.
+fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: usize) -> bool {
+    let loose = without_links(line, found);
     targets > 0
         || found
             .iter()
             .any(|(_, target)| target.starts_with("https://"))
         || has_experience(&loose)
         || has_bare_url(&loose)
+}
+
+/// `_synthesis_note_origin`: the origin of the note that summarizes a part, from the kinds of source its `Sources:`
+/// line cites (`document.source_kinds`). `None` for a link whose path parts this port does not read as Python's
+/// `Path` does (a backslash, a NUL, a leading `//`) or whose escapes it does not decode.
+pub(super) fn note_origin(text: &str) -> Option<&'static str> {
+    let line = super::section::sources_line(text).unwrap_or("");
+    let found = links(line);
+    let mut folders: Vec<String> = Vec::new();
+    for (_, target) in found.iter().filter(|(_, target)| is_relative(target)) {
+        let file = references::file_part(target)?;
+        if file.contains(['\\', '\0']) || file.starts_with("//") && !file.starts_with("///") {
+            return None;
+        }
+        let mut parts: Vec<&str> = file
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        if file.starts_with('/') {
+            parts.insert(0, "/");
+        }
+        if let Some(&folder) = parts.len().checked_sub(3).and_then(|at| parts.get(at)) {
+            folders.push(folder.to_owned());
+        }
+    }
+    let loose = without_links(line, &found);
+    let url = found
+        .iter()
+        .any(|(_, target)| target.starts_with("https://"))
+        || has_bare_url(&loose);
+    let seen = |name: &str| folders.iter().any(|folder| folder == name);
+    Some(if url || seen("literature") {
+        "literature"
+    } else if seen("research") {
+        "research"
+    } else if has_experience(&loose) {
+        "experience"
+    } else {
+        "literature"
+    })
 }
 
 /// `document._number_problems`: each `[3]` outside code that is not the label of a link, as written, once. For a
