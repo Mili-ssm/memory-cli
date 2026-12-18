@@ -1,9 +1,8 @@
 //! The handoff block an agent writes at the end of a compaction summary (`session/handoff.py`): the instruction that
 //! asks for it, its parse, and the mismatches reported against it.
 //!
-//! Python's `re` and `str` methods are Unicode-aware; this port is exact for them except where the answer needs a
-//! character class it has no table for: whether a non-ASCII character is a `\w` one. That one case is [`Undecided`] and
-//! the caller hands the input to Python.
+//! Python's `re` and `str` methods are Unicode-aware. `\w` is read with `py::chars::is_word`, the table of Python 3.12
+//! (Unicode 15.0), so a character after `.md` or `none` is a word character exactly when Python says so.
 
 use crate::files::resolve;
 use std::path::{Path, PathBuf};
@@ -28,10 +27,6 @@ const NO_BLOCK: &str = "The summary has no handoff block: state the task, its st
 const MAX_VALUE: usize = 500;
 const MARKER_LINE: usize = 40;
 const MAX_TOKEN: usize = 60;
-
-/// The input needs a `\w` answer for a character this port cannot give: Python reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Undecided;
 
 /// The fields found, in the order found, keyed by their lower-cased name (a name spelled with a character that only
 /// `re.IGNORECASE` equates to a letter is kept as spelled, as Python does).
@@ -84,20 +79,9 @@ fn is_letter(c: char, letter: char) -> bool {
         )
 }
 
-/// `\w` of the character after a match: `Ok(false)` at the end. A non-ASCII character is decided only where its
-/// class is sure (a space or a symbol is not a word character; a Latin, Greek or Cyrillic letter is).
-fn is_word(next: Option<char>) -> Result<bool, Undecided> {
-    let Some(c) = next else { return Ok(false) };
-    if c.is_ascii() {
-        return Ok(c.is_ascii_alphanumeric() || c == '_');
-    }
-    if is_space(c) || !c.is_alphanumeric() {
-        return Ok(false);
-    }
-    if matches!(c, '\u{c0}'..='\u{24f}' | '\u{370}'..='\u{52f}') {
-        return Ok(true);
-    }
-    Err(Undecided)
+/// `\w` of the character after a match: false at the end.
+fn is_word(next: Option<char>) -> bool {
+    next.is_some_and(crate::py::chars::is_word)
 }
 
 /// The text after `word` when `text` starts with it, letter by letter under `re.IGNORECASE`; `word` is lower case ASCII.
@@ -176,28 +160,26 @@ pub fn field<'a>(found: &'a Found, name: &str) -> &'a str {
 }
 
 /// `_NONE.match(rest)`: "none", "none.", "none (all recorded)" say none; "none of the caches" is an item.
-fn says_none(rest: &str) -> Result<bool, Undecided> {
+fn says_none(rest: &str) -> bool {
     let rest = rest.trim_start_matches(|c| is_space(c) || matches!(c, '*' | '`' | '(' | '['));
     let Some(after) = after_word(rest, "none").or_else(|| after_word(rest, "nothing")) else {
-        return Ok(false);
+        return false;
     };
-    if is_word(after.chars().next())? {
-        return Ok(false);
+    if is_word(after.chars().next()) {
+        return false;
     }
     let after = after.trim_start_matches(|c| is_space(c) || matches!(c, '*' | '`' | ')' | ']'));
-    Ok(after.chars().next().is_none_or(|c| {
+    after.chars().next().is_none_or(|c| {
         matches!(
             c,
             '.' | ':' | ';' | ',' | '!' | '(' | '-' | '\u{2013}' | '\u{2014}'
         )
-    }))
+    })
 }
 
 /// `unrecorded`: how many "not yet recorded:" items the summary lists.
-///
-/// # Errors
-/// [`Undecided`] when an item's text needs a `\w` answer this port lacks.
-pub fn unrecorded(summary: &str) -> Result<usize, Undecided> {
+#[must_use]
+pub fn unrecorded(summary: &str) -> usize {
     let mut count = 0;
     let mut in_list = false;
     for line in split_lines(summary) {
@@ -209,7 +191,7 @@ pub fn unrecorded(summary: &str) -> Result<usize, Undecided> {
                 .nth(UNRECORDED.len())
                 .map_or(head.len(), |(at, _)| at);
             let rest = head[cut..].trim_matches(['*', '`', ' ', '\t']);
-            if !rest.is_empty() && !says_none(rest)? {
+            if !rest.is_empty() && !says_none(rest) {
                 count += 1;
             }
             in_list = rest.is_empty(); // only a bare header opens a list; "none" closes it
@@ -219,15 +201,15 @@ pub fn unrecorded(summary: &str) -> Result<usize, Undecided> {
             in_list = false;
         }
     }
-    Ok(count)
+    count
 }
 
 /// `_plan_token`: the first run of characters but spaces and ``'"`[]()<>,;*`` that ends in `.md` and is not followed by a
 /// word character, in a value that is no URL.
-fn plan_token(value: &str) -> Result<Option<String>, Undecided> {
+fn plan_token(value: &str) -> Option<String> {
     let chars: Vec<char> = value.chars().take(MAX_VALUE).collect();
     if chars.windows(3).any(|w| w == [':', '/', '/']) {
-        return Ok(None);
+        return None;
     }
     let in_token = |c: char| !(is_space(c) || "'\"`[]()<>,;*".contains(c));
     for start in 0..chars.len() {
@@ -239,21 +221,19 @@ fn plan_token(value: &str) -> Result<Option<String>, Undecided> {
             if chars[dot] == '.' && is_letter(chars[dot + 1], 'm') && is_letter(chars[dot + 2], 'd')
             {
                 let stop = dot + 3;
-                if !is_word(chars.get(stop).copied())? {
-                    return Ok(Some(chars[start..stop].iter().collect()));
+                if !is_word(chars.get(stop).copied()) {
+                    return Some(chars[start..stop].iter().collect());
                 }
             }
         }
     }
-    Ok(None)
+    None
 }
 
 /// `names_plan`: whether a plan value names a markdown file.
-///
-/// # Errors
-/// [`Undecided`] as [`unrecorded`].
-pub fn names_plan(value: &str) -> Result<bool, Undecided> {
-    Ok(plan_token(value)?.is_some())
+#[must_use]
+pub fn names_plan(value: &str) -> bool {
+    plan_token(value).is_some()
 }
 
 fn project_root(cwd: &Path) -> PathBuf {
@@ -265,6 +245,11 @@ fn project_root(cwd: &Path) -> PathBuf {
 
 /// `_accepts`: whether this candidate ends the search with no mismatch to report.
 fn accepts(root: &Path, candidate: &str, token: &str) -> bool {
+    // a NUL makes `os.path.realpath` raise `ValueError`, which Python 3.12 reads as "accepted" (3.14 and later read it
+    // as a missing file); no name with a NUL can exist, so the plan is not reported either way
+    if candidate.contains('\0') {
+        return true;
+    }
     let target = resolve(&root.join(candidate)); // an absolute candidate replaces the root
     if target != root && !target.starts_with(root) {
         return candidate == token;
@@ -274,32 +259,27 @@ fn accepts(root: &Path, candidate: &str, token: &str) -> bool {
 
 /// `mismatches`: the lines to print for the fields found; the plan file is looked for from the project root of `cwd`.
 /// Reads the file system on Unix paths only (the caller hands a Windows call to Python).
-///
-/// # Errors
-/// [`Undecided`] as [`unrecorded`]; also for a plan value with a NUL (Python's `ValueError` path).
-pub fn mismatches(found: &Found, cwd: &Path) -> Result<Vec<String>, Undecided> {
+#[must_use]
+pub fn mismatches(found: &Found, cwd: &Path) -> Vec<String> {
     if found.is_empty() {
-        return Ok(vec![NO_BLOCK.to_owned()]);
+        return vec![NO_BLOCK.to_owned()];
     }
     let plan: String = field(found, "plan").chars().take(MAX_VALUE).collect();
-    let Some(token) = plan_token(&plan)? else {
-        return Ok(Vec::new());
+    let Some(token) = plan_token(&plan) else {
+        return Vec::new();
     };
-    if plan.contains('\0') {
-        return Err(Undecided);
-    }
     let root = project_root(cwd);
     let trimmed = plan.trim_matches(['\'', '"', '`', '*', ' ', '\t']);
     if [token.as_str(), trimmed]
         .iter()
         .any(|candidate| accepts(&root, candidate, &token))
     {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let shown: String = token.chars().take(MAX_TOKEN).collect();
-    Ok(vec![format!(
+    vec![format!(
         "The handoff names a plan file that does not exist: {shown}. Find the plan before you continue."
-    )])
+    )]
 }
 
 #[cfg(test)]

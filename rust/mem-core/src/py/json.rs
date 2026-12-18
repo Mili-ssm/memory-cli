@@ -45,7 +45,7 @@ const INF_STAND_IN: &str = "1.7e300";
 /// [`OnlyPython`] for those two.
 pub fn parse_wide(text: &str) -> Result<Option<Value>, OnlyPython> {
     match parse(text) {
-        Err(OnlyPython) => match serde_json::from_str(&widen(text).0) {
+        Err(OnlyPython) => match serde_json::from_str(&widen(text)) {
             Ok(value) => Ok(Some(value)),
             Err(error) => {
                 let said = error.to_string();
@@ -64,15 +64,53 @@ pub fn parse_wide(text: &str) -> Result<Option<Value>, OnlyPython> {
 /// so a caller that writes the value back must not trust it.
 #[must_use]
 pub fn has_lone_surrogate(text: &str) -> bool {
-    widen(text).1
+    let bytes = text.as_bytes();
+    let (mut at, mut in_string) = (0, false);
+    while at < bytes.len() {
+        let b = bytes[at];
+        if !in_string {
+            in_string = b == b'"';
+        } else if b == b'\\' {
+            // an escape is two bytes (all of them ASCII); a `\u` one is six, and a high half with a low one after it
+            // is a pair
+            match (bytes.get(at + 1), unit_at(bytes, at + 2)) {
+                (Some(b'u'), Some(u)) if (0xd800..0xe000).contains(&u) => {
+                    let paired = (0xd800..0xdc00).contains(&u)
+                        && bytes.get(at + 6..at + 8) == Some(b"\\u")
+                        && unit_at(bytes, at + 8)
+                            .is_some_and(|low| (0xdc00..0xe000).contains(&low));
+                    if !paired {
+                        return true;
+                    }
+                    at += 12;
+                }
+                _ => at += 2,
+            }
+            continue;
+        } else {
+            in_string = b != b'"';
+        }
+        at += 1;
+    }
+    false
+}
+
+/// The UTF-16 unit of the four hex digits of `bytes` at `at`, if they are four.
+fn unit_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let digits = bytes.get(at..at + 4)?;
+    digits
+        .iter()
+        .all(u8::is_ascii_hexdigit)
+        .then(|| u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok())
+        .flatten()
 }
 
 /// `text` with its non-standard constants and lone surrogate escapes replaced (only outside or inside strings as each
-/// belongs), and whether a lone surrogate was.
-fn widen(text: &str) -> (String, bool) {
+/// belongs).
+fn widen(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    let (mut at, mut in_string, mut lone) = (0, false, false);
+    let (mut at, mut in_string) = (0, false);
     while at < chars.len() {
         let c = chars[at];
         let rest: String = chars[at..].iter().take(9).collect();
@@ -89,7 +127,6 @@ fn widen(text: &str) -> (String, bool) {
                     }
                     Some(u) if (0xd800..0xe000).contains(&u) => {
                         out.push_str("\\ufffd");
-                        lone = true;
                         at += 6;
                     }
                     _ => {
@@ -115,7 +152,7 @@ fn widen(text: &str) -> (String, bool) {
         out.push(c);
         at += 1;
     }
-    (out, lone)
+    out
 }
 
 /// The constant `NaN`, `Infinity` or `-Infinity` that starts at `at` as a whole token (its length and stand-in), as
@@ -216,7 +253,7 @@ fn push_units(out: &mut String, c: char) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, surrogate_of, write_string,
+        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, surrogate_of, widen, write_string,
     };
 
     #[test]
@@ -259,6 +296,25 @@ mod tests {
         assert!(has_lone_surrogate("{\"a\": \"\\ud800\"}"));
         assert!(!has_lone_surrogate("{\"a\": \"\\ud83d\\ude00\"}"));
         assert!(!has_lone_surrogate("{\"a\": \"x\"}"));
+        for (text, lone) in [
+            (r#"["\uDC00"]"#, true),
+            (r#"["\ud800\ud800\udc00"]"#, true),
+            (r#"["\ud800x"]"#, true),
+            (r#"["\ud800\u0041"]"#, true),
+            (r#"["\ud800\uDFFF"]"#, false),
+            (r#"["x\uD83D\uDE00y\ud800"]"#, true),
+            (r#"["\\ud800"]"#, false),
+            (r#"["\\\ud800"]"#, true),
+            (r#"["\ud80"]"#, false),
+            (r#"["\ud8zz"]"#, false),
+            (r#"["\ud800"#, true),
+            (r#"["\"#, false),
+            (r#"\ud800 "\u00e9\ud7ff\ue000""#, false),
+            ("[\"\u{e9}\\ud800\"]", true),
+        ] {
+            assert_eq!(has_lone_surrogate(text), lone, "{text}");
+            assert_eq!(widen(text).contains("\\ufffd"), lone, "{text}");
+        }
     }
 
     /// `serde_json::Error::classify` calls both a number out of range and a syntax error `Syntax`, so `parse` reads

@@ -3,12 +3,12 @@
 //! [`accepts`] only whether there is none. A part this port cannot judge is `Unjudged`: the command hands the call
 //! to Python.
 
-use super::chars::is_word;
 use super::code::without_code;
 use super::covered::Unjudged;
 use super::references;
 use super::section::Refused;
 use crate::py;
+use crate::py::chars::is_word;
 use crate::py::dates::iso_date;
 use crate::py::quote::unquote;
 use std::path::PathBuf;

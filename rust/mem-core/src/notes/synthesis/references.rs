@@ -5,9 +5,9 @@
 //! place in its sentence are kept too, for the fingerprint and the listing of `mem synthesis integrate --candidates`
 //! (`units.units`, `units.fingerprint`).
 
-use super::chars::{is_closer, is_word};
 use super::code::{fence_marker, next_fence, span_end};
 use crate::py;
+use crate::py::chars::{is_closer, is_word};
 use crate::py::quote::unquote;
 use std::collections::BTreeMap;
 

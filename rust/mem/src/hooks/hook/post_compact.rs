@@ -7,7 +7,7 @@
 //!
 //! Handed over before standard input is read (`needs_python`): Windows (its paths compare as Python's `PureWindowsPath`
 //! does, which this port does not). A current folder that is gone is answered after it (`hook::gone_folder`). After the read, an input Python reads differently
-//! (`OnlyPython` JSON, a project folder spelled differently, a character class only Python knows) is forwarded to
+//! (`OnlyPython` JSON, a project folder spelled differently) is forwarded to
 //! `mem-py` as a child with the bytes on its stdin, before anything is written.
 
 use super::payload;
@@ -38,7 +38,7 @@ pub(in crate::hooks) fn output_for_text(env: &Env, text: &str) -> Result<Vec<u8>
     let current = std::env::current_dir().unwrap_or_default();
     let cwd = payload::project_folder(payload.as_ref(), &current).ok_or(Forward)?;
     let data = payload.unwrap_or_default();
-    let text = compact_log::check(&data, env, &cwd, started, true).map_err(|_| Forward)?;
+    let text = compact_log::check(&data, env, &cwd, started, true);
     Ok(if text.is_empty() {
         Vec::new()
     } else {

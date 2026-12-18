@@ -21,8 +21,11 @@ fn digit(c: char) -> Option<u32> {
     code.checked_sub(ZEROS[at]).filter(|&offset| offset < 10)
 }
 
+/// The most digits `int(text)` reads (`sys.int_info.default_max_str_digits`); leading zeros count, underscores do not.
+const MAX_DIGITS: usize = 4300;
+
 /// The sign and the decimal digits of `int(text)`, without leading zeros (`"0"` for zero); `None` where Python raises
-/// `ValueError`.
+/// `ValueError`, also for more than [`MAX_DIGITS`] digits.
 fn parts(text: &str) -> Option<(bool, String)> {
     let text = super::strip_number(text);
     let (negative, body) = match text.strip_prefix('-') {
@@ -30,10 +33,14 @@ fn parts(text: &str) -> Option<(bool, String)> {
         None => (false, text.strip_prefix('+').unwrap_or(text)),
     };
     let mut digits = String::new();
-    let mut after_digit = false;
+    let (mut after_digit, mut seen) = (false, 0_usize);
     for c in body.chars() {
         match (digit(c), c) {
             (Some(d), _) => {
+                seen += 1;
+                if seen > MAX_DIGITS {
+                    return None;
+                }
                 if d != 0 || !digits.is_empty() {
                     digits.push(char::from_digit(d, 10).expect("a decimal digit"));
                 }
@@ -119,5 +126,21 @@ mod tests {
             assert_eq!(int_text(text).as_deref(), shown, "{text:?}");
         }
         assert_eq!(int(&past), Some(i128::MAX));
+    }
+
+    /// Python 3.12 refuses more than 4300 digits, leading zeros included and underscores not.
+    #[test]
+    fn it_refuses_more_digits_than_python_reads() {
+        let zeros = |n: usize| "0".repeat(n);
+        assert_eq!(int(&(zeros(4299) + "1")), Some(1));
+        assert_eq!(int(&(zeros(4300) + "1")), None);
+        assert_eq!(int(&(zeros(5000) + "1")), None);
+        assert_eq!(int(&zeros(4300)), Some(0));
+        assert_eq!(int(&zeros(4301)), None);
+        assert_eq!(int(&"\u{0663}".repeat(4301)), None);
+        assert_eq!(int(&(zeros(4300) + "_1")), None);
+        assert_eq!(int(&("0_".repeat(2200) + "1")), Some(1));
+        assert_eq!(int_text(&"1".repeat(4300)).map(|d| d.len()), Some(4300));
+        assert_eq!(int_text(&"1".repeat(4301)), None);
     }
 }

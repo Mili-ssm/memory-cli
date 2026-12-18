@@ -6,9 +6,8 @@
 //! gone (Python's `Path.cwd()` fails there and the hook prints its error). The Codex host is never planned native: its
 //! command may be the plugin launcher, which Python resolves.
 //!
-//! After the read, an input nested so deeply that Python's JSON reader may raise `RecursionError` (`MAY_RECURSE`
-//! brackets) is handed over after the read: `hook::hand_over` keeps the bytes and `main` runs `mem-py` with them on
-//! its standard input and the original argv.
+//! The input is searched as text, never parsed, so a deeply nested one gets the same answer as any other: Python's JSON
+//! reader raises `RecursionError` on it at a depth that differs by version, and the subagent then loses its hint.
 
 use mem_core::platform::WINDOWS;
 
@@ -20,19 +19,11 @@ const OWN_AGENTS: [&str; 5] = [
     "memory-status-checker",
 ];
 const AGENT_TYPE: &str = "\"agent_type\"";
-/// Python's default recursion limit is 1000; an input with this many opening brackets cannot be told apart from one
-/// that nests that deep, so Python reads it.
-const MAY_RECURSE: usize = 200;
 const TEXT: &str = "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"memory: a store holds past decisions, constraints and pitfalls the files miss. With a shell, search on an unexplained error or code, or a choice your brief leaves open: mem search \\\"<topic in English>\\\", then mem show <handle>. Skip what your brief states. [memory: ...] lines are experience, not fact. Never run mem remember. After any required format, add \\\"worth remembering: <what>\\\" only for a pitfall, constraint or decision a later session needs.\"}}\n";
 
 /// Whether the call goes to Python before standard input is read.
 pub(super) fn needs_python_here() -> bool {
     WINDOWS
-}
-
-/// Whether the input is too deeply nested for Python's JSON reader to be sure of.
-pub(super) fn may_recurse(raw: &[u8]) -> bool {
-    raw.iter().filter(|b| matches!(**b, b'[' | b'{')).count() >= MAY_RECURSE
 }
 
 /// The value of the first `"agent_type"\s*:\s*"([^"]*)"` of `text` (`re.ASCII`: the blanks are ASCII ones).
@@ -68,7 +59,7 @@ pub(super) fn output(text: &str) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TEXT, agent_type, is_own, may_recurse, output};
+    use super::{TEXT, agent_type, is_own, output};
 
     #[test]
     fn the_agent_type_is_the_first_complete_field_anywhere() {
@@ -113,8 +104,11 @@ mod tests {
     }
 
     #[test]
-    fn deep_nesting_goes_to_python() {
-        assert!(!may_recurse(br#"{"a": [1, {"b": 2}]}"#));
-        assert!(may_recurse("[".repeat(200).as_bytes()));
+    fn deep_nesting_is_text_like_any_other() {
+        let deep = format!(
+            "{{\"agent_type\": \"Plan\", \"a\": {}}}",
+            "[".repeat(100_000)
+        );
+        assert_eq!(output(&deep), TEXT.as_bytes());
     }
 }

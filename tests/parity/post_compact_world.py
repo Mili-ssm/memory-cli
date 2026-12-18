@@ -99,6 +99,12 @@ NATIVE = {
     "unicode-text": summary("résumé — café\nHANDOFF\ntask: 中\nplan: café.md"),
     "re-ignorecase-letters": summary("HANDOFF\ntaſk: a\nunverıfied: b\nplan: x.md"),  # ruff: ignore[ambiguous-unicode-character-string] - the characters are the case
     "word-letter-after-md": summary(block("plan.mdé")),
+    "unknown-word-class-after-md": summary(block("plan.mdא")),
+    "unknown-word-class-after-none": summary("not yet recorded: noneא\n"),
+    "vowel-sign-after-md": summary(block("plan.md\u093e")),
+    "vowel-sign-after-none": summary("not yet recorded: none\u093e\n"),
+    "nul-in-plan": summary(block("a\x00.md")),
+    "json-nan": {"compact_summary": "x", "n": float("nan")},
     "symbol-after-md": summary(block("plan.md— gone")),
     "no-summary": {"trigger": "auto"},
     "summary-not-text": {"compact_summary": 3},
@@ -118,21 +124,21 @@ PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "protocol-zeros": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "00"}}, True),
     "protocol-underscore": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "1_0"}}, True),
     "protocol-negative": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "-2"}}, True),
+    "protocol-too-many-digits": (
+        summary("x"),
+        {"env": {"MEM_REQUIRE_PROTOCOL": "0" * 5000 + "1"}},
+        True,
+    ),
     "bad-clock-pin": (
         summary("x"),
         {"env": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}},
         True,
     ),
 }
+# JSON text Python keeps and the reader cannot: the binary hands it to Python after standard input is read
+LONE_SURROGATE = {"compact_summary": "\ud800"}
 # a bad `--host` is Python's usage refusal, answered natively (`test_a_bad_host_is_refused_natively`)
 BAD_HOST = {
     "host-other": ("post-compact", "--host", "other"),
     "host-missing-value": ("post-compact", "--host"),
-}
-# What the binary hands to Python: `before` is true when it decides before standard input is read.
-DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
-    "unknown-word-class-after-md": (summary(block("plan.mdא")), {}, False),
-    "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
-    "nul-in-plan": (summary(block("a\x00.md")), {}, False),
-    "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
 }
