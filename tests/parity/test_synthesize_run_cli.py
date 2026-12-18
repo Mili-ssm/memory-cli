@@ -14,6 +14,7 @@ import os
 import shutil
 import signal
 import subprocess
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -603,3 +604,55 @@ def test_the_rust_driver_ends_its_session_on_each_signal(tmp_path, tools, name, 
         assert not any("after" in line for line in rs.history())
     finally:
         cleanup()
+
+
+def killed_midway(each: sw.World) -> tuple[Path, int]:
+    """A run of `each`'s version killed with its whole tree (what a hook's cleanup does, `taskkill /T /F` on Windows)
+    while its session sleeps: the run folder it left and the session's pid."""
+    each.fake.plan(default=SLEEPING)
+    driver = subprocess.Popen(
+        [
+            *each.command,
+            *("--topic", "demo", "--no-references", "--store", str(each.store)),
+            *("--claude", str(each.fake.binary)),
+        ],
+        env={**each.env, **({"MEM_IMPL": "python"} if each.impl == "py" else {})},
+        cwd=each.root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=os.name != "nt",
+    )
+    session = 0
+    try:
+        dw.wait_for(lambda: session_pid(each), "the session to start")
+        session = session_pid(each)
+    finally:
+        process_mode._kill_tree(driver)  # pyright: ignore[reportPrivateUsage]
+        driver.wait(timeout=dw.BOUND)
+    if os.name != "nt" and dw.alive(session):  # a session in a group of its own outlives the driver
+        os.kill(session, signal.SIGKILL)
+    (folder,) = each.state.glob("synthesize-*")
+    return folder, session
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"]
+)
+def test_a_run_killed_with_its_tree_by_one_version_is_finished_by_the_other(
+    tmp_path, tools, first, second
+):
+    """The state the two versions share: the run folder (one per run, named by its pid: the killed one is left as it
+    was and nothing collides), the done list (this run touches none) and the locks. The driver holds no run lock
+    (no `run.lock` is ever made) and no hook starts it; the only lock in play is the store's write lock, taken by the
+    `mem` children, which the killed tree must have freed, or the second run's writes would wait."""
+    world = sw.make(tmp_path / "cross", "py", tools)
+    old, _ = killed_midway(replace(world, impl=first))
+    left = {path.name: path.read_bytes() for path in old.rglob("*") if path.is_file()}
+    world.fake.count_file.unlink(missing_ok=True)
+    world.fake.plan(sw.writer(), sw.checker())
+    out = replace(world, impl=second).start("--topic", "demo")
+    assert out.code == 0 and (world.store / "syntheses" / "demo.md").is_file()
+    assert len(list(world.state.glob("synthesize-*"))) == 2
+    assert {path.name: path.read_bytes() for path in old.rglob("*") if path.is_file()} == left
+    assert not list(world.state.rglob("run.lock")) and not (world.state / sw.DONE_LIST).exists()
+    assert "mem-synthesize: after demo" in " ".join(world.history())
