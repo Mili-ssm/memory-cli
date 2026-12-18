@@ -310,7 +310,7 @@ def _store_with_odd_names(root: Path, chosen: bool) -> None:
 
 @pytest.mark.parametrize("query", ["alpha", "zzzz"], ids=["found", "no-passage"])
 def test_a_source_name_that_is_not_utf8_prints_as_python_prints_it(query, lone, tmp_path):
-    """The name's byte reaches standard output as it is; standard error spells it `\\udcff`."""
+    r"""The name's byte reaches standard output as it is; standard error spells it `\udcff` escaped."""
     root = tmp_path / "store"
     _store_with_odd_names(root, chosen=True)
     code, out, err, log = same(lone, root, tmp_path / "run", ["odd", query])

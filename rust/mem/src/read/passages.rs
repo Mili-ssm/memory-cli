@@ -216,11 +216,11 @@ fn stem(rel: &str) -> Option<String> {
         .split('/')
         .rfind(|part| !part.is_empty() && *part != ".")
         .unwrap_or("");
-    Some(match name.rfind('.') {
+    let stem = match name.rfind('.') {
         Some(dot) if dot > 0 && dot + 1 < name.len() => &name[..dot],
         _ => name,
-    })
-    .map(str::to_owned)
+    };
+    Some(stem.to_owned())
 }
 
 /// Text as a stream prints it when it holds the stand-in of an invalid byte (a name that is not UTF-8): standard

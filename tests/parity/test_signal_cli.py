@@ -389,7 +389,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
         None,
         {"raw": b'{"tool_name": "Agent", "tool_input": {"\xff": 1, "prompt": "x"}}'},
         False,
-        False,
     ),
     "bad-byte-after-a-backslash": (
         None,
@@ -434,7 +433,11 @@ ODD_INPUT: dict[str, tuple[Any, dict[str, Any], bool, bool]] = {
     "non-utf8-input": (None, {"raw": _agent_call(b"\xff")}, True, False),
     "non-utf8-in-a-printed-input": (
         None,
-        {"raw": _agent_call(STRONG_BRIEF.encode() + b" \xff\xe2\x82 ", b', "subagent_type": "a\xfe"')},
+        {
+            "raw": _agent_call(
+                STRONG_BRIEF.encode() + b" \xff\xe2\x82 ", b', "subagent_type": "a\xfe"'
+            )
+        },
         True,
         True,
     ),
@@ -485,7 +488,9 @@ def test_input_python_reads_with_odd_characters_is_native(case, commands, tmp_pa
 
 @POSIX
 def test_a_lone_surrogate_is_printed_and_logged_as_python_prints_it(commands, tmp_path):
-    _, out, _, files = native(commands, tmp_path, None, **ODD_INPUT["non-utf8-in-a-printed-input"][1])
+    _, out, _, files = native(
+        commands, tmp_path, None, **ODD_INPUT["non-utf8-in-a-printed-input"][1]
+    )
     prompt = json.loads(out)["hookSpecificOutput"]["updatedInput"]
     assert prompt["prompt"].startswith(STRONG_BRIEF + " \udcff\udce2\udc82 \n\n[memory]")
     assert prompt["subagent_type"] == "a\udcfe"

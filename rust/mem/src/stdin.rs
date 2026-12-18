@@ -191,23 +191,24 @@ pub(crate) fn lossy(points: &[u32]) -> String {
 pub(crate) fn json_text(points: &[u32]) -> Option<String> {
     let mut out = String::with_capacity(points.len());
     for &point in points {
-        match char::from_u32(point) {
-            Some(c) => out.push(c),
-            None => {
-                let slashes = out.len() - out.trim_end_matches('\\').len();
-                if slashes % 2 == 1 {
-                    return None;
-                }
-                let _ = write!(out, "\\u{point:04x}");
-            }
+        if let Some(c) = char::from_u32(point) {
+            out.push(c);
+            continue;
         }
+        let slashes = out.len() - out.trim_end_matches('\\').len();
+        if slashes % 2 == 1 {
+            return None;
+        }
+        let _ = write!(out, "\\u{point:04x}");
     }
     Some(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Errors, Held, errors, json_text, python_text, stream_held};
+    use super::{Errors, errors, json_text, python_text};
+    #[cfg(unix)]
+    use super::{Held, stream_held};
     use mem_core::config::Env;
 
     fn env(pairs: &[(&str, &str)]) -> Env {
