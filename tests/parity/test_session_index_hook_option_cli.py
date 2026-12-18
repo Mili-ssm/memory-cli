@@ -337,9 +337,15 @@ def test_the_plugin_root_record_is_kept_when_current(commands, shared, tmp_path)
 HANDED_OVER = {
     "invalid-utf8": b'{"source": "a\xffb"}',
     "lone-surrogate": b'{"source": "\\ud800"}',
-    "cwd-trailing-slash": None,  # filled in by the test: the project folder and a slash
-    "cwd-dot": None,
 }
+
+
+@ON_POSIX
+@pytest.mark.parametrize("suffix", ["/", "/.", "//./"], ids=["trailing-slash", "dot", "doubled"])
+def test_a_folder_python_spells_another_way_is_the_same_project(suffix, commands, shared, tmp_path):
+    stdin = json.dumps({"cwd": f"{shared.project}{suffix}", "source": "x"}).encode()
+    out = native(commands, shared, tmp_path, stdin, "--hook")
+    assert len(log_lines(out)) == 1
 
 
 @ON_POSIX
@@ -348,9 +354,6 @@ def test_an_input_python_reads_another_way_goes_to_python_with_its_bytes(
     name, commands, shared, tmp_path
 ):
     stdin = HANDED_OVER[name]
-    if stdin is None:
-        suffix = "/" if name == "cwd-trailing-slash" else "/."
-        stdin = json.dumps({"cwd": f"{shared.project}{suffix}", "source": name}).encode()
     out = handed_over(commands, shared, tmp_path, stdin, "--hook")
     assert out[0] == 0
     assert len(log_lines(out)) == 1

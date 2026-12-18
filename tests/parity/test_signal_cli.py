@@ -104,6 +104,14 @@ HOOKS: dict[str, Any] = {
     "cwd-is-missing": {k: v for k, v in hook_input(STRONG_BRIEF).items() if k != "cwd"},
     "cwd-is-not-a-folder": hook_input(STRONG_BRIEF, cwd="/no/such/folder/here"),
     "payload-is-a-list": [1, 2],
+    "cwd-with-a-trailing-slash": hook_input(STRONG_BRIEF, cwd="<proj>/"),
+    "cwd-with-a-dot": hook_input(STRONG_BRIEF, cwd="<proj>/./sub"),
+    "unknown-word-class-beside-handle": hook_input(
+        "vault watch zone yield \N{HEBREW LETTER ALEF}named-already"
+    ),
+    "unknown-word-class-after-handle": hook_input(
+        "vault watch zone yield named-already\N{HEBREW LETTER ALEF}"
+    ),
 }
 RAW_HOOKS = {
     "empty": b"",
@@ -377,18 +385,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "equals-form": (HOOKS["strong-and-possible"], {"args": ("signal", "--hook=1")}, True),
     "double-dash": (HOOKS["strong-and-possible"], {"args": ("signal", "--")}, True),
     "root-is-an-option": (HOOKS["strong-and-possible"], {"args": ("--root", "-x", *HOOK)}, True),
-    "cwd-with-a-trailing-slash": (hook_input(STRONG_BRIEF, cwd="<proj>/"), {}, False),
-    "cwd-with-a-dot": (hook_input(STRONG_BRIEF, cwd="<proj>/./sub"), {}, False),
-    "unknown-word-class-beside-handle": (
-        hook_input("vault watch zone yield \N{HEBREW LETTER ALEF}named-already"),
-        {},
-        False,
-    ),
-    "unknown-word-class-after-handle": (
-        hook_input("vault watch zone yield named-already\N{HEBREW LETTER ALEF}"),
-        {},
-        False,
-    ),
     "lone-surrogate-in-the-prompt": (
         None,
         {"raw": b'{"tool_name": "Agent", "tool_input": {"prompt": "\\ud800"}}'},
