@@ -1,0 +1,247 @@
+"""A process-level world for the Python background drivers and their Rust ports: a store, a fake `claude`, the
+environment, one run of a driver as a process (Python's entry or the Rust binary), and what is compared (exit code,
+streams, the state folder with its run folders, status and log files, the store and the calls the fake recorded).
+What belongs to one driver (its records, its state files, its arguments) stays with that driver's tests
+(`settle_world.py`); a later pipeline extends this module only with what two drivers share.
+
+No monkeypatch reaches a Rust process, so the two sides see the same real clock and differ only where a run writes the
+time: the run folder's name (`<stamp>-<pid>`), the clock prefix of a log line, `started`, `finished` and `at` of the
+status, `last_apply` of the settle state. `snapshot` masks exactly those and nothing else. Paths are rewritten to
+`<STATE>` and `<ROOT>` because each world lives in its own folder (and a state folder is named after a hash of
+the store path).
+
+The Rust binary sits in a small install of its own (`mem`, the driver binaries and the `mem-py` launcher of this
+environment; on Windows in the `Scripts` folder of a venv, where the binary looks for the interpreter), and every
+Python start of that install is logged by a `sitecustomize` on `PYTHONPATH`. `python_drivers` tells whether a
+driver itself ran in Python, and `native_drivers` whether the Rust binary was started: a test that claims a Rust run
+asserts both, because a binary that handed the run to Python would make the parity vacuous."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sysconfig
+import venv
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+
+import memory_cli
+from memory_cli.core import resources
+from parity.write_cli_world import place_launcher
+from support import process_mode
+from support.executables import WINDOWS
+from support.isolation import child_basics
+
+if TYPE_CHECKING:
+    from support.fakes.claude import FakeClaude
+
+HOOK = (
+    "import json, os, sys\n"
+    "log = os.environ.get('MEM_TEST_START_LOG')\n"
+    "if log:\n"
+    "    with open(log, 'a', encoding='utf-8') as f:\n"
+    "        f.write(json.dumps(sys.orig_argv[1:]) + '\\n')\n"
+)
+TIMEOUT = 180
+STAMP = re.compile(r"\d{8}-\d{6}-\d+")
+TEMP = re.compile(r"\.[A-Za-z0-9_]{6,8}\.tmp")  # the random name of a temporary file
+CLOCK = re.compile(r"(?m)^\d\d:\d\d:\d\d ")
+TIMES = re.compile(r'"(started|finished|at|last_apply)": [0-9][0-9.e+-]*|"t": "[0-9TZ:-]+"')
+IMPLS = ("py", "rs")
+LAUNCHER = "mem-py.exe" if WINDOWS else "mem-py"
+
+
+class Outcome(NamedTuple):
+    code: int
+    out: str
+    err: str
+
+
+@dataclass
+class Install:
+    """The binaries of the Rust side and the folder whose `sitecustomize` logs every Python start."""
+
+    bin: Path
+    hook: Path
+    python_log: Path | None = None
+
+    def binary(self, entry: str) -> Path:
+        return self.bin / (f"{entry}.exe" if WINDOWS else entry)
+
+
+def install(folder: Path, entries: tuple[str, ...] = ("mem-settle",)) -> Install:
+    """`mem`, the driver binaries named in `entries` and the launcher, laid out as an install has them."""
+    found = process_mode._rust_binaries()
+    launcher = Path(sysconfig.get_path("scripts")) / LAUNCHER
+    if not launcher.is_file():
+        raise RuntimeError(f"the launcher {launcher} is not installed in this environment")
+    bin_dir = scripts_folder(folder)
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("mem", *entries):
+        shutil.copy2(found[name], bin_dir / found[name].name)
+    place_launcher(bin_dir, launcher)
+    hook = folder / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(HOOK, encoding="utf-8", newline="\n")
+    return Install(bin_dir, hook)
+
+
+def scripts_folder(folder: Path) -> Path:
+    """Where the binaries go. Windows: the `Scripts` folder of a venv whose only `.pth` is plain (the outer
+    environment's packages and the engine's source), the shape in which the binary reads the interpreter and the
+    package off the launcher (`rust/mem/src/installation.rs`: `venv_python`, `pth_entries`)."""
+    if not WINDOWS:
+        return folder / "bin"
+    root = folder / "venv"
+    venv.EnvBuilder(with_pip=False, symlinks=False).create(root)
+    where = {"base": str(root), "platbase": str(root)}
+    site = Path(sysconfig.get_path("purelib", scheme="venv", vars=where))
+    outer = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib")}
+    engine = Path(memory_cli.__file__).resolve().parents[1]
+    (site / "_driver_world.pth").write_text(
+        "\n".join([*sorted(outer), str(engine)]) + "\n", encoding="utf-8"
+    )
+    return root / "Scripts"
+
+
+@dataclass
+class World:
+    """One side (`impl`: `py`, `rs`, or `mode`, which follows the harness's routing) of a store and a driver."""
+
+    root: Path
+    impl: str
+    entry: str
+    tools: Install | None
+    store: Path
+    state: Path
+    fake: FakeClaude
+    env: dict[str, str]
+    commands: list[list[str]] = field(default_factory=list)
+
+    @property
+    def starts(self) -> list[list[str]]:
+        """The Python starts of this world (the engine's and the fake `claude`'s), one argv each."""
+        log = self.root / "starts.log"
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    @property
+    def python_drivers(self) -> list[list[str]]:
+        """The Python starts of the driver itself (a `mem` child may run in Python: that is no driver)."""
+        return [start for start in self.starts if self.entry in start]
+
+    @property
+    def native_drivers(self) -> list[list[str]]:
+        """The runs this world started with the Rust binary of its install."""
+        if self.tools is None:
+            return []
+        binary = str(self.tools.binary(self.entry))
+        return [command for command in self.commands if command[0] == binary]
+
+    @property
+    def deferred_to_python(self) -> bool:
+        """The driver itself was started in Python."""
+        return bool(self.python_drivers)
+
+    @property
+    def command(self) -> list[str]:
+        if self.impl == "mode":
+            return process_mode.mem_command(self.entry)
+        if self.impl == "py" or self.tools is None:
+            return resources.mem_command(self.entry)
+        return [str(self.tools.binary(self.entry))]
+
+    def run(self, *args: str, env: dict[str, str] | None = None) -> Outcome:
+        extra = {"MEM_IMPL": "python"} if self.impl == "py" else {}
+        command = [*self.command, *args]
+        self.commands.append(command)
+        done = subprocess.run(
+            command,
+            env={**self.env, **extra, **(env or {})},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=TIMEOUT,
+            cwd=self.root,
+        )
+        return Outcome(done.returncode, done.stdout, done.stderr)
+
+
+def ran_natively(world: World) -> bool:
+    """The world started the Rust binary of its install and no Python driver: what a flip must prove."""
+    return bool(world.native_drivers) and not world.python_drivers
+
+
+def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str, str]:
+    """The whole environment of a driver run: nothing of the caller's, a home and a data folder in `root`, the fake
+    `claude` and, with `tools`, the log of every Python start."""
+    env = {
+        **child_basics(),
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(root / "home"),
+        "MEM_DATA": str(root / "data"),
+        "XDG_CONFIG_HOME": str(root / "cfg"),
+        "TZ": "UTC",
+        "FAKE_CLAUDE_PLAN": str(fake.plan_file),
+        "FAKE_CLAUDE_COUNT": str(fake.count_file),
+        "FAKE_CLAUDE_LOG": str(fake.log_file),
+    }
+    if tools is not None:
+        env |= {"PYTHONPATH": str(tools.hook), "MEM_TEST_START_LOG": str(root / "starts.log")}
+    return env
+
+
+def norm(world: World, text: str) -> str:
+    text = text.replace(str(world.state), "<STATE>").replace(str(world.root), "<ROOT>")
+    return TEMP.sub(".<rand>.tmp", CLOCK.sub("<T> ", STAMP.sub("<RUN>", text)))
+
+
+def masked(world: World, data: bytes) -> str:
+    shown = norm(world, data.decode("latin-1"))
+    return TIMES.sub(lambda m: f'"{m.group(1) or "t"}": <t>', shown)
+
+
+def tree(world: World, folder: Path) -> dict[str, tuple[str, int | None, str | None]]:
+    """Every entry under `folder`: kind, POSIX permission bits and masked content, by masked relative path."""
+    out: dict[str, tuple[str, int | None, str | None]] = {}
+    if not folder.exists():
+        return out
+    for path in [folder, *sorted(folder.rglob("*"))]:
+        info = path.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        name = STAMP.sub("<RUN>", path.relative_to(folder).as_posix())
+        if path.is_symlink():
+            out[name] = ("link", None, norm(world, os.readlink(path)))
+        elif path.is_dir():
+            out[name] = ("dir", mode, None)
+        else:
+            out[name] = ("file", mode, masked(world, path.read_bytes()))
+    return out
+
+
+def calls(world: World) -> list[dict]:
+    """What the fake `claude` recorded, with the world's paths and the run folder's name masked."""
+    found = []
+    for call in world.fake.calls:
+        call["env"].pop("MEM_IMPL", None)
+        found.append(json.loads(norm(world, json.dumps(call))))
+    return found
+
+
+def snapshot(world: World, outcome: Outcome | None = None) -> dict:
+    """The outcome of a call, the state folder (every run folder), the store and the fake's calls."""
+    shown = None
+    if outcome is not None:
+        shown = (outcome.code, norm(world, outcome.out), norm(world, outcome.err))
+    return {
+        "outcome": shown,
+        "state": tree(world, world.state),
+        "store": tree(world, world.store),
+        "calls": calls(world),
+    }
