@@ -78,8 +78,13 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
     if split.head().contains('\r') {
         return Err("a lone carriage return in the frontmatter");
     }
-    let meta =
-        yaml::load(&split.head(), Profile::Safe).map_err(|_| "a frontmatter Python refuses")?;
+    // `except yaml.YAMLError: meta = None`: a refused frontmatter is the same message as an untitled one. A tag
+    // PyYAML builds a value from and this loader does not is no refusal in Python: that call is Python's.
+    let meta = match yaml::load(&split.head(), Profile::Safe) {
+        Ok(meta) => meta,
+        Err(error) if error.is_tag_pyyaml_builds() => return Err("a frontmatter Python builds"),
+        Err(_) => Value::Null,
+    };
     let titled = matches!(&meta, Value::Map(pairs)
         if pairs.iter().any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")));
     if !titled {
