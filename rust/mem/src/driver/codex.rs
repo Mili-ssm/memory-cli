@@ -1,7 +1,7 @@
 //! A session on Codex (`codex_session` and `codex_pass.ask`): a session through `codex exec`, with the run folder as
 //! its whole sandbox and its home.
 
-use mem_core::files::io_error;
+use mem_core::files::{io_error, spawn_error};
 use mem_core::py::PyError;
 use mem_core::runner::{self, NO_CODEX, auth, parse_codex};
 use std::collections::HashMap;
@@ -43,7 +43,7 @@ pub(crate) fn ask(
             .map_err(|error| io_error(&link, &error))
             .and_then(|env| {
                 runner::run_codex(&cmd, &session.prompt, work, &env, timeout, &Instant::now)
-                    .map_err(|error| io_error(Path::new(&codex), &error))
+                    .map_err(|error| spawn_error(Path::new(&codex), &error))
             });
         // a refreshed token must not be lost, success or not; no credential copy outlives the run
         let _synced = auth::sync_auth(process, work);

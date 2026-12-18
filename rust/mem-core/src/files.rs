@@ -58,6 +58,7 @@ impl std::fmt::Display for LinkRefused {
 
 impl std::error::Error for LinkRefused {}
 
+#[must_use]
 pub fn io_error(path: &Path, error: &std::io::Error) -> PyError {
     if error
         .get_ref()
@@ -68,6 +69,36 @@ pub fn io_error(path: &Path, error: &std::io::Error) -> PyError {
         repr_str(&mut message, &path.to_string_lossy());
         return PyError::new("OSError", message);
     }
+    let (name, mut message) = error_head(error);
+    message.push_str(": ");
+    repr_str(&mut message, &path.to_string_lossy());
+    PyError::new(name, message)
+}
+
+/// The `OSError` of a process that cannot start, as the platform's Python words it: `Popen` names no file on
+/// Windows, where `CreateProcess` fails with `[WinError N] text` (a program `std` does not find has no code at all,
+/// which is the `ERROR_FILE_NOT_FOUND` of the call); everywhere else it is [`io_error`] of the program.
+#[must_use]
+pub fn spawn_error(program: &Path, error: &std::io::Error) -> PyError {
+    spawn_error_on(cfg!(windows), program, error)
+}
+
+fn spawn_error_on(windows: bool, program: &Path, error: &std::io::Error) -> PyError {
+    let code = error.raw_os_error().or_else(|| {
+        (error.kind() == std::io::ErrorKind::NotFound).then_some(2) // ERROR_FILE_NOT_FOUND
+    });
+    match code {
+        Some(code) if windows => {
+            let coded = Win32Error::wrap(std::io::Error::from_raw_os_error(code));
+            let (name, message) = error_head(&coded);
+            PyError::new(name, message)
+        }
+        _ => io_error(program, error),
+    }
+}
+
+/// The class and the `[Errno N] text` (`[WinError N] text` for a [`Win32Error`]) of an I/O error, before the path.
+fn error_head(error: &std::io::Error) -> (&'static str, String) {
     let name = match error.kind() {
         std::io::ErrorKind::NotFound => "FileNotFoundError",
         std::io::ErrorKind::PermissionDenied => "PermissionError",
@@ -96,9 +127,7 @@ pub fn io_error(path: &Path, error: &std::io::Error) -> PyError {
                 .len(),
         );
     }
-    let mut message = format!("[{tag} {errno}] {text}: ");
-    repr_str(&mut message, &path.to_string_lossy());
-    PyError::new(name, message)
+    (name, format!("[{tag} {errno}] {text}"))
 }
 
 /// Python's text of the `OSError` a failed replace raises (`[Errno 36] File name too long: '<temporary file>'`),
@@ -547,6 +576,35 @@ mod tests {
             io_error(path, &denied()).message,
             "[Errno 13] Permission denied: 'x'"
         );
+    }
+
+    /// `Popen` on Windows fails with `[WinError N] text` and no file name; `std` gives a program it does not find
+    /// no code at all. Anywhere else the program is named, as `open` names it.
+    #[test]
+    fn a_failed_start_is_worded_as_the_platform_python_words_it() {
+        use super::spawn_error_on;
+        let program = Path::new("nope");
+        let bare = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let coded = std::io::Error::from_raw_os_error(2);
+        for error in [&bare, &coded] {
+            let windows = spawn_error_on(true, program, error);
+            assert_eq!(windows.name, "FileNotFoundError");
+            assert!(
+                windows.message.starts_with("[WinError 2] "),
+                "{}",
+                windows.message
+            );
+            assert!(!windows.message.contains("nope"), "{}", windows.message);
+        }
+        if cfg!(windows) {
+            assert_eq!(
+                spawn_error_on(true, program, &bare).message,
+                "[WinError 2] The system cannot find the file specified"
+            );
+        }
+        let other = spawn_error_on(false, program, &coded);
+        assert!(other.message.starts_with("[Errno 2] "), "{}", other.message);
+        assert!(other.message.ends_with(": 'nope'"), "{}", other.message);
     }
 
     /// Python's walk: links followed (relative, absolute, `..` after a link climbs from its target), other names
