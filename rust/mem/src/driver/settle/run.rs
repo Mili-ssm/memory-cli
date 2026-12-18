@@ -4,7 +4,7 @@
 
 use super::plan::RunPlan;
 use super::verdicts;
-use crate::driver::jobs::{self, cut};
+use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::{Mem, problem};
 use crate::driver::session::{self, answer_line, python_bool};
 use crate::driver::{Step, codex, os};
@@ -316,7 +316,7 @@ pub(super) fn due_check(plan: &RunPlan) -> Step<(bool, String)> {
             false,
             format!(
                 "mem settle due failed: {}",
-                cut(py::strip(if done.stderr.is_empty() {
+                truncate_failure(py::strip(if done.stderr.is_empty() {
                     &done.stdout
                 } else {
                     &done.stderr
@@ -465,8 +465,10 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
     };
     let mut out = Outcome::default();
     if let Err(error) = attempt(plan, &mut out) {
-        out.failures
-            .push(cut(&format!("{}: {}", error.name, error.message)));
+        out.failures.push(truncate_failure(&format!(
+            "{}: {}",
+            error.name, error.message
+        )));
         let _ = finish(plan, &out);
     }
     locks::release(lock);

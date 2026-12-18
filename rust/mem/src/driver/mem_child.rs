@@ -1,7 +1,7 @@
 //! The `mem` calls of a run (`mem_child.mem`): the sibling `mem` binary with the store as its working folder,
 //! again while it exits busy on the write lock.
 
-use super::jobs::cut;
+use super::jobs::truncate_failure;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
@@ -63,5 +63,5 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
     } else {
         &done.stderr
     };
-    format!("{what} failed: {}", cut(py::strip(said)))
+    format!("{what} failed: {}", truncate_failure(py::strip(said)))
 }
