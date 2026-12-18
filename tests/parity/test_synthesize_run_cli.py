@@ -57,6 +57,15 @@ def assert_same(py_snap: dict, rs_snap: dict, same_err: bool) -> None:
         assert py_part == rs_part, (part, py_part, rs_part)
 
 
+def assert_answered_by_rust(py: sw.World, rs: sw.World) -> None:
+    """The Rust binary answered the Rust world and no Python driver ran in it, while the Python world did start its
+    Python driver: the log of Python starts works, so an empty one in the Rust world means no hand-over."""
+    assert py.python_drivers, "the log of Python starts shows no Python driver in the Python world"
+    assert rs.native_drivers and not rs.deferred_to_python
+    if rs.fake.calls:  # a session of the fake `claude` is a logged Python start: the full proof
+        assert dw.ran_natively(rs)
+
+
 def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     tmp_path: Path,
     tools: dw.Install,
@@ -79,8 +88,30 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
         outs.append(each.start(*args, env=env(each) if callable(env) else env))
     py_snap, rs_snap = sw.snapshot(py, outs[0]), sw.snapshot(rs, outs[1])
     assert_same(py_snap, rs_snap, same_err)
-    assert rs.native_drivers and not rs.deferred_to_python
+    assert_answered_by_rust(py, rs)
     return Pair(py, rs, outs[0], outs[1], rs_snap)
+
+
+def compare_run(
+    tmp_path: Path,
+    tools: dw.Install,
+    args: Callable[[sw.World], Sequence[str]],
+    said: tuple[str, ...],
+    *,
+    same_err: bool = True,
+) -> Pair:
+    """A refused start on two worlds: the same exit code, the same stdout, `said` on both stderr (the same text,
+    unless `same_err` is false, where Python prints its own usage), nothing written, and the Rust binary answered."""
+    py, rs = sw.both(tmp_path, tools)
+    outs = [each.run(*args(each)) for each in (py, rs)]
+    assert outs[0].code == outs[1].code == 2 and outs[0].out == outs[1].out == ""
+    assert all(text in out.err for text in said for out in outs)
+    if same_err:
+        masked = [o.err.replace(str(each.root), "<root>") for o, each in zip(outs, (py, rs), strict=True)]
+        assert masked[0] == masked[1]
+    assert not list(rs.state.glob("synthesize-*")) and rs.fake.calls == []
+    assert_answered_by_rust(py, rs)
+    return Pair(py, rs, outs[0], outs[1], {})
 
 
 def table_rows(pair: Pair) -> list[list[str]]:
@@ -228,6 +259,66 @@ def test_a_failing_writer_fails_its_topic_and_the_run_goes_on(tmp_path, tools, n
     assert pair.rs_out.code == 1
 
 
+@pytest.mark.parametrize("name", ["error-result", "no-result", "exit"])
+def test_a_checker_that_fails_or_gives_no_result_fails_the_topic(tmp_path, tools, name):
+    step = FAILING[name][0]
+    pair = compare(tmp_path, tools, "--topic", "demo", steps=[sw.writer(), step], default=step)
+    assert pair.rs_out.code == 1 and len(pair.rs.fake.calls) >= 2
+    assert table_rows(pair)[0][-1] != "ok"
+
+
+@pytest.mark.parametrize("where", ["file-absolute", "file-home", "variable"])
+def test_the_global_memories_folder_is_readable_by_the_sessions(tmp_path, tools, where):
+    """`MEM_MEMORIES` is taken out of the session's environment, which `session_roots` reads: only the `memories`
+    config file (a path, or `~/` under `HOME`) adds a folder to the read rules."""
+    named = {"file-absolute": "{root}/global", "file-home": "~/global-memories"}.get(where, "")
+
+    def configure(each: sw.World) -> None:
+        if named:
+            folder = each.root / "cfg" / "agent-memory"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "memories").write_text(named.format(root=each.root) + "\n", encoding="utf-8")
+
+    pair = compare(
+        tmp_path,
+        tools,
+        "--topic",
+        "demo",
+        steps=[sw.writer(), sw.checker()],
+        setup=configure,
+        env=lambda each: {"MEM_MEMORIES": str(each.root / "ignored")} if where == "variable" else {},
+    )
+    rules = [arg for arg in pair.rs.fake.argvs[0] if arg.startswith("Read(")]
+    folder = pair.rs.root / ("global" if where == "file-absolute" else "home/global-memories")
+    assert any(rule.endswith(f"{folder.name}/**)") for rule in rules) == bool(named), rules
+    assert not any("ignored" in rule for rule in rules)
+
+
+USAGE = {
+    "families": {
+        "claude-haiku-4-5": {"costUSD": 0.01},
+        "CLAUDE-HAIKU-x": {"costUSD": "0.5"},
+        "claude-opus-4": {"costUSD": None},
+        "unknown-model": {},
+    },
+    "not-an-object": {"claude-haiku-4-5": 5},
+    "bad-cost": {"claude-haiku-4-5": {"costUSD": "much"}},
+}
+
+
+@pytest.mark.parametrize("name", USAGE)
+def test_the_cost_by_model_family_reads_the_usage_the_session_reports(tmp_path, tools, name):
+    pair = compare(
+        tmp_path,
+        tools,
+        "--topic",
+        "demo",
+        steps=[sw.writer(usage=USAGE[name]), sw.checker()],
+    )
+    assert (pair.rs_out.code == 0) == (name == "families")
+    assert (name == "families") == ("failed" not in table_rows(pair)[0][-1])
+
+
 def test_a_session_without_a_cost_stops_every_later_topic(tmp_path, tools):
     pair = compare(tmp_path, tools, "--topic", "one", "--topic", "two", default={"silent": True})
     assert len(pair.rs.fake.calls) == 1 and "not started: budget" in pair.rs_out.out
@@ -344,20 +435,21 @@ def test_a_codex_runner_is_refused_before_anything_is_written(tmp_path, tools):
 
 
 def test_a_store_that_is_no_store_is_refused(tmp_path, tools):
-    py, rs = sw.both(tmp_path, tools)
-    outs = [each.run("--topic", "a", "--store", str(each.root / "nowhere")) for each in (py, rs)]
-    assert [o.code for o in outs] == [2, 2]
-    assert "no writable store at" in outs[1].err and "no writable store at" in outs[0].err
+    compare_run(
+        tmp_path,
+        tools,
+        lambda each: ("--topic", "a", "--store", str(each.root / "nowhere")),
+        ("no writable store at",),
+    )
 
 
 def test_a_run_needs_a_claude_binary(tmp_path, tools):
-    py, rs = sw.both(tmp_path, tools)
-    outs = [
-        each.run("--topic", "a", "--no-references", "--store", str(each.store), "--claude", "")
-        for each in (py, rs)
-    ]
-    assert [o.code for o in outs] == [2, 2] and "no claude binary" in outs[1].err
-    assert not list(rs.state.glob("synthesize-*"))
+    compare_run(
+        tmp_path,
+        tools,
+        lambda each: ("--topic", "a", "--no-references", "--store", str(each.store), "--claude", ""),
+        ("no claude binary",),
+    )
 
 
 @pytest.mark.parametrize(
@@ -380,6 +472,20 @@ def test_what_this_half_does_not_serve_is_refused_and_writes_nothing(tmp_path, t
 
 
 def test_a_conflicting_form_is_a_usage_error(tmp_path, tools):
-    py, rs = sw.both(tmp_path, tools)
-    outs = [each.run("--backfill", "--topic", "a") for each in (py, rs)]
-    assert [o.code for o in outs] == [2, 2] and "--backfill takes synthesis handles" in outs[1].err
+    compare_run(
+        tmp_path,
+        tools,
+        lambda _: ("--backfill", "--topic", "a"),
+        ("--backfill takes synthesis handles",),
+        same_err=False,
+    )
+
+
+def test_a_budget_that_is_no_number_is_a_usage_error(tmp_path, tools):
+    compare_run(
+        tmp_path,
+        tools,
+        lambda each: ("--topic", "a", "--budget", "x", "--store", str(each.store)),
+        ("--budget", "'x'"),
+        same_err=False,
+    )
