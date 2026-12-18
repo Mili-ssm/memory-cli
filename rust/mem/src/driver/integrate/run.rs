@@ -125,6 +125,34 @@ fn placeholders(text: &str) -> Vec<String> {
     found
 }
 
+/// `sp.brief(name, briefs=INTEGRATE_BRIEFS, INPUT_FILE=...)`.
+///
+/// # Errors
+/// The brief cannot be read, or a placeholder is left (Python's `AssertionError`).
+pub(super) fn brief_text(package: &Package, name: &str, input: &Path) -> Step<String> {
+    let embedded = if name == "place" {
+        PLACE_BRIEF
+    } else {
+        CHECK_BRIEF
+    };
+    let text = match package {
+        Package::At(folder) => {
+            let path = folder.join(BRIEFS_PATH).join(format!("{name}-brief.md"));
+            fs::read_to_string(&path).map_err(os(&path))?
+        }
+        Package::Absent => embedded.to_owned(),
+    };
+    let text = py::universal_newlines(&text).replace("{INPUT_FILE}", &input.to_string_lossy());
+    let left = placeholders(&text);
+    if left.is_empty() {
+        return Ok(text);
+    }
+    Err(PyError::new(
+        "AssertionError",
+        format!("{name}-brief.md has unfilled placeholders: {left:?}"),
+    ))
+}
+
 impl Run<'_> {
     fn root(&self) -> &Path {
         &self.job.root
@@ -132,31 +160,6 @@ impl Run<'_> {
 
     fn cost(&self) -> f64 {
         self.job.record.cost_usd()
-    }
-
-    /// `sp.brief(name, briefs=INTEGRATE_BRIEFS, INPUT_FILE=...)`.
-    fn brief(&self, name: &str, input: &Path) -> Step<String> {
-        let embedded = if name == "place" {
-            PLACE_BRIEF
-        } else {
-            CHECK_BRIEF
-        };
-        let text = match self.package {
-            Package::At(folder) => {
-                let path = folder.join(BRIEFS_PATH).join(format!("{name}-brief.md"));
-                fs::read_to_string(&path).map_err(os(&path))?
-            }
-            Package::Absent => embedded.to_owned(),
-        };
-        let text = py::universal_newlines(&text).replace("{INPUT_FILE}", &input.to_string_lossy());
-        let left = placeholders(&text);
-        if left.is_empty() {
-            return Ok(text);
-        }
-        Err(PyError::new(
-            "AssertionError",
-            format!("{name}-brief.md has unfilled placeholders: {left:?}"),
-        ))
     }
 
     /// `Job.ask`: session `name` over `data` written to `work`; (answer, cost), or `None` with a failure recorded.
@@ -179,7 +182,7 @@ impl Run<'_> {
         let settings = self.root().join("settings.json");
         let hooks = PyValue::Dict(vec![("disableAllHooks".to_owned(), PyValue::Bool(true))]);
         fs::write(&settings, jobs::dumps(&hooks).as_bytes()).map_err(os(&settings))?;
-        let brief = self.brief(name, &input_file)?;
+        let brief = brief_text(self.package, name, &input_file)?;
         let started = Instant::now();
         let remaining = self.budget - self.cost();
         let spec = session_spec(self.claude, work, &brief, &settings, remaining);
