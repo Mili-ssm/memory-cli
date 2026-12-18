@@ -220,7 +220,10 @@ fn markup_start(text: &str) -> Option<usize> {
 /// Python resumes by recursion and fails with `RecursionError` past about a thousand such elements; this loop has no
 /// limit and reads each byte of the page a bounded number of times: it resumes at an offset, and it tells the next
 /// parse which raw text elements have no end tag in what is left, so none searches the rest again.
-pub(super) fn html_text(markup: &str, drop_chrome: bool) -> String {
+/// `html_text(markup, drop_chrome=...)`: the text a reader of the page sees; `drop_chrome` also drops the page
+/// furniture (the stored source text asks for it, the research quote check does not).
+#[must_use]
+pub fn html_text(markup: &str, drop_chrome: bool) -> String {
     let mut out = String::new();
     let mut from = 0;
     let mut unclosed: Vec<String> = Vec::new();
