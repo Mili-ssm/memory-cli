@@ -33,6 +33,10 @@ pub(crate) fn make_dir(path: &Path) -> Step<()> {
 
 /// `path.mkdir(mode=0o700)`: the folder is private to its owner (the mode does nothing on Windows).
 pub(crate) fn make_private_dir(path: &Path) -> Step<()> {
+    #[cfg_attr(
+        not(unix),
+        allow(unused_mut, reason = "only the Unix body sets the mode")
+    )]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, PRIVATE_MODE);
