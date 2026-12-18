@@ -58,11 +58,27 @@ impl Terms {
 /// The list of the config folder of `env`, read once per run.
 #[must_use]
 pub fn load_terms(env: &Env) -> Terms {
+    // `Env::get` reads a variable that is not UTF-8 as unset, which would send the lookup to another folder (or to
+    // none): where the list lives is then unknown, so nothing may go out
+    if ["HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA"]
+        .iter()
+        .any(|name| env.is_unreadable(name))
+    {
+        return Terms(Held::Unreadable);
+    }
     let held = match config::config_dir(env) {
-        Some(base) => load_at(&base.join(FORBIDDEN_TERMS)),
+        Some(base) => load_in(&base),
         None => Held::NoList,
     };
     Terms(held)
+}
+
+/// The list in the config folder `base`: a folder that is a link to nowhere is not a missing list.
+fn load_in(base: &Path) -> Held {
+    if std::fs::symlink_metadata(base).is_ok() && base.metadata().is_err() {
+        return Held::Unreadable;
+    }
+    load_at(&base.join(FORBIDDEN_TERMS))
 }
 
 fn load_at(path: &Path) -> Held {

@@ -111,10 +111,55 @@ fn no_list_lets_text_through_and_says_so() {
     assert_eq!(cleared.notice, None);
 }
 
+#[test]
+fn a_list_with_no_term_in_it_says_so_like_a_missing_one() {
+    for lines in ["", "# only a comment\n\n"] {
+        let (_f, terms) = list(Some(lines));
+        let question = question_problem("What is it?", &terms).expect("cleared");
+        assert_eq!(question.notice, Some(Notice::NoTermsList), "{lines:?}");
+    }
+}
+
+/// A home variable that is not text: the bytes `ff fe` on Unix, an unpaired surrogate (read as wide text) on
+/// Windows. The test covers the system it runs on: Unix here, Windows in the Windows build of the suite.
+fn not_text() -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        std::os::unix::ffi::OsStringExt::from_vec(vec![0xff, 0xfe])
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::ffi::OsStringExt::from_wide(&[0xd800])
+    }
+}
+
+#[test]
+fn a_home_variable_that_is_not_text_refuses_instead_of_reading_no_list() {
+    for name in ["HOME", "XDG_CONFIG_HOME"] {
+        let vars = [(std::ffi::OsString::from(name), not_text())];
+        let terms = load_terms(&Env::from_vars(cfg!(windows), vars));
+        assert_eq!(terms.state(), ListState::Unreadable, "{name}");
+        assert!(both_refused("fine", &terms), "{name}");
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
     use crate::platform::{files::symlink_file, modes::chmod_file};
+
+    #[test]
+    fn a_dangling_link_in_place_of_the_config_folder_refuses() {
+        let folder = tempfile::tempdir().expect("a folder");
+        symlink_file(
+            &folder.path().join("nowhere"),
+            &folder.path().join("agent-memory"),
+        )
+        .expect("a link");
+        let terms = load_at_folder(&folder);
+        assert_eq!(terms.state(), ListState::Unreadable);
+        assert!(both_refused("fine", &terms));
+    }
 
     #[test]
     fn a_dangling_link_in_place_of_the_list_refuses() {
@@ -296,6 +341,37 @@ fn the_secret_shapes_of_the_web_are_refused() {
         assert!(both_refused(&text, &terms), "{text:?}");
         let reason = question_problem(&text, &terms).expect_err("refused");
         assert!(reason.contains(name), "{reason}");
+    }
+}
+
+#[test]
+fn a_secret_hidden_by_escapes_or_invisible_characters_is_refused() {
+    let (_f, terms) = list(None);
+    for text in [
+        "Authorization: Bearer%20abcdefghij0123456789".to_owned(),
+        "Bearer abcdefghij0123456789".replace("Bearer ", "Bearer%2520"),
+        "glpat-abcdefghij\u{200b}0123456789".to_owned(),
+        "ASIAABCDEF\u{ad}GHIJKLMNOP".to_owned(),
+        JWT.replacen('.', "%2e", 1),
+    ] {
+        assert!(both_refused(&text, &terms), "{text:?}");
+        let reason = question_problem(&text, &terms).expect_err("refused");
+        assert!(reason.contains("looks like a secret"), "{text:?}: {reason}");
+    }
+}
+
+#[test]
+fn a_bearer_value_in_camel_case_is_a_token_even_without_a_digit() {
+    let (_f, terms) = list(None);
+    for secret in ["Bearer abcDefGhiJklMnoPqr", "Bearer xxxxxxxxxxxxxxxxxXxx"] {
+        assert!(both_refused(secret, &terms), "{secret:?}");
+    }
+    for prose in [
+        "Bearer authentication-header-field",
+        "Bearer authentication.header.field",
+        "Bearer Authentication-Header-Field",
+    ] {
+        assert!(!both_refused(prose, &terms), "{prose:?}");
     }
 }
 

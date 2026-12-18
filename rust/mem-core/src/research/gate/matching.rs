@@ -132,6 +132,15 @@ fn percent_decoded(text: &str) -> String {
     current
 }
 
+/// The text with escapes decoded and invisible characters removed, letters as they are: what the secret patterns
+/// are tried on besides the text itself.
+pub(super) fn unescaped(text: &str) -> String {
+    percent_decoded(text)
+        .chars()
+        .filter(|c| !ignorable(*c))
+        .collect()
+}
+
 /// The text as a reader sees it: escapes decoded, invisible characters gone, look-alike letters made Latin.
 fn visible(text: &str) -> Vec<char> {
     percent_decoded(text)

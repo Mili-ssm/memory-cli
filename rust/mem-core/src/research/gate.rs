@@ -13,7 +13,7 @@ mod tests;
 
 use super::items::Item;
 use crate::py;
-use matching::egress_match;
+use matching::{egress_match, unescaped};
 use secrets::egress_secret;
 pub use terms::{ListState, Terms, load_terms};
 
@@ -31,7 +31,7 @@ impl Cleared {
 /// Something the driver must tell the owner: the gate let text through on less than a full check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
-    /// There is no forbidden-terms list, so only the secret patterns were checked.
+    /// There is no forbidden term (no list, or none in it), so only the secret patterns were checked.
     NoTermsList,
 }
 
@@ -40,14 +40,17 @@ impl Notice {
     pub fn message(self) -> &'static str {
         match self {
             Notice::NoTermsList => {
-                "no forbidden-terms list: the text was checked for secrets only, not for terms"
+                "no forbidden terms (no list, or none in it): the text was checked for secrets only, not for terms"
             }
         }
     }
 }
 
 fn notice(terms: &Terms) -> Option<Notice> {
-    (terms.state() == ListState::NoList).then_some(Notice::NoTermsList)
+    terms
+        .list()
+        .is_some_and(<[_]>::is_empty)
+        .then_some(Notice::NoTermsList)
 }
 
 /// A question that may go to the web.
@@ -161,7 +164,7 @@ enum Cause {
 /// The secret check, then the forbidden-terms check, with a term of any kind counting (nobody can approve a soft
 /// one here).
 fn screen(text: &str, terms: &Terms) -> Option<Cause> {
-    if let Some(name) = egress_secret(text) {
+    if let Some(name) = egress_secret(text).or_else(|| egress_secret(&unescaped(text))) {
         return Some(Cause::Secret(name));
     }
     let Some(list) = terms.list() else {

@@ -16,15 +16,26 @@ static JWT: LazyLock<Regex> =
 static GOOGLE_KEY: LazyLock<Regex> = LazyLock::new(|| pattern(r"AIza[0-9A-Za-z_-]{35}"));
 static GITLAB: LazyLock<Regex> = LazyLock::new(|| pattern(r"glpat-[0-9A-Za-z_-]{20,}"));
 static AWS_SESSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"ASIA[0-9A-Z]{16}"));
-/// `Bearer` (any case) and a value of 16 characters or more; it is a secret only with a digit in it (`Bearer
-/// authentication-header-field` is prose).
+/// `Bearer` (any case) and a value of 16 characters or more; it is a secret only with a digit in it or a capital
+/// inside a word (`Bearer authentication-header-field` is prose).
 static BEARER: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"[Bb][Ee][Aa][Rr][Ee][Rr][ \t\r\n]+([A-Za-z0-9._~+/=-]{16,})"));
+
+/// A lower-case letter followed by a capital: `abcDef`, as a token mixes cases and prose does not.
+fn camel(value: &str) -> bool {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| {
+            word.as_bytes()
+                .windows(2)
+                .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase())
+        })
+}
 
 fn bearer(text: &str) -> bool {
     BEARER
         .captures_iter(text)
-        .any(|found| found[1].bytes().any(|b| b.is_ascii_digit()))
+        .any(|found| found[1].bytes().any(|b| b.is_ascii_digit()) || camel(&found[1]))
 }
 
 /// The name of the first secret found in `text`: the patterns of `mem remember` first, then the web-only ones.
