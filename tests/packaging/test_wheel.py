@@ -143,7 +143,8 @@ def test_the_sdist_carries_the_tests_and_the_wheel_does_not(tmp_path):
 def test_every_command_prints_its_help(venv, clean, tmp_path, command):
     done = _run([str(_scripts(venv) / command), "--help"], env=clean, cwd=tmp_path)
     assert done.returncode == 0, done.stderr
-    assert f"usage: {command}" in done.stdout
+    # a Rust entry prints clap's `Usage:`, a Python one argparse's `usage:`
+    assert f"usage: {command}" in done.stdout.replace("Usage:", "usage:")
 
 
 def test_init_remember_and_search_work_outside_the_checkout(venv, clean, tmp_path):

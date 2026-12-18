@@ -100,8 +100,14 @@ class World(dw.World):
         )
 
     def history(self) -> list[str]:
+        return self._git("log", "--format=%s")
+
+    def last_commit_files(self) -> list[str]:
+        return self._git("show", "--name-only", "--format=", "HEAD")
+
+    def _git(self, *args: str) -> list[str]:
         done = subprocess.run(
-            ["git", "log", "--format=%s"],
+            ["git", *args],
             cwd=self.store,
             capture_output=True,
             text=True,

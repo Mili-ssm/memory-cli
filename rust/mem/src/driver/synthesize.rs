@@ -4,8 +4,7 @@
 //!
 //! Served: the topic forms (`--topic`, the topics `mem curate --notes` lists, `--budget`, `--dry-run`, `--store`,
 //! `--claude`, `--runner`, `--no-references`) with their reference step, `--backfill` and `--self-check` (the checks of
-//! `synthesize/cli.py::self_check` on this binary's own code, with the whole fake-`claude` run replaced by its rules
-//! checked in process). Left to Python, before anything is written: `MEM_IMPL=python`, an environment variable that is
+//! `synthesize/cli.py::self_check` on this binary's own code, without its run with a fake `claude`). Left to Python, before anything is written: `MEM_IMPL=python`, an environment variable that is
 //! no text, and a `--self-check` in an installation this port cannot read.
 //!
 //! A real run installs the interrupt handlers (`mem_core::platform::interrupt`): the session and the `mem` call in
