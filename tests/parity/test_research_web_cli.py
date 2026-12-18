@@ -310,6 +310,22 @@ def test_a_quote_not_on_the_page_is_dropped(tmp_path, tools, pages):
     assert "Dropped" in pair.rs_out.out
 
 
+def test_a_verdict_for_a_note_that_was_never_sent_marks_nothing(tmp_path, tools, pages):
+    url = pages.url()
+    other = "unsent-note"
+    pair = run_pages(
+        tmp_path,
+        tools,
+        pages,
+        [row(url)],
+        verdicts(notes=[confirmed(url, handle=other)]),
+        setup=notes(lambda each: rw.add_note(each, other)),
+    )
+    unsent = (pair.rs.store / "knowledge/papers" / f"{other}.md").read_text(encoding="utf-8")
+    assert "confirmed: " not in unsent and "confirmed: " not in note_text(pair.rs)
+    assert "note was not sent to the web" in pair.rs_out.out
+
+
 def test_contradicted_from_a_source_of_kind_other_becomes_no_source(tmp_path, tools, pages):
     url = pages.url()
     pair = run_pages(
