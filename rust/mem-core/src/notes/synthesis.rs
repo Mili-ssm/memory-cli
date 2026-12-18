@@ -38,6 +38,7 @@ mod refs;
 mod retopic;
 mod safe_attach;
 mod section;
+mod shown;
 mod sources;
 mod structure;
 mod units;
@@ -49,6 +50,7 @@ pub use self::detach::{DetachRequest, detach_note};
 pub(in crate::notes) use self::findings::{Superseded, section_messages};
 pub(in crate::notes) use self::guard::plain_shrink;
 pub(in crate::notes) use self::headings::{handle_of, headings};
+pub(in crate::notes) use self::shown::shown_file;
 pub(in crate::notes) use self::join::{
     append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
     with_section,

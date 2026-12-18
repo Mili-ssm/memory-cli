@@ -163,6 +163,17 @@ SYNTHESES = {
         "## Three\n\nLast.\n\n\n",
     ),
     "linked": synthesis("## One\n\nText of one.", link=True),
+    # references after a sentence, inside one, to an unlisted note, escaped, with accents, a lone CR and an orphan
+    "rich": synthesis(
+        "## One\n\nA claim.[A](../knowledge/d/n.md) Next, [the note](../knowledge/d/n.md) says more. "
+        "Año [B](../knowledge/d/%6e.md) hay [C](../knowledge/d/other.md).\n\n"
+        "Sources: [N](../knowledge/d/n.md), [Other](../knowledge/d/other.md), [Again](../knowledge/./d/n.md)",
+        "## Two\n\nCafé \u00e9l \u0131 dice.[](../knowledge/d/n.md)\rline with CR [X](../knowledge/d/n.md).\n\n"
+        "[Orphan](../knowledge/d/n.md) opens. `code [Y](../knowledge/d/n.md)` stays.\n\n"
+        "Sources: [N](../knowledge/d/n.md) and [P](https://x.org/a)",
+        "## Three\n\n| a | b |\n|---|---|\n| x[N](../knowledge/d/n.md) | y |\n\n"
+        "Plain text with no sources and [Z](../knowledge/d/n.md).\n",
+    ),
     "no-summary": synthesis("## One\n\nText.", summary=False),
     "tiny": synthesis(),
 }
@@ -315,6 +326,15 @@ SYNTHESIS_NATIVE = {
     "tiny-all": ([SHOW, "s:tiny", "--all"], {}),
     "two": ([SHOW, "s:attention", "s:tiny#summary"], {}),
     "one-missing": ([SHOW, "s:nope", "s:attention#one"], {}),
+    "linked": ([SHOW, "s:linked"], {}),
+    "linked-all": ([SHOW, "s:linked", "--all"], {}),
+    "linked-and-a-memory": ([SHOW, "s:linked", "m:plain"], {}),
+    "linked-part": ([SHOW, "s:linked#one"], {}),
+    "rich": ([SHOW, "s:rich", "--all"], {}),
+    "rich-part": ([SHOW, "s:rich#one"], {}),
+    "rich-part-two": ([SHOW, "s:rich#two"], {}),
+    "rich-part-three": ([SHOW, "s:rich#three"], {}),
+    "rich-stored": ([SHOW, "s:rich", "--all", "--stored"], {}),
     "linked-stored": ([SHOW, "s:linked", "--stored"], {}),
     "linked-stored-all": ([SHOW, "s:linked", "--all", "--stored"], {}),
     "elsewhere": ([SHOW, "s:attention"], {"where": "elsewhere"}),
@@ -512,9 +532,6 @@ DEFERRED = {
     "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
     "ranges-alone-synthesis": ([SHOW, "s:tiny", "--ranges"], {}),
     "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
-    "synthesis-with-a-link": ([SHOW, "s:linked"], {}),
-    "synthesis-with-a-link-and-memory": ([SHOW, "s:linked", "m:plain"], {}),
-    "synthesis-part-with-a-link": ([SHOW, "s:linked#one"], {}),
     "synthesis-that-does-not-load": ([SHOW, "s:no-summary"], {}),
     "section-in-unicode": ([SHOW, "m:full", "--section", "conclusi\u0131n"], {}),
     "parent-over-budget": (
