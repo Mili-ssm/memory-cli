@@ -90,7 +90,7 @@ pub fn backfill_table(rows: &[BackfillRow]) -> String {
             .sum::<usize>()
             .to_string()
     }));
-    let cost: f64 = rows.iter().map(|r| r.cost).sum();
+    let cost = rows.iter().fold(0.0, |sum, r| sum + r.cost);
     total.extend([String::new(), format!("{cost:.3}"), String::new()]);
     lines.push(total);
     aligned(&lines)

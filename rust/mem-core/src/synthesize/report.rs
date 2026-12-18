@@ -206,11 +206,12 @@ fn counts(line: &str) -> Option<(i128, i128)> {
     (blank(rest) || used().is_some_and(blank)).then(|| (number(checked), number(unsupported)))
 }
 
-/// `parse_report(path)` for the text the checker wrote: its last `COUNTS` line, the `PARTS` line, the claim lines,
+/// `parse_report(path)` for the text of the file the checker wrote (read in text mode: `\r\n` and `\r` are `\n`): its last `COUNTS` line, the `PARTS` line, the claim lines,
 /// the `REF:` lines (reference problems, never claims) and the judge's `NOTE` lines. `None` when the `COUNTS` line
 /// is not the last non-blank line. A report with no unsupported claim holds only the `COUNTS` line.
 #[must_use]
 pub fn parse_report(text: &str) -> Option<Report> {
+    let text = &py::universal_newlines(text);
     let lines: Vec<&str> = py::splitlines(text)
         .into_iter()
         .filter(|line| !py::strip(line).is_empty())

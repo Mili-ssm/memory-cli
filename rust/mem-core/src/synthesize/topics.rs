@@ -191,7 +191,8 @@ pub fn attach_lines(answer: &str) -> Vec<(String, String)> {
 /// `part_of`: the `part_of:` value in the frontmatter of a note's text.
 #[must_use]
 pub fn part_of(note: &str) -> Option<String> {
-    let head = frontmatter::split(note)?.head();
+    let note = py::universal_newlines(note);
+    let head = frontmatter::split(&note)?.head();
     head.split('\n').find_map(|line| {
         let rest = line.strip_prefix("part_of: ")?;
         let rest = rest.strip_prefix('"').unwrap_or(rest);
@@ -205,7 +206,7 @@ pub fn part_of(note: &str) -> Option<String> {
 /// `count_parts`: the `## ` headings of a synthesis text other than the summary.
 #[must_use]
 pub fn count_parts(synthesis: &str) -> usize {
-    synthesis
+    py::universal_newlines(synthesis)
         .split('\n')
         .filter(|line| {
             line.strip_prefix("## ")

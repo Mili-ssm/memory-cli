@@ -8,7 +8,7 @@
 //! number in a model's text is longer than `i128` it saturates (Python's `int` is unbounded, and refuses past 4300
 //! digits with an exception).
 //!
-//! Map from Python: `pipeline.py` is [`units_view`], [`report`], [`sections`]; `references.py` is [`select`],
+//! Map from Python: `pipeline.py` is [`units_view`], [`report`], [`sections`], [`summary`]; `references.py` is [`select`],
 //! [`answer`], [`done`]; `run.py` and `topics.py` are [`topics`] and [`table`]; `backfill.py` is [`backfill`].
 
 pub mod answer;
@@ -18,6 +18,7 @@ pub mod pipe;
 pub mod report;
 pub mod sections;
 pub mod select;
+pub mod summary;
 pub mod table;
 pub mod topics;
 pub mod units_view;
