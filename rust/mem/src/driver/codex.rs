@@ -84,10 +84,28 @@ pub(crate) fn write_log(log: &Path, done: &Done) -> std::io::Result<()> {
 /// is ignored with one line on stderr; a malformed default is ignored silently.
 #[must_use]
 pub(crate) fn refuse_codex(pass: &str, explicit: Option<&str>, env: &Env) -> Option<i32> {
+    refuse_codex_because(
+        pass,
+        explicit,
+        env,
+        "Codex cannot remove the shell from this step",
+    )
+}
+
+/// [`refuse_codex`] with the pass's own reason (`codex_pass.WHY_INTEGRATE`).
+#[must_use]
+pub(crate) fn refuse_codex_because(
+    pass: &str,
+    explicit: Option<&str>,
+    env: &Env,
+    why: &str,
+) -> Option<i32> {
     match explicit {
         Some("codex") => Some(refuse(
             pass,
-            "runs on Claude only (ADR 0037: Codex cannot remove the shell from this step); set runner=claude or pass --runner claude",
+            &format!(
+                "runs on Claude only (ADR 0037: {why}); set runner=claude or pass --runner claude"
+            ),
         )),
         Some("claude") => None,
         _ => {

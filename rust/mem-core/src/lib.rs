@@ -4,6 +4,7 @@ pub mod config;
 pub mod files;
 pub mod frontmatter;
 pub mod headless;
+pub mod integrate;
 pub mod memories;
 pub mod net;
 pub mod notes;
