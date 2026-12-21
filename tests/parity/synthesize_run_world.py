@@ -68,6 +68,7 @@ Sources: experience 2026-11-17
 DONE_LIST = "backfill-done.json"
 GROUP = re.compile(r'"group": "[0-9a-f]{32}"')  # the random id a `mem` call gives its undo group
 COMMIT_ID = re.compile(r"(exit \d+ )[0-9a-f]{7,40}")
+WALL = re.compile(r"\bwall=[0-9.]+s")  # the time a session took, in the run's log
 OK_REPORT = "COUNTS: checked=2 unsupported=0\n"
 ONE_CLAIM = (
     "alpha | Second sentence here | unsupported | n | Cut.\nCOUNTS: checked=2 unsupported=1\n"
@@ -239,7 +240,8 @@ def both(
 
 
 def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
-    """`driver_world.snapshot` without the git objects of the store and with the commit ids of log lines masked."""
+    """`driver_world.snapshot` without the git objects of the store and with the commit ids and the session times of
+    log lines masked."""
     shown = dw.snapshot(world, outcome)
     shown["store"] = {
         name: (kind, mode, GROUP.sub('"group": "<ID>"', text) if text else text)
@@ -247,7 +249,7 @@ def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
         if name != ".git" and not name.startswith(".git/")
     }
     shown["state"] = {
-        name: (kind, mode, COMMIT_ID.sub(r"\1<ID>", text) if text else text)
+        name: (kind, mode, WALL.sub("wall=<S>", COMMIT_ID.sub(r"\1<ID>", text)) if text else text)
         for name, (kind, mode, text) in shown["state"].items()
         if name.startswith(("synthesize-", "backfill-")) or name == DONE_LIST
     }
