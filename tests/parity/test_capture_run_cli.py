@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,20 +22,19 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 from memory_cli.capture import state as capture_state
-from memory_cli.core import resources
 from parity import driver_world as dw
-from support import process_mode
-from support.capture import GOOD, OWNER, SPEC, lines_for
+from parity.capture_run_world import CLAIM, ENTRY, make, session, tools
+from support.capture import GOOD, OWNER
 from support.executables import WINDOWS
-from support.fakes.claude import FakeClaude
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from parity.capture_run_world import World
+
+__all__ = ["tools"]
 pytestmark = pytest.mark.slow
 
-ENTRY = "mem-capture"
-CLAIM = "Always run the validator before a commit."
 GLOBAL_CLAIM = "A review by a second agent found defects that tests had not shown."
 PARAPHRASE = {
     **GOOD,
@@ -46,90 +44,6 @@ PARAPHRASE = {
 TEMP_WORK = re.compile(r"mem-capture-[A-Za-z0-9_]+")
 PROJECT_KEY = re.compile(r"project [0-9a-f]{12}")
 GOLDEN = Path(__file__).parents[2] / "rust/mem-core/tests/golden/capture/state"
-
-
-@pytest.fixture(scope="module")
-def tools(tmp_path_factory) -> dw.Install:
-    try:
-        return dw.install(tmp_path_factory.mktemp("capture-run-tools"), entries=(ENTRY,))
-    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
-        if process_mode.rust() or os.environ.get("CI"):
-            raise
-        pytest.skip(f"the Rust binary or the launcher is not available: {exc}")
-
-
-class World(dw.World):
-    @property
-    def project(self) -> Path:
-        return self.root / "project"
-
-    @property
-    def transcript(self) -> Path:
-        return self.root / "sessions" / "abc.jsonl"
-
-    @property
-    def out(self) -> Path:
-        return self.root / "results" / "deep" / "out.json"
-
-    @property
-    def global_folder(self) -> Path:
-        return self.root / "gmem"
-
-    def mem(self, *args: str, stdin: str | None = None) -> str:
-        env = resources.child_env({**self.env, "MEM_IMPL": "python"})
-        done = subprocess.run(
-            [*resources.mem_command(), *args],
-            env=env,
-            cwd=self.project,
-            input=stdin,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert done.returncode == 0, done.stderr
-        return done.stdout
-
-    def argv(self, *extra: str) -> tuple[str, ...]:
-        return (
-            "run",
-            "--transcript",
-            str(self.transcript),
-            "--out",
-            str(self.out),
-            "--project",
-            str(self.project),
-            "--claude",
-            str(self.fake.binary),
-            *extra,
-        )
-
-    def capture(self, *extra: str) -> dw.Outcome:
-        return self.run(*self.argv(*extra))
-
-
-def make(root: Path, impl: str, tools: dw.Install) -> World:
-    fake = FakeClaude(root / "fake")
-    (root / "home").mkdir(parents=True)
-    (root / "tmp").mkdir()
-    fake.folder.mkdir()
-    fake.install()
-    env = dw.environment(root, tools, fake) | {
-        "MEM_MEMORIES": str(root / "gmem"),
-        "CLAUDE_CONFIG_DIR": str(root / "config"),
-        "MEM_PROJECT": str(root / "project"),
-        "MEM_COUNT_TEMP_PROJECTS": "1",
-        "TMPDIR": str(root / "tmp"),
-        "TEMP": str(root / "tmp"),
-        "TMP": str(root / "tmp"),
-    }
-    world = World(root, impl, ENTRY, tools, root / "gmem", root / "data", fake, env)
-    world.project.mkdir()
-    subprocess.run(["git", "init", "-q", str(world.project)], check=True)
-    world.mem("remember", "--kind", "lesson", "--claim", CLAIM)
-    world.transcript.parent.mkdir()
-    world.transcript.write_text(lines_for(SPEC), encoding="utf-8", newline="\n")
-    (world.project / "CLAUDE.md").write_text("Keep it small.\n", encoding="utf-8", newline="\n")
-    return world
 
 
 def add_global(world: World) -> str:
@@ -156,20 +70,6 @@ def add_global(world: World) -> str:
 def project_handle(world: World) -> str:
     (made,) = (world.project / ".memory").glob("*.md")
     return made.stem
-
-
-def session(*candidates: object, raw: str | None = None, delete: str = "", **step: Any) -> dict:
-    """The session: keeps a copy of its work folder, then writes `candidates.json`; `delete` is a glob under the
-    world's root that it removes, as a memory that goes away between the reading and the writing."""
-    py = "shutil.copytree('.', os.environ['FAKE_CLAUDE_LOG'] + '.work', dirs_exist_ok=True)\n"
-    if delete:
-        py += (
-            "import pathlib\n"
-            "root = pathlib.Path(os.environ['FAKE_CLAUDE_LOG']).parent.parent\n"
-            f"[p.unlink() for p in root.glob({delete!r})]\n"
-        )
-    text = raw if raw is not None else json.dumps(list(candidates))
-    return {"write": {"candidates.json": text}, "py": py, **step}
 
 
 def shown(world: World, outcome: dw.Outcome) -> dict:
@@ -493,14 +393,6 @@ def test_an_interrupt_ends_the_session_and_writes_nothing(
             assert not list((world.root / "tmp").glob("mem-capture-*")), impl
         finally:
             cleanup()
-
-
-@pytest.mark.parametrize("command", ["auto", "sweep", "exclude", "ack"])
-def test_the_other_commands_are_not_ported(tmp_path: Path, tools: dw.Install, command: str) -> None:
-    world = make(tmp_path / "rs", "rs", tools)
-    outcome = world.run(command)
-    assert outcome.code == 2 and not outcome.out and command in outcome.err
-    assert not world.python_drivers and not world.state.joinpath("capture").exists()
 
 
 def test_python_writes_the_state_files_the_rust_tests_read(
