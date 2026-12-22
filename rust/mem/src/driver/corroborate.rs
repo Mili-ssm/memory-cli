@@ -1,5 +1,5 @@
 //! `mem-corroborate` (`entry/corroborate.py`, `corroborate/state.py`): the journal of a run, `undo`, `status` and
-//! `ack`, `run` and `fill`. `auto`, `reword`, `digest` and `--self-check` are not ported and are refused.
+//! `ack`, `run`, `fill` and `digest`. `auto`, `reword` and `--self-check` are not ported and are refused.
 //!
 //! The journal, the saved copies and `seen.json` are read and written as Python reads and writes them: each version
 //! undoes the runs of the other.
@@ -8,6 +8,7 @@ pub mod applier;
 pub mod ask;
 pub mod ask_file;
 pub mod briefs;
+mod digest;
 pub mod fill;
 pub mod journal;
 mod judge;
@@ -27,7 +28,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 const NAME: &str = "mem-corroborate";
-const NOT_PORTED: [&str; 3] = ["auto", "reword", "digest"];
+const NOT_PORTED: [&str; 2] = ["auto", "reword"];
 
 /// `entry/corroborate.py::main` for the argv `args`: the exit code, or `None` when Python must answer
 /// (`MEM_IMPL=python`, or a protocol the preflight defers).
@@ -54,6 +55,7 @@ enum Call {
     Status,
     Ack,
     Fill(Box<fill::Args>),
+    Digest(digest::Args),
     NotPorted(String),
 }
 
@@ -94,6 +96,7 @@ fn command() -> clap::Command {
         .subcommand(clap::Command::new("status").about("the last run"))
         .subcommand(clap::Command::new("ack").about("clear the failure line"))
         .subcommand(fill::subcommand())
+        .subcommand(digest::command())
         .subcommands(unported)
 }
 
@@ -153,6 +156,7 @@ fn parse(args: &[OsString]) -> Result<Call, i32> {
         Some(("status", _)) => Ok(Call::Status),
         Some(("ack", _)) => Ok(Call::Ack),
         Some(("fill", given)) => Ok(Call::Fill(Box::new(fill::args_of(given)))),
+        Some(("digest", given)) => Ok(Call::Digest(digest::Args::of(given))),
         Some(("undo", given)) => given
             .get_one::<OsString>("stamp")
             .map(|stamp| Call::Undo(stamp.clone()))
@@ -175,6 +179,7 @@ fn dispatch(call: &Call, env: &Env) -> i32 {
         Call::Status => status::show(&folder),
         Call::Ack => status::ack(&folder),
         Call::Fill(args) => fill::command(args, env, &folder),
+        Call::Digest(args) => digest::command_run(args, &folder, env),
         Call::NotPorted(_) => EXIT_USAGE,
     }
 }
@@ -207,7 +212,11 @@ mod tests {
             parse(&argv(&["run", "--dry-run", "--out", "f"])),
             Ok(Call::Run(Box::new(options)))
         );
-        for name in ["auto", "reword", "digest"] {
+        assert!(matches!(
+            parse(&argv(&["digest", "--dry-run", "--sheet", "s"])),
+            Ok(Call::Digest(_))
+        ));
+        for name in ["auto", "reword"] {
             assert_eq!(
                 parse(&argv(&[name, "--dry-run", "--out", "f", "--help"])),
                 Ok(Call::NotPorted(name.to_owned()))

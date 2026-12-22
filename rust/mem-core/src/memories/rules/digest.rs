@@ -9,11 +9,11 @@ mod work;
 
 pub use answer::{
     DigestFormatError, DigestPair, Proposal, Proposals, Verdict, Verdicts, heading_problem,
-    line_problem, pairs, validate, verdicts_of,
+    line_problem, pair_text, pairs, validate, verdicts_of,
 };
 pub use ruling::{Counts, Ruled, decide};
 pub use state::DigestState;
-pub use work::{Heading, Work, blocks, heading_key, line_key, pruned, work};
+pub use work::{Heading, Work, asked_print, blocks, heading_key, line_key, pruned, work};
 
 use super::super::{Memory, Unsupported};
 use super::choose::{INDEX, OVER, choose};
@@ -65,6 +65,18 @@ impl Digest {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.topics.is_empty()
+    }
+
+    /// The stored heading of `topic`, fresh or not.
+    #[must_use]
+    pub fn stored_heading(&self, topic: &str) -> Option<&str> {
+        self.topics.get(topic).map(|t| t.heading.as_str())
+    }
+
+    /// The stored text of a lesson's line, fresh or not.
+    #[must_use]
+    pub fn stored_line(&self, topic: &str, handle: &str) -> Option<&str> {
+        Some(self.topics.get(topic)?.lines.get(handle)?.text.as_str())
     }
 
     /// The file's text: `json.dumps(digest, ensure_ascii=False, indent=1, sort_keys=True)`.

@@ -4,7 +4,7 @@
 use super::{HEADING_LIMIT, Heading, SHORT_LIMIT, Work};
 use crate::memories::{Memory, short_problems};
 use crate::py::json::value::PyValue;
-use crate::py::{line_count, strip};
+use crate::py::{line_count, squash, strip};
 use std::collections::HashMap;
 
 /// The writer's answer is not the shape [`validate`] expects.
@@ -200,6 +200,24 @@ pub(super) fn topic_pairs<'a>(w: &Work<'a>, proposed: Option<&Proposal>) -> Vec<
             })
         })
         .collect()
+}
+
+/// `_digest_pair_text`: what the checker reads, a block per pair.
+#[must_use]
+pub fn pair_text(pairs: &[DigestPair<'_>]) -> String {
+    let block = |p: &DigestPair<'_>| {
+        let mut rows = vec![
+            format!("id: {}", p.id),
+            format!("claim: {}", squash(&p.lesson.claim)),
+        ];
+        if let Some(context) = p.lesson.context.as_deref().filter(|c| !c.is_empty()) {
+            rows.push(format!("context: {}", squash(context)));
+        }
+        rows.push(format!("heading: {}", squash(&p.heading)));
+        rows.push(format!("line: {}", squash(&p.line)));
+        rows.join("\n")
+    };
+    pairs.iter().map(block).collect::<Vec<_>>().join("\n\n")
 }
 
 /// `pairs`: every line the checker judges.
