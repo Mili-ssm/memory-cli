@@ -34,6 +34,14 @@ fn is_spent(entry: &PyValue) -> bool {
     entry.get("spent") == Some(&PyValue::Bool(true))
 }
 
+/// The refusals the state counts for `version` of the lesson `key`.
+pub(super) fn refused(state: &PyValue, key: &str, version: &str) -> i128 {
+    count(
+        state.get("lessons").and_then(|lessons| lessons.get(key)),
+        version,
+    )
+}
+
 /// Whether the state holds the version as spent, or refused as often as the step allows.
 pub(super) fn done_with(state: &PyValue, key: &str, version: &str) -> bool {
     let entry = state.get("lessons").and_then(|lessons| lessons.get(key));

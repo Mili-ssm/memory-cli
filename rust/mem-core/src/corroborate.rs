@@ -37,6 +37,10 @@ pub use reword::{
     Proposal, REWORD_ATTEMPTS, REWORD_CAP, Survivor, reword_blocks, reword_candidates, reword_key,
     reword_open, reword_outcome, reword_state_after, reword_survivors, same_text, validate_reword,
 };
+pub use reword::{
+    RewordState, SheetRow, check_reasons, reword_fingerprint, reword_give_ups, reword_sheet,
+    reword_still_open,
+};
 pub use sessions::{CODEX_IO_ADDENDUM, SessionLimits, Spend, session_spec};
 pub use verdicts::validate_verdicts;
 

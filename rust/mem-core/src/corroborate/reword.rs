@@ -1,8 +1,14 @@
 //! The automatic rewording of a loaded lesson that got worse: which lessons it takes (`reword_candidates`); in
-//! `session` the text exchanged with the models and what of it holds, in `state` what is remembered of a pass.
+//! `pass` the state file and the decisions of one run, in `session` the text exchanged with the models and what of it holds, in `state` what is remembered of a pass.
 
+mod pass;
 mod session;
 mod state;
+
+pub use pass::{
+    RewordState, SheetRow, check_reasons, reword_fingerprint, reword_give_ups, reword_sheet,
+    reword_still_open,
+};
 
 pub use session::{
     Proposal, Survivor, reword_blocks, reword_outcome, reword_survivors, same_text, validate_reword,
