@@ -87,7 +87,8 @@ def unscratched(value: object) -> object:
 
 def unhashed(w: dw.World, state: dict) -> dict:
     """The state tree with what differs by construction made equal: a saved copy is named by a hash of its file's path,
-    a journal row holds the hash of a curation log (whose lines are timed) and the log line holds a duration."""
+    a journal row holds the hash of a curation log (whose lines are timed) and the log line holds a time and a
+    duration."""
     names = {
         hashlib.sha1(str(p).encode()).hexdigest()[:16]: p.relative_to(w.root).as_posix()
         for p in w.root.rglob("*.md")
@@ -101,7 +102,8 @@ def unhashed(w: dw.World, state: dict) -> dict:
             row = r'(\.curation-log", "created": \w+, "hash": )"\w+"'
             found[key] = (*value[:2], re.sub(row, r"\1<log>", value[2]))
         elif key == "log.jsonl":
-            found[key] = (*value[:2], re.sub(r'"ms": \d+', '"ms": <ms>', value[2]))
+            timed = re.sub(r'"ms": \d+', '"ms": <ms>', value[2])
+            found[key] = (*value[:2], re.sub(r'"t": "[^"]*"', '"t": <t>', timed))
         else:
             found[key] = value
     return found
