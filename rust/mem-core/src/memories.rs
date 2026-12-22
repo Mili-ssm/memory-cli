@@ -101,7 +101,9 @@ pub(crate) use restore::{Undone, entry_keys};
 pub use show::{
     Call as ShowCall, Shown as MemoryShown, found as memories_found, show as show_memories,
 };
-pub(crate) use sightings::quarantined;
+pub(crate) use sightings::{
+    case_of, counted, has_case, quarantined, session_key, sessions, sighting_entry,
+};
 pub use sightings::standing;
 pub use supersede::{supersede, supersede_deferral, supersede_pair};
 pub use terms::{Class as TermsClass, Request as TermsRequest, terms_command};
