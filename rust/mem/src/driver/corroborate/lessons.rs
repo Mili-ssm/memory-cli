@@ -2,7 +2,7 @@
 //! project and of the global scope.
 
 use super::ask::StopError;
-use crate::driver::paths::global_memories;
+use crate::driver::env::global_memories;
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{Lesson, Project, ProjectMemories, collect, counted_projects};
 use mem_core::files::resolve;

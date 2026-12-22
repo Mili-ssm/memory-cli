@@ -7,23 +7,23 @@
 use super::applier::{Applier, Setup};
 use super::ask::{StopError, interrupted};
 use super::journal::{Journal, write_private};
-use super::world::World;
+use super::lessons::World;
 use super::{NAME, judge};
 use crate::driver::{env as child, jobs, refuse};
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{
-    Ending, Judged, Lesson, Line, MAX_RETRIES, Pairs, Spend, actions, count_judgement,
-    fingerprint, lesson_lines, marks_after, next_state, plan_report, refused_marks, skip_reason,
+    Ending, Judged, Lesson, Line, MAX_RETRIES, Pairs, Spend, actions, count_judgement, fingerprint,
+    lesson_lines, marks_after, next_state, plan_report, refused_marks, skip_reason,
 };
 use mem_core::files::{io_error, resolve};
-use mem_core::platform::files;
 use mem_core::platform::executables;
+use mem_core::platform::files;
 use mem_core::platform::interrupt;
 use mem_core::platform::safe_io;
 use mem_core::platform::text_mode::write_stdout;
-use mem_core::py::json::value::{PyValue, parse_value_wide};
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
+use mem_core::py::json::value::{PyValue, parse_value_wide};
 use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
 use std::collections::{BTreeSet, HashMap};
@@ -232,7 +232,9 @@ impl Run<'_> {
         match parse_value_wide(&text) {
             Ok(Some(PyValue::Dict(pairs))) => Ok(pairs),
             Ok(_) => Ok(Vec::new()),
-            Err(beyond) => Err(PyError::new("ValueError", format!("seen.json: {}", beyond.0)).into()),
+            Err(beyond) => {
+                Err(PyError::new("ValueError", format!("seen.json: {}", beyond.0)).into())
+            }
         }
     }
 
@@ -531,7 +533,11 @@ pub(super) fn command(cdir: PathBuf, options: &Options, env: &Env) -> i32 {
         process.insert("MEM_RUNNER".to_owned(), flag.clone());
     }
     interrupt::install();
-    let out = options.out.clone().filter(|_| options.dry_run).map(PathBuf::from);
+    let out = options
+        .out
+        .clone()
+        .filter(|_| options.dry_run)
+        .map(PathBuf::from);
     let scratch = match out.is_some().then(|| {
         tempfile::Builder::new()
             .prefix("mem-corroborate-")

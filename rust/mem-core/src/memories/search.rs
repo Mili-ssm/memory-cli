@@ -24,10 +24,10 @@ use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_w
 pub(crate) use folders::{Folders, parent_labels};
 pub(crate) use hits::{Stage, stage};
 pub(crate) use lifetimes::forget_after_of;
-pub(in crate::memories) use tracked::git_above;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+pub(in crate::memories) use tracked::git_above;
 
 pub use hits::ScopeHits;
 pub use line::{handle_line, memory_line};

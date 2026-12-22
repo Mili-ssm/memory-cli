@@ -1,10 +1,12 @@
 //! The proposing and verifying sessions of a run, or a reviewed groups file in their place (`_run_checked`,
 //! `_propose`, `_verify`, `_judge_file`, `_judge_sessions`).
 
-use super::ask::{self, PROPOSE_MODEL, StopError, VERIFY_MODEL, missing_codex, read_object, run_on};
-use super::briefs::{PROPOSE, VERIFY};
+use super::ask::{
+    self, PROPOSE_MODEL, StopError, VERIFY_MODEL, missing_codex, read_object, run_on,
+};
 use super::journal::write_private;
 use super::run::{Fail, Run};
+use super::run_briefs::{PROPOSE, VERIFY};
 use mem_core::corroborate::{
     Judged, Lesson, Pairs, SessionLimits, session_spec, validate_groups, validate_verdicts,
     verification_lines, without_refused,
@@ -30,7 +32,12 @@ impl Stage {
 }
 
 /// The folder of one stage under the run folder, with its input file.
-fn stage_folder(root: &Path, name: &str, file: &str, text: &str) -> Result<std::path::PathBuf, Fail> {
+fn stage_folder(
+    root: &Path,
+    name: &str,
+    file: &str,
+    text: &str,
+) -> Result<std::path::PathBuf, Fail> {
     let work = root.join(name);
     make_private(&work)?;
     put(&work.join(file), text)?;
@@ -39,7 +46,10 @@ fn stage_folder(root: &Path, name: &str, file: &str, text: &str) -> Result<std::
 
 /// Each line with its newline, as the input files of the sessions hold them.
 pub(super) fn as_lines(lines: &[String]) -> String {
-    lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect()
+    lines
+        .iter()
+        .flat_map(|line| [line.as_str(), "\n"])
+        .collect()
 }
 
 fn make_private(folder: &Path) -> Result<(), Fail> {
@@ -117,7 +127,12 @@ fn propose(run: &mut Run<'_>, root: &Path, lines: &str) -> Result<PyValue, Fail>
 }
 
 /// The verifying session over the proposed groups: what was kept and why the rest was not.
-fn verify(run: &mut Run<'_>, root: &Path, judged: &mut Judged, lessons: &[Lesson]) -> Result<(), Fail> {
+fn verify(
+    run: &mut Run<'_>,
+    root: &Path,
+    judged: &mut Judged,
+    lessons: &[Lesson],
+) -> Result<(), Fail> {
     let text = as_lines(&verification_lines(&judged.proposed, lessons));
     let work = stage_folder(root, "verify", "groups.txt", &text)?;
     let out = work.join("verdicts.json");

@@ -113,7 +113,8 @@ pub fn skip_reason(
 ) -> Option<&'static str> {
     if lessons == 0 {
         Some("no lessons")
-    } else if !always && entry(seen, "fingerprint").and_then(PyValue::as_text) == Some(fingerprint) {
+    } else if !always && entry(seen, "fingerprint").and_then(PyValue::as_text) == Some(fingerprint)
+    {
         Some("nothing new")
     } else {
         None

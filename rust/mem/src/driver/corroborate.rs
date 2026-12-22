@@ -7,12 +7,12 @@
 pub mod applier;
 pub mod ask;
 pub mod journal;
-mod briefs;
 mod judge;
+mod lessons;
 mod run;
+mod run_briefs;
 mod status;
 mod undo;
-mod world;
 
 use crate::driver::{EXIT_USAGE, refuse};
 use crate::protocol::{self, Preflight};
@@ -106,8 +106,13 @@ fn run_command() -> clap::Command {
                 .action(ArgAction::SetTrue)
                 .help("run both sessions; write the plan to --out and change nothing else"),
         )
-        .arg(path("out").help("with --dry-run: the file for the proposal, the verdicts and the planned actions"))
-        .arg(path("groups").help("apply a reviewed file in the model's format; starts no model session"))
+        .arg(path("out").help(
+            "with --dry-run: the file for the proposal, the verdicts and the planned actions",
+        ))
+        .arg(
+            path("groups")
+                .help("apply a reviewed file in the model's format; starts no model session"),
+        )
 }
 
 fn run_options(given: &clap::ArgMatches) -> run::Options {

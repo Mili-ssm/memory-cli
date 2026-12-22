@@ -1,8 +1,9 @@
 //! What every model session of a run shares (`pipeline.py`): the briefs, the tools and folders a session may use, and
 //! the session itself.
 
+use crate::driver::env::global_memories;
 use crate::driver::mem_child::Mem;
-use crate::driver::paths::{global_memories, permission_rule};
+use crate::driver::paths::permission_rule;
 use crate::driver::session::type_name;
 use crate::driver::{Step, os, session};
 use mem_core::config::Env;

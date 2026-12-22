@@ -39,6 +39,5 @@ pub fn tracked_handles(project: &Path, own_folder: bool) -> Option<HashSet<Strin
 #[must_use]
 pub fn sighting_key(project: &Path) -> String {
     let resolved = resolve(project);
-    project_key(&resolved)
-        .unwrap_or_else(|| crate::files::store_hash(&resolved.to_string_lossy()))
+    project_key(&resolved).unwrap_or_else(|| crate::files::store_hash(&resolved.to_string_lossy()))
 }
