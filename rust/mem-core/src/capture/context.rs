@@ -7,6 +7,7 @@ use crate::config::{Env, resolve_store};
 use crate::files::{resolve, store_hash};
 use crate::memories::search::Folders;
 use crate::memories::{Memory, Scope, Unsupported, lapsed_days, load_memories};
+use crate::platform::files::temp_folder;
 use crate::platform::sandbox;
 use std::path::{Path, PathBuf};
 
@@ -40,7 +41,7 @@ impl Places {
 ///
 /// # Errors
 /// [`Unsupported`] for what this port leaves to Python: a project Python resolves with a write, a broken
-/// `workspace.toml`, a path that is no text, no `HOME`.
+/// `workspace.toml`, a path that is no text, no home folder.
 pub fn gather(env: &Env, project: &Path, today: &str) -> Result<(Places, Recorded), Unsupported> {
     let folders = Folders::new(env, sandbox::active(env))?;
     let store = resolve_store(None, env)
@@ -83,11 +84,31 @@ pub fn under_temp(env: &Env, path: &Path) -> bool {
         return false;
     }
     let here = resolve(path);
-    let named = ["TMPDIR", "TEMP", "TMP"]
+    [temp_folder(env), "/tmp".into(), "/var/tmp".into()]
         .iter()
-        .filter_map(|name| env.get(name))
-        .map(PathBuf::from);
-    named
-        .chain([std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()])
-        .any(|root| here.starts_with(resolve(&root)))
+        .any(|root| here.starts_with(resolve(root)))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::under_temp;
+    use crate::config::Env;
+
+    #[test]
+    fn only_the_folder_gettempdir_picks_counts_beside_tmp() {
+        // outside /tmp: beside the crate
+        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("temp dir");
+        let (first, second) = (root.path().join("a"), root.path().join("b"));
+        std::fs::create_dir(&first).expect("first");
+        std::fs::create_dir(&second).expect("second");
+        let (a, b) = (
+            first.to_str().expect("text"),
+            second.to_str().expect("text"),
+        );
+        let env = Env::from_pairs([("TMPDIR", a), ("TEMP", b)]);
+        assert!(under_temp(&env, &first) && !under_temp(&env, &second));
+        // a name that is no usable folder is passed over
+        let env = Env::from_pairs([("TMPDIR", "/nonexistent-temp"), ("TEMP", b)]);
+        assert!(under_temp(&env, &second) && under_temp(&env, std::path::Path::new("/var/tmp/x")));
+    }
 }

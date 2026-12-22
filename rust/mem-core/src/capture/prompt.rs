@@ -5,6 +5,7 @@
 //! reads the clock, the environment or the store; the caller finds the parent folders (`find_parents`) and
 //! loads each folder's memories. The two reads here are the instruction files of [`rules_text`].
 
+use crate::config::{Env, account_home};
 use crate::headless::{Session, command, permission_path};
 use crate::memories::{Memory, standing};
 use crate::py::dates::epoch_days;
@@ -134,14 +135,19 @@ pub fn recorded_lines(
 }
 
 /// The owner's Claude config folder: `CLAUDE_CONFIG_DIR` (a leading `~` expanded) when set and not empty, else
-/// `~/.claude`.
+/// `~/.claude`, the home being `Path.home()`'s. `None` without a home: never a path relative to the current folder.
 #[must_use]
-pub fn config_dir(env_value: Option<&str>, home: &Path) -> PathBuf {
-    match env_value.filter(|v| !v.is_empty()) {
-        Some("~") => home.to_path_buf(),
-        Some(v) if v.starts_with("~/") => home.join(&v[2..]),
-        Some(v) => PathBuf::from(v),
-        None => home.join(".claude"),
+pub fn config_dir(env: &Env) -> Option<PathBuf> {
+    config_dir_for(cfg!(windows), env)
+}
+
+fn config_dir_for(windows: bool, env: &Env) -> Option<PathBuf> {
+    let home = || account_home(windows, env).filter(|home| home.is_absolute());
+    match env.get("CLAUDE_CONFIG_DIR") {
+        Some("~") => home(),
+        Some(v) if v.starts_with("~/") => home().map(|home| home.join(&v[2..])),
+        Some(v) => Some(PathBuf::from(v)),
+        None => home().map(|home| home.join(".claude")),
     }
 }
 
@@ -167,14 +173,12 @@ fn head_of(path: &Path) -> String {
 /// The owner's always-loaded instruction files, each under `## <name>`, the project's first, each cut to
 /// [`RULES_LIMIT`] characters; and whether any was cut.
 #[must_use]
-pub fn rules_text(project: &Path, config_dir: &Path) -> (String, bool) {
+pub fn rules_text(project: &Path, config_dir: Option<&Path>) -> (String, bool) {
     let mut parts = Vec::new();
     let mut cut = false;
-    for path in [
-        project.join("CLAUDE.md"),
-        project.join("AGENTS.md"),
-        config_dir.join("CLAUDE.md"),
-    ] {
+    let personal = config_dir.map(|folder| folder.join("CLAUDE.md"));
+    let own = [project.join("CLAUDE.md"), project.join("AGENTS.md")];
+    for path in own.into_iter().chain(personal) {
         let mut text = head_of(&path);
         if text.trim_matches(crate::py::is_space).is_empty() {
             continue;
@@ -233,4 +237,30 @@ pub fn session_cmd(
     max_budget: f64,
 ) -> Vec<String> {
     command(&session_spec(claude, work, settings, model, max_budget))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::config_dir_for;
+    use crate::config::Env;
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_personal_folder_follows_the_home_and_is_never_relative() {
+        let of = |windows, pairs: &[(&str, &str)]| {
+            config_dir_for(windows, &Env::from_pairs(pairs.iter().copied()))
+        };
+        let at = |path: &str| Some(PathBuf::from(path));
+        assert_eq!(
+            of(true, &[("USERPROFILE", "/u"), ("HOME", "/h")]),
+            at("/u/.claude")
+        );
+        assert_eq!(of(false, &[("HOME", "/h")]), at("/h/.claude"));
+        assert_eq!(of(true, &[("CLAUDE_CONFIG_DIR", "/c")]), at("/c"));
+        assert_eq!(of(true, &[]), None);
+        assert_eq!(
+            of(false, &[("HOME", "rel"), ("CLAUDE_CONFIG_DIR", "~/c")]),
+            None
+        );
+    }
 }

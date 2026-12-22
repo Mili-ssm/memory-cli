@@ -62,6 +62,7 @@ pub(super) struct Applier<'a> {
 
 impl<'a> Applier<'a> {
     pub(super) fn new(
+        mem: Option<&Path>,
         transcript: &Path,
         project: &'a Path,
         places: &'a Places,
@@ -74,7 +75,7 @@ impl<'a> Applier<'a> {
         );
         let named = Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let package = env::package_of(&named).unwrap_or(env::Package::Absent);
-        let mem = env::sibling_mem()
+        let mem = mem
             .map(|exe| exe.to_string_lossy().into_owned())
             .into_iter()
             .collect();

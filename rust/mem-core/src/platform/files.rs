@@ -19,6 +19,7 @@
 //! antivirus scan, an indexer) makes the rename fail with `PermissionDenied` for a moment.
 
 use super::WINDOWS;
+use crate::config::Env;
 use crate::files::{LinkRefused, Win32Error};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -242,6 +243,25 @@ pub fn open_read(path: &Path, follow_symlinks: bool) -> io::Result<File> {
 /// The open error.
 pub fn open_nofollow(path: &Path, flags: OpenFlags) -> io::Result<File> {
     open(path, flags, false, false)
+}
+
+/// `tempfile.gettempdir()`: the first of `TMPDIR`, `TEMP` and `TMP` that is a folder this user can write, else the
+/// system's temporary folder.
+#[must_use]
+pub fn temp_folder(env: &Env) -> PathBuf {
+    let system = || {
+        if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        }
+    };
+    ["TMPDIR", "TEMP", "TMP"]
+        .iter()
+        .filter_map(|name| env.get(name))
+        .map(|named| std::path::absolute(named).unwrap_or_else(|_| named.into()))
+        .find(|folder| folder.is_dir() && can_write(folder))
+        .unwrap_or_else(system)
 }
 
 /// `jobs.private_dir`: create `path` with every missing parent at mode 0700 (the umask would give 0755). Like

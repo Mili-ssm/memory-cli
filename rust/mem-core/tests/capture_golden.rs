@@ -263,7 +263,7 @@ fn rules_text_reads_the_instruction_files_as_python_does() {
                 None => std::fs::write(root.path().join(rel), data).expect("a file"),
             }
         }
-        let (got, cut) = rules_text(&root.path().join("proj"), &root.path().join("cfg"));
+        let (got, cut) = rules_text(&root.path().join("proj"), Some(&root.path().join("cfg")));
         assert_eq!(got, text(&case["text"]), "rules {}", case["name"]);
         assert_eq!(
             cut,

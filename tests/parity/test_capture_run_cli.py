@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -314,13 +315,41 @@ def test_a_candidate_skipped_before_mem_is_called(  # ruff: ignore[complex-struc
     assert outcomes(pair) == [("skipped", reasons[case])]
 
 
-def test_a_transcript_dated_tomorrow_is_still_remembered(tmp_path: Path, tools: dw.Install) -> None:
+@pytest.mark.parametrize("own_day", [None, "2024-03-05"], ids=["tomorrow", "older"])
+def test_the_day_passed_to_mem_is_the_transcripts_never_past_today(
+    tmp_path: Path, tools: dw.Install, own_day: str | None
+) -> None:
     def setup(world: World) -> None:
-        tomorrow = time.time() + 86_400
-        os.utime(world.transcript, (tomorrow, tomorrow))
+        at = (
+            time.time() + 86_400
+            if own_day is None
+            else datetime.fromisoformat(f"{own_day}T12:00:00+00:00").timestamp()
+        )
+        os.utime(world.transcript, (at, at))
 
     pair = compare(tmp_path, tools, "--write", setup=setup)
     assert outcomes(pair) == [("remembered", None)]
+    day = own_day or datetime.now(UTC).date().isoformat()  # the world runs with TZ=UTC
+    (record,) = [
+        path.read_text(encoding="utf-8")
+        for path in (pair.rs.project / ".memory").glob("*.md")
+        if "session abc" in path.read_text(encoding="utf-8")
+    ]
+    assert f"- {day} session abc " in record
+
+
+def test_without_mem_beside_the_binary_no_session_is_paid_for(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    world = make(tmp_path / "rs", "rs", tools)
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    shutil.copy2(tools.binary(ENTRY), lone / tools.binary(ENTRY).name)
+    world.tools = dw.Install(lone, tools.hook)
+    world.fake.plan(session(GOOD))
+    outcome = world.capture("--write")
+    assert outcome.code == 1 and "mem binary" in outcome.err and world.fake.calls == []
+    assert not world.out.exists() and not world.python_drivers
 
 
 def test_a_claim_mem_refuses_as_a_secret(tmp_path: Path, tools: dw.Install) -> None:

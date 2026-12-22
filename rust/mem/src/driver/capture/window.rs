@@ -4,7 +4,7 @@
 use super::NAME;
 use super::apply::{self, Applier};
 use super::cli::Args;
-use crate::driver::env::without_session_vars;
+use crate::driver::env::{sibling_mem, without_session_vars};
 use crate::driver::{EXIT_USAGE, paths, session};
 use mem_core::capture::context::{self, Places};
 use mem_core::capture::extract::{Extract, MARKER};
@@ -41,8 +41,8 @@ struct Trial<'a> {
     vars: HashMap<String, String>,
     places: Places,
     recorded: Recorded,
-    /// `YYYY-MM-DD`, local.
-    today: String,
+    /// `mem` beside this binary; `None` without one (then no `--write`).
+    mem: Option<PathBuf>,
 }
 
 /// The result file, filled as the window runs.
@@ -131,6 +131,12 @@ pub(super) fn run(args: &Args, env: &Env, vars: HashMap<String, String>) -> Opti
         return Some(EXIT_USAGE);
     }
     let project = project_of(args, given, &vars)?;
+    // looked for before the session is paid for
+    let mem = sibling_mem();
+    if args.write && mem.is_none() {
+        say("cannot find the mem binary beside this one");
+        return Some(EXIT_FAILED);
+    }
     let out = expand_user(&args.out, env).ok()?;
     if let Some(refusal) = out_refusal(&out) {
         say(&refusal);
@@ -150,7 +156,7 @@ pub(super) fn run(args: &Args, env: &Env, vars: HashMap<String, String>) -> Opti
         vars,
         places,
         recorded,
-        today,
+        mem,
     };
     interrupt::install();
     let mut report = Report {
@@ -259,12 +265,7 @@ fn write_work(
     let (rules, cut) = if trial.args.no_rules {
         (String::new(), false)
     } else {
-        let home = env.get("HOME").or_else(|| env.get("USERPROFILE"));
-        let config = config_dir(
-            env.get("CLAUDE_CONFIG_DIR"),
-            Path::new(home.unwrap_or_default()),
-        );
-        rules_text(&trial.project, &config)
+        rules_text(&trial.project, config_dir(env).as_deref())
     };
     paths::write_private(&work.join("rules.txt"), &rules)?;
     (report.rules_chars, report.rules_cut) = (rules.chars().count(), cut);
@@ -411,11 +412,13 @@ fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Result<(), Stoppe
         .collect();
     if trial.args.write {
         let applier = Applier::new(
+            trial.mem.as_deref(),
             &trial.transcript,
             &trial.project,
             &trial.places,
             trial.vars.clone(),
-            &trial.today,
+            // taken here: the session may have crossed midnight
+            &local_time(crate::driver::jobs::now(), "%Y-%m-%d").unwrap_or_default(),
         );
         let mut rows = Vec::new();
         for item in &kept {

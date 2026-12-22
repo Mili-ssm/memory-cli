@@ -641,12 +641,20 @@ def test_write_works_as_a_process_calling_the_real_mem(mem_world):
     ) == 1
 
 
-def test_a_transcript_dated_tomorrow_is_still_remembered(mem_world):
-    tomorrow = time.time() + 86_400
-    os.utime(mem_world.transcript, (tomorrow, tomorrow))
+@pytest.mark.parametrize("own_day", [None, datetime.date(2024, 3, 5)], ids=["tomorrow", "older"])
+def test_the_day_passed_to_mem_is_the_transcripts_never_past_today(mem_world, own_day):
+    at = (
+        time.time() + 86_400
+        if own_day is None
+        else datetime.datetime.combine(own_day, datetime.time(12)).timestamp()
+    )
+    os.utime(mem_world.transcript, (at, at))
     done = go(mem_world, [GOOD])
     assert done.returncode == 0, done.stderr
     assert [w["outcome"] for w in written(mem_world)] == ["remembered"]
+    day = own_day or datetime.date.today()
+    (record,) = files(mem_world)
+    assert f"- {day.isoformat()} session abc " in record.read_text(encoding="utf-8")
 
 
 def test_same_as_adds_this_session_and_establishes_a_medium_record(mem_world):
