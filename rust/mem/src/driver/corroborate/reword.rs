@@ -10,7 +10,7 @@ use auto::Options;
 use mem_core::config::Env;
 use mem_core::files::resolve;
 use mem_core::platform::interrupt;
-use mem_core::py::json::Mode;
+use mem_core::py::{self, json::Mode};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -68,11 +68,13 @@ pub(super) fn args_of(found: &clap::ArgMatches) -> Args {
     }
 }
 
-/// `--limit` as `int()` reads it.
+/// `--limit` as `int()` reads it; a value past `i64` is its nearest end.
 fn limit_of(value: Option<&str>) -> Option<i64> {
-    value.map_or(Some(Options::default().limit), |text| {
-        text.trim().replace('_', "").parse().ok()
-    })
+    let Some(text) = value else {
+        return Some(Options::default().limit);
+    };
+    let past = |n: i128| if n < 0 { i64::MIN } else { i64::MAX };
+    py::int::int(text).map(|n| i64::try_from(n).unwrap_or_else(|_| past(n)))
 }
 
 /// The sheet's path, or why it may not be written there: it holds memory text.
@@ -156,6 +158,9 @@ mod tests {
         assert_eq!(limit_of(args.limit.as_deref()), Some(-1));
         assert_eq!(limit_of(None), Some(30));
         assert_eq!(limit_of(Some(" 1_000 ")), Some(1000));
-        assert_eq!(limit_of(Some("2.5")), None);
+        for refused in ["2.5", "1__0", "_1", "1_", ""] {
+            assert_eq!(limit_of(Some(refused)), None, "{refused}");
+        }
+        assert_eq!(limit_of(Some("99999999999999999999")), Some(i64::MAX));
     }
 }
