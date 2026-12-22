@@ -88,3 +88,25 @@ fn what_is_there_and_cannot_be_read_is_not_taken_for_absent() {
     assert!(watch(&[gmem.join("missing.md")]).is_ok());
     assert!(watch_folder(&temp.path().join("missing")).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_nothing_is_there() {
+    let temp = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("nowhere.md", temp.path().join("a.md")).unwrap();
+    assert!(watch(&[temp.path().join("a.md")]).is_err());
+}
+
+#[test]
+fn a_new_file_that_cannot_be_read_gets_a_row_without_a_hash() {
+    let temp = tempfile::tempdir().unwrap();
+    let gmem = temp.path().join("gmem");
+    fs::create_dir(&gmem).unwrap();
+    let before = watch_folder(&gmem).unwrap();
+    fs::create_dir(gmem.join("a.md")).unwrap();
+    Journal::new(temp.path())
+        .commit("write_global", before)
+        .unwrap();
+    let rows = fs::read_to_string(temp.path().join("journal.jsonl")).unwrap();
+    assert!(rows.contains(r#""created": true, "hash": null"#), "{rows}");
+}

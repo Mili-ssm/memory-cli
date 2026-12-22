@@ -80,6 +80,15 @@ fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+/// The text of `path`, none where nothing is there; a link to nothing is there.
+fn text_of(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let text = present(fs::read(path))?;
+    if text.is_none() && fs::symlink_metadata(path).is_ok() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(text)
+}
+
 /// The `.md` files of `folder`, sorted; none for a folder that is not there.
 fn lessons(folder: &Path) -> Result<Vec<PathBuf>, PyError> {
     let mut found = Vec::new();
@@ -102,7 +111,7 @@ fn lessons(folder: &Path) -> Result<Vec<PathBuf>, PyError> {
 
 fn add(watched: &mut Watched, path: PathBuf) -> Result<(), PyError> {
     if !watched.files.iter().any(|(known, _)| *known == path) {
-        let text = present(fs::read(&path)).map_err(os(&path))?;
+        let text = text_of(&path).map_err(os(&path))?;
         watched.files.push((path, text));
     }
     Ok(())
@@ -177,8 +186,10 @@ impl Journal {
             }
         }
         for (path, old) in before.files {
-            let now = read_bytes(&path);
-            if now != old {
+            // a file that cannot be read now gets a row with no hash: undo then refuses instead of passing over it
+            let now = text_of(&path).map_err(|_| ());
+            if now.as_ref() != Ok(&old) {
+                let now = now.ok().flatten();
                 self.record(action, &path, old.as_deref(), now.as_deref())?;
             }
         }

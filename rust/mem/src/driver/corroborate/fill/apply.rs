@@ -105,7 +105,13 @@ impl Filler<'_, '_> {
         if record.project.is_none() {
             watched.extend(path.parent().map(|folder| folder.join(SETTLE_STATE)));
         }
-        let before = journal::watch(&watched)?;
+        let before = match journal::watch(&watched) {
+            Ok(before) => before,
+            Err(error) => {
+                self.log(&format!("not edited: {}", error.message))?;
+                return Ok(false);
+            }
+        };
         let handle = format!("m:{}", m.handle);
         let short = format!("--short={}", item.short.as_deref().unwrap_or_default());
         let topic = format!("--topic={}", item.topic.as_deref().unwrap_or_default());
