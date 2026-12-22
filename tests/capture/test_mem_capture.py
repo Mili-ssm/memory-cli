@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -638,6 +639,14 @@ def test_write_works_as_a_process_calling_the_real_mem(mem_world):
     assert [w["outcome"] for w in written(mem_world)] == ["remembered"] and len(
         files(mem_world)
     ) == 1
+
+
+def test_a_transcript_dated_tomorrow_is_still_remembered(mem_world):
+    tomorrow = time.time() + 86_400
+    os.utime(mem_world.transcript, (tomorrow, tomorrow))
+    done = go(mem_world, [GOOD])
+    assert done.returncode == 0, done.stderr
+    assert [w["outcome"] for w in written(mem_world)] == ["remembered"]
 
 
 def test_same_as_adds_this_session_and_establishes_a_medium_record(mem_world):

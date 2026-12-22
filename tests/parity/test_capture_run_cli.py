@@ -314,6 +314,15 @@ def test_a_candidate_skipped_before_mem_is_called(  # ruff: ignore[complex-struc
     assert outcomes(pair) == [("skipped", reasons[case])]
 
 
+def test_a_transcript_dated_tomorrow_is_still_remembered(tmp_path: Path, tools: dw.Install) -> None:
+    def setup(world: World) -> None:
+        tomorrow = time.time() + 86_400
+        os.utime(world.transcript, (tomorrow, tomorrow))
+
+    pair = compare(tmp_path, tools, "--write", setup=setup)
+    assert outcomes(pair) == [("remembered", None)]
+
+
 def test_a_claim_mem_refuses_as_a_secret(tmp_path: Path, tools: dw.Install) -> None:
     secret = {**GOOD, "claim": "The key is AKIAIOSFODNN7EXAMPLE and it must never be committed."}
     pair = compare(tmp_path, tools, "--write", steps=lambda _: [session(secret)])

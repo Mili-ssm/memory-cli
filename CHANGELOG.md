@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `mem-capture --write` records a lesson from a transcript dated later than today (clock skew, a synced file): the day passed to `mem` is at most today, where `mem` refused every lesson before.
+
 ### Changed
 
 - Rust port, step 1: the wheel ships a native `mem` binary, built with Rust 1.99 when you build from source. It runs every command through the Python engine of the same installation, so behavior is unchanged. The Python entry point is also installed as `mem-py`. The wheel is now platform-specific (one per OS and architecture).

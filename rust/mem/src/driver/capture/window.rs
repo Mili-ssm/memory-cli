@@ -41,6 +41,8 @@ struct Trial<'a> {
     vars: HashMap<String, String>,
     places: Places,
     recorded: Recorded,
+    /// `YYYY-MM-DD`, local.
+    today: String,
 }
 
 /// The result file, filled as the window runs.
@@ -148,6 +150,7 @@ pub(super) fn run(args: &Args, env: &Env, vars: HashMap<String, String>) -> Opti
         vars,
         places,
         recorded,
+        today,
     };
     interrupt::install();
     let mut report = Report {
@@ -412,6 +415,7 @@ fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Result<(), Stoppe
             &trial.project,
             &trial.places,
             trial.vars.clone(),
+            &trial.today,
         );
         let mut rows = Vec::new();
         for item in &kept {

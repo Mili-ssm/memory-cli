@@ -37,13 +37,15 @@ impl Row {
     }
 }
 
-/// The day the session ended (its file's last change, local time), not the day of a late sweep.
-fn day_of(transcript: &Path) -> Option<String> {
+/// The day the session ended (its file's last change, local time), not the day of a late sweep; never past `today`,
+/// which `mem` refuses (clock skew, a synced file, a run that crosses midnight).
+fn day_of(transcript: &Path, today: &str) -> Option<String> {
     let modified = std::fs::metadata(transcript)
         .and_then(|m| m.modified())
         .ok()?;
     let since = modified.duration_since(UNIX_EPOCH).ok()?;
-    local_time(since.as_secs_f64(), "%Y-%m-%d")
+    let ended = local_time(since.as_secs_f64(), "%Y-%m-%d")?;
+    Some(ended.min(today.to_owned()))
 }
 
 pub(super) struct Applier<'a> {
@@ -64,6 +66,7 @@ impl<'a> Applier<'a> {
         project: &'a Path,
         places: &'a Places,
         mut vars: HashMap<String, String>,
+        today: &str,
     ) -> Self {
         vars.insert(
             "MEM_PROJECT".to_owned(),
@@ -86,7 +89,7 @@ impl<'a> Applier<'a> {
             child: env::child_env(vars, package.parent()),
             mem,
             session: format!("session {stem}"),
-            day: day_of(transcript),
+            day: day_of(transcript, today),
         }
     }
 
