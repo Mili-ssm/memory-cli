@@ -112,6 +112,7 @@ class World(dw.World):
             cwd=self.store,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         )
         return done.stdout.splitlines()
@@ -218,6 +219,7 @@ def make(root: Path, impl: str, tools: dw.Install, notes: dict[str, int] | None 
             cwd=store if args[0] == "history" else root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert done.returncode == 0, done.stderr

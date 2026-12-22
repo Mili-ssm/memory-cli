@@ -334,7 +334,9 @@ def test_a_claude_that_cannot_start_stops_the_run_with_the_os_error(tmp_path, to
         for each in (py, rs)
     ]
     assert outs[0].code == outs[1].code == 0
-    assert "Stopped: cannot start claude: " in outs[1].out and "no-claude" in outs[1].out
+    assert "Stopped: cannot start claude: " in outs[1].out
+    if not WINDOWS:  # Windows names no file in a failed start, in either version
+        assert "no-claude" in outs[1].out
     assert_same(rw.snapshot(py, outs[0]), rw.snapshot(rs, outs[1]))
     assert_answered_by_rust(py, rs)
 

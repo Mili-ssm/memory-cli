@@ -39,7 +39,8 @@ COMMITS = re.compile(
     r"(history commit \([^)]*\): exit \d+) [0-9a-f]{7,40}"
 )  # a commit id depends on the time
 STARTED = re.compile(r'"started": "[^"]*"')  # the time a run began
-IDENT = re.compile(r"integrate/[0-9a-f]{12}")  # the state folder is named after the store's path
+# the state folder is named after the store's path; the separator is one or more `/` or (escaped) `\` in a JSON dump
+IDENT = re.compile(r"(integrate[\\/]+)[0-9a-f]{12}")
 WALL = re.compile(r"wall=[0-9.]+s")  # the time a session took, in the run's log
 KEYS = re.compile(
     r'"undone": "[0-9a-f]{16}(#[0-9]+)?"'
@@ -58,6 +59,7 @@ class World(dw.World):
             cwd=self.store,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert done.returncode == 0, (args, done.stdout, done.stderr)
@@ -90,6 +92,7 @@ class World(dw.World):
             env={**self.env, "MEM_IMPL": "python"},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
             cwd=self.root,
         )
@@ -104,6 +107,7 @@ class World(dw.World):
             env=self.env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
             cwd=self.root,
         )
@@ -170,6 +174,7 @@ class World(dw.World):
             cwd=self.store,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         )
         return done.stdout.splitlines()
@@ -192,6 +197,7 @@ def make(root: Path, impl: str, tools: dw.Install) -> World:
             cwd=store if args[0] == "history" else root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert done.returncode == 0, done.stderr
@@ -261,7 +267,7 @@ def snapshot(world: World, outcome: dw.Outcome | None = None) -> dict:
         name: (found[0], found[1], hide_variable(found[2]))
         for name, found in shown["store"].items()
     }
-    shown["calls"] = json.loads(IDENT.sub("integrate/<ID>", json.dumps(shown["calls"])))
+    shown["calls"] = json.loads(IDENT.sub(r"\1<ID>", json.dumps(shown["calls"])))
     shown["history"] = world.history()
     return shown
 

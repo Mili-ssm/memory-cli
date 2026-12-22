@@ -173,6 +173,7 @@ class World:
             env={**self.env, **extra, **(env or {})},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
             timeout=TIMEOUT,
             cwd=self.root,
@@ -205,6 +206,8 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
         "MEM_DATA": str(root / "data"),
         "XDG_CONFIG_HOME": str(root / "cfg"),
         "TZ": "UTC",
+        # Rust writes UTF-8; without it Python writes the ANSI code page on Windows. Read both as UTF-8.
+        "PYTHONUTF8": "1",
         "FAKE_CLAUDE_PLAN": str(fake.plan_file),
         "FAKE_CLAUDE_COUNT": str(fake.count_file),
         "FAKE_CLAUDE_LOG": str(fake.log_file),

@@ -428,7 +428,7 @@ def test_a_mem_that_refuses_the_apply_marks_nothing_done_and_leaves_no_intent(
         row = world.rows("n-new")
         edit = (
             "p = os.path.join(os.environ['MEM_STORE'], 'syntheses', 'alpha.md')\n"
-            "open(p, 'a').write('\\nChanged by hand.\\n')"
+            "open(p, 'a', newline='\\n').write('\\nChanged by hand.\\n')"
         )
         world.fake.plan({"result": row}, {"result": row, "py": edit})
 
