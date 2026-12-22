@@ -360,9 +360,11 @@ def test_a_held_run_lock_refuses_the_status_without_a_write(lone, machine, tmp_p
     for command in ([str(LAUNCHER)], lone):
         work = reset(machine, tmp_path / "held")
         store_file(".split-recovery/run.lock", "")(work)
+        before = snapshot(work)
         with (store_of(work) / ".split-recovery" / "run.lock").open("rb") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             results = execute(command, machine, work, [Call(STATUS)])
+        assert snapshot(work) == before, "the status wrote under a held lock"
         outcomes.append((results, snapshot(work)))
     python, rust = outcomes
     assert rust == python
