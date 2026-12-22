@@ -52,21 +52,42 @@ pub(crate) fn run(
     timeout: Duration,
     log: &Path,
 ) -> Step<Parsed> {
-    let raw = headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now).map_err(
-        |error| match error {
+    let raw = start(cmd, work, env, timeout, Errors::Strict)?;
+    fs::write(log, raw.as_bytes()).map_err(os(log))?;
+    read(&raw)
+}
+
+/// `run_session` of the corroboration pass: no log file, and invalid UTF-8 is replaced.
+pub(crate) fn ask(
+    cmd: &[String],
+    work: &Path,
+    env: &HashMap<String, String>,
+    timeout: Duration,
+) -> Step<Parsed> {
+    read(&start(cmd, work, env, timeout, Errors::Replace)?)
+}
+
+/// The session run to its end: what it wrote.
+fn start(
+    cmd: &[String],
+    work: &Path,
+    env: &HashMap<String, String>,
+    timeout: Duration,
+    errors: Errors,
+) -> Step<String> {
+    headless::run_raw(cmd, work, env, timeout, errors, &Instant::now)
+        .map(|raw| raw.stdout)
+        .map_err(|error| match error {
             RunError::Io(error) => {
                 spawn_error(Path::new(cmd.first().map_or("", String::as_str)), &error)
             }
             RunError::Decode(error) => PyError::new("UnicodeDecodeError", error.to_string()),
-        },
-    )?;
-    fs::write(log, raw.stdout.as_bytes()).map_err(os(log))?;
-    read(&raw.stdout)
+        })
 }
 
 /// The facts of a session's stream.
-fn read(stdout: &str) -> Step<Parsed> {
-    headless::parse(stdout).map_err(|error| match error {
+fn read(raw: &str) -> Step<Parsed> {
+    headless::parse(raw).map_err(|error| match error {
         ParseError::Raises(raised) => PyError::new(raised.class, raised.message),
         // Python reads what this port cannot (`NaN`, a lone surrogate, nesting past 128): see the report
         ParseError::OnlyPython => PyError::new(

@@ -24,6 +24,7 @@ BINARIES = (
     "mem-integrate",
     "mem-auto",
     "mem-capture",
+    "mem-corroborate",
 )
 
 MACOS_DEPLOYMENT_TARGET = (

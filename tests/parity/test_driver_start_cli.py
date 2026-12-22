@@ -82,7 +82,10 @@ def binaries(tmp_path_factory) -> dict[str, Path]:
     try:
         built = process_mode._build_rust_binaries()  # pyright: ignore[reportPrivateUsage]
         private = tmp_path_factory.mktemp("driver-start")
-        found = {name: private / built[name].name for name in (*NO_STORE, "mem-capture")}
+        found = {
+            name: private / built[name].name
+            for name in (*NO_STORE, "mem-capture", "mem-corroborate")
+        }
         for name, copy in found.items():
             shutil.copy2(built[name], copy)
     except (OSError, subprocess.CalledProcessError, RuntimeError, KeyError) as exc:
@@ -191,3 +194,33 @@ def test_each_capture_command_starts_rust_and_no_python_driver(tmp_path, binarie
     assert install.starts(CAPTURE) == [("python", [*entry_args(CAPTURE), *args])]
     assert routed[0] == python[0] and bool(routed[1]) == bool(python[1])
     assert bool(routed[2]) == bool(python[2]) and "Traceback" not in routed[2]
+
+
+CORROBORATE = "mem-corroborate"
+# every command of the pass, in a form that needs nothing set up and can start no model session
+CORROBORATE_COMMANDS = {
+    "run": ["run", "--claude", "nowhere"],
+    "fill": ["fill"],
+    "reword": ["reword", "--every"],
+    "digest": ["digest", "--claude", "nowhere"],
+    "auto": ["auto", "--claude", "nowhere"],
+    "undo": ["undo", "none"],
+    "status": ["status"],
+    "ack": ["ack"],
+    "self-check": ["--self-check"],
+}
+
+
+@pytest.mark.parametrize("command", CORROBORATE_COMMANDS)
+def test_each_corroborate_command_starts_rust_and_no_python_driver(tmp_path, binaries, command):
+    install = make_install(tmp_path / "install", binaries[CORROBORATE])
+    driver_install.forbid_python_entry(install.root, "corroborate")
+    args = CORROBORATE_COMMANDS[command]
+    option = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"}
+    routed = run(install, entry(install, CORROBORATE, *args), **option)
+    assert install.starts(CORROBORATE) == [("", [*entry_args(CORROBORATE), *args])]
+    install.log.unlink()
+    python = run(install, entry(install, CORROBORATE, *args), MEM_IMPL="python", **option)
+    assert install.starts(CORROBORATE) == [("python", [*entry_args(CORROBORATE), *args])]
+    assert routed[0] == python[0] and bool(routed[1]) == bool(python[1]), (routed, python)
+    assert bool(routed[2]) == bool(python[2]) and "Traceback" not in routed[2], (routed, python)

@@ -1,0 +1,224 @@
+{
+ "after_undo": {
+  "gmem/brief.md": "---\nkind: lesson\nclaim: State the acceptance check in a brief.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session g3 project aaaaaaaaaaaa\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "gmem/flaky-again.md": "---\nkind: lesson\nclaim: A test that is flaky may hide a real race.\ncreated: '2026-11-04'\nobserved: 1\nstatus: active\nsources:\n- session g2 project bbbbbbbbbbbb\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "gmem/flaky.md": "---\nkind: lesson\nclaim: A flaky test may hide a real race.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session g1 project aaaaaaaaaaaa\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p1/.memory/drop.md": "---\nkind: lesson\nclaim: Pin the toolchain version before building a release.\ncreated: '2026-11-02'\nobserved: 1\nstatus: active\nsources:\n- session s2\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p1/.memory/keep.md": "---\nkind: lesson\nclaim: Pin the toolchain before a release build.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s1\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p1/.memory/member.md": "---\nkind: lesson\nclaim: Read the log before retrying a failed job.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s3\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p2/.memory/one.md": "---\nkind: lesson\nclaim: Zebra migration windows differ per region.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s4\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p2/.memory/two.md": "---\nkind: lesson\nclaim: Zebra migration windows differ for each region.\ncreated: '2026-11-03'\nobserved: 1\nstatus: active\nsources:\n- session s5\norigin: transcript\nreach: general\nweight: light\n---\nbody\n"
+ },
+ "applied": [
+  false,
+  false,
+  false,
+  false,
+  false
+ ],
+ "counts": {
+  "cases": 0,
+  "failed_actions": 4,
+  "links": 0,
+  "merges": 0,
+  "refused": 1,
+  "sightings": 0,
+  "written": 0
+ },
+ "files": {
+  "gmem/.curation-log": "{\"t\": \"<T>\", \"action\": \"confirm\", \"handle\": \"brief\", \"before\": \"---\\nkind: lesson\\nclaim: State the acceptance check in a brief.\\ncreated: '2026-11-01'\\nobserved: 1\\nstatus: active\\nsources:\\n- session g3 project aaaaaaaaaaaa\\norigin: transcript\\nreach: general\\nweight: light\\n---\\nbody\\n\"}\n{\"t\": \"<T>\", \"action\": \"confirm\", \"handle\": \"flaky\", \"before\": \"---\\nkind: lesson\\nclaim: A flaky test may hide a real race.\\ncreated: '2026-11-01'\\nobserved: 1\\nstatus: active\\nsources:\\n- session g1 project aaaaaaaaaaaa\\norigin: transcript\\nreach: general\\nweight: light\\n---\\nbody\\n\"}\n",
+  "gmem/a-retry-may-hide-the-cause.md": "---\nkind: lesson\nclaim: A retry may hide the cause.\ncreated: '2026-12-18'\nobserved: 1\nstatus: active\ncontext: when a job failed\nvalid_until: '2027-01-17'\nsources:\n- session s1 project aaaaaaaaaaaa\norigin: transcript\nreach: general\nweight: medium\n---\nWritten by the corroboration pass; its sightings are the sessions and projects in `sources`.\n",
+  "gmem/brief.md": "---\nkind: lesson\nclaim: State the acceptance check in a brief.\ncreated: '2026-11-01'\nobserved: 2\nstatus: active\nsources:\n- session g3 project aaaaaaaaaaaa\n- session s7 project bbbbbbbbbbbb\norigin: transcript\nreach: general\nweight: light\nlog:\n- 2026-11-08 session s7 worked\nlast_observed: '2026-12-18'\nreleased: '2026-12-18'\n---\nbody\n",
+  "gmem/flaky-again.md": "---\nkind: lesson\nclaim: A test that is flaky may hide a real race.\ncreated: '2026-11-04'\nobserved: 1\nstatus: active\nsources:\n- session g2 project bbbbbbbbbbbb\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "gmem/flaky.md": "---\nkind: lesson\nclaim: A flaky test may hide a real race.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session g1 project aaaaaaaaaaaa\norigin: transcript\nreach: general\nweight: light\nlog:\n- 2026-11-10 session g1 worked\n---\nbody\n",
+  "p1/.memory/.curation-log": "{\"t\": \"<T>\", \"action\": \"merge\", \"handle\": \"keep\", \"before\": \"---\\nkind: lesson\\nclaim: Pin the toolchain before a release build.\\ncreated: '2026-11-01'\\nobserved: 1\\nstatus: active\\nsources:\\n- session s1\\norigin: transcript\\nreach: general\\nweight: light\\n---\\nbody\\n\"}\n{\"t\": \"<T>\", \"action\": \"merge\", \"handle\": \"drop\", \"before\": \"---\\nkind: lesson\\nclaim: Pin the toolchain version before building a release.\\ncreated: '2026-11-02'\\nobserved: 1\\nstatus: active\\nsources:\\n- session s2\\norigin: transcript\\nreach: general\\nweight: light\\n---\\nbody\\n\"}\n{\"t\": \"<T>\", \"action\": \"promote\", \"handle\": \"member\", \"before\": \"---\\nkind: lesson\\nclaim: Read the log before retrying a failed job.\\ncreated: '2026-11-01'\\nobserved: 1\\nstatus: active\\nsources:\\n- session s3\\norigin: transcript\\nreach: general\\nweight: light\\n---\\nbody\\n\"}\n",
+  "p1/.memory/drop.md": "---\nkind: lesson\nclaim: Pin the toolchain version before building a release.\ncreated: '2026-11-02'\nobserved: 1\nstatus: superseded\nsources:\n- session s2\norigin: transcript\nreach: general\nweight: light\nsuperseded_by: keep\n---\nbody\n",
+  "p1/.memory/keep.md": "---\nkind: lesson\nclaim: Pin the toolchain before a release build.\ncreated: '2026-11-01'\nobserved: 2\nstatus: active\nsources:\n- session s1\n- session s2\norigin: transcript\nreach: general\nweight: light\n---\nbody\n\nMerged from m:drop on 2026-12-18:\nbody\n",
+  "p1/.memory/member.md": "---\nkind: lesson\nclaim: Read the log before retrying a failed job.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s3\norigin: transcript\nreach: general\nweight: light\npromote: done\ngeneral: brief\n---\nbody\n",
+  "p2/.memory/one.md": "---\nkind: lesson\nclaim: Zebra migration windows differ per region.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s4\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p2/.memory/two.md": "---\nkind: lesson\nclaim: Zebra migration windows differ for each region.\ncreated: '2026-11-03'\nobserved: 1\nstatus: active\nsources:\n- session s5\norigin: transcript\nreach: general\nweight: light\n---\nbody\n"
+ },
+ "groups": [
+  {
+   "actions": [
+    {
+     "drop": "p1:drop",
+     "keep": "p1:keep",
+     "kind": "merge",
+     "project": "p1"
+    }
+   ],
+   "ids": [
+    "p1:keep",
+    "p1:drop"
+   ]
+  },
+  {
+   "actions": [
+    {
+     "cases": [],
+     "claim": "A retry may hide the cause.",
+     "context": "when a job failed",
+     "entries": [
+      "session s1 project aaaaaaaaaaaa"
+     ],
+     "kind": "write_global",
+     "record_kind": "lesson",
+     "weight": "medium"
+    }
+   ],
+   "ids": [
+    "p2:one"
+   ]
+  },
+  {
+   "actions": [
+    {
+     "cases": [
+      "2026-11-08 session s7 worked"
+     ],
+     "entry": "session s7 project bbbbbbbbbbbb",
+     "kind": "sighting",
+     "target": "brief"
+    }
+   ],
+   "ids": [
+    "g:flaky"
+   ]
+  },
+  {
+   "actions": [
+    {
+     "cases": [
+      "2026-11-10 session g1 worked"
+     ],
+     "entry": "session g1 project aaaaaaaaaaaa",
+     "kind": "cases",
+     "target": "flaky"
+    }
+   ],
+   "ids": [
+    "g:flaky-again"
+   ]
+  },
+  {
+   "actions": [
+    {
+     "kind": "link",
+     "member": "p1:member",
+     "project": "p1",
+     "target": "brief"
+    }
+   ],
+   "ids": [
+    "p1:member"
+   ]
+  }
+ ],
+ "initial": {
+  "gmem/brief.md": "---\nkind: lesson\nclaim: State the acceptance check in a brief.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session g3 project aaaaaaaaaaaa\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "gmem/flaky-again.md": "---\nkind: lesson\nclaim: A test that is flaky may hide a real race.\ncreated: '2026-11-04'\nobserved: 1\nstatus: active\nsources:\n- session g2 project bbbbbbbbbbbb\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "gmem/flaky.md": "---\nkind: lesson\nclaim: A flaky test may hide a real race.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session g1 project aaaaaaaaaaaa\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p1/.memory/drop.md": "---\nkind: lesson\nclaim: Pin the toolchain version before building a release.\ncreated: '2026-11-02'\nobserved: 1\nstatus: active\nsources:\n- session s2\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p1/.memory/keep.md": "---\nkind: lesson\nclaim: Pin the toolchain before a release build.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s1\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p1/.memory/member.md": "---\nkind: lesson\nclaim: Read the log before retrying a failed job.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s3\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p2/.memory/one.md": "---\nkind: lesson\nclaim: Zebra migration windows differ per region.\ncreated: '2026-11-01'\nobserved: 1\nstatus: active\nsources:\n- session s4\norigin: transcript\nreach: general\nweight: light\n---\nbody\n",
+  "p2/.memory/two.md": "---\nkind: lesson\nclaim: Zebra migration windows differ for each region.\ncreated: '2026-11-03'\nobserved: 1\nstatus: active\nsources:\n- session s5\norigin: transcript\nreach: general\nweight: light\n---\nbody\n"
+ },
+ "journal": [
+  {
+   "action": "merge",
+   "created": false,
+   "file": "p1/.memory/keep.md",
+   "hash": "6af031a5a20f9690941a6d6a803aa610c2e0e5396c7d05730069b68af7132107"
+  },
+  {
+   "action": "merge",
+   "created": false,
+   "file": "p1/.memory/drop.md",
+   "hash": "3a5ee8d84ad05046a3e0b6cd19a1de94befefb53b68353159d974b9c2c57d7ea"
+  },
+  {
+   "action": "merge",
+   "created": true,
+   "file": "p1/.memory/.curation-log",
+   "hash": "<H>"
+  },
+  {
+   "action": "write_global",
+   "created": true,
+   "file": "gmem/a-retry-may-hide-the-cause.md",
+   "hash": "b68b9e7531f899ab64137ef6d00afd215b7ef145df69568edf6dd392cd9beeae"
+  },
+  {
+   "action": "sighting",
+   "created": false,
+   "file": "gmem/brief.md",
+   "hash": "66c64af5a5b7896dd74ad99dd084f4b44b315fdb86bbbf32d8e20ba098ecf5b1"
+  },
+  {
+   "action": "sighting",
+   "created": true,
+   "file": "gmem/.curation-log",
+   "hash": "<H>"
+  },
+  {
+   "action": "cases",
+   "created": false,
+   "file": "gmem/flaky.md",
+   "hash": "b96ce73dd548ad986a33e6e475fd10045b6612d0bef76d0b7498d827b4fa368f"
+  },
+  {
+   "action": "cases",
+   "created": true,
+   "file": "gmem/.curation-log",
+   "hash": "<H>"
+  },
+  {
+   "action": "link",
+   "created": false,
+   "file": "p1/.memory/member.md",
+   "hash": "4017ca1a1ffe6690a678e79279bbc30f05600bf0a606c9ba9dd6dcdaf10e29ba"
+  },
+  {
+   "action": "link",
+   "created": true,
+   "file": "p1/.memory/.curation-log",
+   "hash": "<H>"
+  }
+ ],
+ "lessons": {
+  "g:flaky": [
+   "gmem",
+   "flaky"
+  ],
+  "g:flaky-again": [
+   "gmem",
+   "flaky-again"
+  ],
+  "p1:drop": [
+   "p1/.memory",
+   "drop"
+  ],
+  "p1:keep": [
+   "p1/.memory",
+   "keep"
+  ],
+  "p1:member": [
+   "p1/.memory",
+   "member"
+  ],
+  "p2:one": [
+   "p2/.memory",
+   "one"
+  ],
+  "p2:two": [
+   "p2/.memory",
+   "two"
+  ]
+ },
+ "refused_ids": [
+  "p1:drop",
+  "p1:keep"
+ ]
+}

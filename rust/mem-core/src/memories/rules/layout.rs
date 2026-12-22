@@ -3,7 +3,7 @@
 
 use super::super::{Memory, Scope};
 use super::choose::{Choice, INDEX, OVER, RULES_LIMIT, entry, line};
-use super::digest::{Digest, Unhashable};
+use super::digest::{Digest, Topics, Unhashable};
 use crate::files::code_points;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -11,8 +11,6 @@ const INDEX_LIMIT: usize = 1600;
 /// Characters of topic headings printed; a heading is at most 80.
 const HEADINGS_LIMIT: usize = 800;
 const HEADER: &str = "memory: lessons learned in earlier sessions. Apply them with judgment: follow one unless you have a reason not to, and mention a skipped one only when it matters to the user. A lesson without a mark was confirmed by the user; a mark tells how widely another one held.";
-
-pub(super) type Topics<'a> = HashMap<String, Vec<&'a Memory>>;
 
 /// The digest and the topics it may speak for; present only when the file holds a topic.
 #[derive(Clone, Copy)]

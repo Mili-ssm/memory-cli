@@ -21,6 +21,7 @@ const RANKS: &[&[&str]] = &[
     &[
         "session",
         "synthesize",
+        "corroborate",
         "capture",
         "integrate",
         "split_auto",

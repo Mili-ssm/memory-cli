@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod config;
+pub mod corroborate;
 pub mod files;
 pub mod frontmatter;
 pub mod headless;

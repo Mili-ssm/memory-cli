@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Failed fills on one claim after which the fill gives up.
-const FILL_ATTEMPTS: u64 = 2;
+pub const FILL_ATTEMPTS: i64 = 2;
 const FILE: &str = "fill-attempts.json";
 /// Past this an integer read as a float: its digits are lost, and Python still sees an integer.
 const EXACT_INTEGER: f64 = 9.0e18;
@@ -25,6 +25,12 @@ pub struct Attempts {
 }
 
 impl Attempts {
+    /// The attempts held by the `lessons` object of a fill state.
+    #[must_use]
+    pub fn from_lessons(lessons: Map<String, Value>) -> Self {
+        Self { lessons }
+    }
+
     /// `_fill_attempts`: the `lessons` object of `corroborate/fill-attempts.json` in the data folder.
     ///
     /// # Errors
@@ -48,26 +54,37 @@ impl Attempts {
         Ok(Self { lessons })
     }
 
-    /// `attempt_count(entry, digest) >= FILL_ATTEMPTS`: attempts stored for the lesson on this claim digest; a
-    /// malformed entry, or a bool count, reads as zero.
+    /// Whether the fill gave up on the lesson `key` for this claim.
     ///
     /// # Errors
     /// [`Unsupported`] when the entry read has a count too large to tell from a float.
-    fn gave_up(&self, key: &str, claim: &str) -> Result<bool, Unsupported> {
-        let Some(Value::Object(entry)) = self.lessons.get(key) else {
-            return Ok(false);
-        };
-        if entry.get("digest").and_then(Value::as_str) != Some(&claim_digest(claim)) {
-            return Ok(false);
-        }
-        let count = entry.get("count");
-        if count.is_some_and(huge_count) {
-            return Err(Unsupported::new("a fill attempt count beyond 64 bits"));
-        }
-        Ok(count
-            .and_then(Value::as_u64)
-            .is_some_and(|count| count >= FILL_ATTEMPTS))
+    pub(crate) fn gave_up(&self, key: &str, claim: &str) -> Result<bool, Unsupported> {
+        Ok(attempt_count(self.lessons.get(key), &claim_digest(claim))? >= FILL_ATTEMPTS)
     }
+}
+
+/// `attempt_count`: attempts stored for a lesson on this claim digest; a malformed entry, or a bool count, reads as
+/// zero.
+///
+/// # Errors
+/// [`Unsupported`] when the entry read has a count too large to tell from a float.
+pub fn attempt_count(entry: Option<&Value>, digest: &str) -> Result<i64, Unsupported> {
+    let Some(Value::Object(entry)) = entry else {
+        return Ok(0);
+    };
+    if entry.get("digest").and_then(Value::as_str) != Some(digest) {
+        return Ok(0);
+    }
+    let Some(count) = entry.get("count") else {
+        return Ok(0);
+    };
+    if huge_count(count) {
+        return Err(Unsupported::new("a fill attempt count beyond 64 bits"));
+    }
+    Ok(count
+        .as_i64()
+        .or_else(|| count.as_u64().map(|_| i64::MAX))
+        .unwrap_or(0))
 }
 
 fn huge_count(count: &Value) -> bool {
@@ -75,8 +92,18 @@ fn huge_count(count: &Value) -> bool {
 }
 
 /// `claim_digest`: the SHA-256 of the claim as stored.
-fn claim_digest(claim: &str) -> String {
+#[must_use]
+pub fn claim_digest(claim: &str) -> String {
     crate::platform::file_journal::sha256_hex(claim.as_bytes())
+}
+
+/// `fill_key`: the name of a lesson that does not change between runs; `project_key` is `None` for a global one.
+#[must_use]
+pub fn fill_key(project_key: Option<&str>, handle: &str) -> String {
+    project_key.map_or_else(
+        || format!("g:{handle}"),
+        |project| format!("{project}:{handle}"),
+    )
 }
 
 /// `project_key`: the first 12 hexadecimal characters of the SHA-1 of the resolved path; `None` for a path Python
@@ -103,11 +130,7 @@ impl Fill<'_> {
     ///
     /// # Errors
     /// [`Unsupported`] from the attempts entry of the lesson.
-    pub(in crate::memories) fn wont_write(
-        &self,
-        memory: &Memory,
-        today: &str,
-    ) -> Result<bool, Unsupported> {
+    pub(crate) fn wont_write(&self, memory: &Memory, today: &str) -> Result<bool, Unsupported> {
         if !(eligible(memory, today)
             && memory.triage != Some("pending")
             && memory.load != Some("index"))
@@ -117,10 +140,7 @@ impl Fill<'_> {
         if memory.short.as_deref().is_some_and(valid_short) {
             return Ok(false);
         }
-        let key = self.project_key.map_or_else(
-            || format!("g:{}", memory.handle),
-            |project| format!("{project}:{}", memory.handle),
-        );
+        let key = fill_key(self.project_key, &memory.handle);
         Ok(self.attempts.gave_up(&key, &memory.claim)?
             || (self.project_key.is_some()
                 && (memory.from_repository
