@@ -1,8 +1,8 @@
 //! The pure half of applying kept candidates (`capture/apply.py`): the `mem` command lines and how a `mem` answer
 //! reads as an outcome. Running `mem` (one child per candidate, with its timeout) stays with the caller.
 //!
-//! Not ported: `_clean`. It turns a lone surrogate into `?` so an argument can be encoded; a Rust `String` holds
-//! none (the JSON reader makes U+FFFD of it), so every argument already encodes.
+//! A lone surrogate of a model's text becomes `?` in what `mem` is given, as Python's `_clean` makes it. The JSON reader
+//! has made U+FFFD of it by then, and `mem` hands a text with that character over, so every U+FFFD is replaced.
 
 use super::parts::outcome;
 use super::validate::Kept;
@@ -82,7 +82,13 @@ pub fn seen_on(day: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// `_clean`: a character that was lost reads as `?`.
+fn clean(text: &str) -> String {
+    text.replace('\u{fffd}', "?")
+}
+
 fn with_mem(mem: &[String], rest: Vec<String>) -> Vec<String> {
+    let rest = rest.into_iter().map(|word| clean(&word));
     mem.iter().cloned().chain(rest).collect()
 }
 
@@ -153,7 +159,7 @@ pub fn remember_cmd(
         "Signal: {}\nForm: {}\nEvidence: “{}”\n",
         item.signal, item.form, item.evidence
     );
-    (with_mem(mem, rest), body)
+    (with_mem(mem, rest), clean(&body))
 }
 
 /// Why a `mem` call that neither wrote nor refused skipped the item; busy after its retries has its own words.
@@ -209,7 +215,7 @@ pub fn global_sighting_result(handle: &str, code: i32) -> Applied {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kept, skip_reason};
+    use super::{Kept, remember_cmd, skip_reason};
     use crate::memories::{Memory, Scope, load_memories};
 
     fn item(same_as: Option<&str>) -> Kept {
@@ -233,6 +239,18 @@ mod tests {
             format!("---\nkind: pitfall\nclaim: c\norigin: {origin}\nstatus: {status}\n---\n");
         std::fs::write(dir.path().join("one.md"), text).expect("a memory");
         load_memories(dir.path(), Scope::Global)
+    }
+
+    #[test]
+    fn a_lost_character_reaches_mem_as_a_question_mark() {
+        let lost = Kept {
+            claim: "pin it \u{fffd}".to_owned(),
+            evidence: "\u{fffd} pin it".to_owned(),
+            ..item(None)
+        };
+        let (words, body) = remember_cmd(&["mem".to_owned()], &lost, "session s", None);
+        assert!(words.contains(&"--claim=pin it ?".to_owned()), "{words:?}");
+        assert!(body.contains("“? pin it”"), "{body}");
     }
 
     #[test]
