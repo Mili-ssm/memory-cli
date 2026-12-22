@@ -38,7 +38,7 @@ use super::command::{
     refuse_unreachable, run_locked, strict_date,
 };
 use super::locations::Resolved;
-use super::model::{short_problems, short_refusal};
+use super::model::{ascii_short_problems, short_refusal};
 use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic};
 use crate::config::Env;
 use crate::files;
@@ -361,7 +361,7 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
     if let Some(short) = &short
         && !call.user_read
     {
-        match short_problems(&claim, short) {
+        match ascii_short_problems(&claim, short) {
             None => return defer_unported("a short form with characters outside ASCII"),
             Some(reasons) if !reasons.is_empty() => {
                 return Err(refused(&format!("mem: {}", short_refusal(&reasons)), 2));

@@ -37,9 +37,11 @@ const ABSOLUTES: [&str; 12] = [
     "proves",
 ];
 
-/// `_words` of `model.py` for ASCII text: the runs of `[a-z']` of the lower-cased text, outer apostrophes cut.
+/// `_words` of `model.py`: the runs of `[a-z']` of the lower-cased text (a typographic apostrophe reads as the plain
+/// one), outer apostrophes cut.
 fn words(text: &str) -> Vec<String> {
-    text.to_ascii_lowercase()
+    text.to_lowercase()
+        .replace(['\u{2018}', '\u{2019}'], "'")
         .split(|c: char| !(c.is_ascii_lowercase() || c == '\''))
         .map(|run| run.trim_matches('\''))
         .filter(|word| !word.is_empty())
@@ -47,14 +49,16 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `model.short_problems(claim, short)` for ASCII texts: the reasons the short form is stronger than its claim, in
-/// Python's order; `None` for a text with a character outside ASCII, where lower-casing and the word class are
-/// Python's: the caller hands those over.
+/// [`short_problems`] for ASCII texts only; `None` for a text with a character outside ASCII: the commands that
+/// compare bytes with Python hand those over.
 #[must_use]
-pub(in crate::memories) fn short_problems(claim: &str, short: &str) -> Option<Vec<String>> {
-    if !(claim.is_ascii() && short.is_ascii()) {
-        return None;
-    }
+pub(in crate::memories) fn ascii_short_problems(claim: &str, short: &str) -> Option<Vec<String>> {
+    (claim.is_ascii() && short.is_ascii()).then(|| short_problems(claim, short))
+}
+
+/// `model.short_problems(claim, short)`: the reasons the short form is stronger than its claim, in Python's order.
+#[must_use]
+pub(crate) fn short_problems(claim: &str, short: &str) -> Vec<String> {
     let (claim_words, short_words) = (words(claim), words(short));
     let hedged = |list: &[String]| list.iter().any(|w| HEDGES.contains(&w.as_str()));
     let mut out = Vec::new();
@@ -73,7 +77,8 @@ pub(in crate::memories) fn short_problems(claim: &str, short: &str) -> Option<Ve
             ));
         }
     }
-    let lower = short.to_ascii_lowercase();
+    // `re.IGNORECASE` also takes a long s for an s
+    let lower = short.to_ascii_lowercase().replace('\u{17f}', "s");
     if ["http://", "https://", "www."]
         .iter()
         .any(|link| lower.contains(link))
@@ -86,7 +91,7 @@ pub(in crate::memories) fn short_problems(claim: &str, short: &str) -> Option<Ve
     {
         out.push("the short form says \"owner\": say \"the user\"".to_owned());
     }
-    Some(out)
+    out
 }
 
 /// `_check_short_claim`'s refusal of a short form the owner did not read, as Python words it (without `mem: `).
@@ -100,10 +105,10 @@ pub(in crate::memories) fn short_refusal(reasons: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{short_problems, short_refusal};
+    use super::{ascii_short_problems, short_refusal};
 
     fn problems(claim: &str, short: &str) -> Option<Vec<String>> {
-        short_problems(claim, short)
+        ascii_short_problems(claim, short)
     }
 
     #[test]

@@ -363,3 +363,92 @@ fn the_total_deadline_spans_the_hops() {
         "the deadline is checked before resolving"
     );
 }
+
+const WEB_PORTS: &[u16] = &[80, 443];
+
+fn web_only() -> Options<'static> {
+    Options {
+        ports: Some(WEB_PORTS),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_redirect_to_another_port_of_a_public_host_is_refused_when_ports_are_limited() {
+    // the host is public and the guard lets it pass: only the port tells this is not a web page
+    let connector = script(&[&redirect(302, "http://example.com:6379/"), PAGE]);
+    let got = run("http://example.com/", &connector, &web_only());
+    assert_eq!(got, Err("port not allowed".to_owned()));
+    assert_eq!(connector.seen.borrow().len(), 1, "no connection to :6379");
+    // the same redirect, and any port at all, is what `fetch-sources` follows today
+    let connector = script(&[&redirect(302, "http://example.com:6379/"), PAGE]);
+    assert!(run("http://example.com/", &connector, &Options::default()).is_ok());
+    assert_eq!(connector.seen.borrow().len(), 2);
+}
+
+#[test]
+fn a_named_host_is_fetched_on_any_port_on_the_first_hop_only() {
+    let named = vec!["Example.com".to_owned()];
+    let options = Options {
+        allow_hosts: &named,
+        ports: Some(WEB_PORTS),
+        ..Options::default()
+    };
+    let connector = script(&[PAGE]);
+    assert!(run("http://example.com:8080/", &connector, &options).is_ok());
+    assert_eq!(connector.seen.borrow()[0].0.port(), 8080);
+    // a host that is not named keeps 80 and 443, and so does every later hop, the named host included
+    let connector = script(&[PAGE]);
+    assert_eq!(
+        run("http://other.example:8080/", &connector, &options),
+        Err("port not allowed".to_owned())
+    );
+    let connector = script(&[&redirect(302, "http://example.com:6379/"), PAGE]);
+    assert_eq!(
+        run("http://example.com:8080/", &connector, &options),
+        Err("port not allowed".to_owned())
+    );
+    assert_eq!(connector.seen.borrow().len(), 1, "no connection to :6379");
+}
+
+#[test]
+fn the_first_hop_and_the_default_ports_follow_the_same_rule() {
+    let connector = script(&[PAGE]);
+    assert_eq!(
+        run("http://example.com:8080/", &connector, &web_only()),
+        Err("port not allowed".to_owned())
+    );
+    assert!(connector.seen.borrow().is_empty());
+    for url in [
+        "http://example.com/",
+        "http://example.com:80/",
+        "https://example.com:443/",
+        "http://example.com:0/",
+    ] {
+        assert!(run(url, &script(&[PAGE]), &web_only()).is_ok(), "{url}");
+    }
+}
+
+#[test]
+fn a_tab_or_a_newline_inside_the_url_does_not_hide_the_port() {
+    // `urllib.parse` drops them before it reads the port: 63<tab>79 is 6379
+    for hidden in ["63\t79", "6\n379", "\t6379", "6379\r"] {
+        let first = format!("http://example.com:{hidden}/");
+        let connector = script(&[PAGE]);
+        let got = run(&first, &connector, &web_only());
+        assert_eq!(got, Err("port not allowed".to_owned()), "{first:?}");
+        assert!(connector.seen.borrow().is_empty(), "{first:?}");
+        // and as a `Location`: a redirect is joined to the URL before the guard reads it (a line break cannot sit in
+        // a header line, so only the tab is tried there)
+        if hidden.contains(['\n', '\r']) {
+            continue;
+        }
+        let connector = script(&[
+            &redirect(302, &format!("http://example.com:{hidden}/")),
+            PAGE,
+        ]);
+        let got = run("http://example.com/", &connector, &web_only());
+        assert_eq!(got, Err("port not allowed".to_owned()), "{hidden:?}");
+        assert_eq!(connector.seen.borrow().len(), 1, "{hidden:?}");
+    }
+}

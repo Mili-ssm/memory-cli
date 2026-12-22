@@ -4,8 +4,11 @@
 
 use crate::fallback;
 use crate::installation;
-use mem_core::config::Env;
+use mem_core::config::{self, Env, STORE_MARKER};
+use mem_core::files::{self, is_file};
+use mem_core::memories::GLOBAL_DIR;
 use mem_core::platform::executables;
+use mem_core::py;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +23,33 @@ const SESSION_VARS: [&str; 8] = [
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
 ];
+/// `headless.SESSION_VARS`: the shorter list `mem-research` pops from its own environment.
+const HEADLESS_VARS: [&str; 6] = [
+    "CLAUDE_ENV_FILE",
+    "CLAUDE_PID",
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+];
+
+/// `for name in headless.SESSION_VARS: os.environ.pop(name)`: the variables of the session that started this process.
+pub(crate) fn without_headless_vars(vars: &mut HashMap<String, String>) {
+    vars.retain(|name, _| !HEADLESS_VARS.contains(&name.as_str()));
+}
+
+/// The store a call names: `--store` (`~` expanded, resolved), else the one `mem` resolves (`config.resolve_store`).
+/// It is not yet known to be a store: the caller looks for its marker. `None` for a `~` form this port does not
+/// expand.
+pub(crate) fn resolve_store(given: Option<&str>, env: &Env) -> Option<PathBuf> {
+    match given {
+        Some(raw) => config::expand_user(raw, env)
+            .ok()
+            .map(|path| files::resolve(&path)),
+        None => config::resolve_store(None, env).ok().flatten(),
+    }
+}
+
 /// The session's leftovers dropped from `vars`.
 pub(crate) fn without_session_vars(vars: &mut HashMap<String, String>) {
     vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
@@ -114,6 +144,34 @@ pub(crate) fn package_of(env: &Env) -> Option<Package> {
         return Some(Package::Absent);
     }
     installation::install(env).map(|install| Package::At(install.package_parent().to_owned()))
+}
+
+/// `locations.global_memories_root`: the folder of global memories, as the background commands see it.
+pub(crate) fn global_memories(env: &Env) -> Option<PathBuf> {
+    let configured = || {
+        let file = config::config_dir(env)?.join("memories");
+        let text = String::from_utf8(std::fs::read(file).ok()?).ok()?;
+        py::splitlines(&text)
+            .into_iter()
+            .map(py::strip)
+            .find(|line| !line.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(named) = env
+        .get("MEM_MEMORIES")
+        .map(str::to_owned)
+        .or_else(configured)
+    {
+        if named == "~" || named.starts_with("~/") {
+            return match env.get("HOME") {
+                Some(home) => Some(Path::new(home).join(named.get(2..).unwrap_or_default())),
+                None => config::expand_user(&named, env).ok(),
+            };
+        }
+        return Some(PathBuf::from(named));
+    }
+    let store = config::resolve_store(None, env).ok().flatten()?;
+    (store.is_dir() && is_file(&store.join(STORE_MARKER))).then(|| store.join(GLOBAL_DIR))
 }
 
 #[cfg(test)]

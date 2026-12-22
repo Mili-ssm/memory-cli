@@ -1,17 +1,21 @@
 //! The detached start the hooks share (`hooks/detached.py::start`): a background `mem` or console-script run the hook
 //! never waits on.
 //!
-//! Python starts `<python> -P -m memory_cli [--bin ENTRY] ARGS...` (`resources.mem_command`) with the environment of
-//! `child_env`: the folder of `memory_cli` first on `PYTHONPATH`. The binary runs the same with the interpreter of its
-//! sibling `mem-py` launcher (its shebang). A hook that needs a start where that interpreter or folder cannot be
-//! learned exactly (`installation`) goes to Python before it reads standard input or writes anything.
+//! It runs the native binary beside this executable (`driver::native_binary`), with no Python in between. Only when
+//! that file is missing does it run what Python runs, `<python> -P -m memory_cli [--bin ENTRY] ARGS...`
+//! (`resources.mem_command`), with the interpreter of the sibling `mem-py` launcher (its shebang). The environment is
+//! `child_env`'s: the folder of `memory_cli` first on `PYTHONPATH` when it is known, as a child may still hand over
+//! to Python. A hook that needs a start where neither program is known (`target` is `None`) goes to Python before it
+//! reads standard input or writes anything.
 
-use mem::installation::Install;
+use mem::driver::native_binary;
+use mem::installation;
 use mem_core::config::Env;
 use mem_core::platform::processes::spawn_detached;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// The arguments after the interpreter: `-P -m memory_cli [--bin ENTRY] ARGS...`.
 fn arguments<'a>(entry: Option<&'a str>, args: &[&'a str]) -> Vec<&'a str> {
@@ -35,28 +39,57 @@ fn python_path(package_parent: &Path, current: &str, separator: &str) -> String 
     parts.join(separator)
 }
 
-/// Starts `entry` (a console script, `None` for `mem`) with `args` and does not wait on it; its output is discarded
-/// and a failure to start is ignored. `input` is its standard input (a file it reads after the hook has exited),
-/// `None` closes it. `env` is the child's environment, `extra` what is set over it.
+/// What a start runs, found before the hook reads or writes anything.
+pub(super) struct Target {
+    program: PathBuf,
+    /// The words before the run's own: none for a native binary.
+    prefix: Vec<String>,
+    package_parent: Option<PathBuf>,
+}
+
+/// What runs `entry` (a console script, `None` for `mem`): its native binary, else the interpreter; `None` when
+/// neither is known.
+pub(super) fn target(env: &Env, entry: Option<&str>) -> Option<Target> {
+    let install = installation::install(env);
+    let package_parent = install.as_ref().map(|i| i.package_parent().to_owned());
+    if let Some(program) = native_binary(entry, env) {
+        return Some(Target {
+            program,
+            prefix: Vec::new(),
+            package_parent,
+        });
+    }
+    Some(Target {
+        program: install?.interpreter().to_owned(),
+        prefix: arguments(entry, &[])
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        package_parent,
+    })
+}
+
+/// Starts `target` with `args` and does not wait on it; its output is discarded and a failure to start is ignored.
+/// `input` is its standard input (a file it reads after the hook has exited), `None` closes it. `env` is the child's
+/// environment, `extra` what is set over it.
 pub(super) fn start(
     env: &Env,
-    install: &Install,
-    entry: Option<&str>,
+    target: &Target,
     args: &[&str],
     input: Option<&str>,
     extra: &[(&str, &str)],
 ) {
-    let _ = spawn(env, install, entry, args, input, extra);
+    let _ = spawn(env, target, args, input, extra);
 }
 
-fn spawn(
+/// [`start`] that returns the child, or why it could not start.
+pub(super) fn spawn(
     env: &Env,
-    install: &Install,
-    entry: Option<&str>,
+    target: &Target,
     args: &[&str],
     input: Option<&str>,
     extra: &[(&str, &str)],
-) -> std::io::Result<()> {
+) -> std::io::Result<Child> {
     let stdin = match input {
         // a file, not a pipe: the child reads it after the hook has exited
         Some(text) => {
@@ -67,23 +100,26 @@ fn spawn(
         }
         None => Stdio::null(),
     };
-    let mut command = Command::new(install.interpreter());
+    let mut command = Command::new(&target.program);
     command
-        .args(arguments(entry, args))
+        .args(&target.prefix)
+        .args(args)
         .env_clear()
         .envs(env.vars())
         .envs(extra.iter().copied())
-        .env(
-            "PYTHONPATH",
-            python_path(
-                install.package_parent(),
-                env.get_exact("PYTHONPATH").unwrap_or_default(),
-                if cfg!(windows) { ";" } else { ":" },
-            ),
-        )
         .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(package_parent) = &target.package_parent {
+        command.env(
+            "PYTHONPATH",
+            python_path(
+                package_parent,
+                env.get_exact("PYTHONPATH").unwrap_or_default(),
+                if cfg!(windows) { ";" } else { ":" },
+            ),
+        );
+    }
     // the rest of `resources.child_env` (Windows only): UTF-8 mode unless set, and `harden_env`
     if cfg!(windows) {
         if env.get_exact("PYTHONUTF8").is_none() {
@@ -91,7 +127,20 @@ fn spawn(
         }
         command.env(mem_core::platform::executables::NO_CWD_EXE, "1");
     }
-    spawn_detached(&mut command).map(drop)
+    spawn_detached(&mut command)
+}
+
+/// The exit status of `child`, polled until `deadline`; `None` when it still runs then.
+pub(super) fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[cfg(test)]

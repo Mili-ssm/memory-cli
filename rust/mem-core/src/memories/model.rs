@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 mod short;
 
-pub(super) use short::{short_problems, short_refusal};
+pub(crate) use short::short_problems;
+pub(super) use short::{ascii_short_problems, short_refusal};
 
 pub(in crate::memories) const SHORT_LIMIT: usize = 120;
 pub(super) const TRIAGE_REASON_LIMIT: usize = 200;
@@ -172,11 +173,42 @@ impl Memory {
     }
 }
 
+/// Why `text` is not one non-blank line of at most `limit` characters with no outer whitespace.
+enum LineFault {
+    Empty,
+    Spaces,
+    Lines,
+    Long(usize),
+}
+
+fn line_fault(text: &str, limit: usize) -> Option<LineFault> {
+    if strip(text).is_empty() {
+        Some(LineFault::Empty)
+    } else if text != strip(text) {
+        Some(LineFault::Spaces)
+    } else if line_count(text) != 1 {
+        Some(LineFault::Lines)
+    } else {
+        Some(text.chars().count())
+            .filter(|length| *length > limit)
+            .map(LineFault::Long)
+    }
+}
+
 fn one_line(text: &str, limit: usize) -> bool {
-    !strip(text).is_empty()
-        && text == strip(text)
-        && text.chars().count() <= limit
-        && line_count(text) == 1
+    line_fault(text, limit).is_none()
+}
+
+/// What keeps `text` from being a short form, in words; `None` for a valid one.
+pub(crate) fn short_fault(text: &str) -> Option<String> {
+    Some(match line_fault(text, SHORT_LIMIT)? {
+        LineFault::Empty => "short is empty".to_owned(),
+        LineFault::Spaces => "short has spaces at its ends".to_owned(),
+        LineFault::Lines => "short must be one line".to_owned(),
+        LineFault::Long(length) => {
+            format!("short has {length} characters, at most {SHORT_LIMIT}")
+        }
+    })
 }
 
 /// `valid_short`: one non-blank line of at most 120 characters with no outer whitespace.

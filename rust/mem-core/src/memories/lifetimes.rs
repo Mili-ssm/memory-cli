@@ -304,6 +304,21 @@ pub(in crate::memories) fn problems(layers: &[Layer], rows: &[Row]) -> Vec<Strin
     problems
 }
 
+/// The `lapsed` lifetime in force for a memory of `scope` (`lifetimes.load_background(...).of("lapsed") or 0`).
+pub(crate) fn lapsed_days(
+    env: &Env,
+    store: Option<&Path>,
+    folder: Option<&Path>,
+    scope: Scope,
+) -> i64 {
+    let layers: Vec<_> = layers(env, store, folder, scope).collect();
+    merged(&layers)
+        .iter()
+        .find(|row| row.key == "lapsed")
+        .and_then(|row| row.days)
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

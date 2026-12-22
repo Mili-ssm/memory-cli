@@ -4,11 +4,10 @@
 //!
 //! The store is the one `store_env.store_env` exports: the option, else the first line of the `store` config file,
 //! else the marked default store; a store already in `MEM_STORE` also counts. Python spells the default store with
-//! `Path`: where that differs from the text here, and where the interpreter of the installation cannot be learned,
-//! the call goes to Python before anything starts (`run` returns `None`).
+//! `Path`: where that differs from the text here, and where neither a `mem` binary nor the interpreter is known,
+//! the call goes to Python before anything starts (`run` returns why).
 
 use super::detached;
-use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::platform::{WINDOWS, sandbox};
 
@@ -22,6 +21,10 @@ const COMMAND: [&str; 6] = [
     "--point",
     "start",
 ];
+
+/// Why a hook that starts something hands over.
+pub(super) const UNKNOWN_STORE: &str = "a store this port does not know";
+pub(super) const NO_PROGRAM: &str = "neither a native binary nor an interpreter to start";
 
 /// `env` with `MEM_STORE` / `MEM_MEMORIES` as `store_env.store_env` exports them; `None` when Python would spell the
 /// default store in a way this port does not.
@@ -54,16 +57,16 @@ pub(super) fn exported(env: &Env) -> Option<Env> {
     Some(out)
 }
 
-/// Runs the handler; `None` when Python must (nothing was started or written).
-pub(super) fn run(env: &Env) -> Option<()> {
+/// Runs the handler; an error is why Python must (nothing was started or written).
+pub(super) fn run(env: &Env) -> Result<(), &'static str> {
     if sandbox::active(env) {
-        return Some(());
+        return Ok(());
     }
-    let exported = exported(env)?;
+    let exported = exported(env).ok_or(UNKNOWN_STORE)?;
     if exported.get_exact("MEM_STORE").is_none_or(str::is_empty) {
-        return Some(());
+        return Ok(());
     }
-    let install = installation::install(&exported)?;
-    detached::start(&exported, &install, None, &COMMAND, None, &[]);
-    Some(())
+    let target = detached::target(&exported, None).ok_or(NO_PROGRAM)?;
+    detached::start(&exported, &target, &COMMAND, None, &[]);
+    Ok(())
 }

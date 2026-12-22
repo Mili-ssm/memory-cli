@@ -1,0 +1,5 @@
+You write the short form and the topic of lessons that coding sessions wrote down.
+Read {lessons}: one block per lesson, with an id, a claim and sometimes a context.
+For each lesson write: short: one sentence of at most 120 characters (aim for 100) that says what may be worth doing and when, as a suggestion, never stronger than the claim. Name the action as a thing or an -ing form ("quoting the source line may catch errors"), not as a command to the reader ("quote the source line"), unless the claim itself is a command. Keep the claim's hedge (may, once, sometimes, untested, provisional); if it is too long, drop alternatives and detail first, never the hedge. It must stand on its own, say "the user" and never "the owner", name no project, person or company, and add nothing the claim does not say. Use the context only to see when it applies. topic: one or two lowercase words for the area (for example: testing, process, shell, review, docs). An id is copied whole.
+Write {out} as JSON: {{"items": [{{"id": "g:example", "short": "...", "topic": "..."}}]}}
+One item per lesson. Write nothing else and use no other tool.

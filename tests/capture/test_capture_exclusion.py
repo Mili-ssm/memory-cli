@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 from capture_world import (
-    CAPTURE,
     DAY,
     auto,
+    capture_command,
     env_of,
     offset_of,
     rollout,
@@ -26,7 +26,7 @@ def exclude(world, transcript):
 @pytest.mark.slow
 def test_exclude_works_as_a_process(world):
     done = subprocess.run(
-        [*CAPTURE, "exclude", "--transcript", str(world.transcript)],
+        [*capture_command(), "exclude", "--transcript", str(world.transcript)],
         check=False,
         capture_output=True,
         text=True,
@@ -102,7 +102,7 @@ def test_exclusion_waits_for_capture_lock(world):
 @pytest.mark.slow
 def test_queued_capture_rechecks_exclusion(world):
     process = subprocess.Popen(
-        [*CAPTURE, "auto", "--trigger", "pre-compact", "--claude", str(world.fake)],
+        [*capture_command(), "auto", "--trigger", "pre-compact", "--claude", str(world.fake)],
         env=env_of(world, extra={"MEM_CAPTURE_DELAY": "1"}),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
-from memory_cli.core import resources
+from memory_cli.core import jobs, resources
+from memory_cli.core.platform import locks
 from parity.write_cli_world import place_launcher
 from support import process_mode
 from support.executables import WINDOWS
@@ -173,6 +174,7 @@ class World:
             env={**self.env, **extra, **(env or {})},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
             timeout=TIMEOUT,
             cwd=self.root,
@@ -205,6 +207,8 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
         "MEM_DATA": str(root / "data"),
         "XDG_CONFIG_HOME": str(root / "cfg"),
         "TZ": "UTC",
+        # Rust writes UTF-8; without it Python writes the ANSI code page on Windows. Read both as UTF-8.
+        "PYTHONUTF8": "1",
         "FAKE_CLAUDE_PLAN": str(fake.plan_file),
         "FAKE_CLAUDE_COUNT": str(fake.count_file),
         "FAKE_CLAUDE_LOG": str(fake.log_file),
@@ -212,6 +216,13 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
     if tools is not None:
         env |= {"PYTHONPATH": str(tools.hook), "MEM_TEST_START_LOG": str(root / "starts.log")}
     return env
+
+
+def own_temp(root: Path) -> dict[str, str]:
+    """A temporary folder inside the world. Without one Windows Python and Rust fall back to different folders."""
+    temp = root / "tmp"
+    temp.mkdir(exist_ok=True)
+    return dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temp))
 
 
 def spellings(path: str) -> list[str]:
@@ -350,17 +361,57 @@ def wait_for(condition: Callable[[], object], what: str) -> None:
         time.sleep(0.05)
 
 
+def assert_lock_comes_free(folder: Path) -> None:
+    """The run lock of `folder` can be taken once a killed tree has gone: `taskkill /T /F` returns before Windows has
+    ended the grandchildren, so it is asked for until `BOUND`."""
+    taken: list[int] = []
+
+    def take() -> bool:
+        lock = jobs.take_run_lock(folder)
+        if lock is not None:
+            taken.append(lock)
+        return bool(taken)
+
+    wait_for(take, "the killed tree to free the run lock")
+    locks.release(taken[0])
+
+
 class Signalled(NamedTuple):
     code: int
     session_gone: bool
 
 
+def kill_tree_midway(world: World, args: tuple[str, ...], session_pid: Callable[[], int]) -> None:
+    """Runs `args` in `world`'s version and, once a session is running, kills the driver with its whole tree (what a
+    hook's cleanup does, `taskkill /T /F` on Windows)."""
+    driver = subprocess.Popen(
+        [*world.command, *args],
+        env={**world.env, **({"MEM_IMPL": "python"} if world.impl == "py" else {})},
+        cwd=world.root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=not WINDOWS,
+    )
+    session = 0
+    try:
+        wait_for(session_pid, "the session to start")
+        session = session_pid()
+    finally:
+        process_mode._kill_tree(driver)  # pyright: ignore[reportPrivateUsage]
+        driver.wait(timeout=BOUND)
+    if (
+        not WINDOWS and session and alive(session)
+    ):  # a session in a group of its own outlives the driver
+        os.kill(session, signal.SIGKILL)
+
+
 def signal_run(
     world: World, args: tuple[str, ...], sig: int, session_pid: Callable[[], int]
-) -> tuple[Signalled, Callable[[], None]]:
+) -> tuple[Signalled, Callable[[], str]]:
     """Starts the driver with `args`, signals it with `sig` once the session it started is up (`session_pid` returns
     its pid, 0 before), waits for it to end and reports its exit code and whether the session is gone. The second
-    value ends what is left (the session and the driver, by pid): the caller reads the state first, then calls it."""
+    value ends what is left (the session and the driver, by pid) and returns what the driver wrote on standard error: the
+    caller reads the state first, then calls it."""
     env = {**world.env, **({"MEM_IMPL": "python"} if world.impl == "py" else {})}
     driver = subprocess.Popen(
         [*world.command, *args],
@@ -371,11 +422,11 @@ def signal_run(
     )
     session = 0
 
-    def cleanup() -> None:
+    def cleanup() -> str:
         for pid in (session, driver.pid):
             if pid and alive(pid):
                 os.kill(pid, signal.SIGKILL)
-        driver.communicate(timeout=BOUND)
+        return driver.communicate(timeout=BOUND)[1].decode("utf-8", "replace")
 
     try:
         wait_for(session_pid, "the session to start")

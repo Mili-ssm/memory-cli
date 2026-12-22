@@ -61,12 +61,12 @@ def test_a_file_that_cannot_run_is_not_a_binary(tmp_path):
 
 
 def test_an_entry_without_a_native_binary_is_never_handed_over(tmp_path):
-    """`mem-auto` has a console-script launcher beside the interpreter (an `.exe` trampoline on Windows), not a binary."""
+    """`mem-py` is a console-script launcher beside the interpreter (an `.exe` trampoline on Windows), not a binary."""
     scripts, python = _installation(tmp_path)
-    launcher = scripts / ("mem-auto.exe" if sys.platform == "win32" else "mem-auto")
+    launcher = scripts / ("mem-py.exe" if sys.platform == "win32" else "mem-py")
     launcher.write_text("", encoding="utf-8")
     launcher.chmod(0o755)
-    assert resources.sibling_binary("mem-auto", python, {}) is None
+    assert resources.sibling_binary("mem-py", python, {}) is None
 
 
 def test_the_native_entries_are_the_binaries_the_wheel_ships():

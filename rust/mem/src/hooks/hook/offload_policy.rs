@@ -5,14 +5,14 @@
 //!
 //! Bytes in, bytes out: the file is read as bytes and written as bytes, with no newline translation on any platform.
 
-use mem_core::config::{self, Env};
-use mem_core::py;
+use super::codex;
+use mem_core::config::Env;
 use std::path::{Path, PathBuf};
 
 const HEADING: &[u8] = b"### Offload policy: memory plugin (main conversation only)";
 const OPTION: &str = "CLAUDE_PLUGIN_OPTION_OFFLOAD_TABLE";
-const OPTION_FILE: &str = "offload_table";
-const PLUGIN_ROOT_VARIABLES: [&str; 3] = ["MEM_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"];
+pub(super) const PLUGIN_ROOT_VARIABLES: [&str; 3] =
+    ["MEM_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"];
 const ROLE_PREFIX: (&[u8], &[u8]) = (b"memory:memory-", b"memory-");
 /// The first match of a line, in this order (the `sed` expressions of the bash hook).
 const FIRST_MATCH: [(&[u8], &[u8]); 2] = [
@@ -96,19 +96,9 @@ fn config_folder(env: &Env, variable: &str, default: &str) -> Option<PathBuf> {
     }
 }
 
-/// The option on Codex: the variable, else the first line of its config file, stripped, when that is not blank.
-fn codex_option(env: &Env) -> Option<String> {
-    if let Some(value) = env.get(OPTION) {
-        return Some(value.to_owned());
-    }
-    config::config_line(env, OPTION_FILE)
-        .map(|line| py::strip(&line).to_owned())
-        .filter(|value| !value.is_empty())
-}
-
 /// Codex: opt-in (the option is `true`), and the owner's `AGENTS.md` does not already hold the table.
 fn silent_on_codex(env: &Env) -> bool {
-    codex_option(env).as_deref() != Some("true")
+    codex::option(env, "offload_table").as_deref() != Some("true")
         || holds_heading(config_folder(env, "CODEX_HOME", ".codex"), "AGENTS.md")
 }
 

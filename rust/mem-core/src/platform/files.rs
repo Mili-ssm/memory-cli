@@ -19,6 +19,7 @@
 //! antivirus scan, an indexer) makes the rename fail with `PermissionDenied` for a moment.
 
 use super::WINDOWS;
+use crate::config::Env;
 use crate::files::{LinkRefused, Win32Error};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -244,6 +245,25 @@ pub fn open_nofollow(path: &Path, flags: OpenFlags) -> io::Result<File> {
     open(path, flags, false, false)
 }
 
+/// `tempfile.gettempdir()`: the first of `TMPDIR`, `TEMP` and `TMP` that is a folder this user can write, else the
+/// system's temporary folder.
+#[must_use]
+pub fn temp_folder(env: &Env) -> PathBuf {
+    let system = || {
+        if cfg!(unix) {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        }
+    };
+    ["TMPDIR", "TEMP", "TMP"]
+        .iter()
+        .filter_map(|name| env.get(name))
+        .map(|named| std::path::absolute(named).unwrap_or_else(|_| named.into()))
+        .find(|folder| folder.is_dir() && can_write(folder))
+        .unwrap_or_else(system)
+}
+
 /// `jobs.private_dir`: create `path` with every missing parent at mode 0700 (the umask would give 0755). Like
 /// Python's it checks neither owner nor mode of a folder that already exists: the state folder is private by the
 /// ACL of the user profile (Windows) or by the 0700 it is created with.
@@ -302,6 +322,21 @@ pub fn mkdir_private(path: &Path, parents: bool) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
         other => other,
     }
+}
+
+/// `Path.mkdir(mode=0o700)` for a folder that must be new: one that exists is an error, never reused.
+///
+/// # Errors
+/// The `mkdir` error, `AlreadyExists` included.
+pub fn mkdir_private_new(path: &Path) -> io::Result<()> {
+    #[cfg_attr(
+        not(unix),
+        allow(unused_mut, reason = "only the Unix body sets the mode")
+    )]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }
 
 /// `Path.symlink_to(target)` for a file: the link `link` naming `target`.

@@ -17,12 +17,12 @@ from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import reword as corroborate_reword
 from memory_cli.entry import corroborate
 from memory_cli.memories import records
+from support import process_mode
 from support.executables import write_fake, write_wrapper
 from support.launch import dispatch_mem, run_entry, unique_run_folders
 from support.launch import mem_run as launch_mem_run
 from support.paths import PACKAGE
 
-CORR = resources.mem_command("mem-corroborate")
 MEM = resources.mem_command()
 TODAY = datetime.date.today()
 OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
@@ -191,6 +191,7 @@ class RunOptions(TypedDict, total=False):
     env: dict[str, str] | None
     claude: bool
     corr: Path | None
+    python: bool
 
 
 def run(w, *args, **options: Unpack[RunOptions]):
@@ -204,8 +205,21 @@ def run(w, *args, **options: Unpack[RunOptions]):
     full.update(env or {})
     if corr:  # a copy of the package (`fake_plugin`): it comes first on the path, before the installed one
         full["PYTHONPATH"] = os.pathsep.join(filter(None, [str(corr), full.get("PYTHONPATH")]))
-    argv = [*CORR, cmd, *(["--claude", str(w.fake)] if claude else []), *args]
+    argv = [
+        *corroborate_command(bool(corr) or options.get("python", False)),
+        cmd,
+        *(["--claude", str(w.fake)] if claude else []),
+        *args,
+    ]
     return subprocess.run(argv, env=full, capture_output=True, text=True, timeout=300, check=False)
+
+
+def corroborate_command(python: bool) -> list[str]:
+    """What starts `mem-corroborate` as a process: the binary in `MEM_IMPL=rust`. `python` asks for the Python
+    entry, for a case that changes its package."""
+    if python:
+        return resources.mem_command("mem-corroborate")
+    return process_mode.mem_command("mem-corroborate")
 
 
 mem_run = launch_mem_run  # a name of this module, so a test can spy on it

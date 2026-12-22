@@ -80,6 +80,10 @@ pub struct Options<'a> {
     pub max_redirects: usize,
     /// Hosts (any case) that skip the address check, on the first hop only.
     pub allow_hosts: &'a [String],
+    /// The ports that may be fetched, checked on every hop (the port the guard reads, so a tab or a newline inside
+    /// the URL changes nothing) except the first hop of an `allow_hosts` host, which any port serves; `None` allows
+    /// any port, as `fetch-sources` always has.
+    pub ports: Option<&'a [u16]>,
     /// Per socket operation.
     pub timeout: Duration,
     pub accept: &'a str,
@@ -94,6 +98,7 @@ impl Default for Options<'_> {
             deadline: TOTAL_DEADLINE,
             max_redirects: MAX_REDIRECTS,
             allow_hosts: &[],
+            ports: None,
             timeout: TIMEOUT,
             accept: DEFAULT_ACCEPT,
             user_agent: DEFAULT_USER_AGENT,
@@ -166,6 +171,15 @@ pub fn fetch_raw(
             return Err(failed("total time limit passed"));
         }
         let checked = checked_address(&url, hop, &allowed, resolver)?;
+        // a host the owner names is fetched on any port, on the first hop only (as it skips the address check)
+        let named = hop == 0 && allowed.iter().any(|host| host == checked.host());
+        if !named
+            && options
+                .ports
+                .is_some_and(|ports| !ports.contains(&checked.port()))
+        {
+            return Err(refused("port not allowed"));
+        }
         let refusal = RefCell::new(None);
         let limit = |content_type: &str| {
             limit_for(content_type).inspect_err(|text| *refusal.borrow_mut() = Some(text.clone()))

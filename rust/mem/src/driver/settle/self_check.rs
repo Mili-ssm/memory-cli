@@ -12,8 +12,8 @@ use crate::driver::jobs;
 use crate::driver::mem_child::Mem;
 use mem_core::config::Env;
 use mem_core::headless;
+use mem_core::platform::modes;
 use mem_core::platform::text_mode;
-use mem_core::platform::{locks, modes};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
@@ -98,7 +98,7 @@ fn lock_holds(plan: &RunPlan) -> Check {
         .ok_or("the run lock")?;
     let second_refused = matches!(jobs::take_lock(&plan.dir), Ok(None));
     let started = run::start(plan) != 0 || !no_state(&plan.dir);
-    locks::release(held);
+    drop(held);
     if !second_refused {
         return Err("a second taker of the run lock was not refused");
     }

@@ -10,8 +10,8 @@ use crate::driver::paths::{make_private_dir, permission_rule};
 use crate::driver::session::{self, answer_line, python_bool};
 use crate::driver::{Step, codex, os};
 use mem_core::headless::{self, Session};
+use mem_core::platform::interrupt;
 use mem_core::platform::text_mode;
-use mem_core::platform::{interrupt, locks};
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::{PyValue, parse_value_wide};
@@ -468,7 +468,7 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
         )));
         let _ = finish(plan, &out);
     }
-    locks::release(lock);
+    drop(lock);
     interrupted.map_or(0, |signal| {
         text_mode::write_stderr(&format!(
             "mem-settle: interrupted by {}\n",

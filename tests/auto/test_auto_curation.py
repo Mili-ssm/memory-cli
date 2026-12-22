@@ -12,9 +12,10 @@ from types import SimpleNamespace
 import pytest
 from memory_cli import mem
 from memory_cli.commands import hooks
-from memory_cli.core import auto_state, headless, jobs, mem_child, resources
+from memory_cli.core import auto_state, headless, jobs, mem_child
 from memory_cli.entry import auto as auto_entry
 from memory_cli.synthesize import pipeline as sp
+from support import process_mode
 from support.executables import write_fake
 from support.isolation import child_basics
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
@@ -24,7 +25,6 @@ from support.modes import assert_mode
 PRIVATE_MODE = 0o700
 RETRY_CALLS = 2  # the failed run's integration, then the retry
 RETURN_LIMIT = 5  # seconds a hook may take to return: the run must be detached
-AUTO = resources.mem_command("mem-auto")
 
 
 FAKE = """import os, sys
@@ -102,7 +102,11 @@ def auto(w, *args, **env):
 
 def auto_process(w, *args, **env):
     return subprocess.run(
-        [*AUTO, *args], env={**w.env, **env}, capture_output=True, text=True, check=False
+        [*process_mode.mem_command("mem-auto"), *args],
+        env={**w.env, **env},
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 

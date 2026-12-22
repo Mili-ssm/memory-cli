@@ -91,6 +91,17 @@ fn a_session_finds_the_parents_and_children_of_its_project() {
     assert_eq!(children[0].path, w.child);
 }
 
+/// Python takes `Path.home()` then: the account's home, not a hand-over. On Windows the home is a variable, which this
+/// session does not have either (Python raises).
+#[cfg(unix)]
+#[test]
+fn a_session_without_home_still_looks_for_parents() {
+    let w = world();
+    let env = Env::from_pairs([("MEM_PROJECT", w.project.to_str().unwrap())]);
+    let folders = Folders::new(&env, false).unwrap();
+    assert!(folders.parents(&w.project).is_ok());
+}
+
 #[test]
 fn a_sandboxed_session_has_no_parents_and_no_children() {
     let w = world();
