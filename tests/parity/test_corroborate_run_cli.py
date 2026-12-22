@@ -18,7 +18,6 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
-from memory_cli.core import jobs
 from memory_cli.core.platform import locks
 from memory_cli.memories import records
 from parity import driver_world as dw
@@ -651,6 +650,4 @@ def test_a_hooks_start_reaches_rust_and_its_killed_tree_frees_the_lock(tmp_path,
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
     drivers = [start for start in driver_install.starts(log) if ENTRY in start[1]]
     assert drivers == [("", args)], "a Python driver ran"
-    lock = jobs.take_run_lock(w.state)
-    assert lock is not None, "the killed tree still holds the run lock"
-    locks.release(lock)
+    dw.assert_lock_comes_free(w.state)

@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
-from memory_cli.core import resources
+from memory_cli.core import jobs, resources
+from memory_cli.core.platform import locks
 from parity.write_cli_world import place_launcher
 from support import process_mode
 from support.executables import WINDOWS
@@ -358,6 +359,21 @@ def wait_for(condition: Callable[[], object], what: str) -> None:
     while not condition():
         assert time.monotonic() < end, f"timed out waiting for {what}"
         time.sleep(0.05)
+
+
+def assert_lock_comes_free(folder: Path) -> None:
+    """The run lock of `folder` can be taken once a killed tree has gone: `taskkill /T /F` returns before Windows has
+    ended the grandchildren, so it is asked for until `BOUND`."""
+    taken: list[int] = []
+
+    def take() -> bool:
+        lock = jobs.take_run_lock(folder)
+        if lock is not None:
+            taken.append(lock)
+        return bool(taken)
+
+    wait_for(take, "the killed tree to free the run lock")
+    locks.release(taken[0])
 
 
 class Signalled(NamedTuple):
