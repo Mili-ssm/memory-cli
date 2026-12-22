@@ -54,8 +54,8 @@ pub use curate::{
     memory_files, parse_actions,
 };
 pub use curation::{
-    Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
-    attempt_count, claim_digest, decisions, due_counts, due_line, fill_key,
+    Attempts, Decisions, Due, FILL_ATTEMPTS, Fill, Folder, LABELS, Marks, Options, PAIR_WORK,
+    Passes, Scan, Since, attempt_count, claim_digest, decisions, due_counts, due_line, fill_key,
 };
 pub use distinct::{distinct, distinct_deferral, distinct_pair};
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};

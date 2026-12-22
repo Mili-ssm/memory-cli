@@ -1,6 +1,7 @@
 //! The Applier of the corroboration pass against what Python's gave for the same files and groups
 //! (`tests/parity/corroborate_applier.golden.json`, written and held by `test_corroborate_applier.py`), with the
-//! real `mem` and, for the undo, the real `mem-corroborate`.
+//! real `mem` and, for the undo, the real `mem-corroborate`; then `corroborate_applier_failing.golden.json`, the same
+//! with a `mem` that does its work and exits 1.
 
 use mem::driver::corroborate::applier::{Applier, Setup};
 use mem::driver::corroborate::journal::Journal;
@@ -15,11 +16,10 @@ use std::process::Command;
 /// The same halves as the Python test's.
 const SECRET: [&str; 2] = ["AKIA", "Q7ZKD2MLPWXR5TNB"];
 
-fn golden() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/parity/corroborate_applier.golden.json"
-    );
+fn golden(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/parity")
+        .join(name);
     let text = fs::read_to_string(path).expect("the golden file");
     serde_json::from_str(&text.replace("<SECRET>", &SECRET.concat())).expect("JSON")
 }
@@ -178,9 +178,9 @@ fn write_initial(root: &Path, golden: &Value) {
     }
 }
 
-#[test]
-fn the_applier_and_the_undo_of_its_run_give_what_python_gives() {
-    let golden = golden();
+/// The Applier over the golden `name` with the `mem` that `mem_in` names, then the undo of its run.
+fn check(name: &str, mem_in: impl FnOnce(&Path) -> PathBuf) {
+    let golden = golden(name);
     let dir = tempfile::tempdir().expect("a temp folder");
     // macOS names its temporary folder through a link; Windows would add a `\\?\` that no tool prints
     let root: PathBuf = if cfg!(windows) {
@@ -194,12 +194,13 @@ fn the_applier_and_the_undo_of_its_run_give_what_python_gives() {
     let env = environment(&root);
     let lessons = lessons(&root, &golden);
     let global = root.join("gmem");
+    let mem = mem_in(&root);
     let mut applier = Applier::new(Setup {
         journal: Journal::new(&run),
         lessons: &lessons,
         global: Some(&global),
         cwd: &root,
-        mem: Path::new(env!("CARGO_BIN_EXE_mem")),
+        mem: &mem,
         env: &env,
         log: &|_| {},
     });
@@ -243,4 +244,28 @@ fn the_applier_and_the_undo_of_its_run_give_what_python_gives() {
         .expect("mem-corroborate");
     assert!(undone.success());
     assert_eq!(files(&root), golden["after_undo"]);
+}
+
+/// A `mem` that runs the real one and then exits 1.
+#[cfg(unix)]
+fn failing_mem(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = root.join("mem-fails");
+    let script = format!(
+        "#!/bin/sh\n'{}' \"$@\"\nexit 1\n",
+        env!("CARGO_BIN_EXE_mem")
+    );
+    fs::write(&path, script).expect("the script");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+    path
+}
+
+/// One test, so that no other thread starts a process while the script is being written.
+#[test]
+fn the_applier_and_the_undo_of_its_run_give_what_python_gives() {
+    check("corroborate_applier.golden.json", |_| {
+        PathBuf::from(env!("CARGO_BIN_EXE_mem"))
+    });
+    #[cfg(unix)]
+    check("corroborate_applier_failing.golden.json", failing_mem);
 }
