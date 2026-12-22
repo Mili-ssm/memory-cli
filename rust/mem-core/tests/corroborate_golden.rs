@@ -5,8 +5,8 @@
 use mem_core::corroborate::{
     Action, CheckItem, Group, Item, Lesson, Project, ProjectMemories, Proposal, actions,
     check_lines, collect, counted_projects, fill_candidates, fill_lines, fill_problem,
-    fill_records, fill_wont_write, fingerprint, lesson_fingerprint, lesson_lines, repository_free,
-    reword_blocks, reword_candidates, reword_key, reword_open, reword_outcome, reword_state_after,
+    fill_records, fill_wont_write, fingerprint, lesson_fingerprint, lesson_lines, reword_blocks,
+    reword_candidates, reword_key, reword_open, reword_outcome, reword_state_after,
     reword_survivors, same_text, validate_check, validate_fill, validate_groups, validate_reword,
     validate_verdicts, verification_lines,
 };
@@ -88,6 +88,11 @@ fn memory(row: &Value, scope: Scope) -> Memory {
     m.reword_failed = opt("reword_failed");
     m.last_observed = opt("last_observed");
     m
+}
+
+/// `null` for an unknown answer from git, else the tracked handles.
+fn tracked(v: &Value) -> Option<HashSet<String>> {
+    v.is_array().then(|| strings(v).into_iter().collect())
 }
 
 fn memories(rows: &Value, scope: Scope) -> Vec<Memory> {
@@ -198,11 +203,12 @@ fn collect_takes_the_same_lessons_in_the_same_order() {
                     key: text(&p["key"]).to_owned(),
                 },
                 lapsed: p["lapsed"].as_i64(),
+                tracked: tracked(&p["tracked"]),
                 memories: memories(&p["memories"], Scope::Project),
             })
-            .collect();
+            .collect::<Vec<_>>();
         let global = memories(&case["global"], Scope::Global);
-        let ids: Vec<String> = collect(projects, global, today, case["lapsed"].as_i64())
+        let ids: Vec<String> = collect(&projects, global, today, case["lapsed"].as_i64())
             .into_iter()
             .map(|x| x.id)
             .collect();
@@ -216,23 +222,31 @@ fn counted_projects_and_tracked_memories_match_python() {
     let posix = cfg!(not(windows));
     for case in list(&cases()["counted"]).iter().filter(|_| posix) {
         let registry = strings(&case["registry"]);
-        let got = counted_projects(registry.iter().map(Path::new), |path| {
-            case["folders"][path.to_str()?].as_str().map(PathBuf::from)
-        });
+        let temp: HashSet<String> = strings(&case["temp"]).into_iter().collect();
+        let got = counted_projects(
+            registry.iter().map(Path::new),
+            |path| path.to_str().is_some_and(|p| temp.contains(p)),
+            |path| case["folders"][path.to_str()?].as_str().map(PathBuf::from),
+        );
         let got: Vec<&str> = got.iter().filter_map(|p| p.to_str()).collect();
         assert_eq!(got, strings(&case["projects"]), "{}", case["registry"]);
     }
     for case in list(&cases()["tracked"]) {
-        let all = strings(&case["handles"])
-            .iter()
-            .map(|h| Memory::base(Scope::Project, h))
-            .collect();
-        let tracked: Option<HashSet<String>> = case["tracked"]
-            .is_array()
-            .then(|| strings(&case["tracked"]).into_iter().collect());
-        let kept: Vec<String> = repository_free(all, tracked.as_ref())
-            .into_iter()
-            .map(|m| m.handle)
+        let project = ProjectMemories {
+            project: Project {
+                path: PathBuf::from("/w/a"),
+                key: String::new(),
+            },
+            lapsed: None,
+            tracked: tracked(&case["tracked"]),
+            memories: strings(&case["handles"])
+                .iter()
+                .map(|h| Memory::base(Scope::Project, h))
+                .collect(),
+        };
+        let kept: Vec<&str> = project
+            .repository_free()
+            .map(|m| m.handle.as_str())
             .collect();
         assert_eq!(kept, strings(&case["kept"]), "{}", case["tracked"]);
     }
@@ -292,6 +306,7 @@ fn store(row: &Value) -> (Vec<ProjectMemories>, Vec<Memory>) {
                 key: text(&p["key"]).to_owned(),
             },
             lapsed: None,
+            tracked: tracked(&p["tracked"]),
             memories: memories(&p["memories"], Scope::Project),
         })
         .collect();

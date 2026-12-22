@@ -5,7 +5,6 @@ use crate::memories::{Memory, Scope, standing};
 use crate::py::dates::epoch_days;
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::hash::BuildHasher;
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_LESSONS: usize = 150;
@@ -23,8 +22,21 @@ pub struct ProjectMemories {
     pub project: Project,
     /// The `lapsed` lifetime in force for this project's memories, in days.
     pub lapsed: Option<i64>,
-    /// The memories its repository does not commit ([`repository_free`]).
+    /// The handles git tracks in its memory folder; `None` means that every one counts as tracked.
+    pub tracked: Option<HashSet<String>>,
+    /// Every memory of its folder.
     pub memories: Vec<Memory>,
+}
+
+impl ProjectMemories {
+    /// The memories corroboration may use: never one the project's repository commits (`project_memories`).
+    pub fn repository_free(&self) -> impl Iterator<Item = &Memory> {
+        self.memories.iter().filter(|m| {
+            self.tracked
+                .as_ref()
+                .is_some_and(|tracked| !tracked.contains(&m.handle))
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -60,11 +72,13 @@ pub(super) fn path_order(a: &Path, b: &Path) -> Ordering {
     }
 }
 
-/// The registered projects that count, sorted (`registry`: the paths of `Locations::registry`). `memory_folder` answers, for a project that exists, is not under a
-/// temporary folder and holds a memory folder, that folder resolved; `None` otherwise. Clones that resolve to one
-/// memory folder (a linked project) are one project: the first path in order stands.
+/// The registered projects that count, sorted (`registry`: the paths of `Locations::registry`). A project under a
+/// temporary folder (`under_temp`) never counts. `memory_folder` answers, for a project that exists and holds a memory
+/// folder, that folder resolved; `None` otherwise. Clones that resolve to one memory folder (a linked project) are one
+/// project: the first path in order stands.
 pub fn counted_projects<'a>(
     registry: impl IntoIterator<Item = &'a Path>,
+    mut under_temp: impl FnMut(&Path) -> bool,
     mut memory_folder: impl FnMut(&Path) -> Option<PathBuf>,
 ) -> Vec<PathBuf> {
     // as `Path(raw)` holds it: no `.` parts, no doubled or trailing separator
@@ -80,24 +94,10 @@ pub fn counted_projects<'a>(
     paths.sort_by(|a, b| path_order(a, b));
     paths.dedup_by(|a, b| path_order(a, b).is_eq());
     let mut folders = HashSet::new();
-    paths.retain(|path| memory_folder(path).is_some_and(|folder| folders.insert(folder)));
+    paths.retain(|path| {
+        !under_temp(path) && memory_folder(path).is_some_and(|folder| folders.insert(folder))
+    });
     paths
-}
-
-/// The project memories corroboration may use: never one its repository commits. `tracked` holds the handles git
-/// tracks; `None` means that every one counts as tracked.
-#[must_use]
-pub fn repository_free<S: BuildHasher>(
-    memories: Vec<Memory>,
-    tracked: Option<&HashSet<String, S>>,
-) -> Vec<Memory> {
-    let Some(tracked) = tracked else {
-        return Vec::new();
-    };
-    memories
-        .into_iter()
-        .filter(|m| !tracked.contains(&m.handle))
-        .collect()
 }
 
 /// An active transcript lesson, live or unconfirmed and lapsed for at most `lapsed` days.
@@ -135,31 +135,25 @@ fn newest_first(lessons: &mut [Lesson]) {
 /// of the global records, `today` an ISO date.
 #[must_use]
 pub fn collect(
-    projects: Vec<ProjectMemories>,
+    projects: &[ProjectMemories],
     global: Vec<Memory>,
     today: &str,
     global_lapsed: Option<i64>,
 ) -> Vec<Lesson> {
     let mut out = Vec::new();
-    for (n, one) in projects.into_iter().enumerate() {
-        let ProjectMemories {
-            project,
-            lapsed,
-            memories,
-        } = one;
+    for (n, one) in projects.iter().enumerate() {
         out.extend(
-            memories
-                .into_iter()
+            one.repository_free()
                 .filter(|m| {
-                    readable(m, today, lapsed)
+                    readable(m, today, one.lapsed)
                         && m.promote != Some("no")
                         && m.general.as_deref().is_none_or(str::is_empty)
                 })
                 .map(|memory| Lesson {
                     id: format!("p{}:{}", n + 1, memory.handle),
                     scope: Scope::Project,
-                    project: Some(project.clone()),
-                    memory,
+                    project: Some(one.project.clone()),
+                    memory: memory.clone(),
                 }),
         );
     }

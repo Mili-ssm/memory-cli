@@ -31,7 +31,7 @@ pub struct FillRecord<'a> {
 pub fn fill_records<'a>(found: &'a [ProjectMemories], global: &'a [Memory]) -> Vec<FillRecord<'a>> {
     let mut out = Vec::new();
     for (n, one) in found.iter().enumerate() {
-        out.extend(one.memories.iter().map(|memory| FillRecord {
+        out.extend(one.repository_free().map(|memory| FillRecord {
             id: format!("p{}:{}", n + 1, memory.handle),
             project: Some(&one.project),
             memory,

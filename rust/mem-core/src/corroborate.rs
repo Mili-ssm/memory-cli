@@ -13,9 +13,7 @@ mod reword;
 mod verdicts;
 
 pub use actions::{Action, ActionKind, actions};
-pub use collect::{
-    Lesson, MAX_LESSONS, Project, ProjectMemories, collect, counted_projects, repository_free,
-};
+pub use collect::{Lesson, MAX_LESSONS, Project, ProjectMemories, collect, counted_projects};
 pub use fill::{
     CheckItem, FILL_CAP, FillRecord, Filled, check_lines, fill_candidates, fill_lines,
     fill_problem, fill_records, fill_wont_write, validate_check, validate_fill,

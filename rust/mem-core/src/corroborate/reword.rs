@@ -12,7 +12,7 @@ pub use state::{reword_key, reword_state_after};
 use super::collect::path_order;
 use super::{FillRecord, Item, ProjectMemories, fill_records};
 use crate::memories::rules::{OVER, choose};
-use crate::memories::{Memory, got_worse, tallies, version_list};
+use crate::memories::{Memory, Scope, got_worse, tallies, version_list};
 use crate::py::json::value::PyValue;
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -29,25 +29,31 @@ pub fn reword_open(m: &Memory, last: &str) -> bool {
     m.reworded.as_deref() != Some(last) && m.reviewed.as_deref().is_none_or(|on| on < last)
 }
 
+/// A record's place in one view: global or the view's own project, and its handle.
+fn place(m: &Memory) -> (bool, String) {
+    (m.scope == Scope::Global, m.handle.clone())
+}
+
 /// The records that load, or are left out only for the size limit, in the view of one project (`None`: of none).
-fn loading<'a>(
-    found: &'a [ProjectMemories],
-    global: &'a [Memory],
+fn loading(
+    found: &[ProjectMemories],
+    global: &[Memory],
     path: Option<&Path>,
     today: &str,
-) -> HashSet<*const Memory> {
-    let mine = found
+) -> HashSet<(bool, String)> {
+    let mine: Vec<Memory> = found
         .iter()
         .find(|one| path.is_some_and(|path| path_order(&one.project.path, path).is_eq()))
-        .map_or(&[][..], |one| &one.memories);
-    let choice = choose(mine, global, today);
+        .map(|one| one.repository_free().cloned().collect())
+        .unwrap_or_default();
+    let choice = choose(&mine, global, today);
     let over = choice.left.iter().filter(|(_, why)| *why == OVER);
     choice
         .loaded
         .iter()
         .copied()
         .chain(over.map(|(m, _)| *m))
-        .map(std::ptr::from_ref)
+        .map(place)
         .collect()
 }
 
@@ -73,7 +79,7 @@ fn loading_anywhere<'a>(
             let of_view = record
                 .project
                 .is_none_or(|p| view.is_some_and(|path| path_order(&p.path, path).is_eq()));
-            if of_view && taken.contains(&std::ptr::from_ref(record.memory)) {
+            if of_view && taken.contains(&place(record.memory)) {
                 let key = reword_key(
                     record.project.map(|p| p.key.as_str()),
                     &record.memory.handle,

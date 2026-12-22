@@ -203,13 +203,23 @@ def fingerprint_cases() -> list[dict]:
     ]
 
 
-def collect_case(projects: list[tuple], global_memories: list[Memory], lapsed: int | None) -> dict:
-    """`projects`: (path, lapsed, memories)."""
-    memories = {path: found for path, _, found in projects}
+def held_set(handles: list[str] | None) -> frozenset[str] | None:
+    return None if handles is None else frozenset(handles)
+
+
+def collect_case(
+    projects: list[tuple],
+    global_memories: list[Memory],
+    lapsed: int | None,
+    tracked: dict[Path, list[str] | None] | None = None,
+) -> dict:
+    """`projects`: (path, lapsed, memories); `tracked` defaults to no tracked handle."""
+    tracked = {**{path: [] for path, _, _ in projects}, **(tracked or {})}
+    memories = {path / ".memory": found for path, _, found in projects}
     lifetimes = {path / ".memory": days for path, days, _ in projects}
     with (
-        fake(decide, "project_memories", lambda p: memories[p]),
-        fake(records, "load_memories", lambda folder, scope: global_memories),
+        fake(records, "tracked_memories", lambda p: held_set(tracked[p])),
+        fake(records, "load_memories", lambda folder, scope: memories.get(folder, global_memories)),
         fake(records, "memory_folder", lambda p, env: p / ".memory"),
         fake(
             decide,
@@ -224,6 +234,7 @@ def collect_case(projects: list[tuple], global_memories: list[Memory], lapsed: i
                 "path": str(path),
                 "key": key_of(path),
                 "lapsed": days,
+                "tracked": tracked[path],
                 "memories": [shown(m) for m in ms],
             }
             for path, days, ms in projects
@@ -270,19 +281,28 @@ def collect_cases() -> list[dict]:
     ]
     many = [memory(f"m{i:03d}", created=day(i % 3)) for i in range(110)]
     out.append(collect_case([(a, 60, many), (b, 60, many[:45])], global_gates, 60))
+    # a tracked memory is never read, and an unknown answer from git drops every one of the project
+    pair = [(a, 60, gates), (b, 60, gates)]
+    out.append(collect_case(pair, global_gates, 7, {a: ["plain", "Z"], b: None}))
     return out
 
 
-def counted_case(registry: list[str], folders: dict[str, str]) -> dict:
-    """`folders`: what each countable path resolves to; a path it lacks does not count."""
+def counted_case(registry: list[str], folders: dict[str, str], temp: tuple[str, ...] = ()) -> dict:
+    """`folders`: what each countable path resolves to; a path it lacks does not count. `temp`: the paths under
+    a temporary folder."""
     entries = {str(i): {"path": raw} for i, raw in enumerate(registry)}
     with (
         fake(Path, "is_dir", lambda p, **kw: str(p) in folders),
-        fake(records, "under_temp", lambda p: False),
+        fake(records, "under_temp", lambda p: str(p) in temp),
         fake(decide, "_memory_folder", lambda p: mock.Mock(resolve=lambda: folders[str(p)])),
     ):
         found = decide.counted_projects(entries)
-    return {"registry": registry, "folders": folders, "projects": [str(p) for p in found]}
+    return {
+        "registry": registry,
+        "temp": list(temp),
+        "folders": folders,
+        "projects": [str(p) for p in found],
+    }
 
 
 def counted_cases() -> list[dict]:
@@ -293,6 +313,8 @@ def counted_cases() -> list[dict]:
         ),
         counted_case(["/w/é", "/w/z", "/w/Z"], {"/w/é": "/m/1", "/w/z": "/m/1", "/w/Z": "/m/1"}),
         counted_case([], {}),
+        # a temporary copy neither counts nor takes the memory folder from a later clone
+        counted_case(["/tmp/a", "/w/b"], {"/tmp/a": "/m/1", "/w/b": "/m/1"}, ("/tmp/a",)),
     ]
 
 
@@ -511,7 +533,11 @@ def loaded_memory(handle: str, scope: str) -> Memory:
     )
 
 
-Store = tuple[list[tuple[Path, list[Memory]]], list[Memory]]
+Store = tuple[list[tuple[Path, list[Memory], "list[str] | None"]], list[Memory]]
+
+
+def random_tracked() -> list[str] | None:
+    return RANDOM.choice([[], [], [], ["m0", "m3", "g0"], ["m1", "m2", "m4", "m5"], None])
 
 
 def random_store() -> Store:
@@ -519,6 +545,7 @@ def random_store() -> Store:
         (
             Path(path),
             [loaded_memory(f"m{i}", "project") for i in range(RANDOM.choice([0, 3, 8, 16]))],
+            random_tracked(),
         )
         for path in ["/w/a", "/w/b"][: RANDOM.choice([0, 1, 2, 2])]
     ]
@@ -529,8 +556,8 @@ def store_row(store: Store) -> dict:
     projects, global_memories = store
     return {
         "projects": [
-            {"path": str(p), "key": key_of(p), "memories": [shown(m) for m in ms]}
-            for p, ms in projects
+            {"path": str(p), "key": key_of(p), "tracked": t, "memories": [shown(m) for m in ms]}
+            for p, ms, t in projects
         ],
         "global": [shown(m) for m in global_memories],
     }
@@ -540,19 +567,21 @@ def store_row(store: Store) -> dict:
 def loaded(store: Store):
     """The store as `decide` reads it; yields the project paths."""
     projects, global_memories = store
-    held = dict(projects)
+    held = {p / ".memory": ms for p, ms, _ in projects}
+    tracked = {p: t for p, _, t in projects}
     with (
-        fake(decide, "project_memories", lambda p: held[p]),
-        fake(records, "load_memories", lambda folder, scope: global_memories),
+        fake(records, "tracked_memories", lambda p: held_set(tracked[p])),
+        fake(records, "memory_folder", lambda p, env: p / ".memory"),
+        fake(records, "load_memories", lambda folder, scope: held.get(folder, global_memories)),
         fake(records, "project_key", key_of),
     ):
-        yield [p for p, _ in projects]
+        yield [p for p, _, _ in projects]
 
 
 def random_attempts(store: Store) -> dict:
     projects, global_memories = store
     out = {}
-    pairs = [(p, m) for p, ms in projects for m in ms] + [(None, m) for m in global_memories]
+    pairs = [(p, m) for p, ms, _ in projects for m in ms] + [(None, m) for m in global_memories]
     for p, m in pairs:
         if RANDOM.random() < 0.5:
             key = f"g:{m.handle}" if p is None else f"{key_of(p)}:{m.handle}"
