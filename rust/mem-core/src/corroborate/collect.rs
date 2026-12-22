@@ -1,7 +1,6 @@
 //! Which projects and memories count, and the lessons a pass looks at (`counted_projects`, `project_memories`,
 //! `collect`).
 
-use crate::memories::locations::Entry;
 use crate::memories::{Memory, Scope, standing};
 use crate::py::dates::epoch_days;
 use std::cmp::Ordering;
@@ -60,21 +59,19 @@ pub(super) fn path_order(a: &Path, b: &Path) -> Ordering {
     }
 }
 
-/// The registered projects that count, sorted. `memory_folder` answers, for a project that exists, is not under a
+/// The registered projects that count, sorted (`registry`: the paths of `Locations::registry`). `memory_folder` answers, for a project that exists, is not under a
 /// temporary folder and holds a memory folder, that folder resolved; `None` otherwise. Clones that resolve to one
 /// memory folder (a linked project) are one project: the first path in order stands.
-pub fn counted_projects(
-    registry: &[Entry],
+pub fn counted_projects<'a>(
+    registry: impl IntoIterator<Item = &'a Path>,
     mut memory_folder: impl FnMut(&Path) -> Option<PathBuf>,
 ) -> Vec<PathBuf> {
     // as `Path(raw)` holds it: no `.` parts, no doubled or trailing separator
     let mut paths: Vec<PathBuf> = registry
-        .iter()
-        .filter(|entry| !entry.path.as_os_str().is_empty())
-        .map(|entry| {
-            entry
-                .path
-                .components()
+        .into_iter()
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| {
+            path.components()
                 .filter(|part| !matches!(part, Component::CurDir))
                 .collect()
         })

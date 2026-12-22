@@ -439,7 +439,9 @@ pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
     // (session, outcome) -> (day, entry) of the earliest case
     let mut earliest: Vec<Earliest> = Vec::new();
     for entry in &entries {
-        let Some(found) = case_of(entry) else { continue };
+        let Some(found) = case_of(entry) else {
+            continue;
+        };
         let key = (found.session, found.outcome);
         match earliest.iter_mut().find(|(held, _)| *held == key) {
             Some((_, (day, kept))) => {
