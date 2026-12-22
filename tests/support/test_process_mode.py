@@ -60,7 +60,7 @@ def test_a_missing_binary_fails_in_rust_mode_instead_of_running_python(monkeypat
 def test_an_entry_without_a_binary_runs_python_in_rust_mode(monkeypatch, tmp_path):
     monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
     monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path))
-    assert process_mode.mem_command("mem-unrouted")[-2:] == ["--bin", "mem-unrouted"]
+    assert process_mode.mem_command("mem-unregistered")[-2:] == ["--bin", "mem-unregistered"]
 
 
 def test_rust_only_is_rust_without_a_launcher(monkeypatch, tmp_path):
@@ -80,7 +80,7 @@ def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkey
     built = tmp_path / "built"
     built.mkdir()
     binaries = {}
-    for name in process_mode.shipped_and_unrouted():
+    for name in process_mode.RUST_BINARIES:
         binaries[name] = built / process_mode._exe(name)
         binaries[name].write_text("")
     monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
@@ -95,7 +95,7 @@ def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkey
         assert process_mode.mem_command(None) == [str(process_mode._binary_path(folder, "mem"))]
         assert process_mode.starts() == (1, 0)
 
-        process_mode.mem_command("mem-unrouted")  # no binary of its own: Python
+        process_mode.mem_command("mem-unregistered")  # no binary of its own: Python
         assert process_mode.starts() == (1, 1)
     finally:
         shutil.rmtree(folder)
