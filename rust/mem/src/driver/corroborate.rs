@@ -1,0 +1,166 @@
+//! `mem-corroborate` (`entry/corroborate.py`, `corroborate/state.py`): the journal of a run, `undo`, `status` and
+//! `ack`. `run`, `auto`, `fill`, `reword`, `digest` and `--self-check` are not ported and are refused.
+//!
+//! The journal, the saved copies and `seen.json` are read and written as Python reads and writes them: each version
+//! undoes the runs of the other.
+
+pub mod journal;
+mod status;
+mod undo;
+
+use crate::driver::{EXIT_USAGE, refuse};
+use crate::protocol::{self, Preflight};
+use clap::error::ErrorKind;
+use clap::{Arg, ArgAction};
+use mem_core::config::{self, Env};
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+const NAME: &str = "mem-corroborate";
+const NOT_PORTED: [&str; 5] = ["run", "auto", "fill", "reword", "digest"];
+
+/// `entry/corroborate.py::main` for the argv `args`: the exit code, or `None` when Python must answer
+/// (`MEM_IMPL=python`, or a protocol the preflight defers).
+#[must_use]
+pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
+    if env.get_exact("MEM_IMPL") == Some("python") {
+        return None;
+    }
+    match protocol::preflight(env) {
+        Preflight::Go => {}
+        Preflight::Refused(refusal) => return Some(refusal.print()),
+        Preflight::Defer(_) => return None,
+    }
+    Some(match parse(args) {
+        Ok(call) => dispatch(&call, env),
+        Err(code) => code,
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Call {
+    Undo(OsString),
+    Status,
+    Ack,
+    NotPorted(String),
+}
+
+fn command() -> clap::Command {
+    let unported = NOT_PORTED.map(|name| {
+        clap::Command::new(name)
+            .about("not ported to Rust yet")
+            .disable_help_flag(true)
+            .arg(
+                Arg::new("rest")
+                    .num_args(0..)
+                    .trailing_var_arg(true)
+                    .allow_hyphen_values(true)
+                    .value_parser(clap::value_parser!(OsString)),
+            )
+    });
+    clap::Command::new(NAME)
+        .about("the commands of the corroboration pass that need no model")
+        .disable_version_flag(true)
+        .disable_help_subcommand(true)
+        .infer_long_args(true)
+        .arg(
+            Arg::new("self_check")
+                .long("self-check")
+                .action(ArgAction::SetTrue)
+                .help("not ported to Rust yet"),
+        )
+        .subcommand(
+            clap::Command::new("undo")
+                .about("put back the files a run changed")
+                .arg(
+                    Arg::new("stamp")
+                        .required(true)
+                        .value_parser(clap::value_parser!(OsString)),
+                ),
+        )
+        .subcommand(clap::Command::new("status").about("the last run"))
+        .subcommand(clap::Command::new("ack").about("clear the failure line"))
+        .subcommands(unported)
+}
+
+/// What the argv asks for; help and usage errors are the exit code of the call.
+fn parse(args: &[OsString]) -> Result<Call, i32> {
+    let line = std::iter::once(OsString::from(NAME)).chain(args.iter().cloned());
+    let found = command().try_get_matches_from(line).map_err(|error| {
+        let _ = error.print();
+        if error.kind() == ErrorKind::DisplayHelp {
+            0
+        } else {
+            EXIT_USAGE
+        }
+    })?;
+    if found.get_flag("self_check") {
+        return Ok(Call::NotPorted("--self-check".to_owned()));
+    }
+    match found.subcommand() {
+        Some(("status", _)) => Ok(Call::Status),
+        Some(("ack", _)) => Ok(Call::Ack),
+        Some(("undo", given)) => given
+            .get_one::<OsString>("stamp")
+            .map(|stamp| Call::Undo(stamp.clone()))
+            .ok_or(EXIT_USAGE),
+        Some((name, _)) => Ok(Call::NotPorted(name.to_owned())),
+        None => Err(refuse(NAME, "error: a command is required")),
+    }
+}
+
+fn dispatch(call: &Call, env: &Env) -> i32 {
+    if let Call::NotPorted(name) = call {
+        return refuse(NAME, &format!("`{name}` is not ported to Rust yet"));
+    }
+    let Some(folder) = state_folder(env) else {
+        return refuse(NAME, "no state folder");
+    };
+    match call {
+        Call::Undo(stamp) => undo::command(&folder, stamp),
+        Call::Status => status::show(&folder),
+        Call::Ack => status::ack(&folder),
+        Call::NotPorted(_) => EXIT_USAGE,
+    }
+}
+
+/// `corroborate_dir(data_dir())`.
+fn state_folder(env: &Env) -> Option<PathBuf> {
+    config::state_dir(env).map(|data| data.join("corroborate"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Call, parse};
+    use std::ffi::OsString;
+
+    fn argv(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn the_forms_are_read() {
+        assert_eq!(parse(&argv(&["undo", "r1"])), Ok(Call::Undo("r1".into())));
+        assert_eq!(parse(&argv(&["status"])), Ok(Call::Status));
+        assert_eq!(parse(&argv(&["ack"])), Ok(Call::Ack));
+        for name in ["run", "auto", "fill", "reword", "digest"] {
+            assert_eq!(
+                parse(&argv(&[name, "--dry-run", "--out", "f", "--help"])),
+                Ok(Call::NotPorted(name.to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn a_form_that_is_no_call_ends_with_exit_2() {
+        for case in [
+            &[][..],
+            &["undo"],
+            &["other"],
+            &["status", "x"],
+            &["--bogus"],
+        ] {
+            assert_eq!(parse(&argv(case)), Err(2), "{case:?}");
+        }
+    }
+}

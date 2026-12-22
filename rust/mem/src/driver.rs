@@ -9,6 +9,7 @@
 //! whatever Python itself would, as the console script it replaces did.
 
 mod codex;
+pub mod corroborate;
 mod env;
 mod jobs;
 mod mem_child;
