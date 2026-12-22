@@ -28,18 +28,26 @@ const NAMES: [&str; 13] = [
     "research_depth",
 ];
 
+fn variable(name: &str) -> String {
+    format!("CLAUDE_PLUGIN_OPTION_{}", name.to_ascii_uppercase())
+}
+
+/// The option `name`: its variable when that is set and not empty, else the first line of its file.
+pub(super) fn option(env: &Env, name: &str) -> Option<String> {
+    if let Some(set) = env.get(&variable(name)) {
+        return Some(set.to_owned());
+    }
+    let line = config::config_line(env, name);
+    let value = line.as_deref().map_or("", py::strip);
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
 /// `env` with the options the config files add.
-pub(super) fn options(env: &Env) -> Env {
+fn options(env: &Env) -> Env {
     let mut out = env.clone();
     for name in NAMES {
-        let variable = format!("CLAUDE_PLUGIN_OPTION_{}", name.to_ascii_uppercase());
-        if env.get(&variable).is_some() {
-            continue;
-        }
-        let line = config::config_line(env, name);
-        let value = line.as_deref().map_or("", py::strip);
-        if !value.is_empty() {
-            out.set(&variable, value);
+        if let Some(value) = option(env, name) {
+            out.set(&variable(name), &value);
         }
     }
     out
@@ -154,5 +162,17 @@ mod tests {
             note.contains(&format!("run it as '{plugin}/bin/mem', or install")),
             "{note}"
         );
+    }
+
+    #[test]
+    fn the_options_are_the_ones_python_names() {
+        let python = include_str!("../../../../../memory_cli/hooks/codex_options.py");
+        let list = python
+            .split_once("\nCODEX_OPTION_NAMES = (")
+            .and_then(|(_, rest)| rest.split_once("\n)"))
+            .expect("the list")
+            .0;
+        let names: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert_eq!(super::NAMES.to_vec(), names);
     }
 }

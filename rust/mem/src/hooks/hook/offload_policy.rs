@@ -98,7 +98,7 @@ fn config_folder(env: &Env, variable: &str, default: &str) -> Option<PathBuf> {
 
 /// Codex: opt-in (the option is `true`), and the owner's `AGENTS.md` does not already hold the table.
 fn silent_on_codex(env: &Env) -> bool {
-    codex::options(env).get(OPTION) != Some("true")
+    codex::option(env, "offload_table").as_deref() != Some("true")
         || holds_heading(config_folder(env, "CODEX_HOME", ".codex"), "AGENTS.md")
 }
 
