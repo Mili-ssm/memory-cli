@@ -19,7 +19,6 @@ use mem_core::corroborate::{
     validate_fill,
 };
 use mem_core::memories::{claim_digest, fill_key};
-use mem_core::platform::file_journal::take_run_lock;
 use mem_core::platform::safe_io;
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
@@ -139,7 +138,7 @@ pub fn fill_with(
     budget: f64,
     sessions: &mut Sessions<'_>,
 ) -> Result<Report, PyError> {
-    let Some(lock) = take_run_lock(host.cdir)? else {
+    let Some(lock) = jobs::take_lock(host.cdir)? else {
         return Ok(Report {
             stopped: Some("a run is going".to_owned()),
             ..Report::default()

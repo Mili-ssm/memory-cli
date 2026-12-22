@@ -62,7 +62,12 @@ def world(root: Path, impl: str, tools: dw.Install) -> dw.World:
     fake = FakeClaude(root / "fake")
     fake.install()
     env = dw.environment(root, tools, fake)
-    env |= {"MEM_MEMORIES": str(store), "MEM_COUNT_TEMP_PROJECTS": "1", "PYTHONUTF8": "1", "CLAUDE_CODE_EXECPATH": str(fake.binary)}
+    env |= {
+        "MEM_MEMORIES": str(store),
+        "MEM_COUNT_TEMP_PROJECTS": "1",
+        "PYTHONUTF8": "1",
+        "CLAUDE_CODE_EXECPATH": str(fake.binary),
+    }
     state = root / "data" / "corroborate"
     return dw.World(root, impl, ENTRY, tools, store, state, fake, env)
 
@@ -91,13 +96,14 @@ def unhashed(w: dw.World, state: dict) -> dict:
     for key, value in state.items():
         head, _, name = key.rpartition("/")
         if head.endswith("before"):
-            key = f"{head}/{names.get(name, name)}"
+            found[f"{head}/{names.get(name, name)}"] = value
         elif name == "journal.jsonl":
             row = r'(\.curation-log", "created": \w+, "hash": )"\w+"'
-            value = (*value[:2], re.sub(row, r"\1<log>", value[2]))
+            found[key] = (*value[:2], re.sub(row, r"\1<log>", value[2]))
         elif key == "log.jsonl":
-            value = (*value[:2], re.sub(r'"ms": \d+', '"ms": <ms>', value[2]))
-        found[key] = value
+            found[key] = (*value[:2], re.sub(r'"ms": \d+', '"ms": <ms>', value[2]))
+        else:
+            found[key] = value
     return found
 
 
@@ -323,7 +329,7 @@ def test_an_interrupted_dry_run_writes_nothing(tmp_path, tools):
         w.fake.plan({"py": sleeper})
 
         def session(path: Path = pid) -> int:
-            return int(path.read_text() or 0) if path.exists() else 0
+            return int(path.read_text(encoding="utf-8") or 0) if path.exists() else 0
 
         done, cleanup = dw.signal_run(
             w, tuple(a.replace("<ROOT>", str(w.root)) for a in DRY), signal.SIGINT, session

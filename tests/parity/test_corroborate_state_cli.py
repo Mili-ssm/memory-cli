@@ -313,7 +313,7 @@ def test_status_then_ack_then_status(tmp_path, tools, setup):
     assert [done[0] for done in calls] == [0, 0, 0]
 
 
-@pytest.mark.parametrize("command", ["run", "auto", "fill", "reword", "digest"])
+@pytest.mark.parametrize("command", ["run", "auto", "reword", "digest"])
 def test_a_command_not_ported_is_refused(tmp_path, tools, command):
     w = world(tmp_path / "w", "rs", tools)
     done = w.run(command, "--dry-run")
