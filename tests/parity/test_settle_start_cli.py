@@ -206,6 +206,25 @@ def test_a_write_that_starts_no_run_in_python_starts_none(case, installed, hook,
     assert starts(log, 0) == []
 
 
+REFUSED = {
+    "claim-already-there": [
+        "remember", "--kind", "lesson", "--claim", "A plain global lesson", "--global",
+    ],
+    "edit-with-a-secret": ["memory", "edit", "g-plain", "--claim", "The key is ghp_" + "a" * 36],
+    "edit-of-nothing": ["memory", "edit", "g-missing", "--claim", "Fine new claim words here"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_refused_global_write_starts_no_run(case, installed, hook, machine, tmp_path):
+    """A run pays for model sessions: only a write that was made may start one."""
+    log = tmp_path / "starts.log"
+    calls = [Call(REFUSED[case], env=hooked(hook, log, ON))]
+    [(code, _, _)] = compare(installed, machine, tmp_path, calls, settle_state())
+    assert code != 0
+    assert starts(log, 0) == []
+
+
 @pytest.mark.parametrize("args", [GLOBAL, EDIT], ids=["remember", "edit"])
 def test_a_run_that_cannot_start_leaves_the_answer_as_python_gives_it(
     args, alone, hook, machine, tmp_path
