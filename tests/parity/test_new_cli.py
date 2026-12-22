@@ -437,6 +437,14 @@ def folder_is_file(work: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "year", [" 2021", "+2021", "2_021"], ids=["padded", "signed", "underscore"]
+)
+def test_a_year_python_int_reads_is_written_as_python_writes_it(year, lone, machine, tmp_path):
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(literature(year=year))])
+    assert code == 0
+
+
 DEFERRED = {
     "folder-is-a-file": (knowledge(topics="vault"), {}, folder_is_file),
     "link-to-nothing-as-the-domain-folder": (knowledge(), {}, dangling_domain_folder),
@@ -595,6 +603,15 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env, setup = DEFERRED[case]
+    if case in {"bad-year", "negative-year"}:  # Python's name rule, answered by the binary
+        year = args[args.index("--year") + 1]
+        compare(lone, machine, tmp_path / "compared", [Call(args, env=env)], setup)
+        # `compare` checked the files: like Python, `new` makes the forbidden-terms list before this refusal
+        work = reset(machine, tmp_path / "lone")
+        [(code, out, err)] = execute(lone, machine, work, [Call(args, env=env)])
+        assert not list((work / "home" / "store").rglob(f"{year}-*"))
+        assert code != 0 and not out and "mem-py" not in err and f"'{year}-" in err, err
+        return
     defers((lone, beside, machine, tmp_path), args, env=env, setup=setup)
 
 

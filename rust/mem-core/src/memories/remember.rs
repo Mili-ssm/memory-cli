@@ -883,7 +883,8 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
     .then(|| Outcome::unported("a global write that may start a settle run"))
 }
 
-/// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
+/// The values the parser of Python refuses before anything else runs (the binary answers the refusal from its option
+/// table), and the calls only Python answers: a
 /// transcript origin (sessions and their standing), a global write while the settle flag may start a run.
 fn parsed(call: &Call) -> Result<(), Outcome> {
     let dates = [call.until, call.valid_until, call.seen_on];

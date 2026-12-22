@@ -11,7 +11,8 @@
 use super::UNPARSED;
 use super::options::{NODES, Node, Opt, Takes, Value};
 use super::usage_table::{self, WORDS};
-use mem_core::memories::{Deferral, Kind};
+use mem_core::memories::{Deferral, Kind, date_parses, span_parses};
+use mem_core::py;
 use std::ffi::OsStr;
 use std::iter::Peekable;
 
@@ -29,7 +30,7 @@ const NO_VALUE: &str = "a missing option value";
 const BAD_CHOICE: &str = "an invalid choice";
 const NO_REQUIRED: &str = "a missing required option";
 const HELP: &str = "a help request";
-pub(crate) const BAD_VALUE: &str = "a value argparse cannot convert";
+const BAD_VALUE: &str = "a value argparse cannot convert";
 const CONFLICT: &str = "options argparse allows only one of";
 const FEW_WORDS: &str = "a missing positional argument";
 
@@ -601,6 +602,19 @@ fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Opti
         return Some(Read::Refused(BAD_CHOICE, message));
     }
     match (opt.value, whole_number(value)) {
+        (Value::Date, _) if !date_parses(value) => {
+            Some(bad_value(opt, value, "use a real date as YYYY-MM-DD"))
+        }
+        (Value::Span, _) if !span_parses(value) => Some(bad_value(
+            opt,
+            value,
+            "use <N>d, none or default, with N a whole number of days from 1 to 36500",
+        )),
+        // a non-ASCII digit or space is `float`'s to judge
+        (Value::Float, _) if !value.is_ascii() => None,
+        (Value::Float, _) if py::float(value).is_none() => {
+            Some(bad_value(opt, value, "invalid float value"))
+        }
         (Value::Int, Some(false)) => Some(bad_value(opt, value, "invalid int value")),
         (Value::IntFrom(_, name, _), Some(false)) => {
             Some(bad_value(opt, value, &format!("invalid {name} value")))
@@ -1348,5 +1362,36 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" "),
         ]
+    }
+
+    #[test]
+    fn a_value_a_converter_refuses_is_refused() {
+        for refused in [
+            &["remember", "--for", "0d"][..],
+            &["remember", "--for", ""],
+            &["remember", "--for=-1d"],
+            &["remember", "--for", "36501d"],
+            &["remember", "--seen-on", "2026-02-30"],
+            &["remember", "--valid-until", " 2026-01-01"],
+            &["settle", "due", "--minutes", "1__0"],
+        ] {
+            let why = unparsed(&[refused[0]], &refused[1..]);
+            assert_eq!(
+                (why.kind, &*why.why),
+                (Kind::ByteExact, BAD_VALUE),
+                "{refused:?}"
+            );
+        }
+        for read in [
+            &["remember", "--for", "36500d", "--bogus"][..],
+            &["remember", "--seen-on", "2026-02-28", "--bogus"],
+            &["settle", "due", "--minutes", " 1_0 ", "--bogus"],
+        ] {
+            assert_ne!(
+                &*unparsed(&[read[0]], &read[1..]).why,
+                BAD_VALUE,
+                "{read:?}"
+            );
+        }
     }
 }

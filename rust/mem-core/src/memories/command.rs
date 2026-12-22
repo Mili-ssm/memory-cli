@@ -223,6 +223,12 @@ pub(super) fn strict_date(text: &str) -> Option<&str> {
     real.then_some(text)
 }
 
+/// Whether the parser of Python takes `text` as a day (`date_arg`).
+#[must_use]
+pub fn date_parses(text: &str) -> bool {
+    strict_date(text).is_some()
+}
+
 /// `inside(path, store)`: the path, symlinks resolved, is the store or lies in it.
 fn inside(path: &Path, store: &Path) -> bool {
     resolve(path).starts_with(resolve(store))

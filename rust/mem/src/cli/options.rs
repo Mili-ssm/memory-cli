@@ -25,10 +25,17 @@ pub(super) enum Value {
     Text,
     /// A whole number (`int`).
     Int,
+    /// A number (`float`).
+    Float,
+    /// A day as `YYYY-MM-DD` (`date_arg`).
+    Date,
+    /// `<N>d`, `none` or `default` (`for_arg`).
+    Span,
     /// A whole number at least the bound (a function that starts from `int(text)` and refuses a smaller one): the
     /// bound, the function's name (argparse's `invalid <name> value`) and the message it refuses a smaller one with.
     IntFrom(i64, &'static str, &'static str),
     /// Any other conversion: the classifier does not judge the text.
+    #[allow(dead_code, reason = "emitted for a converter not ported yet")]
     Other,
 }
 
@@ -108,11 +115,11 @@ pub(super) static NODES: &[Node] = &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--until"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--for"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--for"], takes: Takes::One, choices: &[], value: Value::Span, repeat: Repeat::Other, required: false },
             Opt { names: &["--source"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--note"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--outcome"], takes: Takes::One, choices: &["worked", "failed", "seen"], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--seen-on"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--seen-on"], takes: Takes::One, choices: &[], value: Value::Date, repeat: Repeat::Other, required: false },
             Opt { names: &["--by-owner"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
         ],
         exclusive: &[],
@@ -130,7 +137,7 @@ pub(super) static NODES: &[Node] = &[
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--notes"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--done"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--new-since"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--new-since"], takes: Takes::One, choices: &[], value: Value::Float, repeat: Repeat::Other, required: false },
             Opt { names: &["--safe"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--from"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
         ],
@@ -580,11 +587,11 @@ pub(super) static NODES: &[Node] = &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--until"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--for"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--for"], takes: Takes::One, choices: &[], value: Value::Span, repeat: Repeat::Other, required: false },
             Opt { names: &["--source"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--note"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--outcome"], takes: Takes::One, choices: &["worked", "failed", "seen"], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--seen-on"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--seen-on"], takes: Takes::One, choices: &[], value: Value::Date, repeat: Repeat::Other, required: false },
             Opt { names: &["--by-owner"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
         ],
         exclusive: &[],
@@ -834,15 +841,15 @@ pub(super) static NODES: &[Node] = &[
             Opt { names: &["--short"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--user-read"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--topic"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--valid-until"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
-            Opt { names: &["--until"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
-            Opt { names: &["--for"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--valid-until"], takes: Takes::One, choices: &[], value: Value::Date, repeat: Repeat::Other, required: false },
+            Opt { names: &["--until"], takes: Takes::One, choices: &[], value: Value::Date, repeat: Repeat::Other, required: false },
+            Opt { names: &["--for"], takes: Takes::One, choices: &[], value: Value::Span, repeat: Repeat::Other, required: false },
             Opt { names: &["--source"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Append, required: false },
             Opt { names: &["--origin"], takes: Takes::One, choices: &["web", "pipeline", "transcript"], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--reach"], takes: Takes::One, choices: &["project", "general"], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--weight"], takes: Takes::One, choices: &["light", "medium", "strong"], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--outcome"], takes: Takes::One, choices: &["worked", "failed", "seen"], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--seen-on"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--seen-on"], takes: Takes::One, choices: &[], value: Value::Date, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--force"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--owner-approved"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -883,7 +890,7 @@ pub(super) static NODES: &[Node] = &[
         positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--today"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--today"], takes: Takes::One, choices: &[], value: Value::Date, repeat: Repeat::Other, required: false },
         ],
         exclusive: &[],
         subcommands: &[],
@@ -944,7 +951,7 @@ pub(super) static NODES: &[Node] = &[
         positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--min"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
+            Opt { names: &["--min"], takes: Takes::One, choices: &[], value: Value::Float, repeat: Repeat::Other, required: false },
         ],
         exclusive: &[],
         subcommands: &[],
@@ -996,7 +1003,7 @@ pub(super) static NODES: &[Node] = &[
         positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--minutes"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: true },
+            Opt { names: &["--minutes"], takes: Takes::One, choices: &[], value: Value::Float, repeat: Repeat::Other, required: true },
         ],
         exclusive: &[],
         subcommands: &[],

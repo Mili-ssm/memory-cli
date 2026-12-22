@@ -100,16 +100,9 @@ fn undo_reads_its_number_as_int_does() {
 }
 
 #[test]
-fn a_value_int_or_float_cannot_read_is_an_argparse_refusal() {
-    for refused in [
-        &["undo", "x"][..],
-        &["undo", "1x"],
-        &["undo", "1__0"],
-        &["undo", "1.5"],
-        &["due", "--minutes", "soon"],
-        &["due", "--minutes", "1__0"],
-    ] {
-        assert!(super::refused_value(&argv(refused)).is_err(), "{refused:?}");
+fn a_number_int_cannot_read_is_refused() {
+    for word in ["x", "1x", "1__0", "1.5"] {
+        assert_eq!(super::refused_number(&argv(&["undo", word])), Some(word));
     }
     for other in [
         &["undo", "1"][..],
@@ -118,10 +111,7 @@ fn a_value_int_or_float_cannot_read_is_an_argparse_refusal() {
         &["undo", "-x"],
         &["log"],
         &["undo", "x", "y"],
-        &["due", "--minutes", "1_0"],
-        &["due", "--minutes", "\u{663}"],
-        &["due", "--minutes", "-x"],
     ] {
-        assert!(super::refused_value(&argv(other)).is_ok(), "{other:?}");
+        assert_eq!(super::refused_number(&argv(other)), None, "{other:?}");
     }
 }

@@ -3,8 +3,8 @@
 //! `mem terms list`, `mem terms add TERM [--soft [--kind KIND]]` and `mem terms remove TERM`, native with the options
 //! spelled in full and the term a word that does not start with a dash. `--root`, `=` forms, abbreviations,
 //! `--help` and every other shape go to `mem-py` unchanged, as does what `mem_core::memories::terms_command` cannot
-//! say like Python. A call argparse refuses (no subcommand, `--kind` without `--soft`, an unknown kind) is handed over
-//! as byte-exact: only argparse's own wording is left to Python.
+//! say like Python. `--kind` without `--soft` is a usage error answered here; a call argparse refuses (no subcommand,
+//! an unknown kind) is handed back as byte-exact for `cli::usage_answer`.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -18,9 +18,15 @@ fn is_kind(word: &str) -> bool {
     KINDS.contains(&word) || matches!(word, "note" | "synthesis")
 }
 
-/// The options and the term of `terms add`; `None` for any other shape. A kind without `--soft` comes back as the
-/// hand-over argparse's usage error needs.
-fn parse_add(options: &[OsString]) -> Result<Option<TermsRequest<'_>>, Deferral> {
+/// Why a call is not run: Python's usage error (answered here), or a hand-over.
+#[derive(Debug)]
+enum Stop {
+    Usage(&'static str),
+    HandOver(Deferral),
+}
+
+/// The options and the term of `terms add`; `None` for any other shape.
+fn parse_add(options: &[OsString]) -> Result<Option<TermsRequest<'_>>, Stop> {
     let (mut term, mut soft, mut kind) = (None, false, None);
     let mut words = options.iter();
     while let Some(word) = words.next() {
@@ -41,15 +47,15 @@ fn parse_add(options: &[OsString]) -> Result<Option<TermsRequest<'_>>, Deferral>
     let class = match (soft, kind) {
         (true, kind) => TermsClass::Soft { kind },
         (false, None) => TermsClass::Hard,
-        (false, Some(_)) => return cli::byte_exact("a usage error: --kind needs --soft"),
+        (false, Some(_)) => return Err(Stop::Usage("--kind needs --soft")),
     };
     Ok(term.map(|term| TermsRequest::Add { term, class }))
 }
 
 /// The request of the call; `None` for any other shape.
-fn parse(rest: &[OsString]) -> Result<Option<TermsRequest<'_>>, Deferral> {
+fn parse(rest: &[OsString]) -> Result<Option<TermsRequest<'_>>, Stop> {
     let Some((sub, options)) = rest.split_first() else {
-        return cli::byte_exact("a terms call with no subcommand");
+        return cli::byte_exact("a terms call with no subcommand").map_err(Stop::HandOver);
     };
     Ok(match sub.to_str() {
         Some("list") if options.is_empty() => Some(TermsRequest::List),
@@ -70,14 +76,18 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (None, rest) = cli::split_args(args, &["terms"]).or_not_mine()? else {
         return cli::unported("a --root before terms");
     };
-    let request = parse(rest)?.or_unparsed(&["terms"], rest)?;
+    let request = match parse(rest) {
+        Ok(request) => request.or_unparsed(&["terms"], rest)?,
+        Err(Stop::Usage(message)) => return Ok(cli::usage_refusal(message)),
+        Err(Stop::HandOver(why)) => return Err(why),
+    };
     let env = Env::from_process();
     cli::answer(terms_command(&env, &request))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{Stop, parse};
     use crate::cli::argv;
     use mem_core::memories::{Kind, TermsClass, TermsRequest};
 
@@ -124,14 +134,26 @@ mod tests {
     }
 
     #[test]
-    fn what_argparse_refuses_is_handed_over_as_byte_exact() {
+    fn a_call_with_no_subcommand_is_left_to_the_usage_answer() {
+        assert!(matches!(
+            parse(&argv(&[])),
+            Err(Stop::HandOver(why)) if why.kind == Kind::ByteExact
+        ));
+    }
+
+    #[test]
+    fn a_kind_without_soft_is_a_usage_error() {
         for refused in [
-            vec![],
-            vec!["add", "x", "--kind", "note"],
-            vec!["add", "--kind", "state", "x"],
+            ["add", "x", "--kind", "note"],
+            ["add", "--kind", "state", "x"],
         ] {
-            let held = parse(&argv(&refused)).err().expect("a hand-over");
-            assert_eq!(held.kind, Kind::ByteExact, "{refused:?}");
+            assert!(
+                matches!(
+                    parse(&argv(&refused)),
+                    Err(Stop::Usage("--kind needs --soft"))
+                ),
+                "{refused:?}"
+            );
         }
     }
 

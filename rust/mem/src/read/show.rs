@@ -2,7 +2,7 @@
 //!
 //! `mem show` (alias `read`) for notes, memory handles (`m:...`), syntheses (`s:...`) and project handles (`p:...`),
 //! alone or mixed, native. The binary handles the call only when it can print exactly what the Python engine prints;
-//! any other call goes to `mem-py` unchanged: `--ranges` without `--outline` (argparse words the usage error), a
+//! any other call goes to `mem-py` unchanged: a
 //! project named by a store link (slug or alias), a protocol-pinned session. A bare word that names no note is
 //! shown as the memory it finds (`_is_memory_arg`), else
 //! as a missing note.
@@ -11,7 +11,7 @@
 //! find a memory (`mem._memories_need_no_store`) and refuses every other call with the no-store message, before
 //! anything is shown: both are native. Handed over there: a sandboxed refusal, a synthesis handle.
 //!
-//! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
+//! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; `--ranges` without `--outline` is a usage error answered here.
 
 use crate::cli::{self, Parsed, Step};
 use crate::cli::{Handled, OrDefer};
@@ -179,8 +179,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         flags,
     } = request;
     if mode.ranges && !mode.outline {
-        // argparse prints its usage with the error, and wraps it to the terminal
-        return cli::byte_exact("a usage error: --ranges needs --outline");
+        return Ok(cli::usage_refusal("--ranges needs --outline"));
     }
     if mode.outline && !sections.is_empty() {
         text_mode::write_stderr("mem: --outline and --section cannot be used together\n");

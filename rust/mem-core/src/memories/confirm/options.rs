@@ -20,8 +20,8 @@ pub struct Options<'a> {
 }
 
 impl Options<'_> {
-    /// The values the parser of Python refuses (`for_arg`, the `--outcome` choices, `date_arg`): the call goes to
-    /// Python, which words the error.
+    /// The values the parser of Python refuses (`for_arg`, the `--outcome` choices, `date_arg`): the call is handed
+    /// back, and the binary answers the refusal from its option table.
     pub(super) fn parsed(&self) -> Result<(), Outcome> {
         let span_ok = self.span.is_none_or(span_parses);
         let outcome_ok = self.outcome.is_none_or(|o| OUTCOMES.contains(&o));

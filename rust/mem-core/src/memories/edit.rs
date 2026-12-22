@@ -412,6 +412,20 @@ fn read_body(
     }
 }
 
+/// Whether Python refuses the call as a usage error because it asks for nothing (`--reword-failed` asks, and a
+/// contradicting flag is refused first). The caller answers it before [`edit`].
+#[must_use]
+pub fn asks_nothing(options: &Options) -> bool {
+    !options.reword_failed
+        && refused_early(options).is_none()
+        && options.claim.is_none()
+        && options.context.is_none()
+        && options.body_file.is_none()
+        && options.short.is_none()
+        && options.topic.is_none()
+        && options.load.is_none()
+}
+
 /// `mem memory edit`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`]; a refusal
 /// that needs no memory is answered under the write lock, as Python's is. `stdin` is standard input as Python
 /// reads it, for `--body-file -`; `None` when the caller cannot vouch for the text.
@@ -423,15 +437,6 @@ pub fn edit(call: &Call, options: &Options, stdin: &dyn Fn() -> Option<String>) 
     let answer = |message: &str| run_locked(call.env, || Ok(refuse(message)));
     if let Some(message) = refused_early(options) {
         return answer(&message);
-    }
-    if options.claim.is_none()
-        && options.context.is_none()
-        && options.body_file.is_none()
-        && options.short.is_none()
-        && options.topic.is_none()
-        && options.load.is_none()
-    {
-        return Outcome::byte_exact("a call that asks for nothing: Python words the usage error");
     }
     let body = match read_body(call, options, stdin) {
         Ok(body) => body,

@@ -21,12 +21,16 @@ pub(crate) fn answer(args: &[OsString]) -> Option<i32> {
             text_mode::write_stdout(&help(words(&path)?, &path));
             Some(0)
         }
-        Said::Error { path, message } => {
-            let prog = prog(&path);
-            text_mode::write_stderr(&format!("{}{prog}: error: {message}\n", usage(&path)?));
-            Some(2)
-        }
+        Said::Error { path, message } => error(&path, &message),
     }
+}
+
+/// A usage error of the parser `path`: its usage line, `<prog>: error: <message>` and the exit status 2; `None` for
+/// a parser the table lacks.
+pub(crate) fn error(path: &str, message: &str) -> Option<i32> {
+    let prog = prog(path);
+    text_mode::write_stderr(&format!("{}{prog}: error: {message}\n", usage(path)?));
+    Some(2)
 }
 
 /// A refusal of the command's own checks (`mem.py` `_dispatch`: `common.UsageError` becomes `parser.error`, which

@@ -40,6 +40,8 @@ mod unsupported;
 mod write;
 
 pub use command::act::Call as HandleCall;
+pub use command::date_parses;
+pub use command::end::span_parses;
 pub use command::screen::{Screened, make_terms_list, screen_refusing};
 pub use command::{Deferral, Kind, Outcome};
 pub use command::{
@@ -57,7 +59,7 @@ pub use curation::{
     decisions, due_counts, due_line,
 };
 pub use distinct::{distinct, distinct_deferral, distinct_pair};
-pub use edit::{Load as EditLoad, Options as EditOptions, edit};
+pub use edit::{Load as EditLoad, Options as EditOptions, asks_nothing, edit};
 pub use lifetimes_report::{LifetimesCall, lifetimes_report};
 pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, StatsCall, UnreadCall, Which, memories,

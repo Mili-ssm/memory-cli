@@ -17,8 +17,9 @@ import stat
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from parity.usage_parity import handed_over
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import (
+    LAUNCHER,
     TODAY,
     Call,
     Machine,
@@ -840,7 +841,20 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     root, rest = (
         (args[:2], args[2:]) if args[:1] == ["--root"] else ([], args)
     )  # `--root` goes before the command
-    defers((lone, beside, machine, tmp_path), [*root, "memory", "edit", *rest], env=env)
+    line = [*root, "memory", "edit", *rest]
+    if case != "nothing-asked":
+        defers((lone, beside, machine, tmp_path), line, env=env)
+        return
+    work = reset(machine, tmp_path / "python")
+    [python] = execute([str(LAUNCHER)], machine, work, [Call(line)])
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    [rust] = execute(lone, machine, work, [Call(line)])
+    (code, out, err) = rust
+    assert_same_outcome(line, rust, python)
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert not list(work.rglob("memory-write.lock")), "the binary took the lock to refuse"
+    assert (code, out) == (2, "") and "mem-py" not in err and "needs --claim" in err, err
 
 
 def test_a_standard_input_python_decodes_differently_reaches_python_whole(

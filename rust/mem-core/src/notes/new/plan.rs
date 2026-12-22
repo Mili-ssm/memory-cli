@@ -7,6 +7,7 @@
 
 use super::super::topics::Topics;
 use crate::frontmatter;
+use crate::py::int::int_text;
 use crate::yaml::{Layout, Value, dump};
 
 /// Imperatives that make a knowledge file name read as an instruction (`notes/fields.py` `_IMPERATIVES`).
@@ -187,14 +188,9 @@ fn pairs(fields: Vec<(&str, Value)>) -> Value {
     )
 }
 
-/// The year option: four ASCII digits that start with no zero, so Python's `int` and its name rule agree.
-fn year(value: &str) -> Result<&str, Refused> {
-    let digits = value.len() == 4 && value.bytes().all(|b| b.is_ascii_digit());
-    if digits && !value.starts_with('0') {
-        Ok(value)
-    } else {
-        Err("a year this port does not read like Python".into())
-    }
+/// The year option as Python's `int` reads it and prints it (the name rule then refuses all but four digits).
+fn year(value: &str) -> Result<String, Refused> {
+    int_text(value).ok_or_else(|| "a year that is not a whole number".into())
 }
 
 struct Target {
@@ -209,6 +205,7 @@ fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result
         args.get("url")?,
     );
     let (year, slug) = (year(args.get("year")?)?, args.get("slug")?);
+    let year = year.as_str();
     let names: Vec<&str> = author
         .split(',')
         .map(str::trim)
