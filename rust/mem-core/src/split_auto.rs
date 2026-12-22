@@ -13,7 +13,7 @@ use crate::py::json::Mode;
 use crate::py::json::dump::{Layout, dumps_with};
 use crate::py::json::value::{PyValue, parse_value};
 use crate::py::{self, PyError};
-use crate::yaml::{self, Profile, Value};
+use crate::yaml::{self, Profile, Value, python::str_of};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -143,12 +143,26 @@ impl Intent {
     }
 }
 
-/// `read_intent`: the intent in `folder`, or `None` when the file is missing, is no JSON, is no object, or has a
-/// group that is no 32 hex digits or a part, topic or digest that is no text (the caller keeps such a file).
-#[must_use]
-pub fn read_intent(folder: &Path) -> Option<Intent> {
-    let text = String::from_utf8(std::fs::read(folder.join(INTENT_FILE)).ok()?).ok()?;
-    let data = parse_value(&text).ok()??;
+/// An intent file that is there and cannot be used: the run keeps it for the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Malformed;
+
+/// `read_intent`: the intent in `folder`, `None` when there is no file.
+///
+/// # Errors
+/// [`Malformed`] for a file that cannot be read, is no JSON object, or has a group that is no 32 hex digits or a
+/// part, topic or digest that is no text.
+pub fn read_intent(folder: &Path) -> Result<Option<Intent>, Malformed> {
+    let bytes = match std::fs::read(folder.join(INTENT_FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Malformed),
+    };
+    parse_intent(&bytes).map(Some).ok_or(Malformed)
+}
+
+fn parse_intent(bytes: &[u8]) -> Option<Intent> {
+    let data = parse_value(std::str::from_utf8(bytes).ok()?).ok()??;
     let field = |key: &str| match data.get(key) {
         Some(PyValue::Str(text)) => Some(text.clone()),
         _ => None,
@@ -204,6 +218,13 @@ pub fn read_declined(folder: &Path) -> Result<Vec<PyValue>, String> {
     }
 }
 
+/// `key in declined`: Python compares the dicts whatever the order of their keys.
+#[must_use]
+pub fn is_declined(declined: &[PyValue], key: &PyValue) -> bool {
+    let wanted = digest_of(key);
+    declined.iter().any(|seen| digest_of(seen) == wanted)
+}
+
 /// `json.dumps([*declined, key])`: the new content of `declined.json`.
 #[must_use]
 pub fn declined_text(mut declined: Vec<PyValue>, key: PyValue) -> String {
@@ -256,10 +277,10 @@ pub fn status_pending(stdout: &str) -> Result<bool, String> {
     }
 }
 
-/// `str(meta.get("claim", ""))` of the note at `path`.
+/// `str(meta.get("claim", ""))` of the note at `path`, except that an empty `claim:` is an empty text, not `None`.
 ///
 /// # Errors
-/// The words of a note that cannot be read, has no frontmatter, or whose claim is neither text nor an integer.
+/// The words of a note that cannot be read or has no frontmatter mapping.
 pub fn claim_of(path: &Path) -> Result<String, String> {
     let text = read_text(path)?;
     let parts = text
@@ -274,14 +295,13 @@ pub fn claim_of(path: &Path) -> Result<String, String> {
             path.display()
         ));
     };
-    match pairs
-        .into_iter()
-        .find(|(key, _)| *key == Value::Str("claim".to_owned()))
-    {
-        None => Ok(String::new()),
-        Some((_, Value::Str(claim) | Value::Int(claim))) => Ok(claim),
-        Some(_) => Err(format!("the claim of {} is not text", path.display())),
-    }
+    let claim = pairs
+        .iter()
+        .find(|(key, _)| *key == Value::Str("claim".to_owned()));
+    Ok(match claim {
+        None | Some((_, Value::Null)) => String::new(),
+        Some((_, value)) => str_of(value),
+    })
 }
 
 #[cfg(test)]

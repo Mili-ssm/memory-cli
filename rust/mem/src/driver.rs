@@ -16,6 +16,7 @@ mod mem_child;
 mod paths;
 mod session;
 pub mod settle;
+pub mod split;
 pub mod synthesize;
 
 use crate::{fallback, installation};

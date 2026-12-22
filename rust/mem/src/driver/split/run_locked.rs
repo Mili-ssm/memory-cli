@@ -18,7 +18,7 @@ use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::session::store_dir;
-use mem_core::split_auto::INTENT_FILE;
+use mem_core::split_auto::read_intent;
 use std::path::Path;
 
 const FAILURE_LINE: usize = 300;
@@ -63,11 +63,11 @@ pub fn run_locked(store: &Path, env: &Env, claude: &str, budget: f64) -> Step<Sp
 
 /// The steps of a run; an error that is no interrupt becomes a failure line.
 pub(super) fn attempt(run: &mut Run) -> Step<()> {
-    let intent = run.folder.join(INTENT_FILE);
-    let body = if intent.exists() {
-        reconcile(run).and_then(|go_on| if go_on { split_one(run) } else { Ok(()) })
-    } else {
+    // a malformed intent goes to `reconcile`, which keeps it: nothing may write over it
+    let body = if matches!(read_intent(&run.folder), Ok(None)) {
         split_one(run)
+    } else {
+        reconcile(run).and_then(|go_on| if go_on { split_one(run) } else { Ok(()) })
     };
     match body {
         Err(error) if error.name != "KeyboardInterrupt" && interrupt::requested().is_none() => {

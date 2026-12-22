@@ -11,7 +11,7 @@ use mem_core::platform::files;
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
 use mem_core::split_auto::{
-    DECLINED_FILE, decline_key, declined_text, digest_of, read_declined, undo_command,
+    DECLINED_FILE, decline_key, declined_text, is_declined, read_declined, undo_command,
 };
 use std::path::{Path, PathBuf};
 
@@ -115,10 +115,10 @@ impl<'a> Run<'a> {
         read_declined(&self.folder).map_err(|why| PyError::new("ValueError", why))
     }
 
-    /// Whether this snapshot of the candidate was declined before (dicts compare whatever their key order).
+    /// Whether this snapshot of the candidate was declined before.
     pub(super) fn is_declined(&self, info: &PyValue) -> Step<bool> {
-        let key = digest_of(&decline_key(info)?);
-        Ok(self.declined()?.iter().any(|seen| digest_of(seen) == key))
+        let key = decline_key(info)?;
+        Ok(is_declined(&self.declined()?, &key))
     }
 
     /// Remembers an abstention or a refused proposal so the same snapshot is not proposed (and paid for) again.

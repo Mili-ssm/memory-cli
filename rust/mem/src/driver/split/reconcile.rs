@@ -30,7 +30,7 @@ fn settled_state(run: &Run, group: &str) -> Result<Option<Receipt>, PyError> {
 /// a committed split ends the run's work.
 pub(super) fn reconcile(run: &mut Run) -> Step<bool> {
     let path = run.folder.join(INTENT_FILE);
-    let Some(intent) = read_intent(&run.folder) else {
+    let Ok(Some(intent)) = read_intent(&run.folder) else {
         run.fail(&format!(
             "split intent {} is malformed: left in place, resolve it by hand",
             path.display()

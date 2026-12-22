@@ -164,7 +164,7 @@ impl World {
         }
     }
 
-    fn reply(&self, cmd: &[String], say: Say, cost: Option<f64>) -> String {
+    fn reply(cmd: &[String], say: Say, cost: Option<f64>) -> String {
         let prompt = &cmd[2];
         let digest = prompt
             .split_once("\"digest\": \"")
@@ -185,7 +185,7 @@ impl World {
             ]),
             Say::Verdict(verdict) => pairs(&[("digest", digest), ("verdict", verdict)]),
             Say::OtherDigest => pairs(&[("digest", &"0".repeat(64)), ("verdict", "approve")]),
-            Say::Spent(inner, spent) => return self.reply(cmd, *inner, spent),
+            Say::Spent(inner, spent) => return Self::reply(cmd, *inner, spent),
         };
         let answer = dumps_with(&answer, Mode::Ascii, Layout::default());
         let mut event = vec![
@@ -210,7 +210,7 @@ impl World {
         let session = |cmd: &[String], _: &Path, _: &Path| {
             self.sessions.borrow_mut().push(cmd.to_vec());
             let say = self.says.borrow_mut().pop_front().expect("a queued answer");
-            let raw = self.reply(cmd, say, Some(COST));
+            let raw = Self::reply(cmd, say, Some(COST));
             Ok(headless::parse(&raw).expect("a stream"))
         };
         let package = Package::Absent;
@@ -408,6 +408,12 @@ fn an_intent_that_cannot_be_settled_stays_and_nothing_runs() {
     let malformed = World::new();
     fs::create_dir_all(malformed.folder()).expect("state");
     fs::write(malformed.intent(), "{not json").expect("a bad intent");
+    // a directory in the intent's place is there and unreadable: it must not be taken for no intent
+    let folder = World::new();
+    fs::create_dir_all(folder.intent()).expect("a folder");
+    let result = folder.run(&[]);
+    assert!(failed(&result, "is malformed") && folder.intent().is_dir());
+    assert!(folder.sessions.borrow().is_empty() && folder.called("curate") == 0);
     for (world, words) in [
         (recover, "--recover failed: boom"),
         (receipt, "is unreadable"),
