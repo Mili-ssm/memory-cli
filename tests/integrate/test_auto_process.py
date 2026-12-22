@@ -17,8 +17,9 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     store_with_part,
     world,
 )
-from memory_cli.core import auto_state, jobs, resources
+from memory_cli.core import auto_state, jobs
 from memory_cli.integrate import state as run_state
+from support import process_mode
 from support.paths import ENGINE
 
 pytestmark = pytest.mark.slow
@@ -26,7 +27,6 @@ pytestmark = pytest.mark.slow
 if TYPE_CHECKING:
     from integrate_world import World
 
-AUTO = resources.mem_command("mem-auto")
 WAIT = 60  # seconds for the intent file to appear
 
 
@@ -34,7 +34,7 @@ def _auto(world: World, threshold: str) -> subprocess.Popen:
     env = {**os.environ, "CLAUDE_PLUGIN_OPTION_AUTO_CURATION": "true"}
     return subprocess.Popen(
         [
-            *AUTO, "run", "--store", str(world.store.root), "--claude", str(world.claude),
+            *process_mode.mem_command("mem-auto"), "run", "--store", str(world.store.root), "--claude", str(world.claude),
             "--threshold", threshold, "--budget", "2",
         ],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ENGINE,

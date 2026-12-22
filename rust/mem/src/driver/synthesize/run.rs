@@ -58,8 +58,9 @@ pub(super) fn batch(
     root: &Path,
     topics: &[String],
     (budget, references): (f64, bool),
-) -> Step<(Vec<TopicRow>, f64)> {
-    let (mut rows, mut spent, mut unknown) = (Vec::new(), 0.0_f64, false);
+    rows: &mut Vec<TopicRow>,
+) -> Step<f64> {
+    let (mut spent, mut unknown) = (0.0_f64, false);
     for topic in topics {
         if spent >= budget || unknown {
             rows.push(new_row(topic, "not started: budget"));
@@ -72,7 +73,7 @@ pub(super) fn batch(
         unknown = row.status.contains(NO_COST);
         rows.push(row);
     }
-    Ok((rows, spent))
+    Ok(spent)
 }
 
 /// The run folder, private (`mkdir(mode=0o700, parents=True)`): the sessions' transcripts are private.
@@ -91,20 +92,8 @@ fn make_root(env: &Env) -> Step<PathBuf> {
     Ok(root)
 }
 
-/// `_synthesize`: the exit code of a run.
-fn synthesize(
-    ctx_of: impl FnOnce(&Path) -> Context,
-    root: &Path,
-    topics: &[String],
-    (budget, references): (f64, bool),
-) -> Step<i32> {
-    let ctx = ctx_of(root);
-    say(&format!(
-        "mem-synthesize: {} topics ({}), budget {budget:.2} USD, log {}",
-        topics.len(),
-        topics.join(", "),
-        ctx.log.display()
-    ));
+/// `settings.json` of a run: the store, and no hook of a session may commit or start a run.
+pub(super) fn write_settings(ctx: &Context) -> Step<()> {
     let settings = PyValue::Dict(vec![
         (
             "pluginConfigs".to_owned(),
@@ -121,17 +110,35 @@ fn synthesize(
         ),
         ("disableAllHooks".to_owned(), PyValue::Bool(true)),
     ]);
-    fs::write(&ctx.settings, jobs::dumps(&settings)).map_err(os(&ctx.settings))?;
+    fs::write(&ctx.settings, jobs::dumps(&settings)).map_err(os(&ctx.settings))
+}
+
+/// `_synthesize`: the exit code of a run. `out` takes what the run prints.
+pub(super) fn synthesize(
+    ctx: &Context,
+    root: &Path,
+    topics: &[String],
+    (budget, references): (f64, bool),
+    out: &dyn Fn(&str) -> Step<()>,
+    rows: &mut Vec<TopicRow>,
+) -> Step<i32> {
+    out(&format!(
+        "mem-synthesize: {} topics ({}), budget {budget:.2} USD, log {}",
+        topics.len(),
+        topics.join(", "),
+        ctx.log.display()
+    ))?;
+    write_settings(ctx)?;
     let label = topics.join(", ");
     let log = |text: &str| ctx.log(text);
     history_commit(&ctx.mem(), &format!("mem-synthesize: before {label}"), &log)?;
-    let (rows, spent) = batch(&ctx, root, topics, (budget, references))?;
+    let spent = batch(ctx, root, topics, (budget, references), rows)?;
     history_commit(&ctx.mem(), &format!("mem-synthesize: after {label}"), &log)?;
-    say(&table(&rows));
-    say(&format!(
+    out(&table(rows))?;
+    out(&format!(
         "total cost USD {spent:.3}; log {}",
         ctx.log.display()
-    ));
+    ))?;
     let passed = rows
         .iter()
         .all(|row| row.status.split(',').next() == Some("ok"));
@@ -241,8 +248,13 @@ pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
     let made = make_root(env).and_then(|root| {
         let done_file =
             config::state_dir(env).map_or_else(PathBuf::new, |dir| dir.join("backfill-done.json"));
-        let ctx = |root: &Path| setup.context(claude, store, env, (root, &done_file));
-        synthesize(ctx, &root, &topics, (args.budget, args.references))
+        let ctx = setup.context(claude, store, env, (&root, &done_file));
+        let out = |text: &str| {
+            say(text);
+            Ok(())
+        };
+        let limits = (args.budget, args.references);
+        synthesize(&ctx, &root, &topics, limits, &out, &mut Vec::new())
     });
     made.unwrap_or_else(|error| ended(&error))
 }

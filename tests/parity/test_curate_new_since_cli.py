@@ -4,7 +4,7 @@ time is after the epoch and after the local midnight that follows the last pass 
 Each case runs through `mem-py` and the lone Rust binary on a fresh copy of one machine; stdout, stderr and files are
 compared. The file times are set by `setup`, so the counts do not depend on the day the test runs. A note whose text is
 what `mem synthesis integrate` last wrote (the digests of the store's `.curation-log`) is not counted. What the binary
-leaves to Python (an undo marker that is `true`, Windows file times) is checked to be left before any write.
+leaves to Python (an undo marker that is `true`) is checked to be left before any write.
 """
 
 from __future__ import annotations
@@ -26,11 +26,6 @@ if TYPE_CHECKING:
     from parity.write_cli_world import Machine
 
 pytestmark = pytest.mark.slow
-
-# the binary leaves the count to Python on Windows (file times): the native comparisons run on the other systems
-NATIVE = pytest.mark.skipif(
-    sys.platform == "win32", reason="file times on Windows are left to Python"
-)
 
 OLD, MIDDLE, NEW = 1_000_000_000, 1_700_000_000, 2_000_000_000
 # the global records of `GLOBAL_QUEUE` that are live and written by a person
@@ -74,7 +69,6 @@ def passed_on(day: str):
 
 
 @pytest.mark.parametrize("epoch", ["0", "1500000000", "1.7e9", "1e10", "nan", "inf"])
-@NATIVE
 def test_the_files_written_since_the_epoch_are_counted(epoch, lone, machine, tmp_path):
     [(code, out, err)] = compare(
         lone, machine, tmp_path, [Call(["curate", "--new-since", epoch])], aged
@@ -86,7 +80,7 @@ def test_the_files_written_since_the_epoch_are_counted(epoch, lone, machine, tmp
 
 @pytest.mark.parametrize("day", ["2001-09-09", "2023-11-14", "2023-11-15", "2033-05-18"])
 @pytest.mark.parametrize("zone", ["UTC", "America/New_York", "Asia/Kolkata", "Pacific/Auckland"])
-@NATIVE
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows Python does not read IANA names in TZ")
 def test_the_local_midnight_after_the_last_pass_raises_the_cutoff(
     day, zone, lone, machine, tmp_path
 ):
@@ -103,7 +97,6 @@ def test_the_local_midnight_after_the_last_pass_raises_the_cutoff(
     assert int(out) == expected[day]
 
 
-@NATIVE
 def test_the_epoch_wins_over_an_earlier_midnight_after_the_pass(lone, machine, tmp_path):
     # the day after 2001-09-09 starts before the epoch (2023-11-14): only the epoch cuts, so one file is newer
     call = Call(["curate", "--new-since", "1700000000"])
@@ -112,7 +105,6 @@ def test_the_epoch_wins_over_an_earlier_midnight_after_the_pass(lone, machine, t
 
 
 @pytest.mark.parametrize("epoch", ["0", "1500000000", "1.7e9"])
-@NATIVE
 def test_the_notes_written_since_the_epoch_are_counted(epoch, lone, machine, tmp_path):
     [(code, out, err)] = compare(
         lone, machine, tmp_path, [Call(["curate", "--new-since", epoch])], with_notes
@@ -127,7 +119,6 @@ def test_the_notes_written_since_the_epoch_are_counted(epoch, lone, machine, tmp
     [{"MEM_PROJECT_ID": "ghost"}, {"MEM_PROJECT": "~nosuchuser_zz"}],
     ids=["unreachable-link", "bad-project"],
 )
-@NATIVE
 def test_the_project_is_never_looked_at(env, lone, machine, tmp_path):
     # `mem curate --global` refuses the first and crashes on the second, where the count prints
     call = Call(["curate", "--new-since", "0"], env=env)
@@ -140,14 +131,12 @@ def test_the_project_is_never_looked_at(env, lone, machine, tmp_path):
     [["--done"], ["--notes"], ["--project"], ["--global"], ["--notes", "--done", "--global"]],
     ids=lambda flags: "+".join(flag.strip("-") for flag in flags),
 )
-@NATIVE
 def test_the_count_wins_over_the_other_forms(flags, lone, machine, tmp_path):
     call = Call(["curate", *flags, "--new-since", "1500000000"])
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], with_notes)
     assert (code, out, err) == (0, "3\n", "")
 
 
-@NATIVE
 def test_a_store_that_is_not_a_folder_counts_the_memories_only(lone, machine, tmp_path):
     call = Call(["--root", str(machine.root / "nowhere"), "curate", "--new-since", "0"])
     compare(lone, machine, tmp_path, [call], aged)
@@ -291,7 +280,6 @@ WITH_NEW_NOTE = "3\n"
         ),
     ],
 )
-@NATIVE
 def test_a_note_integrate_wrote_is_not_new(setup, expected, lone, machine, tmp_path):
     call = Call(["curate", "--new-since", "1500000000"])
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
@@ -312,7 +300,6 @@ def bytes_log(content: bytes):
         pytest.param(
             logged('{"action": "restore", "handle": "a.md", "undone": true}'), id="undone-true"
         ),
-        *([pytest.param(aged, id="windows-file-times")] if sys.platform == "win32" else []),
     ],
 )
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
@@ -328,7 +315,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert "mem-py" in err and code != 0
 
 
-@NATIVE
 @pytest.mark.parametrize(
     "setup",
     [
@@ -346,7 +332,6 @@ def test_a_log_line_only_pythons_json_reads_is_read_natively(setup, lone, machin
     assert (code, err) == (0, "")
 
 
-@NATIVE
 @pytest.mark.parametrize(
     "setup",
     [
@@ -393,7 +378,6 @@ def memory_logged(handle: str, logs_in: str = "store"):
         pytest.param((".", "store/memories", f"store/{MEMORY}", "."), id="root-is-the-dot"),
     ],
 )
-@NATIVE
 def test_a_dot_part_of_the_store_path_counts_for_nothing(shape, lone, machine, tmp_path):
     root, memories, handle, logs_in = shape
     """pathlib drops `.` parts: the memory is under the store however either path is written."""
@@ -413,7 +397,6 @@ def undo_marker_of_a_later_integrate(work: Path) -> None:
     )(work)
 
 
-@NATIVE
 def test_an_odd_undo_marker_that_is_not_the_newest_entry_is_not_looked_at(lone, machine, tmp_path):
     call = Call(["curate", "--new-since", "1500000000"])
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], undo_marker_of_a_later_integrate)

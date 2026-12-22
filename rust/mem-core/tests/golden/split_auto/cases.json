@@ -1,0 +1,383 @@
+{
+ "digest": [
+  [
+   "{\"part\": \"p\", \"topic\": \"t\", \"parent_text\": \"a\", \"child_heading\": \"h\", \"child_text\": \"c\"}",
+   "e4eccd8096a2f425eec2452c8218d05567b4b7de489d131de805193c9f77b3b5"
+  ],
+  [
+   "{\"topic\": \"caf\\u00e9\", \"part\": \"s:x#y\", \"expected\": {\"b\": [1, null, true], \"a\": \"q\\\"\\\\\\n\\t\\u2028\\u65e5\"}}",
+   "73011c1f7538f85656b3801e348e565ad831252306a48e02fcf91f150416139b"
+  ],
+  [
+   "{\"child_text\": \"\\u0000\\u001f\\u007f\\ud83d\\ude00\", \"destination\": \"d\", \"expected\": []}",
+   "3a7f480f8dd136d0d859e19f8f10c007d07e0711dba4ce1dbc9b6b694204bf3f"
+  ]
+ ],
+ "undo": [
+  "abababababababababababababababab",
+  "mem synthesis split --undo abababababababababababababababab"
+ ],
+ "editor": [
+  [
+   "{\"digest\": \"d\", \"verdict\": \"approve\"}",
+   null
+  ],
+  [
+   "```json\n{\"digest\": \"d\", \"verdict\": \"abstain\"}\n```",
+   null
+  ],
+  [
+   "  ```\n{\"verdict\": \"v\", \"digest\": \"\u00e9\"}\n```  ",
+   null
+  ],
+  [
+   "```{\"digest\": \"d\", \"verdict\": \"v\"}```",
+   null
+  ],
+  [
+   "{\"digest\": \"d\", \"verdict\": \"v\", \"digest\": \"e\"}",
+   null
+  ],
+  [
+   "{\"digest\": \"d\"}",
+   null
+  ],
+  [
+   "{\"digest\": \"d\", \"verdict\": 1}",
+   null
+  ],
+  [
+   "{\"digest\": \"d\", \"verdict\": \"a\", \"x\": \"y\"}",
+   null
+  ],
+  [
+   "[]",
+   null
+  ],
+  [
+   "prose",
+   null
+  ],
+  [
+   "",
+   null
+  ]
+ ],
+ "checker": [
+  [
+   "{\"digest\": \"d\", \"verdict\": \"approve\"}",
+   {
+    "digest": "d",
+    "verdict": "approve"
+   }
+  ],
+  [
+   "```json\n{\"digest\": \"d\", \"verdict\": \"abstain\"}\n```",
+   {
+    "digest": "d",
+    "verdict": "abstain"
+   }
+  ],
+  [
+   "  ```\n{\"verdict\": \"v\", \"digest\": \"\u00e9\"}\n```  ",
+   {
+    "verdict": "v",
+    "digest": "\u00e9"
+   }
+  ],
+  [
+   "```{\"digest\": \"d\", \"verdict\": \"v\"}```",
+   null
+  ],
+  [
+   "{\"digest\": \"d\", \"verdict\": \"v\", \"digest\": \"e\"}",
+   {
+    "digest": "e",
+    "verdict": "v"
+   }
+  ],
+  [
+   "{\"digest\": \"d\"}",
+   null
+  ],
+  [
+   "{\"digest\": \"d\", \"verdict\": 1}",
+   null
+  ],
+  [
+   "{\"digest\": \"d\", \"verdict\": \"a\", \"x\": \"y\"}",
+   null
+  ],
+  [
+   "[]",
+   null
+  ],
+  [
+   "prose",
+   null
+  ],
+  [
+   "",
+   null
+  ]
+ ],
+ "candidates": [
+  [
+   "x\nsynthesis split candidates\n  s:p#a topic 3 notes\n  s:q topic2 12 notes\nother\n  s:z t 1 notes\n",
+   [
+    [
+     "p#a",
+     "topic"
+    ],
+    [
+     "q",
+     "topic2"
+    ]
+   ]
+  ],
+  [
+   "synthesis split candidates\ns:a b 1 notes\n",
+   []
+  ],
+  [
+   "  synthesis split candidates  \r\n\ts:a b 1 notes\r\n  s:c d x notes\r\n",
+   [
+    [
+     "a",
+     "b"
+    ]
+   ]
+  ],
+  [
+   "synthesis split candidates\n  s:a b 1 notes extra\n",
+   []
+  ],
+  [
+   "  s:a b 1 notes\n",
+   []
+  ],
+  [
+   "",
+   []
+  ]
+ ],
+ "intent": [
+  [
+   null,
+   "missing"
+  ],
+  [
+   "{\"group\": \"abababababababababababababababab\", \"part\": \"p\", \"topic\": \"t\", \"digest\": \"d\"}",
+   [
+    "abababababababababababababababab",
+    "p",
+    "t",
+    "d"
+   ]
+  ],
+  [
+   "{\"group\": \"abababababababababababababababab\", \"part\": \"\\u00e9\", \"topic\": \"t\", \"digest\": \"d\", \"more\": 1}",
+   [
+    "abababababababababababababababab",
+    "\u00e9",
+    "t",
+    "d"
+   ]
+  ],
+  [
+   "{\"group\": \"ABABABABABABABABABABABABABABABAB\", \"part\": \"p\", \"topic\": \"t\", \"digest\": \"d\"}",
+   "malformed"
+  ],
+  [
+   "{\"group\": \"abababababababababababababababa\", \"part\": \"p\", \"topic\": \"t\", \"digest\": \"d\"}",
+   "malformed"
+  ],
+  [
+   "{\"group\": \"abababababababababababababababab\", \"part\": 1, \"topic\": \"t\", \"digest\": \"d\"}",
+   "malformed"
+  ],
+  [
+   "{\"group\": \"abababababababababababababababab\", \"part\": \"p\", \"topic\": \"t\"}",
+   "malformed"
+  ],
+  [
+   "[]",
+   "malformed"
+  ],
+  [
+   "{not json",
+   "malformed"
+  ],
+  [
+   "",
+   "malformed"
+  ]
+ ],
+ "receipt": [
+  [
+   null,
+   "none"
+  ],
+  [
+   "{\"state\": \"applied\"}",
+   "applied"
+  ],
+  [
+   "{\"state\": \"undone\", \"x\": 1}",
+   "undone"
+  ],
+  [
+   "{\"state\": \"half\"}",
+   "error"
+  ],
+  [
+   "{}",
+   "error"
+  ],
+  [
+   "[]",
+   "error"
+  ],
+  [
+   "nope",
+   "error"
+  ]
+ ],
+ "declined": [
+  [
+   null,
+   []
+  ],
+  [
+   "[]",
+   []
+  ],
+  [
+   "[{\"part\": \"p\"}, 1, \"x\", null, {\"topic\": \"\\u00e9\"}]",
+   [
+    {
+     "part": "p"
+    },
+    {
+     "topic": "\u00e9"
+    }
+   ]
+  ],
+  [
+   "{\"part\": \"p\"}",
+   []
+  ],
+  [
+   "broken",
+   []
+  ]
+ ],
+ "pending": [
+  [
+   "{\"pending\": true}",
+   true
+  ],
+  [
+   "{\"pending\": false}",
+   false
+  ],
+  [
+   "{\"pending\": []}",
+   false
+  ],
+  [
+   "{\"pending\": [\"g\"]}",
+   true
+  ],
+  [
+   "{}",
+   false
+  ],
+  [
+   "[]",
+   "error"
+  ],
+  [
+   "nope",
+   "error"
+  ]
+ ],
+ "claim": [
+  [
+   "claim: A claim.",
+   "A claim."
+  ],
+  [
+   "claim: 'caf\u00e9: x'",
+   "caf\u00e9: x"
+  ],
+  [
+   "claim: 7",
+   "7"
+  ],
+  [
+   "claim: 1.5",
+   "1.5"
+  ],
+  [
+   "claim: true",
+   "true"
+  ],
+  [
+   "claim: [a, b]",
+   "['a', 'b']"
+  ],
+  [
+   "claim: {a: 1}",
+   "{'a': 1}"
+  ],
+  [
+   "claim: 2026-01-02",
+   "2026-01-02"
+  ],
+  [
+   "claim:",
+   ""
+  ],
+  [
+   "claim: ''",
+   ""
+  ],
+  [
+   "topics: [x]",
+   ""
+  ]
+ ],
+ "key": [
+  [
+   "{\"proposal\": {\"part\": \"s:a#b\", \"topic\": \"t\", \"expected\": {\"x\": \"1\", \"y\": \"2\"}, \"more\": 1}}",
+   {
+    "part": "s:a#b",
+    "topic": "t",
+    "expected": {
+     "x": "1",
+     "y": "2"
+    }
+   }
+  ],
+  [
+   "{\"proposal\": {\"topic\": \"t\", \"part\": \"s:a#b\", \"expected\": {\"y\": \"2\", \"x\": \"1\"}}}",
+   {
+    "part": "s:a#b",
+    "topic": "t",
+    "expected": {
+     "y": "2",
+     "x": "1"
+    }
+   }
+  ],
+  [
+   "{\"proposal\": {\"part\": \"s:a#b\", \"topic\": \"t\"}}",
+   "error"
+  ],
+  [
+   "{}",
+   "error"
+  ]
+ ]
+}

@@ -8,20 +8,26 @@
 //! `memory_cli` is (`installation::install` does, for the native paths of `mem`): `python -m memory_cli` imports
 //! whatever Python itself would, as the console script it replaces did.
 
+pub mod auto;
+pub mod capture;
 mod codex;
 pub mod corroborate;
 mod env;
+pub mod integrate;
 mod jobs;
 mod mem_child;
 mod paths;
+pub mod research;
 mod session;
 pub mod settle;
+pub mod split;
 pub mod synthesize;
 
 use crate::{fallback, installation};
 use mem_core::config::Env;
 use mem_core::files::io_error;
 use mem_core::py::PyError;
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,25 +84,90 @@ fn interpreter(env: &Env) -> Option<PathBuf> {
         .or_else(|| python_of(&std::env::current_exe().ok()?, mem_core::platform::WINDOWS))
 }
 
-/// Ends the process like the Python entry `entry` would with `args`: the code to exit with (on Unix a start that
-/// worked does not return).
-#[must_use]
-pub fn defer_to_python(entry: &str, args: &[OsString]) -> i32 {
+/// The command that runs the Python entry `entry`, or `None` without an interpreter.
+fn python_command(entry: &str, args: &[OsString]) -> Option<Command> {
     let Some(python) = interpreter(&Env::from_process()) else {
         eprintln!("{entry}: cannot find the Python of this installation");
-        return EXIT_FAILURE;
+        return None;
     };
     let mut command = Command::new(python);
     command
         .args(python_args(entry, args))
         .env("MEM_IMPL", "python");
-    fallback::run_command(entry, command, None)
+    Some(command)
+}
+
+/// Ends the process like the Python entry `entry` would with `args`: the code to exit with (on Unix a start that
+/// worked does not return).
+#[must_use]
+pub fn defer_to_python(entry: &str, args: &[OsString]) -> i32 {
+    python_command(entry, args).map_or(EXIT_FAILURE, |command| {
+        fallback::run_command(entry, command, None)
+    })
+}
+
+/// [`defer_to_python`] for a run that has already read its standard input: Python gets the same bytes.
+pub(crate) fn defer_with_input(entry: &str, args: &[OsString], input: &[u8]) -> i32 {
+    python_command(entry, args).map_or(EXIT_FAILURE, |command| {
+        fallback::run_command(entry, command, Some(input))
+    })
+}
+
+/// The entries this installation ships as native binaries (`resources.NATIVE_ENTRIES`).
+const NATIVE_ENTRIES: [&str; 6] = [
+    "mem-settle",
+    "mem-synthesize",
+    "mem-research",
+    "mem-integrate",
+    "mem-auto",
+    "mem-capture",
+];
+
+/// Starts the entry `entry` of this installation detached, under the environment `vars` of this run: its native
+/// binary once it is registered, else its Python entry (`resources.mem_command`). Nothing is waited on and a
+/// failure to start is ignored.
+pub(crate) fn start_entry(entry: &str, args: &[&str], vars: HashMap<String, String>) {
+    let named = Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let package = env::package_of(&named).unwrap_or(env::Package::Absent);
+    let child = env::child_env(vars, package.parent());
+    let file = if mem_core::platform::WINDOWS {
+        format!("{entry}.exe")
+    } else {
+        entry.to_owned()
+    };
+    let native = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(file)))
+        .filter(|path| NATIVE_ENTRIES.contains(&entry) && path.is_file());
+    if let Some(binary) = native {
+        mem_child::start_detached(&binary, args, &child);
+    } else if let Some(python) = interpreter(&named) {
+        let mut all = vec!["-P", "-m", "memory_cli", "--bin", entry];
+        all.extend(args);
+        mem_child::start_detached(&python, &all, &child);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{PYTHON, python_args, python_of};
     use std::ffi::OsString;
+
+    #[test]
+    fn the_native_entries_are_the_ones_python_names() {
+        let python = include_str!("../../../memory_cli/core/resources.py");
+        let set = python
+            .split_once("\nNATIVE_ENTRIES = frozenset({")
+            .and_then(|(_, rest)| rest.split_once("})"))
+            .expect("the list")
+            .0;
+        let names: Vec<&str> = set.split('"').skip(1).step_by(2).collect();
+        let mut here = super::NATIVE_ENTRIES.to_vec();
+        here.sort_unstable();
+        let mut there = names.clone();
+        there.sort_unstable();
+        assert_eq!(here, there);
+    }
 
     #[test]
     fn the_python_entry_gets_the_whole_argv_after_its_name() {

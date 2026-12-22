@@ -302,6 +302,18 @@ pub(super) struct Ask<'a> {
 /// # Errors
 /// What Python raises: a start that fails, an unreadable stream.
 pub(super) fn run_session(ctx: &Context, ask: &Ask) -> Step<(Parsed, f64)> {
+    run_session_within(ctx, ask, SESSION_TIMEOUT)
+}
+
+/// [`run_session`] with its own time limit.
+///
+/// # Errors
+/// As [`run_session`].
+pub(super) fn run_session_within(
+    ctx: &Context,
+    ask: &Ask,
+    timeout: Duration,
+) -> Step<(Parsed, f64)> {
     let skill = ctx.skill();
     let spec = Session {
         claude: ctx.claude.clone(),
@@ -328,13 +340,7 @@ pub(super) fn run_session(ctx: &Context, ask: &Ask) -> Step<(Parsed, f64)> {
             .join(separator),
     );
     let start = Instant::now();
-    let done = session::run(
-        &headless::command(&spec),
-        ask.work,
-        &env,
-        SESSION_TIMEOUT,
-        ask.log,
-    )?;
+    let done = session::run(&headless::command(&spec), ask.work, &env, timeout, ask.log)?;
     Ok((done, start.elapsed().as_secs_f64()))
 }
 

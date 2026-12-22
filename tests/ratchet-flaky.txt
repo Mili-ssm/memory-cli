@@ -1,2 +1,5 @@
 # Known-flaky node ids the ratchet excuses (scripts/ratchet.py): one id per line, relative to tests/, `# reason` allowed.
 commands/test_curation.py::test_session_index_near_the_budget_is_fast  # skipped on CI since 2026-12-17 (wall clock on shared runners); drop this line once the base skips it
+research/test_research_run.py::test_a_confirmed_row_with_a_quote_on_the_page_marks_the_note  # skipped under the Rust entry on purpose (RUST_DIFFERS; parity/test_research_web_cli.py covers it); drop this line once the base skips it
+research/test_research_run.py::test_contradicted_from_an_official_source_is_applied  # skipped under the Rust entry on purpose (RUST_DIFFERS; parity/test_research_web_cli.py covers it); drop this line once the base skips it
+research/test_research_run.py::test_the_web_session_is_limited_and_its_prompt_holds_only_the_input_items  # skipped under the Rust entry on purpose (RUST_DIFFERS; parity/test_research_web_cli.py covers it); drop this line once the base skips it

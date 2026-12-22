@@ -3,8 +3,10 @@
 use super::Step;
 use mem_core::files::{Win32Error, io_error};
 use mem_core::headless;
+use mem_core::platform::files::{self, OpenFlags};
 use mem_core::py::PyError;
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
 
 /// The mode of a run's private folders: the sessions' transcripts are private (`PRIVATE_MODE`).
@@ -48,6 +50,32 @@ pub(crate) fn make_private_dir(path: &Path) -> Step<()> {
 /// The rule that lets a session use `tool` on every file under `folder`.
 pub(crate) fn permission_rule(tool: &str, folder: &Path) -> String {
     format!("{tool}({}/**)", headless::permission_path(folder))
+}
+
+/// `jobs.repo_above`: the nearest folder, `folder` or an ancestor, that holds an entry named `.git`.
+pub(crate) fn repo_above(folder: &Path) -> Option<&Path> {
+    folder
+        .ancestors()
+        .find(|each| fs::symlink_metadata(each.join(".git")).is_ok())
+}
+
+/// `jobs.write_private`: never through a link at `path`; the mode is set before anything is written.
+///
+/// # Errors
+/// The open, the mode or the write.
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let flags = OpenFlags {
+        read: false,
+        write: true,
+        append: false,
+        create: true,
+        truncate: true,
+        mode: 0o600,
+    };
+    let mut file = files::open_nofollow(path, flags)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(text.as_bytes())
 }
 
 #[cfg(test)]

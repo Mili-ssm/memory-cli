@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 from capture_world import (
-    CAPTURE,
     auto,
     auto_process,
+    capture_command,
     env_of,
     failure,
     held_lock,
@@ -72,7 +72,7 @@ def test_auto_and_ack_work_as_processes(world):
     assert failed.returncode == 0 and not failed.stdout
     assert failure(world).startswith("Automatic capture failed on")
     ack = subprocess.run(
-        [*CAPTURE, "ack"], env=env_of(world), check=False, capture_output=True, text=True
+        [*capture_command(), "ack"], env=env_of(world), check=False, capture_output=True, text=True
     )
     assert ack.returncode == 0 and ack.stdout == "acknowledged: the failure line is cleared\n"
     assert capture_state.failure_line(world.data, time.time()) is None
@@ -294,7 +294,7 @@ def test_lock_wait_gives_up(world):
 def test_waits_for_the_lock_then_continues(world):
     fd = held_lock(world)
     cmd = [
-        *CAPTURE,
+        *capture_command(),
         "auto",
         "--trigger",
         "session-end",

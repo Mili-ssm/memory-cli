@@ -24,6 +24,14 @@ pub(crate) const LOCK_NAME: &str = "run.lock";
 pub(crate) const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 const FAILURE_CAP: usize = 150;
 
+/// `uuid.uuid4().hex`: 32 lowercase hexadecimal digits from the system's randomness.
+pub(crate) fn new_group() -> Step<String> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| PyError::new("OSError", "no randomness for a group id"))?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
 /// `time.time()`.
 #[must_use]
 pub(crate) fn now() -> f64 {
@@ -269,6 +277,41 @@ pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&path).map_err(os(&path))?;
     file.write_all(format!("{} {line}\n", clock("%H:%M:%S")?).as_bytes())
+        .map_err(os(&path))
+}
+
+/// `jobs.ack`: as [`ack_state`] for a job whose status drops the `failure` key.
+///
+/// # Errors
+/// The status file cannot be written.
+pub(crate) fn ack(dir: &Path, now: f64) -> Result<(), PyError> {
+    let data = read_status(dir).unwrap_or_default();
+    if data.is_empty() {
+        return Ok(());
+    }
+    let started = field(&data, "started").filter(|value| !matches!(value, PyValue::Str(_)));
+    let stale = field(&data, "state") == Some(&PyValue::Str("running".to_owned()))
+        && number(started).is_some_and(|at| now - at > STALE_RUNNING_SECONDS);
+    let mut changes = vec![("failure", PyValue::Null)];
+    if stale {
+        changes.push(("state", PyValue::Str("failed".to_owned())));
+    }
+    save_status(dir, changes, false).map(|_| ())
+}
+
+/// `jobs.append_log`: `line` as one JSON line of `<dir>/log.jsonl` (private folder, file mode 0600).
+///
+/// # Errors
+/// The folder or the file cannot be written.
+pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
+    files::private_dir(dir).map_err(os(dir))?;
+    let path = dir.join("log.jsonl");
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path).map_err(os(&path))?;
+    file.write_all(format!("{}\n", line.dumps(Mode::Utf8)).as_bytes())
         .map_err(os(&path))
 }
 

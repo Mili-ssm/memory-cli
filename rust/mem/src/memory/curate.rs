@@ -15,7 +15,7 @@
 //! names its entry as a list or an object is refused (Python ends in a traceback), naming the log. What `--new-since`
 //! still leaves to `mem-py`: an integrate log with a number past the float range or an undo marker naming its entry as
 //! a truth value or zero, a state file of the data folder only Python's json reads, a last pass day at the end of the date range
-//! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. A `--done`
+//! (no day after it) or whose local midnight the time zone repeats or skips. A `--done`
 //! commit leaves to `mem-py` what `history commit` does (no git, a name that is not text, a store path pathlib prints
 //! differently, a sync Python must answer) and a curation log with a number past the float range. So do the rest
 //! of the command (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) and a queue
@@ -264,9 +264,6 @@ fn judge(root: &Path) -> Option<Vec<String>> {
 
 /// `_curate_new_since`: how many global memories and notes were written after the epoch and after the last pass.
 fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
-    if cfg!(windows) {
-        return cli::unported("file times on Windows");
-    }
     let store = root.filter(|folder| folder.is_dir());
     let stamps = match store {
         Some(store) => match integrate_stamps(store) {

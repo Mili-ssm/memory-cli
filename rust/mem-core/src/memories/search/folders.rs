@@ -6,7 +6,7 @@
 //! print a line) is [`Unsupported`] and the caller hands the command to Python. So is every case where Python prints
 //! a message about the resolution (a broken `workspace.toml`, a linked project whose folder cannot be reached).
 
-use crate::config::{Env, config_dir};
+use crate::config::{Env, account_home, config_dir, expand_user};
 use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
 use crate::memories::Unsupported;
@@ -24,15 +24,6 @@ const MAX_SMALL_BYTES: u64 = 4 * 1024;
 /// `parents.GIT_TIMEOUT`: per git call.
 const GIT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// `Path(base) / rest`: `base` itself for an empty `rest`.
-fn under(base: &str, rest: &str) -> PathBuf {
-    if rest.is_empty() {
-        PathBuf::from(base)
-    } else {
-        Path::new(base).join(rest)
-    }
-}
-
 /// A child project with a memory folder.
 pub(crate) struct Child {
     pub(crate) name: String,
@@ -46,6 +37,8 @@ pub(crate) struct Folders<'a> {
     /// A sandboxed session has no parents and no children (`find_parents`, `find_children`) and no links.
     sandboxed: bool,
     locations: Locations<'a>,
+    /// The capture reads as Python's own code does, where a search hands a broken workspace to Python.
+    capturing: bool,
 }
 
 /// A refusal of `memories::locations` as the caller's [`Unsupported`].
@@ -65,7 +58,30 @@ impl<'a> Folders<'a> {
             env,
             sandboxed,
             locations: Locations::new(env, sandboxed).map_err(refused)?,
+            capturing: false,
         })
+    }
+
+    /// The resolver of the capture ([`Locations::capturing`]). A `workspace.toml` that cannot be used stops the
+    /// walk up, as in Python, whose capture drops the line that says so.
+    pub(crate) fn for_capture(
+        env: &'a Env,
+        sandboxed: bool,
+        today: &str,
+    ) -> Result<Self, Unsupported> {
+        let mut folders = Self::new(env, sandboxed)?;
+        folders.locations = folders.locations.capturing(today);
+        folders.capturing = true;
+        Ok(folders)
+    }
+
+    /// A `workspace.toml` that cannot be used: `parents` are not loaded.
+    fn no_parents(&self, reason: &'static str) -> Result<bool, Unsupported> {
+        if self.capturing {
+            Ok(false)
+        } else {
+            Err(Unsupported::new(reason))
+        }
     }
 
     /// `project_root`: `MEM_PROJECT`, else the main worktree of `cwd`.
@@ -167,13 +183,14 @@ impl<'a> Folders<'a> {
             .map(str::to_owned)
             .or_else(configured);
         if let Some(named) = named {
-            if named == "~" || named.starts_with("~/") {
-                let home = self
-                    .env
-                    .get("HOME")
-                    .filter(|h| !h.is_empty()) // Python falls back to the password database
-                    .ok_or_else(|| Unsupported::new("no HOME"))?;
-                return Ok(Some(under(home, named.get(2..).unwrap_or_default())));
+            if named == "~"
+                || named.starts_with("~/")
+                || (cfg!(windows) && named.starts_with("~\\"))
+            {
+                // Python falls back to the password database without `HOME`
+                return expand_user(&named, self.env)
+                    .map(Some)
+                    .map_err(|_| Unsupported::new("no HOME"));
             }
             return Ok(Some(PathBuf::from(named)));
         }
@@ -184,21 +201,26 @@ impl<'a> Folders<'a> {
 
     /// `_walks_up`: whether the walk goes on above `folder`, from the `workspace.toml` of its memory folder.
     fn walks_up(&self, folder: &Path) -> Result<bool, Unsupported> {
-        let file = self.memory_folder(folder)?.join(WORKSPACE_FILE);
+        let file = match self.locations.memory_folder(folder) {
+            Ok(memory) => memory.join(WORKSPACE_FILE),
+            Err(Refusal::Unreachable(_)) if self.capturing => return Ok(false),
+            Err(refusal) => return Err(refused(refusal)),
+        };
         let bytes = match read_bounded(&file, MAX_SMALL_BYTES, false) {
             Ok(bytes) => bytes,
             Err(SafeIoError::Io(e)) if e.kind() == ErrorKind::NotFound => return Ok(true),
-            Err(_) => return Err(Unsupported::new("an unreadable workspace.toml")),
+            Err(_) => return self.no_parents("an unreadable workspace.toml"),
         };
-        let text = String::from_utf8(bytes)
-            .map_err(|_| Unsupported::new("an unreadable workspace.toml"))?;
-        let table: toml::Table = text
-            .parse()
-            .map_err(|_| Unsupported::new("a broken workspace.toml"))?;
+        let Ok(text) = String::from_utf8(bytes) else {
+            return self.no_parents("an unreadable workspace.toml");
+        };
+        let Ok(table) = text.parse::<toml::Table>() else {
+            return self.no_parents("a broken workspace.toml");
+        };
         match table.get("parents") {
             None => Ok(true),
             Some(toml::Value::Boolean(flag)) => Ok(*flag),
-            Some(_) => Err(Unsupported::new("a workspace.toml with a bad `parents`")),
+            Some(_) => self.no_parents("a workspace.toml with a bad `parents`"),
         }
     }
 
@@ -218,11 +240,14 @@ impl<'a> Folders<'a> {
         if self.sandboxed {
             return Ok(Vec::new());
         }
+        // `env.get("HOME") or Path.home()`
         let home = self
             .env
             .get("HOME")
-            .ok_or_else(|| Unsupported::new("no HOME"))?;
-        let home = resolve(Path::new(home));
+            .map(PathBuf::from)
+            .or_else(|| account_home(cfg!(windows), self.env))
+            .ok_or_else(|| Unsupported::new("no home folder"))?;
+        let home = resolve(&home);
         let Some(root) = self.project_root(cwd, Some(GIT_TIMEOUT))? else {
             return Ok(Vec::new());
         };
