@@ -71,7 +71,7 @@ pub use search_eval::{EVAL_FILE, Eval, Report as EvalReport, Tally, search_eval}
 pub use show::{Answer, Flags, Mode, note_block, synthesis_block};
 pub use split::{
     SplitApplyRequest, candidate as split_candidate, split_apply, split_preview,
-    status as split_status,
+    status as split_status, undo as split_undo,
 };
 pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
 pub use synthesis::{
