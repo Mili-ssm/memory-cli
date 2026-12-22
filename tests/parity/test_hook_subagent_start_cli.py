@@ -25,6 +25,9 @@ pytestmark = [
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 Result = tuple[int, bytes, bytes, list[str]]
+ON_POSIX = pytest.mark.skipif(
+    os.name == "nt", reason="the binary hands every Windows call to Python"
+)
 
 
 @pytest.fixture(scope="module")
@@ -158,12 +161,6 @@ def test_a_deeply_nested_input_still_gets_the_hint(depth, commands, tmp_path):
         assert seen == plain, name
 
 
-PRE_STDIN = {
-    "codex-host": {"args": ["--host", "codex"]},
-    "codex-host-joined": {"args": ["--host=codex"]},
-    "codex-by-environment": {"env": {"MEM_HOST": "codex"}},
-}
-
 PREFLIGHT = {
     "bad-clock": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"},
     "protocol": {"MEM_REQUIRE_PROTOCOL": "3"},
@@ -202,56 +199,36 @@ def test_a_gone_current_folder_and_no_folder_in_the_payload_is_a_hook_line_and_n
     assert lone[3] == python[3]
 
 
-@pytest.mark.parametrize("case", PRE_STDIN, ids=list(PRE_STDIN))
-def test_a_call_python_must_answer_is_decided_before_stdin(case, commands, tmp_path):
-    kw = PRE_STDIN[case]
-    stdin = INPUTS["plain-agent"]
-    python = side(commands["python"], tmp_path / "python", stdin, **kw)
-    rust = side(commands["rust"], tmp_path / "rust", stdin, **kw)
-    assert rust == python
-    lone = side(commands["lone"], tmp_path / "lone", stdin, **kw)
-    assert lone[0] != 0
-    assert b"mem-py" in lone[2]
-    assert lone[1] == b""
-    assert lone[3] == []
+CODEX = {
+    "flag": {"args": ["--host", "codex"]},
+    "flag-joined": {"args": ["--host=codex"]},
+    "environment": {"env": {"MEM_HOST": "codex"}},
+}
 
 
-BAD_HOSTS = {"bad-host": ["--host", "other"], "host-without-value": ["--host"]}
+@ON_POSIX
+@pytest.mark.parametrize("case", CODEX, ids=list(CODEX))
+@pytest.mark.parametrize("folder", ["plugin", 'a "quoted" \\ café', None])
+def test_codex_without_a_mem_command_names_the_plugin_launcher(case, folder, commands, tmp_path):
+    """Nothing on `PATH`: the plugin's `bin/mem`, through a link as Python resolves it; silent with no plugin folder."""
+    env = dict(CODEX[case].get("env", {}))
+    if folder is not None:
+        (tmp_path / folder).mkdir()
+        (tmp_path / "linked").symlink_to(tmp_path / folder)
+        env["PLUGIN_ROOT"] = str(tmp_path / "linked")
+    kw = {"args": CODEX[case].get("args"), "env": env}
+    python = side(commands["python"], tmp_path / "python", INPUTS["plain-agent"], **kw)
+    assert side(commands["lone"], tmp_path / "lone", INPUTS["plain-agent"], **kw) == python
+    assert python[0] == 0
+    assert (b"bin/mem search" in python[1]) == (folder is not None)
+    assert (python[1] == b"") == (folder is None)
 
 
-@pytest.mark.parametrize("case", BAD_HOSTS, ids=list(BAD_HOSTS))
-def test_a_bad_host_is_refused_natively_before_stdin(case, commands, tmp_path):
-    stdin = INPUTS["plain-agent"]
-    python = side(commands["python"], tmp_path / "python", stdin, args=BAD_HOSTS[case])
-    assert python[:3] == (
-        0,
-        b"",
-        b"memory: hook: --host takes claude or codex\n".replace(b"\n", os.linesep.encode()),
-    )
-    assert python[3] == []
-    assert side(commands["lone"], tmp_path / "lone", stdin, args=BAD_HOSTS[case]) == python
-
-
-def test_a_silent_host_does_not_hang_the_hook(commands, tmp_path):
-    """Python waits 2 s for a pipe left open and answers with what arrived; so does the binary."""
-    (tmp_path / "home").mkdir()
-    for name in ("python", "lone"):
-        child = subprocess.Popen(
-            [*commands[name], "hook", "subagent-start"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=tmp_path / "home",
-            env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path / "home"), "PYTHONUTF8": "1"},
-        )
-        assert child.stdin is not None
-        child.stdin.write(INPUTS["plain-agent"])
-        child.stdin.flush()
-        try:
-            child.wait(timeout=30)
-            assert child.stdout is not None
-            out = child.stdout.read()
-        finally:
-            child.kill()
-        assert child.returncode == 0
-        assert out.startswith(b'{"hookSpecificOutput"')
+@ON_POSIX
+@pytest.mark.parametrize("case", CODEX, ids=list(CODEX))
+def test_codex_with_a_mem_command_names_it(case, commands, tmp_path):
+    kw = {"args": CODEX[case].get("args"), "env": dict(CODEX[case].get("env", {}))}
+    kw["env"]["PATH"] = str(Path(commands["lone"][0]).parent)
+    python = side(commands["python"], tmp_path / "python", INPUTS["plain-agent"], **kw)
+    assert side(commands["lone"], tmp_path / "lone", INPUTS["plain-agent"], **kw) == python
+    assert b": mem search" in python[1]

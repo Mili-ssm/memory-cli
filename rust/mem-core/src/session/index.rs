@@ -21,7 +21,6 @@ use crate::memories::{
     Attempts, Budget, Due, Folder, Marks, Memory, PAIR_WORK, PROJECT_DIR, Passes, Scan, Scope,
     due_counts, due_line, load_memories,
 };
-use crate::platform::executables;
 use crate::platform::sandbox;
 use crate::py::{squash, universal_newlines};
 use std::borrow::Cow;
@@ -408,12 +407,6 @@ pub fn session_start(request: &Index<'_>) -> Result<Started, Unsupported> {
 fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started, Unsupported> {
     let env = request.env;
     let codex = env.get_exact("MEM_HOST") == Some("codex");
-    // Python then appends how to run `mem` by its absolute path (`shell_mem`: the interpreter and plugin root)
-    if codex && executables::resolve("mem", None, true).is_none() {
-        return Err(Unsupported::new(
-            "the Codex host has no `mem` launcher on PATH",
-        ));
-    }
     let day = today(env);
     let found = places(request, &day)?;
     let Places {

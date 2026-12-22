@@ -124,6 +124,28 @@ const NATIVE_ENTRIES: [&str; 7] = [
     "mem-corroborate",
 ];
 
+/// The native binary of this installation for a start of `entry` (`None` for `mem` itself): the file beside this
+/// executable, for an entry only once it is registered. `MEM_IMPL=python` means Python, as
+/// `resources.sibling_binary`.
+#[must_use]
+pub fn native_binary(entry: Option<&str>, env: &Env) -> Option<PathBuf> {
+    if env.get_exact("MEM_IMPL") == Some("python") {
+        return None;
+    }
+    let name = match entry {
+        Some(entry) if NATIVE_ENTRIES.contains(&entry) => entry,
+        Some(_) => return None,
+        None => "mem",
+    };
+    let file = if mem_core::platform::WINDOWS {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let found = std::env::current_exe().ok()?.parent()?.join(file);
+    found.is_file().then_some(found)
+}
+
 /// Starts the entry `entry` of this installation detached, under the environment `vars` of this run: its native
 /// binary once it is registered, else its Python entry (`resources.mem_command`). Nothing is waited on and a
 /// failure to start is ignored.
@@ -131,16 +153,7 @@ pub(crate) fn start_entry(entry: &str, args: &[&str], vars: HashMap<String, Stri
     let named = Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let package = env::package_of(&named).unwrap_or(env::Package::Absent);
     let child = env::child_env(vars, package.parent());
-    let file = if mem_core::platform::WINDOWS {
-        format!("{entry}.exe")
-    } else {
-        entry.to_owned()
-    };
-    let native = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join(file)))
-        .filter(|path| NATIVE_ENTRIES.contains(&entry) && path.is_file());
-    if let Some(binary) = native {
+    if let Some(binary) = native_binary(Some(entry), &named) {
         mem_child::start_detached(&binary, args, &child);
     } else if let Some(python) = interpreter(&named) {
         let mut all = vec!["-P", "-m", "memory_cli", "--bin", entry];
