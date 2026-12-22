@@ -6,7 +6,7 @@
 //! print a line) is [`Unsupported`] and the caller hands the command to Python. So is every case where Python prints
 //! a message about the resolution (a broken `workspace.toml`, a linked project whose folder cannot be reached).
 
-use crate::config::{Env, config_dir};
+use crate::config::{Env, account_home, config_dir, expand_user};
 use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
 use crate::memories::Unsupported;
@@ -23,15 +23,6 @@ const WORKSPACE_FILE: &str = "workspace.toml";
 const MAX_SMALL_BYTES: u64 = 4 * 1024;
 /// `parents.GIT_TIMEOUT`: per git call.
 const GIT_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// `Path(base) / rest`: `base` itself for an empty `rest`.
-fn under(base: &str, rest: &str) -> PathBuf {
-    if rest.is_empty() {
-        PathBuf::from(base)
-    } else {
-        Path::new(base).join(rest)
-    }
-}
 
 /// A child project with a memory folder.
 pub(crate) struct Child {
@@ -167,13 +158,14 @@ impl<'a> Folders<'a> {
             .map(str::to_owned)
             .or_else(configured);
         if let Some(named) = named {
-            if named == "~" || named.starts_with("~/") {
-                let home = self
-                    .env
-                    .get("HOME")
-                    .filter(|h| !h.is_empty()) // Python falls back to the password database
-                    .ok_or_else(|| Unsupported::new("no HOME"))?;
-                return Ok(Some(under(home, named.get(2..).unwrap_or_default())));
+            if named == "~"
+                || named.starts_with("~/")
+                || (cfg!(windows) && named.starts_with("~\\"))
+            {
+                // Python falls back to the password database without `HOME`
+                return expand_user(&named, self.env)
+                    .map(Some)
+                    .map_err(|_| Unsupported::new("no HOME"));
             }
             return Ok(Some(PathBuf::from(named)));
         }
@@ -218,11 +210,14 @@ impl<'a> Folders<'a> {
         if self.sandboxed {
             return Ok(Vec::new());
         }
+        // `env.get("HOME") or Path.home()`
         let home = self
             .env
             .get("HOME")
-            .ok_or_else(|| Unsupported::new("no HOME"))?;
-        let home = resolve(Path::new(home));
+            .map(PathBuf::from)
+            .or_else(|| account_home(cfg!(windows), self.env))
+            .ok_or_else(|| Unsupported::new("no home folder"))?;
+        let home = resolve(&home);
         let Some(root) = self.project_root(cwd, Some(GIT_TIMEOUT))? else {
             return Ok(Vec::new());
         };
