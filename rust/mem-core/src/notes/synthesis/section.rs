@@ -206,7 +206,7 @@ pub(super) fn add(
 }
 
 /// `document._sources_line`: the last line that is not blank, when it opens with `Sources:`.
-pub(super) fn sources_line(text: &str) -> Option<&str> {
+pub(crate) fn sources_line(text: &str) -> Option<&str> {
     let last = text
         .split('\n')
         .rev()

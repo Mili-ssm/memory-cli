@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from memory_cli.core import resources
 from memory_cli.entry import auto, settle, synthesize
+from support import process_mode
 from support.launch import mem_run, run_entry
 
 A = "../knowledge/computing/attention-replaces-recurrence.md"
@@ -166,11 +167,23 @@ def _run_process(script: str, *args: str, env: dict[str, str] | None = None):
 )
 def test_help_text(script, expected):
     done = _run(script, "--help")
+    if process_mode.rust() and script == "mem-synthesize":
+        # the Rust entry words its help itself (clap): the meaning is the same, every option is named on stdout
+        options = ("--backfill", "--topic", "--budget", "--no-references", "--dry-run", "--store")
+        assert (done.returncode, done.stderr) == (0, "")
+        assert all(option in done.stdout for option in (*options, "--claude", "--runner"))
+        return
     assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")
 
 
 def test_a_bad_argument_prints_usage_and_exits_2():
     done = _run("mem-synthesize", "--budget", "abc")
+    if (
+        process_mode.rust()
+    ):  # the Rust entry words its usage error itself (clap): same code and stream, same value
+        assert (done.returncode, done.stdout) == (2, "")
+        assert "--budget" in done.stderr and "abc" in done.stderr
+        return
     assert (done.returncode, done.stdout, done.stderr) == (2, "", USAGE_BAD_BUDGET)
 
 

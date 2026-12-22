@@ -25,6 +25,26 @@ pub(crate) fn without_session_vars(vars: &mut HashMap<String, String>) {
     vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
 }
 
+/// The four folders a self-check puts its data under, by variable.
+pub(crate) const CHECK_FOLDERS: [(&str, &str); 4] = [
+    ("MEM_DATA", "data"),
+    ("XDG_DATA_HOME", "share"),
+    ("MEM_PROJECT", "project"),
+    ("XDG_CONFIG_HOME", "cfg"),
+];
+
+/// A self-check's `os.environ` after its overrides: the four folders under `tmp`, no `MEM_MEMORIES`.
+pub(crate) fn check_env(mut vars: HashMap<String, String>, tmp: &Path) -> HashMap<String, String> {
+    for (name, folder) in CHECK_FOLDERS {
+        vars.insert(
+            name.to_owned(),
+            tmp.join(folder).to_string_lossy().into_owned(),
+        );
+    }
+    vars.remove("MEM_MEMORIES");
+    vars
+}
+
 /// `dict(os.environ)`; `None` when a variable is not UTF-8.
 pub(crate) fn process_vars() -> Option<HashMap<String, String>> {
     let mut vars = HashMap::new();
@@ -98,7 +118,22 @@ pub(crate) fn package_of(env: &Env) -> Option<Package> {
 
 #[cfg(test)]
 mod tests {
-    use super::child_env;
+    use super::{CHECK_FOLDERS, check_env, child_env};
+    use std::path::Path;
+
+    #[test]
+    fn the_check_environment_is_the_process_one_with_four_folders_and_no_memories_folder() {
+        let tmp = Path::new("/t");
+        let vars = [("HOME", "/h"), ("MEM_MEMORIES", "/m"), ("MEM_DATA", "/x")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        let env = check_env(vars, tmp);
+        assert_eq!(env["HOME"], "/h");
+        assert!(!env.contains_key("MEM_MEMORIES"));
+        for (name, folder) in CHECK_FOLDERS {
+            assert_eq!(Path::new(&env[name]), tmp.join(folder), "{name}");
+        }
+    }
 
     #[test]
     fn the_package_folder_leads_pythonpath_only_when_there_is_one() {

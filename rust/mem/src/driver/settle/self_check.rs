@@ -6,8 +6,8 @@
 use super::cli::{Args, DEFAULT_BUDGET};
 use super::plan::{self, RunPlan};
 use super::run;
-use crate::driver::env;
 use crate::driver::env::Package;
+use crate::driver::env::{self, check_env};
 use crate::driver::jobs;
 use crate::driver::mem_child::Mem;
 use mem_core::config::Env;
@@ -24,26 +24,6 @@ const PRIVATE_MODE: u32 = 0o700;
 
 /// The first check that failed.
 type Check = Result<(), &'static str>;
-
-/// The four folders the check puts its data under, by variable.
-const FOLDERS: [(&str, &str); 4] = [
-    ("MEM_DATA", "data"),
-    ("XDG_DATA_HOME", "share"),
-    ("MEM_PROJECT", "project"),
-    ("XDG_CONFIG_HOME", "cfg"),
-];
-
-/// `self_check`'s `os.environ` after its overrides: the four folders under `tmp`, no `MEM_MEMORIES`.
-fn check_env(mut vars: HashMap<String, String>, tmp: &Path) -> HashMap<String, String> {
-    for (name, folder) in FOLDERS {
-        vars.insert(
-            name.to_owned(),
-            tmp.join(folder).to_string_lossy().into_owned(),
-        );
-    }
-    vars.remove("MEM_MEMORIES");
-    vars
-}
 
 /// `budget_of`: a number above 0, else the default.
 fn budget_rules_hold() -> bool {
@@ -207,9 +187,8 @@ pub(super) fn answer(env: &Env, vars: HashMap<String, String>) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{budget_rules_hold, check_env, no_state, tools_hold_no_bash};
+    use super::{budget_rules_hold, no_state, tools_hold_no_bash};
     use mem_core::headless::permission_path;
-    use std::path::Path;
 
     fn cmd(allowed: &[&str], refused: &[&str]) -> Vec<String> {
         let mut out = vec!["claude".to_owned(), "--allowedTools".to_owned()];
@@ -217,20 +196,6 @@ mod tests {
         out.push("--disallowedTools".to_owned());
         out.extend(refused.iter().map(|t| (*t).to_owned()));
         out
-    }
-
-    #[test]
-    fn the_environment_is_the_process_one_with_four_folders_and_no_memories_folder() {
-        let tmp = Path::new("/t");
-        let vars = [("HOME", "/h"), ("MEM_MEMORIES", "/m"), ("MEM_DATA", "/x")]
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .into();
-        let env = check_env(vars, tmp);
-        assert_eq!(env["HOME"], "/h");
-        assert!(!env.contains_key("MEM_MEMORIES"));
-        for (name, folder) in super::FOLDERS {
-            assert_eq!(Path::new(&env[name]), tmp.join(folder), "{name}");
-        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// A synthesis file this port does not read as Python does.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unjudged;
+pub struct Unjudged;
 
 /// The topics a synthesis covers, with its handle (the file name without `.md`).
 #[derive(Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ fn covering(text: &str) -> Result<Option<Vec<String>>, Unjudged> {
 /// that loads, `Err` for one this reader cannot judge (a YAML error it cannot word, a lone carriage return in the
 /// frontmatter). A byte order mark opens the file as `frontmatter.split` takes it. A carriage return elsewhere changes nothing: Python splits the lines at `\n` and
 /// takes the frontmatter's `\r\n` as `\n`.
-pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
+pub(crate) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
     let Some(parts) = frontmatter::split(text) else {
         return Ok(Some("ValueError: no YAML frontmatter".to_owned()));
     };
@@ -97,6 +97,15 @@ pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
     }
     let summary_first = starts_with_summary(text, parts.end());
     Ok((!summary_first).then(|| "ValueError: the first section must be `## Summary`".to_owned()))
+}
+
+/// Whether `document.load_one` certainly records an error for the text because its frontmatter is YAML that
+/// `yaml.safe_load` refuses (whatever its words): a loader error on anything but a tag PyYAML builds a value from.
+pub(crate) fn frontmatter_refused(text: &str) -> bool {
+    frontmatter::split(text).is_some_and(|parts| {
+        yaml::load(&yaml_text(&parts.head()), Profile::Safe)
+            .is_err_and(|error| !error.is_tag_pyyaml_builds())
+    })
 }
 
 /// `glob("*.md")`: the name ends with `.md` (in any case where the platform's file names ignore it).

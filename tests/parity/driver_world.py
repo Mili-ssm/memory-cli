@@ -22,9 +22,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sysconfig
+import time
 import venv
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +40,8 @@ from support.executables import WINDOWS
 from support.isolation import child_basics
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from support.fakes.claude import FakeClaude
 
 HOOK = (
@@ -48,7 +52,9 @@ HOOK = (
     "        f.write(json.dumps(sys.orig_argv[1:]) + '\\n')\n"
 )
 TIMEOUT = 180
-STAMP = re.compile(r"\d{8}-\d{6}-\d+")
+STAMP = re.compile(
+    r"\d{8}-\d{6}-(?:[A-Za-z0-9_]{8}|\d+)"
+)  # `<stamp>-<pid>`, or `tempfile.mkdtemp`'s `<stamp>-<8 random>`
 TEMP = re.compile(r"\.[A-Za-z0-9_]{6,8}\.tmp")  # the random name of a temporary file
 CLOCK = re.compile(r"(?m)^\d\d:\d\d:\d\d ")
 TIMES = re.compile(r'"(started|finished|at|last_apply)": [0-9][0-9.e+-]*|"t": "[0-9TZ:-]+"')
@@ -324,3 +330,59 @@ def snapshot(world: World, outcome: Outcome | None = None) -> dict:
         "store": tree(world, world.store),
         "calls": calls(world),
     }
+
+
+BOUND = 30.0  # every wait in an interrupt case is bounded: a driver that fails to react must not hang the suite
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def wait_for(condition: Callable[[], object], what: str) -> None:
+    end = time.monotonic() + BOUND
+    while not condition():
+        assert time.monotonic() < end, f"timed out waiting for {what}"
+        time.sleep(0.05)
+
+
+class Signalled(NamedTuple):
+    code: int
+    session_gone: bool
+
+
+def signal_run(
+    world: World, args: tuple[str, ...], sig: int, session_pid: Callable[[], int]
+) -> tuple[Signalled, Callable[[], None]]:
+    """Starts the driver with `args`, signals it with `sig` once the session it started is up (`session_pid` returns
+    its pid, 0 before), waits for it to end and reports its exit code and whether the session is gone. The second
+    value ends what is left (the session and the driver, by pid): the caller reads the state first, then calls it."""
+    env = {**world.env, **({"MEM_IMPL": "python"} if world.impl == "py" else {})}
+    driver = subprocess.Popen(
+        [*world.command, *args],
+        env=env,
+        cwd=world.root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    session = 0
+
+    def cleanup() -> None:
+        for pid in (session, driver.pid):
+            if pid and alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        driver.communicate(timeout=BOUND)
+
+    try:
+        wait_for(session_pid, "the session to start")
+        session = session_pid()
+        driver.send_signal(sig)
+        code = driver.wait(timeout=BOUND)
+    except BaseException:
+        cleanup()
+        raise
+    return Signalled(code, not alive(session)), cleanup
