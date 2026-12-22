@@ -45,14 +45,14 @@ pub fn session_spec(
     }
 }
 
-/// The one ledger of a run: its runner, the tokens of its Codex sessions, the money of its Claude ones, and whether
-/// a session's spend is unknown, which stops the run.
+/// The one ledger of a run: its runner, the tokens of its Codex sessions and the money of its Claude ones. As in
+/// Python, only the Codex token cap stops later sessions: a session that failed, timed out or reported nothing
+/// does not.
 #[derive(Debug, Clone)]
 pub struct Spend {
     pub runner: Runner,
     pub tokens: i64,
     pub cost: f64,
-    pub unknown: bool,
 }
 
 impl Spend {
@@ -62,26 +62,23 @@ impl Spend {
             runner,
             tokens: 0,
             cost: 0.0,
-            unknown: false,
         }
     }
 
-    /// A Claude session ended: a cost it did not report is unknown.
-    pub fn claude(&mut self, cost: f64, cost_known: bool) {
+    /// A Claude session ended.
+    pub fn claude(&mut self, cost: f64) {
         self.cost += cost;
-        self.unknown |= !cost_known;
     }
 
-    /// A Codex session ended: one with no result did not report its tokens.
-    pub fn codex(&mut self, tokens: i64, has_result: bool) {
+    /// A Codex session ended.
+    pub fn codex(&mut self, tokens: i64) {
         self.tokens = self.tokens.saturating_add(tokens);
-        self.unknown |= !has_result;
     }
 
     /// No further session may start.
     #[must_use]
     pub fn spent_up(&self, env: &Env) -> bool {
-        self.unknown || (self.runner == Runner::Codex && over_cap(self.tokens, env))
+        self.runner == Runner::Codex && over_cap(self.tokens, env)
     }
 }
 
@@ -96,27 +93,16 @@ mod tests {
     #[test]
     fn codex_stops_at_the_token_cap_and_claude_has_no_token_cap() {
         let mut codex = Spend::new(Runner::Codex);
-        codex.codex(99, true);
+        codex.codex(99);
         assert!(!codex.spent_up(&env("100")));
-        codex.codex(1, true);
+        codex.codex(1);
         assert!(codex.spent_up(&env("100")));
         assert!(!codex.spent_up(&env("junk")), "a bad cap is the default");
         let mut claude = Spend::new(Runner::Claude);
         claude.tokens = 1_000_000;
-        claude.claude(0.25, true);
-        claude.claude(0.25, true);
+        claude.claude(0.25);
+        claude.claude(0.25);
         assert!(!claude.spent_up(&env("100")));
         assert!((claude.cost - 0.5).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_spend_nobody_reported_stops_the_run_for_good() {
-        let mut claude = Spend::new(Runner::Claude);
-        claude.claude(0.0, false);
-        claude.claude(0.1, true);
-        assert!(claude.spent_up(&env("")));
-        let mut codex = Spend::new(Runner::Codex);
-        codex.codex(0, false);
-        assert!(codex.spent_up(&env("")));
     }
 }
