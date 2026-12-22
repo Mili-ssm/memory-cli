@@ -30,12 +30,10 @@ fn answer() -> Answer {
     }
 }
 
+type Ended = (Result<Asked, PyError>, Option<String>);
+
 /// `ask_with` whose session writes `written` (none: no file) and ends as `end`; the brief it was given.
-fn asked(
-    spend: &mut Spend,
-    written: Option<&str>,
-    end: Result<Answer, PyError>,
-) -> (Asked, Option<String>) {
+fn ended(spend: &mut Spend, written: Option<&str>, end: Result<Answer, PyError>) -> Ended {
     let scratch = tempfile::tempdir().expect("a temp folder");
     let brief = RefCell::new(None);
     let got = ask_with(
@@ -56,9 +54,17 @@ fn asked(
             }
             end
         },
-    )
-    .expect("asked");
+    );
     (got, brief.into_inner())
+}
+
+fn asked(
+    spend: &mut Spend,
+    written: Option<&str>,
+    end: Result<Answer, PyError>,
+) -> (Asked, Option<String>) {
+    let (got, brief) = ended(spend, written, end);
+    (got.expect("asked"), brief)
 }
 
 #[test]
@@ -92,9 +98,21 @@ fn a_failed_session_gives_no_answer_and_a_binary_that_cannot_run_says_why() {
     let (got, _) = asked(&mut Spend::new(Runner::Claude), Some("{}"), Ok(failed));
     assert_eq!((got.payload, got.ok), (None, false));
     assert_eq!(got.why, ": it wrote no fill.json");
-    let missing = PyError::new("FileNotFoundError", "no such file");
-    let (got, _) = asked(&mut Spend::new(Runner::Claude), None, Err(missing));
-    assert_eq!((got.ok, got.why.as_str()), (false, ": no such file"));
+    for name in ["FileNotFoundError", "ValueError", "UnicodeDecodeError"] {
+        let error = PyError::new(name, "no such file");
+        let (got, _) = asked(&mut Spend::new(Runner::Claude), None, Err(error));
+        assert_eq!(
+            (got.ok, got.why.as_str()),
+            (false, ": no such file"),
+            "{name}"
+        );
+    }
+    let interrupt = PyError::new("KeyboardInterrupt", "interrupted by SIGINT");
+    let ended = ended(&mut Spend::new(Runner::Claude), None, Err(interrupt));
+    assert_eq!(
+        ended.0.err().map(|error| error.name),
+        Some("KeyboardInterrupt")
+    );
 }
 
 #[test]

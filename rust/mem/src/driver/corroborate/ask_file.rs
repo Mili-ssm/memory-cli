@@ -75,8 +75,10 @@ fn filled(template: &str, values: &[(&str, &Path)]) -> Step<String> {
 /// One session in the folder `scratch/name`, on the runner of `spend`; `process` is this process's environment. A
 /// Codex spend at its token cap starts none.
 ///
+/// A session that ends in an error is a failed answer that says why, never an error of the call.
+///
 /// # Errors
-/// `KeyboardInterrupt`; a folder or file that cannot be written; an output Python cannot read.
+/// `KeyboardInterrupt`; the session's folder or input that cannot be written.
 pub fn ask<S: std::hash::BuildHasher>(
     claude: &str,
     scratch: &Path,
@@ -137,21 +139,16 @@ fn ask_with(
     );
     let done = match session(spend, &work, &spec, &out) {
         Ok(done) => done,
-        // a binary that is missing or cannot run is a failed session
-        Err(error)
-            if matches!(
-                error.name,
-                "OSError" | "FileNotFoundError" | "PermissionError" | "NotADirectoryError"
-            ) =>
-        {
-            let why = if spend.runner == Runner::Codex {
+        Err(error) if error.name == "KeyboardInterrupt" => return Err(error),
+        // Python catches `OSError`; its other errors are outputs it reads and this build may not
+        Err(error) => {
+            let why = if spend.runner == Runner::Codex && error.name == "FileNotFoundError" {
                 NO_CODEX
             } else {
                 error.message.as_str()
             };
             return Ok(failed(format!(": {why}")));
         }
-        Err(error) => return Err(error),
     };
     let ok = done.has_result && !done.error;
     Ok(Asked {
