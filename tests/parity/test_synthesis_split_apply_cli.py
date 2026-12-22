@@ -668,3 +668,198 @@ def test_the_conservation_check_agrees_with_python(case, lone, machine, tmp_path
     fields, expected = FIGURES[case]
     answer = either(lone, machine, tmp_path, preview(), proposal_file(machine, fields))
     assert answer == expected
+
+
+# --- --undo and --status over a split --------------------------------------------------------------------------------
+
+STATUS = [*SPLIT, "--status"]
+RECEIPT_REL = f".split-history/{GROUP}.json"
+
+
+def undo(group: str = GROUP) -> list[str]:
+    return [*SPLIT, "--undo", group]
+
+
+def ran(command, machine: Machine, work: Path, args: list[str]) -> tuple[int, str, str]:
+    [result] = execute(command, machine, work, [Call(args)])
+    return result
+
+
+def applied_by(command, machine: Machine) -> Callable[[Path], None]:
+    """A split under `GROUP`, applied by the given implementation."""
+    with_proposal = proposal_file(machine)
+
+    def setup(work: Path) -> None:
+        with_proposal(work)
+        code, _, err = ran(command, machine, work, apply("--group", GROUP))
+        assert code == 0, err
+
+    return setup
+
+
+def assert_split_undone(work: Path) -> None:
+    store = store_of(work)
+    assert (store / "syntheses" / "queues.md").read_text("utf-8") == QUEUES
+    assert not (store / "syntheses" / "queue.md").exists()
+    assert (store / "knowledge/queue/n0.md").read_text("utf-8") == note("queues#basics", "queue")
+    assert json.loads((store / RECEIPT_REL).read_text("utf-8"))["state"] == "undone"
+
+
+@pytest.mark.parametrize("by", ["rust", "python"])
+def test_an_undo_puts_back_a_split_of_either_engine(by, lone, machine, tmp_path):
+    command = lone if by == "rust" else [str(LAUNCHER)]
+    result, work = run_both(lone, machine, tmp_path, undo(), applied_by(command, machine))
+    assert result == (0, "undone\n", "")
+    assert_split_undone(work)
+
+
+def test_python_undoes_a_split_the_binary_applied(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    applied_by(lone, machine)(work)
+    assert ran([str(LAUNCHER)], machine, work, undo()) == (0, "undone\n", "")
+    assert_split_undone(work)
+
+
+def undone(machine: Machine) -> Callable[[Path], None]:
+    split = applied_by([str(LAUNCHER)], machine)
+
+    def setup(work: Path) -> None:
+        split(work)
+        assert ran([str(LAUNCHER)], machine, work, undo())[0] == 0
+
+    return setup
+
+
+def changed_after(machine: Machine, rel: str) -> Callable[[Path], None]:
+    split = applied_by([str(LAUNCHER)], machine)
+
+    def setup(work: Path) -> None:
+        split(work)
+        with (store_of(work) / rel).open("a", encoding="utf-8", newline="\n") as file:
+            file.write("\nedited\n")
+
+    return setup
+
+
+def damaged(machine: Machine, change: Callable[[str], str]) -> Callable[[Path], None]:
+    split = applied_by([str(LAUNCHER)], machine)
+
+    def setup(work: Path) -> None:
+        split(work)
+        path = store_of(work) / RECEIPT_REL
+        path.write_text(change(path.read_text("utf-8")), encoding="utf-8", newline="\n")
+
+    return setup
+
+
+UNDO_REFUSED = {
+    "already-undone": (undone, GROUP, GROUP),
+    "an-edited-new-synthesis": (
+        lambda m: changed_after(m, "syntheses/queue.md"),
+        GROUP,
+        "syntheses/queue.md",
+    ),
+    "an-edited-moved-note": (
+        lambda m: changed_after(m, "knowledge/queue/n3.md"),
+        GROUP,
+        "knowledge/queue/n3.md",
+    ),
+    "an-unknown-group": (lambda m: applied_by([str(LAUNCHER)], m), "f" * 32, "f" * 32),
+    "a-group-on-a-store-never-split": (lambda _: lambda work: None, GROUP, GROUP),
+    "an-invalid-group": (lambda m: applied_by([str(LAUNCHER)], m), "nope", "invalid split group"),
+    "a-receipt-that-is-not-json": (lambda m: damaged(m, lambda _: "{"), GROUP, ""),
+    "a-receipt-with-a-wrong-digest": (
+        lambda m: damaged(m, lambda t: t.replace('"digest": "', '"digest": "0', 1)),
+        GROUP,
+        "digest",
+    ),
+    "a-receipt-of-another-state": (
+        lambda m: damaged(m, lambda t: t.replace('"applied"', '"half"')),
+        GROUP,
+        "receipt",
+    ),
+    "a-receipt-naming-a-file-outside": (
+        lambda m: damaged(m, lambda t: t.replace("syntheses/queue.md", "topics.yaml")),
+        GROUP,
+        "topics.yaml",
+    ),
+    "a-recovery-pending": (
+        lambda m: together(
+            applied_by([str(LAUNCHER)], m), store_file(".split-recovery/journal.json", "{}")
+        ),
+        GROUP,
+        "pending",
+    ),
+}
+
+
+def refused_both(lone, machine, tmp_path, args, setup) -> str:
+    """Both engines refuse with exit 2 and leave the same machine (Python's lock folder may be new); the error of
+    the binary."""
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        setup(work)
+        before = snapshot(store_of(work))
+        code, out, err = ran(command, machine, work, args)
+        after = snapshot(store_of(work))
+        assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
+        changed = {
+            name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
+        }
+        assert all(name.startswith(".split-recovery") for name in changed), changed
+        outcomes.append((snapshot(work), err))
+    (py_files, _), (rs_files, err) = outcomes
+    assert rs_files == py_files
+    return err
+
+
+@pytest.mark.parametrize("case", UNDO_REFUSED, ids=str)
+def test_an_undo_that_cannot_be_exact_is_refused_without_a_write(case, lone, machine, tmp_path):
+    setup, group, named = UNDO_REFUSED[case]
+    assert named in refused_both(lone, machine, tmp_path, undo(group), setup(machine))
+
+
+def test_an_undo_with_a_group_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    setup = applied_by([str(LAUNCHER)], machine)
+    result, _ = run_both(lone, machine, tmp_path, [*undo(), "--group", GROUP], setup)
+    assert result == (2, "", "mem: --group goes with --apply\n")
+
+
+@pytest.mark.parametrize("mode", ["--status", "--recover"], ids=["status", "recover"])
+def test_an_undo_beside_another_mode_is_a_usage_error_that_writes_nothing(
+    mode, lone, beside, machine, tmp_path
+):
+    args = [*undo(), mode]
+    for command in (beside, lone):
+        work = reset(machine, tmp_path / "m")
+        applied_by([str(LAUNCHER)], machine)(work)
+        before = snapshot(work)
+        code, out, err = ran(command, machine, work, args)
+        assert snapshot(work) == before
+        assert not out
+        assert handed_over(args, code, err) or (command is beside and code == 2)
+
+
+@pytest.mark.parametrize("by", ["rust", "python"])
+def test_the_status_lists_a_split_of_either_engine(by, lone, machine, tmp_path):
+    command = lone if by == "rust" else [str(LAUNCHER)]
+    result, _ = run_both(lone, machine, tmp_path, STATUS, applied_by(command, machine))
+    assert result == (0, f'{{"pending": false, "groups": ["{GROUP}"]}}\n', "")
+
+
+def test_the_status_leaves_out_an_undone_split(lone, machine, tmp_path):
+    result, _ = run_both(lone, machine, tmp_path, STATUS, undone(machine))
+    assert result == (0, '{"pending": false, "groups": []}\n', "")
+
+
+def test_the_status_reports_a_pending_journal_before_it_reads_receipts(lone, machine, tmp_path):
+    setup = together(
+        damaged(machine, lambda _: "{"), store_file(".split-recovery/journal.json", "{}")
+    )
+    result, _ = run_both(lone, machine, tmp_path, STATUS, setup, journal_left=True)
+    assert result == (0, '{"pending": true, "groups": []}\n', "")
+
+
+def test_the_status_refuses_a_damaged_receipt(lone, machine, tmp_path):
+    refused_both(lone, machine, tmp_path, STATUS, damaged(machine, lambda _: "[]"))
