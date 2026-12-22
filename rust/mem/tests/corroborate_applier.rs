@@ -182,7 +182,12 @@ fn write_initial(root: &Path, golden: &Value) {
 fn the_applier_and_the_undo_of_its_run_give_what_python_gives() {
     let golden = golden();
     let dir = tempfile::tempdir().expect("a temp folder");
-    let root: PathBuf = dir.path().canonicalize().expect("resolved");
+    // macOS names its temporary folder through a link; Windows would add a `\\?\` that no tool prints
+    let root: PathBuf = if cfg!(windows) {
+        dir.path().to_path_buf()
+    } else {
+        dir.path().canonicalize().expect("resolved")
+    };
     write_initial(&root, &golden);
     let run = root.join("data/corroborate/runs/one");
     fs::create_dir_all(&run).expect("the run folder");
