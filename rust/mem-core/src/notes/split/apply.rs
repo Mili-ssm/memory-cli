@@ -11,6 +11,7 @@
 use super::candidate::{json, json_list};
 use super::prepare::{Change as Planned, Plan, prepare};
 use super::proposal::{Proposal, read};
+use super::receipt::{self, HISTORY, is_group};
 use super::{no_links, reply};
 use crate::config::Env;
 use crate::files;
@@ -21,7 +22,6 @@ use base64::Engine;
 use std::path::{Path, PathBuf};
 
 const JOURNAL_FOLDER: &str = ".split-recovery";
-const HISTORY: &str = ".split-history";
 const BUSY: &str = "another file operation or recovery is running";
 
 /// What the call asks.
@@ -38,7 +38,7 @@ pub struct Request<'a> {
 }
 
 /// How the work under the lock ended.
-enum Step {
+pub(super) enum Step {
     /// Python's exit 2 (`mem: MESSAGE`).
     Stop(String),
     Defer(&'static str),
@@ -47,8 +47,11 @@ enum Step {
     Written,
 }
 
-fn stop(message: &str) -> Step {
-    Step::Stop(format!("mem: {message}\n"))
+impl Step {
+    /// Python's exit 2 with `mem: MESSAGE`.
+    pub(super) fn stop(message: &str) -> Step {
+        Step::Stop(format!("mem: {message}\n"))
+    }
 }
 
 /// `_member` for a path of the plan: `syntheses/NAME.md` or `knowledge/TOPIC/NAME.md` (not a README), with no hidden
@@ -71,17 +74,9 @@ fn is_member(root: &Path, rel: &str) -> bool {
         && no_links(root, &parts)
 }
 
-fn is_group(group: &str) -> bool {
-    group.len() == 32
-        && group
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// `_receipt`'s path for a valid group; `None` when a link lies on its way (Python raises there with its own text).
+/// The receipt path for a valid group; `None` when a link lies on its way (Python raises there with its own text).
 fn receipt_path(root: &Path, group: &str) -> Option<PathBuf> {
-    no_links(root, &[HISTORY, &format!("{group}.json")])
-        .then(|| root.join(HISTORY).join(format!("{group}.json")))
+    receipt::path_of(root, group).ok()
 }
 
 /// The JSON text of the receipt `apply_split` writes (`json.dumps` of the dict, default separators).
@@ -126,16 +121,16 @@ fn journal_changes(root: &Path, plan: &Plan, receipt: &Path, group: &str) -> Vec
 }
 
 /// How a file is put on disk; the tests inject failures.
-type Replace<'a> = dyn Fn(&Path, &[u8]) -> Result<(), PutError> + 'a;
+pub(super) type Replace<'a> = dyn Fn(&Path, &[u8]) -> Result<(), PutError> + 'a;
 
 /// What a failed put names: the path Python's call that failed names (a folder from its `mkdir`, else the file).
-struct PutError {
+pub(super) struct PutError {
     path: PathBuf,
     error: std::io::Error,
 }
 
 /// The folder of a file, then the file: private (0700 and 0600) for the receipt, as `_write` makes them.
-fn put(root: &Path, path: &Path, data: &[u8]) -> Result<(), PutError> {
+pub(super) fn put(root: &Path, path: &Path, data: &[u8]) -> Result<(), PutError> {
     let folder = path.parent().unwrap_or(root);
     let private = folder == root.join(HISTORY);
     // Python's `mkdir` is `CreateDirectoryW` on Windows: its failures read `[WinError N]`, not the C runtime's `[Errno N]`.
@@ -168,21 +163,26 @@ fn put(root: &Path, path: &Path, data: &[u8]) -> Result<(), PutError> {
     })
 }
 
-/// `_write`: publish the journal, replace each file with `replace`, roll back and clear on a failure, clear when
-/// done.
-fn write(root: &Path, journal: &FileJournal, all: &[Change], replace: &Replace) -> Step {
+/// `_write`: publish the journal, replace each file with `replace` (delete it when it has no replacement), roll back
+/// and clear on a failure, clear when done.
+pub(super) fn write(root: &Path, journal: &FileJournal, all: &[Change], replace: &Replace) -> Step {
     if let Err(error) = journal.publish(all) {
-        return stop(&error.message);
+        return Step::stop(&error.message);
     }
     // a race fallback: `apply` decided every chain before the lock; a link made since rolls back and clears
     // first, so Python re-runs on the original state
     let failure = all.iter().find_map(|change| {
-        let after = change.after.as_deref().unwrap_or_default();
         safe_io::refuse_symlink_chain(root, &change.path)
             .map_err(|_| None)
             .and_then(|()| {
-                replace(&change.path, after)
-                    .map_err(|e| Some(files::io_error(&e.path, &e.error).message))
+                match &change.after {
+                    Some(after) => replace(&change.path, after),
+                    None => std::fs::remove_file(&change.path).map_err(|error| PutError {
+                        path: change.path.clone(),
+                        error,
+                    }),
+                }
+                .map_err(|e| Some(files::io_error(&e.path, &e.error).message))
             })
             .err()
     });
@@ -191,14 +191,14 @@ fn write(root: &Path, journal: &FileJournal, all: &[Change], replace: &Replace) 
             .rollback()
             .and_then(|()| journal.clear().map_err(JournalError::from));
         return match (undone, message) {
-            (Err(_), _) => stop("split recovery pending after rollback failure"),
-            (Ok(()), Some(message)) => stop(&message),
+            (Err(_), _) => Step::stop("split recovery pending after rollback failure"),
+            (Ok(()), Some(message)) => Step::stop(&message),
             (Ok(()), None) => Step::Defer("a path Python refuses with its own text"),
         };
     }
     match journal.clear() {
         Ok(()) => Step::Written,
-        Err(error) => stop(&error.message),
+        Err(error) => Step::stop(&error.message),
     }
 }
 
@@ -211,7 +211,7 @@ fn locked(
 ) -> Step {
     match journal.pending() {
         Err(_) => return Step::Defer("a journal path Python refuses"),
-        Ok(true) => return stop("split recovery is pending"),
+        Ok(true) => return Step::stop("split recovery is pending"),
         Ok(false) => {}
     }
     let plan = match prepare(root, proposal, req.today, req.env) {
@@ -220,7 +220,7 @@ fn locked(
         Err(Outcome::Defer(why)) => return Step::Handed(why),
     };
     if !plan.conflicts.is_empty() {
-        return stop("split has conflicts");
+        return Step::stop("split has conflicts");
     }
     if !plan.changes.iter().all(|c| is_member(root, &c.rel)) {
         return Step::Defer("a member path Python refuses with its own text");
@@ -229,7 +229,7 @@ fn locked(
         return Step::Defer("a link on the receipt path");
     };
     if std::fs::symlink_metadata(&receipt).is_ok() {
-        return stop(&format!("split group already used: {group}"));
+        return Step::stop(&format!("split group already used: {group}"));
     }
     let all = journal_changes(root, &plan, &receipt, group);
     write(root, journal, &all, &|path, data| put(root, path, data))
@@ -315,23 +315,37 @@ pub fn apply(req: &Request) -> Outcome {
         }
         _ => {}
     }
-    let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
+    finish(&root, &group, |journal| {
+        locked(req, &root, journal, (&proposal, &group))
+    })
+}
+
+/// Runs `under_lock` with the split journal's lock held and answers: `written` on standard output when it wrote.
+pub(super) fn finish(
+    root: &Path,
+    written: &str,
+    under_lock: impl FnOnce(&FileJournal) -> Step,
+) -> Outcome {
+    if root.to_str().is_none() {
+        return Outcome::unported("a store path that is not UTF-8");
+    }
+    let Ok(journal) = FileJournal::new(root, JOURNAL_FOLDER, SPLIT_VERSION) else {
         return Outcome::unported("a journal Python refuses");
     };
     // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
     if journal.pending().is_err() {
         return Outcome::unported("a journal path Python refuses");
     }
-    let step = match journal.locked(|| locked(req, &root, &journal, (&proposal, &group))) {
+    let step = match journal.locked(|| under_lock(&journal)) {
         Ok(step) => step,
-        Err(error) if error.message == BUSY => stop(BUSY),
+        Err(error) if error.message == BUSY => Step::stop(BUSY),
         Err(_) => Step::Defer("a lock Python words itself"),
     };
     match step {
         Step::Defer(why) => Outcome::unported(why),
         Step::Handed(why) => Outcome::Defer(why),
         Step::Stop(stderr) => done(String::new(), stderr, 2),
-        Step::Written => done(format!("{group}\n"), String::new(), 0),
+        Step::Written => done(format!("{written}\n"), String::new(), 0),
     }
 }
 

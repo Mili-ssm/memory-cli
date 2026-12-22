@@ -818,6 +818,12 @@ def test_a_crlf_note_that_is_no_member_of_a_changed_part_is_read_natively(
     assert (code, err) == (0, "") and f"group\t{GROUP}" in out.splitlines()
 
 
+def test_a_part_of_a_crlf_synthesis_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    setup = together(write_rows(row("n1")), raw_crlf("syntheses/queues.md"))
+    (code, out, _), _ = run_one(lone, machine, tmp_path, setup, ["--group", GROUP])
+    assert code == 0 and "queues.md has CRLF line ends" in out
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
     defers(rig, DEFERRED[name], ["--group", GROUP])

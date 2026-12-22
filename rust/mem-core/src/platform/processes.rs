@@ -109,17 +109,27 @@ pub fn kill_group_with(
 /// window, and `Child` offers no way to know it was reaped.
 ///
 /// # Errors
-/// Only on Unix, as described.
+/// Only on Unix, as described: a `PermissionDenied` about a process that has exited is no error.
 pub fn kill_tree(process: &mut Child, ignore_permission: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
         let _ = WINDOWS;
         let pid = rustix::process::Pid::from_raw(process.id().cast_signed());
-        kill_group_with(ignore_permission, || match pid {
+        let killed = kill_group_with(ignore_permission, || match pid {
             Some(pid) => rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
                 .map_err(io::Error::from),
             None => Ok(()),
-        })
+        });
+        match killed {
+            // macOS answers `EPERM`, not `ESRCH`, for a group whose members have all exited and wait to be reaped
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    && matches!(process.try_wait(), Ok(Some(_))) =>
+            {
+                Ok(())
+            }
+            other => other,
+        }
     }
     #[cfg(windows)]
     {

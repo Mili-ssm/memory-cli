@@ -5,7 +5,7 @@ use crate::py;
 
 /// What a row does to the part.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Action {
+pub enum Action {
     Append,
     /// `unit N`: the number as written (no leading zero, any length).
     Unit(String),
@@ -13,7 +13,7 @@ pub(super) enum Action {
 
 /// One well-formed row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Row {
+pub struct Row {
     pub note: String,
     /// `s:HANDLE#SECTION`.
     pub target: String,
@@ -78,7 +78,8 @@ fn parse_line(line: &str) -> Option<Row> {
 }
 
 /// `parse_rows`: the rows and the messages of the malformed lines; blank lines and `#` lines are ignored.
-pub(super) fn parse_rows(raw: &str) -> (Vec<Row>, Vec<String>) {
+#[must_use]
+pub fn parse_rows(raw: &str) -> (Vec<Row>, Vec<String>) {
     let mut rows = Vec::new();
     let mut bad = Vec::new();
     for (n, line) in py::splitlines(raw).into_iter().enumerate() {

@@ -4,13 +4,45 @@
 use super::Step;
 use super::os;
 use mem_core::files::spawn_error;
-use mem_core::headless::{self, Errors, ParseError, Parsed, RunError};
+use mem_core::headless::{self, Errors, ParseError, Parsed, RunError, Session};
+use mem_core::platform::interrupt;
 use mem_core::py::{self, PyError};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+pub(crate) const SESSION_TIMEOUT: Duration = Duration::from_secs(600);
+/// Operational bound on a session's input, not a token limit.
+pub(crate) const MAX_INPUT_BYTES: usize = 128 * 1024;
+/// The rounding slack of a budget comparison.
+pub(crate) const EPSILON: f64 = 1e-9;
+
+/// `session_spec`: one Haiku session. Only `Read` exists and only inside `work`; no shell, no web, no write.
+pub(crate) fn session_spec(
+    claude: &str,
+    work: &Path,
+    brief: &str,
+    settings: &Path,
+    max_budget: f64,
+) -> Session {
+    Session {
+        claude: claude.to_owned(),
+        prompt: brief.to_owned(),
+        model: "haiku".to_owned(),
+        settings: settings.to_owned(),
+        effort: Some("medium".to_owned()),
+        plugin_dir: None,
+        tools: Some(vec!["Read".to_owned()]),
+        allowed: vec![format!("Read({}/**)", headless::permission_path(work))],
+        disallowed: ["Bash", "WebSearch", "WebFetch"]
+            .map(str::to_owned)
+            .to_vec(),
+        max_budget: Some(max_budget),
+        agent: None,
+    }
+}
 
 /// `session`: the raw stream goes to `log` once the session ended, then it is read.
 pub(crate) fn run(
@@ -29,7 +61,12 @@ pub(crate) fn run(
         },
     )?;
     fs::write(log, raw.stdout.as_bytes()).map_err(os(log))?;
-    headless::parse(&raw.stdout).map_err(|error| match error {
+    read(&raw.stdout)
+}
+
+/// The facts of a session's stream.
+fn read(stdout: &str) -> Step<Parsed> {
+    headless::parse(stdout).map_err(|error| match error {
         ParseError::Raises(raised) => PyError::new(raised.class, raised.message),
         // Python reads what this port cannot (`NaN`, a lone surrogate, nesting past 128): see the report
         ParseError::OnlyPython => PyError::new(
@@ -50,6 +87,53 @@ pub(crate) fn raw(
     timeout: Duration,
 ) -> Result<String, RunError> {
     headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now).map(|raw| raw.stdout)
+}
+
+/// A session that ended, and why it did not run to its result when it did not.
+pub(crate) struct Ended {
+    pub parsed: Parsed,
+    /// The stream as the session wrote it (what its log file holds).
+    pub raw: String,
+    /// A session that could not start (`cannot start claude: <OSError>`) or ran past its time
+    /// (`time limit reached`): the run stops with this text, after it has counted the spend.
+    pub failed: Option<String>,
+}
+
+/// `Run.session` of `research/pipeline.py`: like [`run`], but a start that fails or a timeout is an outcome and not
+/// an error, and the log is written (empty for a start that failed) before the stream is read.
+///
+/// # Errors
+/// `KeyboardInterrupt` when an interrupt is pending once the session ended (nothing is written then), a log that
+/// cannot be written, or a stream Python raises on.
+pub(crate) fn run_until(
+    cmd: &[String],
+    work: &Path,
+    env: &HashMap<String, String>,
+    timeout: Duration,
+    log: &Path,
+) -> Step<Ended> {
+    let ran = headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now);
+    interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+    let (raw, failed) = match ran {
+        Ok(raw) => {
+            let failed = raw.timed_out.then(|| "time limit reached".to_owned());
+            (raw.stdout, failed)
+        }
+        Err(RunError::Io(error)) => {
+            let program = Path::new(cmd.first().map_or("", String::as_str));
+            let why = spawn_error(program, &error).message;
+            (String::new(), Some(format!("cannot start claude: {why}")))
+        }
+        Err(RunError::Decode(error)) => {
+            return Err(PyError::new("UnicodeDecodeError", error.to_string()));
+        }
+    };
+    fs::write(log, raw.as_bytes()).map_err(os(log))?;
+    Ok(Ended {
+        parsed: read(&raw)?,
+        raw,
+        failed,
+    })
 }
 
 /// `' '.join(answer.split())[:200]`, or Python's `AttributeError` for an answer that is no text.

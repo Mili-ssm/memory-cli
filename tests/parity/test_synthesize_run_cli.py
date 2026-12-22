@@ -403,7 +403,14 @@ def test_a_dry_run_of_named_topics_needs_no_mem_beside_the_binary(tmp_path, tool
     binary = shutil.copy2(rs.command[0], alone)
     given = [str(binary), "--topic", "a", "--store", str(rs.store), "--claude", "x"]
     done = [
-        subprocess.run([*given, *more], env=rs.env, capture_output=True, text=True, check=False)
+        subprocess.run(
+            [*given, *more],
+            env=rs.env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
         for more in (["--dry-run"], [])
     ]
     assert done[0].returncode == 0 and "1 topics: a" in done[0].stdout
@@ -476,6 +483,7 @@ def test_self_check_names_the_check_that_failed(tmp_path, tools):
         env={**rs.env, **temp_env(tmp_path / "tmp")},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=dw.TIMEOUT,
     )

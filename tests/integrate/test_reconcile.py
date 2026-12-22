@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     LOGS,
+    process_world,
     snapshot,
     store_with_part,
     world,
@@ -179,14 +180,14 @@ def test_failed_recovery_is_a_failure_and_asks_for_no_candidates(world, monkeypa
     assert len(world.sessions) == count
 
 
-def test_malformed_intent_is_a_visible_failure_and_kept(world):
-    world.folder.mkdir(parents=True, exist_ok=True)
-    _intent_file(world).write_text("not json", encoding="utf-8")
-    world.answers("none")
-    code, out = world.run()
+def test_malformed_intent_is_a_visible_failure_and_kept(process_world):
+    process_world.folder.mkdir(parents=True, exist_ok=True)
+    _intent_file(process_world).write_text("not json", encoding="utf-8")
+    process_world.answers("none")
+    code, out = process_world.run()
     assert code == 0 and "failed: " in out and "intent" in out
-    assert _intent_file(world).read_text(encoding="utf-8") == "not json"
-    assert world.sessions == []
+    assert _intent_file(process_world).read_text(encoding="utf-8") == "not json"
+    assert process_world.sessions == []
 
 
 def test_intent_is_written_private_and_removed_after_a_normal_apply(world, monkeypatch):

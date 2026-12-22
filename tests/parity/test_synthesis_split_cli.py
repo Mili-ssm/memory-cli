@@ -6,9 +6,8 @@ has seven notes on a descendant topic, a data folder) is built once; each case r
 `mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under the
 machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral
 cases show that the binary writes nothing and hands the call over. Every refusal of Python's
-for the four native modes is the binary's own, worded as Python words it; `--undo`, a split history to
-check and argparse's usage errors and help are Python's; `--preview` and `--apply` are in
-`test_synthesis_split_apply_cli.py`.
+for these modes is the binary's own; argparse's usage errors and help may be handed over; `--preview`, `--apply`,
+`--undo` and `--status` over real splits are in `test_synthesis_split_apply_cli.py`.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.usage_parity import handed_over, parser_exit
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -191,6 +190,17 @@ def test_the_status_of_a_store_with_no_receipt(setup, lone, machine, tmp_path):
     assert json.loads(out)["groups"] == []
 
 
+def a_receipt(work: Path) -> None:
+    store_file(".split-recovery/run.lock", "")(work)
+    store_file(".split-history/" + "0" * 32 + ".json", json.dumps(RECEIPT))(work)
+
+
+def test_the_status_lists_the_group_of_an_applied_receipt(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, STATUS, setup=a_receipt)
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {"pending": False, "groups": ["0" * 32]}
+
+
 def crlf(text: str) -> str:
     return text.replace("\n", "\r\n")
 
@@ -252,11 +262,6 @@ def defers(rig, args, *, oracle=True, **options):
     assert handed_over(args, code, err)
 
 
-def a_receipt(work: Path) -> None:
-    store_file(".split-recovery/run.lock", "")(work)
-    store_file(".split-history/" + "0" * 32 + ".json", json.dumps(RECEIPT))(work)
-
-
 def a_shared_destination(work: Path) -> None:
     store_file("syntheses/shards.md", SHARDS)(work)
     store_file("syntheses/also-shard.md", SHARDS)(work)
@@ -270,8 +275,6 @@ DEFERRED = {
         candidate(),
         store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("\n", "\r")),
     ),
-    "a-receipt": (STATUS, a_receipt),
-    "undo": (["synthesis", "split", "--undo", "0" * 32], None),
     "no-choice": (["synthesis", "split"], None),
     "two-choices": (["synthesis", "split", "--status", "--recover"], None),
     "help": (["synthesis", "split", "--help"], None),
@@ -350,17 +353,22 @@ def test_a_sandboxed_session_is_answered_as_python_answers(lone, machine, tmp_pa
     run_one(lone, machine, tmp_path, STATUS, env={"MEM_SANDBOX": "1"})
 
 
-def test_a_held_run_lock_sends_the_status_to_python_without_a_write(lone, machine, tmp_path):
+def test_a_held_run_lock_refuses_the_status_without_a_write(lone, machine, tmp_path):
     fcntl = pytest.importorskip("fcntl")
 
-    work = reset(machine, tmp_path / "lone")
-    store_file(".split-recovery/run.lock", "")(work)
-    before = snapshot(work)
-    with (store_of(work) / ".split-recovery" / "run.lock").open("rb") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        [(code, _, err)] = execute(lone, machine, work, [Call(STATUS)])
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "held")
+        store_file(".split-recovery/run.lock", "")(work)
+        before = snapshot(work)
+        with (store_of(work) / ".split-recovery" / "run.lock").open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            results = execute(command, machine, work, [Call(STATUS)])
+        assert snapshot(work) == before, "the status wrote under a held lock"
+        outcomes.append((results, snapshot(work)))
+    python, rust = outcomes
+    assert rust == python
+    assert rust[0] == [(2, "", "mem: another file operation or recovery is running\n")]
 
 
 # --- --recover -----------------------------------------------------------------------------------------------------
@@ -448,35 +456,3 @@ def test_a_journal_that_is_not_json_is_left_to_python_before_any_write(
     lone, beside, machine, tmp_path
 ):
     defers((lone, beside, machine, tmp_path), RECOVER, setup=pending_journal("not json"))
-
-
-def test_an_undo_names_what_is_not_ported(lone, machine, tmp_path):
-    work = reset(machine, tmp_path / "named")
-    [(code, _, err)] = execute(
-        lone, machine, work, [Call(["synthesis", "split", "--undo", "0" * 32])]
-    )
-    assert code != 0 and "hand-over (unported): undoing a split" in err
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["--undo", "0" * 32, "--status"],
-        ["--undo", "0" * 32, "--recover"],
-        ["--undo", "0" * 32, "--group", "0" * 32],
-    ],
-    ids=["undo-status", "undo-recover", "undo-group"],
-)
-def test_an_undo_python_refuses_is_not_named_as_a_missing_feature(
-    args, lone, beside, machine, tmp_path
-):
-    named = "--group goes with" if "--group" in args else "hand-over (byte-exact)"
-    args = ["synthesis", "split", *args]
-    defers((lone, beside, machine, tmp_path), args)
-    work = reset(machine, tmp_path / "named")
-    [(_, _, err)] = execute(lone, machine, work, [Call(args)])
-    if (
-        parser_exit(args) is None
-    ):  # a line argparse refuses is answered natively, with no hand-over to name
-        assert named in err, err
-        assert "undoing a split" not in err

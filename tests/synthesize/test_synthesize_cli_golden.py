@@ -173,6 +173,11 @@ def test_help_text(script, expected):
         assert (done.returncode, done.stderr) == (0, "")
         assert all(option in done.stdout for option in (*options, "--claude", "--runner"))
         return
+    if process_mode.rust() and script == "mem-auto":
+        options = ("--store", "--claude", "--runner", "--budget", "--threshold", "--self-check")
+        assert (done.returncode, done.stderr) == (0, "")
+        assert all(option in done.stdout for option in (*options, "status", "ack", "due"))
+        return
     assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")
 
 

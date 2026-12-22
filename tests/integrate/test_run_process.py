@@ -319,4 +319,5 @@ def test_manual_run_continues_after_malformed_answer(world):
 def test_the_driver_is_started_as_a_process_of_its_own(world):
     world.run("--dry-run")
     (command,) = world.process.commands
-    assert "mem-integrate" in command and "--dry-run" in command
+    # the Rust binary by its name, or Python's `--bin mem-integrate`
+    assert any(Path(part).stem == "mem-integrate" for part in command) and "--dry-run" in command

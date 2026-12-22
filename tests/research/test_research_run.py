@@ -12,6 +12,7 @@ from memory_cli.core import resources
 from memory_cli.entry import research
 from memory_cli.memories import records
 from memory_cli.research import pipeline as rp
+from support import process_mode
 from support.executables import write_fake
 from support.launch import dispatch_mem, run_entry
 from support.markers import needs_uv
@@ -21,6 +22,10 @@ HANDLE = "attention-replaces-recurrence"
 CLAIM = "Self-attention can replace recurrence for sequence transduction"
 QUOTE = "Self-attention can replace recurrence for sequence transduction, as the authors state"
 EXIT_REFUSED = 2
+# Python's behaviour that the Rust entry changes on purpose
+RUST_DIFFERS = (
+    "wanted difference in the Rust entry; tests/parity/test_research_web_cli.py covers it"
+)
 MAX_BUDGET_USD = 0.5
 FIGURE = "The model reaches 28.4 BLEU on the translation task."
 FAKE_TOKEN = "ghp_" + "a" * 36  # built from parts: obviously fake
@@ -281,6 +286,7 @@ def test_dry_run_starts_nothing(world):
 # ---- the web step ----
 
 
+@pytest.mark.skipif(process_mode.rust(), reason=RUST_DIFFERS)
 def test_the_web_session_is_limited_and_its_prompt_holds_only_the_input_items(world):
     need(
         world,
@@ -379,6 +385,7 @@ def test_a_web_reply_that_is_not_json_writes_nothing(world):
 # ---- check, verdict, apply ----
 
 
+@pytest.mark.skipif(process_mode.rust(), reason=RUST_DIFFERS)
 def test_a_confirmed_row_with_a_quote_on_the_page_marks_the_note(world):
     need(world)
     web_rows(world, supports(world))
@@ -425,6 +432,7 @@ def test_contradicted_from_a_source_of_kind_other_becomes_no_source(world):
     assert "downgraded to no source" in done.stdout and f"| {HANDLE} | no source" in done.stdout
 
 
+@pytest.mark.skipif(process_mode.rust(), reason=RUST_DIFFERS)
 def test_contradicted_from_an_official_source_is_applied(world):
     need(world)
     web_rows(world, supports(world, kind="official", stance="contradicts"))

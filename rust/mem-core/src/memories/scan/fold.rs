@@ -59,7 +59,8 @@ const UNVOUCHED: [(u32, u32); 47] = [
     (0x1e6f5, 0x1e6f5),
 ];
 
-fn vouched(c: char) -> bool {
+/// Whether the Unicode tables of this build and Python 3.12's agree on `c` (see [`UNVOUCHED`]).
+pub(crate) fn vouched(c: char) -> bool {
     let n = u32::from(c);
     UNVOUCHED
         .binary_search_by(|&(first, last)| {

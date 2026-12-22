@@ -204,6 +204,12 @@ impl<'a> Build<'a> {
         let Some(found) = named.next() else {
             return Ok(Read::Refused(format!("no section {section} in s:{handle}")));
         };
+        // `_lf`: the write would not be the file as read
+        if text.contains('\r') {
+            return Ok(Read::Refused(format!(
+                "{handle}.md has CRLF line ends: convert it to LF first"
+            )));
+        }
         if is_summary(&found.handle) || named.next().is_some() {
             return Ok(Read::Refused(format!(
                 "the part '{}' cannot take a note",

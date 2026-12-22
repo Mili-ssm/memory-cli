@@ -36,6 +36,56 @@ pub(super) fn decode_page(data: &[u8]) -> Result<String, UnsupportedCharset> {
     Ok(decoded?.unwrap_or_else(|| latin1(data)))
 }
 
+/// `raw.decode(name, errors="replace")` with the `LookupError` fallback to UTF-8 that `research/web.py` `_decode`
+/// applies: a byte that is no character becomes U+FFFD. The charset comes from a `Content-Type` header the server
+/// chose, so an unknown name reads as UTF-8 and the codecs this port does not decode are named, never guessed.
+///
+/// # Errors
+/// [`UnsupportedCharset`] for a codec Python decodes and this port does not (the multi-byte East Asian ones, the
+/// UTF-16 and UTF-32 families, EBCDIC, `utf-7`, ...): the caller must not read the page as if it were checked.
+pub fn decode_replacing(raw: &[u8], name: &str) -> Result<String, UnsupportedCharset> {
+    let Some(codec) = codecs().lookup(&normalize(name)) else {
+        return Ok(String::from_utf8_lossy(raw).into_owned());
+    };
+    Ok(match codec {
+        "utf-8" => String::from_utf8_lossy(raw).into_owned(),
+        "utf-8-sig" => {
+            String::from_utf8_lossy(raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(raw)).into_owned()
+        }
+        "ascii" => raw
+            .iter()
+            .map(|&b| {
+                if b.is_ascii() {
+                    char::from(b)
+                } else {
+                    char::REPLACEMENT_CHARACTER
+                }
+            })
+            .collect(),
+        "iso8859-1" | "charmap" => latin1(raw),
+        _ => match codecs().high_half(codec) {
+            Some(high) => raw
+                .iter()
+                .map(|&b| {
+                    if b < 0x80 {
+                        char::from(b)
+                    } else {
+                        high.get(usize::from(b) - 0x80)
+                            .and_then(|&unit| (unit != 0xFFFE).then_some(unit))
+                            .and_then(|unit| char::from_u32(u32::from(unit)))
+                            .unwrap_or(char::REPLACEMENT_CHARACTER)
+                    }
+                })
+                .collect(),
+            None => {
+                return Err(UnsupportedCharset {
+                    codec: codec.to_owned(),
+                });
+            }
+        },
+    })
+}
+
 /// `charset\s*=\s*["']?([\w.:-]+)` (ignoring case) over the bytes: the first name.
 fn sniff(head: &[u8]) -> Option<String> {
     const KEY: &[u8] = b"charset";

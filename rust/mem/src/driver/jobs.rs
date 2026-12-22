@@ -24,6 +24,14 @@ pub(crate) const LOCK_NAME: &str = "run.lock";
 pub(crate) const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 const FAILURE_CAP: usize = 150;
 
+/// `uuid.uuid4().hex`: 32 lowercase hexadecimal digits from the system's randomness.
+pub(crate) fn new_group() -> Step<String> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| PyError::new("OSError", "no randomness for a group id"))?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
 /// `time.time()`.
 #[must_use]
 pub(crate) fn now() -> f64 {

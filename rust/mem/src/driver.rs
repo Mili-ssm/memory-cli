@@ -8,14 +8,18 @@
 //! `memory_cli` is (`installation::install` does, for the native paths of `mem`): `python -m memory_cli` imports
 //! whatever Python itself would, as the console script it replaces did.
 
+pub mod auto;
 pub mod capture;
 mod codex;
 mod env;
+pub mod integrate;
 mod jobs;
 mod mem_child;
 mod paths;
+pub mod research;
 mod session;
 pub mod settle;
+pub mod split;
 pub mod synthesize;
 
 use crate::{fallback, installation};
@@ -109,7 +113,14 @@ pub(crate) fn defer_with_input(entry: &str, args: &[OsString], input: &[u8]) -> 
 }
 
 /// The entries this installation ships as native binaries (`resources.NATIVE_ENTRIES`).
-const NATIVE_ENTRIES: [&str; 2] = ["mem-settle", "mem-synthesize"];
+const NATIVE_ENTRIES: [&str; 6] = [
+    "mem-settle",
+    "mem-synthesize",
+    "mem-research",
+    "mem-integrate",
+    "mem-auto",
+    "mem-capture",
+];
 
 /// Starts the entry `entry` of this installation detached, under the environment `vars` of this run: its native
 /// binary once it is registered, else its Python entry (`resources.mem_command`). Nothing is waited on and a
@@ -144,11 +155,12 @@ mod tests {
     #[test]
     fn the_native_entries_are_the_ones_python_names() {
         let python = include_str!("../../../memory_cli/core/resources.py");
-        let line = python
-            .lines()
-            .find(|line| line.starts_with("NATIVE_ENTRIES"))
-            .expect("the list");
-        let names: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        let set = python
+            .split_once("\nNATIVE_ENTRIES = frozenset({")
+            .and_then(|(_, rest)| rest.split_once("})"))
+            .expect("the list")
+            .0;
+        let names: Vec<&str> = set.split('"').skip(1).step_by(2).collect();
         let mut here = super::NATIVE_ENTRIES.to_vec();
         here.sort_unstable();
         let mut there = names.clone();
