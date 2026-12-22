@@ -178,7 +178,9 @@ def apply_all(items: list[dict], transcript: Path, project: Path) -> list[dict]:
     session = f"session {transcript.stem}"
     env = {**os.environ, "MEM_PROJECT": str(project)}
     try:  # the day the session ended (its file's last change, local time), not the day of a late sweep
-        day = datetime.date.fromtimestamp(transcript.stat().st_mtime).isoformat()
+        # never past today, which `mem` refuses (clock skew, a synced file, a run that crosses midnight)
+        ended = datetime.date.fromtimestamp(transcript.stat().st_mtime)
+        day = min(ended, datetime.date.today()).isoformat()
     except (OSError, OverflowError, ValueError):
         day = None
     rows = []

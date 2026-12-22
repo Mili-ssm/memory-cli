@@ -18,11 +18,26 @@ PREFIX = ["-P", "-m", "memory_cli"]  # what `resources.mem_command` starts, befo
 EXE = ".exe" if os.name == "nt" else ""
 
 
+def _site_packages(root: Path) -> Path:
+    where = {"base": str(root), "platbase": str(root)}
+    return Path(sysconfig.get_path("purelib", scheme="venv", vars=where))
+
+
+def forbid_python_entry(root: Path, module: str) -> None:
+    """In the venv at `root`, a start that is not `MEM_IMPL=python` cannot import the Python entry `module`: a start
+    the binary did not take over then fails, which the start log cannot tell apart (one line either way)."""
+    block = (
+        "import os, sys; os.environ.get('MEM_IMPL') != 'python' and sys.modules.__setitem__("
+        + repr(f"memory_cli.entry.{module}")
+        + ", None)"
+    )
+    (_site_packages(root) / "_driver_forbid.pth").write_text(block + "\n", encoding="utf-8")
+
+
 def create(root: Path, log: Path) -> Path:
     """Creates the venv at `root` and returns its scripts folder."""
     venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(root)
-    where = {"base": str(root), "platbase": str(root)}
-    site = Path(sysconfig.get_path("purelib", scheme="venv", vars=where))
+    site = _site_packages(root)
     outer = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib")}
     engine = Path(memory_cli.__file__).resolve().parents[1]
     (site / "_driver_outer.pth").write_text(

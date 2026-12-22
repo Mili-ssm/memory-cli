@@ -3,14 +3,16 @@
 
 use super::Step;
 use super::jobs::truncate_failure;
+use mem_core::platform::processes::spawn_detached;
 use mem_core::platform::write_lock::run_retrying;
-use mem_core::platform::{executables, interrupt};
+use mem_core::platform::{capture, executables, interrupt};
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
 pub(crate) struct Done {
@@ -98,13 +100,186 @@ impl Mem<'_> {
         args: &[&str],
         input: Option<&str>,
         check: impl Fn() -> std::io::Result<()>,
-        pause: impl FnMut(std::time::Duration),
+        pause: impl FnMut(Duration),
     ) -> Result<Done, PyError> {
         let once = || check().ok().and_then(|()| self.once(args, input));
         let done = run_retrying(once, |done| done.code, |_| {}, pause);
         check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
         done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
     }
+}
+
+/// `mem_child.run` with a timeout: the argv `cmd` under `env`, in the caller's folder, `input` on its standard
+/// input, again while it exits busy on the write lock. `None` when it could not start, ran past `timeout` or an
+/// interrupt is pending.
+pub(crate) fn run_timed(
+    cmd: &[String],
+    env: &HashMap<String, String>,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Option<Done> {
+    let once = || {
+        interrupt::check().ok()?;
+        once_timed(cmd, env, input, timeout)
+    };
+    run_retrying(once, |done| done.code, |_| {}, sleep)
+}
+
+fn once_timed(
+    cmd: &[String],
+    env: &HashMap<String, String>,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Option<Done> {
+    let (exe, args) = cmd.split_first()?;
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear()
+        .envs(env)
+        .spawn()
+        .ok()?;
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        let text = text.to_owned();
+        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+    }
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().ok()? {
+            break status;
+        }
+        if started.elapsed() >= timeout || interrupt::check().is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        sleep(Duration::from_millis(10));
+    };
+    Some(Done {
+        code: status.code().unwrap_or(-1),
+        stdout: text(&stdout.join().ok()?),
+        stderr: text(&stderr.join().ok()?),
+    })
+}
+
+/// `popen_detached` of `program` under exactly `env`, its standard streams closed; a failure to start is ignored.
+pub(crate) fn start_detached(program: &Path, args: &[&str], env: &HashMap<String, String>) {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = spawn_detached(&mut command);
+}
+
+/// What one bounded `mem` call comes to besides a [`Done`].
+pub(crate) enum NotRun {
+    /// An interrupt was pending: no child started, or the child's tree was killed.
+    Interrupted,
+    /// The program could not be launched or did not end in time: Python's `OSError` / `TimeoutExpired` and its text.
+    Failed(&'static str, String),
+}
+
+impl Mem<'_> {
+    /// One `mem` call that does not retry and ends within `timeout` (its whole process tree is killed past it): the
+    /// applied verdicts of a research run. No shell; the launch is refused first when it is a Windows script with an
+    /// unsafe character; the child gets exactly `env` and `MEM_STORE`.
+    ///
+    /// # Errors
+    /// [`NotRun`]: the interrupt, a launch that fails, a timeout or an output over 1 MiB.
+    pub(crate) fn call_bounded(&self, args: &[&str], timeout: Duration) -> Result<Done, NotRun> {
+        self.call_bounded_until(args, timeout, &interrupt::requested)
+    }
+
+    /// [`Self::call_bounded`] with the interrupt source named (a test passes its own).
+    fn call_bounded_until(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+        requested: &dyn Fn() -> Option<i32>,
+    ) -> Result<Done, NotRun> {
+        let cmd: Vec<String> = std::iter::once(self.exe.to_string_lossy().into_owned())
+            .chain(args.iter().map(|each| (*each).to_owned()))
+            .collect();
+        executables::refuse_unsafe_script(&cmd)
+            .map_err(|error| NotRun::Failed("OSError", error.to_string()))?;
+        let mut env = self.env.clone();
+        env.insert(
+            "MEM_STORE".to_owned(),
+            self.store.to_string_lossy().into_owned(),
+        );
+        let caps = capture::Caps {
+            stdout: 1 << 20,
+            stderr: 1 << 20,
+        };
+        if requested().is_some() {
+            return Err(NotRun::Interrupted);
+        }
+        let done = capture::run_captured_capped_until(
+            &cmd,
+            self.store,
+            &env,
+            None,
+            timeout,
+            &Instant::now,
+            caps,
+            requested,
+        )
+        .map_err(|error| {
+            if interrupt::of(&error).is_some() {
+                NotRun::Interrupted
+            } else {
+                NotRun::Failed("OSError", error.to_string())
+            }
+        })?;
+        bounded(&done, timeout, requested().is_some())
+    }
+}
+
+/// What an ended child of [`Mem::call_bounded`] comes to; `interrupted` is whether an interrupt is pending by then.
+fn bounded(done: &capture::Captured, timeout: Duration, interrupted: bool) -> Result<Done, NotRun> {
+    // Ctrl+C reaches the child as well, and its exit is then no failure; one that had ended well did its work
+    if interrupted && (done.timed_out || done.code != Some(0)) {
+        return Err(NotRun::Interrupted);
+    }
+    if done.timed_out {
+        let seconds = timeout.as_secs();
+        return Err(NotRun::Failed(
+            "TimeoutExpired",
+            format!("mem timed out after {seconds} seconds"),
+        ));
+    }
+    if done.over_cap {
+        return Err(NotRun::Failed(
+            "OSError",
+            "mem wrote more than 1 MiB".to_owned(),
+        ));
+    }
+    Ok(Done {
+        code: done.code.unwrap_or(-1),
+        stdout: text(&done.stdout),
+        stderr: text(&done.stderr),
+    })
 }
 
 /// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
@@ -125,10 +300,31 @@ pub(crate) fn init_store(exe: &Path, store: &Path, env: &HashMap<String, String>
 /// # Errors
 /// What `log` fails with, or `OSError: mem could not run`.
 pub(crate) fn history_commit(mem: &Mem, message: &str, log: &dyn Fn(&str) -> Step<()>) -> Step<()> {
+    commit(mem, message, log, false)
+}
+
+/// [`history_commit`] that a pending interrupt does not cut short: the commit Python makes in a `finally`.
+///
+/// # Errors
+/// What `log` fails with, or `OSError: mem could not run`.
+pub(crate) fn history_commit_finishing(
+    mem: &Mem,
+    message: &str,
+    log: &dyn Fn(&str) -> Step<()>,
+) -> Step<()> {
+    commit(mem, message, log, true)
+}
+
+fn commit(mem: &Mem, message: &str, log: &dyn Fn(&str) -> Step<()>, finishing: bool) -> Step<()> {
     if !mem.store.join(".git").exists() {
         return Ok(());
     }
-    let done = mem.call(&["history", "commit", "-m", message])?;
+    let args = ["history", "commit", "-m", message];
+    let done = if finishing {
+        mem.call_finishing(&args, None)?
+    } else {
+        mem.call(&args)?
+    };
     log(&format!(
         "history commit ({message}): exit {} {} {}",
         done.code,
@@ -175,11 +371,12 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::Mem;
-    use mem_core::platform::interrupt;
+    use super::{Done, Mem, NotRun, bounded};
+    use mem_core::platform::{capture, interrupt};
     use std::cell::Cell;
     use std::collections::HashMap;
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     /// A child that is busy (exit 6) and is interrupted: in its own run, or in the pause before the retry.
     #[test]
@@ -224,5 +421,72 @@ mod tests {
             ended.err().map(|error| error.name),
             Some("KeyboardInterrupt")
         );
+    }
+
+    fn sh_in<'a>(folder: &'a Path, env: &'a HashMap<String, String>) -> Mem<'a> {
+        Mem {
+            exe: Path::new("/bin/sh"),
+            store: folder,
+            env,
+        }
+    }
+
+    #[test]
+    fn a_call_past_its_limit_is_killed_and_reported_as_a_timeout() {
+        let (env, folder) = (HashMap::new(), std::env::temp_dir());
+        let started = Instant::now();
+        let ended =
+            sh_in(&folder, &env).call_bounded(&["-c", "sleep 30"], Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert!(matches!(ended, Err(NotRun::Failed("TimeoutExpired", _))));
+    }
+
+    #[test]
+    fn a_call_within_its_limit_returns_its_code_and_stderr() {
+        let (env, folder) = (HashMap::new(), std::env::temp_dir());
+        let ended = sh_in(&folder, &env)
+            .call_bounded(&["-c", "echo no >&2; exit 3"], Duration::from_secs(20));
+        let done = ended.ok().expect("the call ended");
+        assert_eq!((done.code, done.stderr.as_str()), (3, "no\n"));
+    }
+
+    #[test]
+    fn an_interrupt_before_or_during_a_call_is_no_failure_and_starts_no_child() {
+        let (env, folder) = (HashMap::new(), std::env::temp_dir());
+        let mem = sh_in(&folder, &env);
+        let marker = folder.join(format!("mem-child-never-{}", std::process::id()));
+        let touch = format!("touch {}", marker.display());
+        let before = mem.call_bounded_until(&["-c", &touch], Duration::from_secs(20), &|| Some(2));
+        assert!(matches!(before, Err(NotRun::Interrupted)));
+        assert!(!marker.exists());
+
+        let asked = Cell::new(0);
+        let during = || {
+            asked.set(asked.get() + 1);
+            (asked.get() > 2).then_some(2)
+        };
+        let started = Instant::now();
+        let cut = mem.call_bounded_until(&["-c", "sleep 30"], Duration::from_secs(25), &during);
+        assert!(matches!(cut, Err(NotRun::Interrupted)));
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_call_that_ended_well_as_the_interrupt_came_is_counted_as_done() {
+        let ended = |code: Option<i32>, timed_out: bool| capture::Captured {
+            stdout: b"written".to_vec(),
+            stderr: Vec::new(),
+            timed_out,
+            over_cap: false,
+            code,
+            signal: None,
+        };
+        let limit = Duration::from_secs(1);
+        let done = bounded(&ended(Some(0), false), limit, true);
+        assert!(matches!(done, Ok(Done { code: 0, .. })));
+        for (code, timed_out) in [(Some(130), false), (None, false), (None, true)] {
+            let cut = bounded(&ended(code, timed_out), limit, true);
+            assert!(matches!(cut, Err(NotRun::Interrupted)), "{code:?}");
+        }
     }
 }

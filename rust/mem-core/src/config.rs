@@ -196,7 +196,7 @@ pub fn plugin_root(env: &Env) -> Option<PathBuf> {
 /// `Path.home()` (`expanduser("~")`): `HOME` when the variable exists, even empty (then `/`, as `posixpath` strips
 /// the trailing slashes and falls back to the root), else the account's home; on Windows `USERPROFILE`, else
 /// `HOMEDRIVE` + `HOMEPATH`.
-fn account_home(windows: bool, env: &Env) -> Option<PathBuf> {
+pub(crate) fn account_home(windows: bool, env: &Env) -> Option<PathBuf> {
     if windows {
         if let Some(profile) = env.get_exact("USERPROFILE") {
             return Some(PathBuf::from(profile));

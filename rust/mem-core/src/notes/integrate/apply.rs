@@ -12,6 +12,7 @@ use super::rows::{Row, parse_rows};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, defer_unported, done, group_line, writable_store};
+use crate::notes::recover::INTEGRATE_FOLDER;
 use crate::notes::synthesis::short_digest;
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
@@ -21,7 +22,6 @@ use crate::usage::{self, Json};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const JOURNAL_FOLDER: &str = ".integrate-recovery";
 const CURATION_LOG: &str = ".curation-log";
 const BUSY: &str = "another file operation or recovery is running";
 
@@ -384,7 +384,7 @@ pub fn integrate_rows(req: &Request) -> Outcome {
     else {
         return Outcome::unported("no source of randomness");
     };
-    let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
+    let Ok(journal) = FileJournal::new(&root, INTEGRATE_FOLDER, SPLIT_VERSION) else {
         return Outcome::unported("a journal Python refuses");
     };
     // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
@@ -447,8 +447,12 @@ mod tests {
         let root = std::fs::canonicalize(dir.path()).expect("a real path");
         std::fs::write(root.join("a.md"), "a-old").expect("written");
         std::fs::write(root.join("b.md"), "b-old").expect("written");
-        let journal =
-            FileJournal::new(&root, ".integrate-recovery", SPLIT_VERSION).expect("journal");
+        let journal = FileJournal::new(
+            &root,
+            crate::notes::recover::INTEGRATE_FOLDER,
+            SPLIT_VERSION,
+        )
+        .expect("journal");
         let changes = vec![
             change("a.md", "a-old", "a-new"),
             change("b.md", "b-old", "b-new"),

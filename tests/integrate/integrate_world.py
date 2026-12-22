@@ -173,12 +173,13 @@ class ProcessWorld(World):
         return done.rc, done.out
 
     def record(self) -> run_state.RunRecord:
-        """The latest run: folder names end in the process id, which is not ordered as text."""
-        stamp, pid = max(
-            (name.rsplit("-", 1) for name in (p.name for p in self.folder.iterdir() if p.is_dir())),
-            key=lambda parts: (parts[0], int(parts[1])),
+        """The latest run. Two runs can share a second, and process ids are not in order on Windows: the folder
+        written to last is the later one."""
+        latest = max(
+            (p for p in self.folder.iterdir() if p.is_dir()),
+            key=lambda p: (p.name.rsplit("-", 1)[0], p.stat().st_mtime_ns),
         )
-        found = run_state.read_record(self.folder, f"{stamp}-{pid}")
+        found = run_state.read_record(self.folder, latest.name)
         assert found is not None
         return found
 

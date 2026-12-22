@@ -7,7 +7,7 @@
 
 mod apply;
 mod plan;
-mod rows;
+pub(crate) mod rows;
 mod stamps;
 
 pub use self::apply::{Request as IntegrateRowsRequest, integrate_rows};

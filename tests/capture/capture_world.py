@@ -10,14 +10,19 @@ from pathlib import Path
 import pytest
 from memory_cli.capture import auto as capture_auto
 from memory_cli.capture import state as capture_state
-from memory_cli.core import jobs, resources
+from memory_cli.core import jobs
 from memory_cli.entry import capture as capture_entry
+from support import process_mode
 from support.capture import SPEC, hook
 from support.executables import write_fake
 from support.launch import dispatch_mem, mem_run, run_entry
 
-CAPTURE = resources.mem_command("mem-capture")
 DAY = 86400
+
+
+def capture_command() -> list[str]:
+    """What starts `mem-capture` as a process: the binary in `MEM_IMPL=rust`."""
+    return process_mode.mem_command("mem-capture")
 
 
 def env_of(w, option="true", mode="good", extra=None, project=True):
@@ -29,7 +34,7 @@ def env_of(w, option="true", mode="good", extra=None, project=True):
 
 def auto_process(w, trigger="session-end", stdin=None, **kw):
     """`auto` as a real `bin/mem-capture` process: the one launch check of the command (the others run in-process)."""
-    cmd = [*CAPTURE, "auto", "--trigger", trigger, "--claude", str(w.fake)]
+    cmd = [*capture_command(), "auto", "--trigger", trigger, "--claude", str(w.fake)]
     return subprocess.run(
         cmd,
         input=hook(w) if stdin is None else stdin,

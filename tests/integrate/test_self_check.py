@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 from integrate_world import (  # ruff: ignore[unused-import]  (fixtures)
+    process_world,
     store_with_part,
     world,
 )
@@ -48,29 +49,31 @@ def test_self_check_fails_on_a_flow_that_applies_nothing(capsys):
     assert "not applied" in capsys.readouterr().out
 
 
-def test_real_run_session_that_could_not_read_applies_nothing(world):
-    world.answers("permission denied: /work/place.json")
-    code, out = world.run()
-    assert code == 0 and not world.attached("n-new")
-    record = world.record()
+def test_real_run_session_that_could_not_read_applies_nothing(process_world):
+    process_world.answers("permission denied: /work/place.json")
+    code, out = process_world.run()
+    assert code == 0 and not process_world.attached("n-new")
+    record = process_world.record()
     assert record.groups == [] and any(
         f.endswith("the session could not read its input file") for f in record.failures
     )
     assert "the session could not read its input file" in out
-    assert len(world.sessions) == 1
-    assert run_state.read_done(world.folder) == {}  # offered again after the permissions are fixed
+    assert len(process_world.sessions) == 1
+    assert (
+        run_state.read_done(process_world.folder) == {}
+    )  # offered again after the permissions are fixed
 
 
-def test_real_run_check_session_that_could_not_read_applies_nothing(world):
-    world.answers(world.row("n-new"), "permission denied: /work/check.json")
-    code, out = world.run()
-    assert code == 0 and not world.attached("n-new")
-    record = world.record()
+def test_real_run_check_session_that_could_not_read_applies_nothing(process_world):
+    process_world.answers(process_world.row("n-new"), "permission denied: /work/check.json")
+    code, out = process_world.run()
+    assert code == 0 and not process_world.attached("n-new")
+    record = process_world.record()
     assert record.groups == []
     assert record.failures == ["alpha: the session could not read its input file"]
     assert "alpha: the session could not read its input file" in out
-    assert len(world.sessions) == 2
-    assert run_state.read_done(world.folder) == {}  # the notes are offered again
+    assert len(process_world.sessions) == 2
+    assert run_state.read_done(process_world.folder) == {}  # the notes are offered again
 
 
 def test_self_check_never_uses_the_callers_mem_variables(tmp_path, monkeypatch, capsys):

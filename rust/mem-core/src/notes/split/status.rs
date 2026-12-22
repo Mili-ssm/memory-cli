@@ -1,68 +1,92 @@
 //! `split_status`: whether a split is pending recovery and which groups can be undone.
 //!
 //! Python takes a shared lock on `.split-recovery/run.lock` when that file exists and reads, never makes, anything.
-//! Native for a store with no split history: no lock file, or a lock nobody holds with no journal and no receipt.
-//! A receipt (`.split-history/*.json`, checked field by field in Python) and a held lock go to Python.
+//! A held lock and a receipt that does not check are refused; a link on the recovery path and a lock that cannot be
+//! opened go to Python.
 
+use super::candidate::json_list;
+use super::receipt::{self, HISTORY};
 use super::{no_links, reply};
 use crate::files;
-use crate::memories::Outcome;
+use crate::memories::{Outcome, done};
 use crate::platform::files::{OpenFlags, open_nofollow};
 use crate::platform::locks;
 use std::io::ErrorKind;
 use std::path::Path;
 
 const RECOVERY: &str = ".split-recovery";
-const HISTORY: &str = ".split-history";
 
-fn state(pending: bool) -> Outcome {
-    reply(&format!("{{\"pending\": {pending}, \"groups\": []}}"))
+fn state(pending: bool, groups: &[String]) -> Outcome {
+    reply(&format!(
+        "{{\"pending\": {pending}, \"groups\": {}}}",
+        json_list(groups.iter().map(String::as_str))
+    ))
 }
 
-/// Whether the folder holds a name that ends in `.json` (Python's `glob("*.json")`); `None` when it cannot say.
-fn holds_receipt(folder: &Path) -> Option<bool> {
-    if std::fs::symlink_metadata(folder).is_err() {
-        return Some(false);
+/// The stems of the `*.json` files of the history folder, sorted; no folder holds none.
+fn receipts(root: &Path) -> Result<Vec<String>, String> {
+    let folder = root.join(HISTORY);
+    if files::is_link(&folder) {
+        return Err(format!("{} is a symlink", folder.display()));
     }
-    if !files::is_dir(folder) {
-        return Some(false);
+    if !files::is_dir(&folder) {
+        return Ok(Vec::new());
     }
-    let mut found = false;
-    for entry in std::fs::read_dir(folder).ok()? {
-        found |= entry
-            .ok()?
-            .file_name()
-            .as_encoded_bytes()
-            .ends_with(b".json");
+    let failed = |error: std::io::Error| files::io_error(&folder, &error).message;
+    let mut stems = Vec::new();
+    for entry in std::fs::read_dir(&folder).map_err(failed)? {
+        let name = entry.map_err(failed)?.file_name();
+        if let Some(stem) = name.to_string_lossy().strip_suffix(".json") {
+            stems.push(stem.to_owned());
+        }
     }
-    Some(found)
+    stems.sort();
+    Ok(stems)
+}
+
+/// The groups whose receipt says applied; every receipt is checked.
+fn applied(root: &Path) -> Result<Vec<String>, String> {
+    let mut groups = Vec::new();
+    for group in receipts(root)? {
+        if receipt::read(root, &group)?.applied() {
+            groups.push(group);
+        }
+    }
+    Ok(groups)
+}
+
+fn refused(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 2)
 }
 
 /// The answer of `--status` for the store at `store`.
 #[must_use]
 pub fn status(store: &Path) -> Outcome {
     let root = &files::resolve(store);
-    let links_free = no_links(root, &[RECOVERY, "run.lock"])
-        && no_links(root, &[RECOVERY, "journal.json"])
-        && no_links(root, &[HISTORY]);
+    let links_free =
+        no_links(root, &[RECOVERY, "run.lock"]) && no_links(root, &[RECOVERY, "journal.json"]);
     if !links_free {
         return Outcome::unported("a link on the recovery path");
     }
     let lock = match open_nofollow(&root.join(RECOVERY).join("run.lock"), OpenFlags::READ) {
         Ok(lock) => lock,
-        Err(error) if error.kind() == ErrorKind::NotFound => return state(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => return state(false, &[]),
         Err(_) => return Outcome::unported("a lock Python words itself"),
     };
-    if locks::try_lock(&lock, true).is_err() {
+    if let Err(error) = locks::try_lock(&lock, true) {
         locks::release(lock);
-        return Outcome::unported("a lock held or refused");
+        return if error.kind() == ErrorKind::WouldBlock {
+            refused("another file operation or recovery is running")
+        } else {
+            Outcome::unported("a lock refused")
+        };
     }
     let answer = if root.join(RECOVERY).join("journal.json").exists() {
-        state(true)
+        state(true, &[])
     } else {
-        match holds_receipt(&root.join(HISTORY)) {
-            Some(false) => state(false),
-            _ => Outcome::unported("receipts to check"),
+        match applied(root) {
+            Ok(groups) => state(false, &groups),
+            Err(why) => refused(&why),
         }
     };
     locks::release(lock);

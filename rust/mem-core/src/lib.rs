@@ -1,16 +1,20 @@
 //! Engine logic shared by the `mem` binary; ported module by module from `memory_cli`.
 
+pub mod capture;
 pub mod config;
 pub mod files;
 pub mod frontmatter;
 pub mod headless;
+pub mod integrate;
 pub mod memories;
 pub mod net;
 pub mod notes;
 pub mod platform;
 pub mod py;
+pub mod research;
 pub mod runner;
 pub mod session;
+pub mod split_auto;
 pub mod store_history;
 pub mod synthesize;
 pub mod usage;

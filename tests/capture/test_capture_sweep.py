@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 from capture_world import (
-    CAPTURE,
     DAY,
+    capture_command,
     env_of,
     log_lines,
     start,
@@ -161,7 +161,7 @@ def test_the_first_cwd_is_found_without_reading_the_whole_file(world, mod):
 def test_the_command_exits_0_and_prints_nothing(world):
     make(world, "idle")
     done = subprocess.run(
-        [*CAPTURE, "sweep", "--claude", str(world.fake)],
+        [*capture_command(), "sweep", "--claude", str(world.fake)],
         input=json.dumps({"transcript_path": str(world.transcript), "cwd": str(world.project)}),
         env=env_of(world),
         capture_output=True,

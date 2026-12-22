@@ -180,7 +180,8 @@ fn spent_budget_starts_nothing(setup: &Setup, store: &Path, env: &Env, tmp: &Pat
         (tmp, &tmp.join("done.json")),
     );
     let topics = ["one".to_owned(), "two".to_owned()];
-    let (rows, spent) = batch(&ctx, tmp, &topics, (0.0, true)).map_err(|_| "the budget")?;
+    let mut rows = Vec::new();
+    let spent = batch(&ctx, tmp, &topics, (0.0, true), &mut rows).map_err(|_| "the budget")?;
     holds(
         spent.abs() < f64::EPSILON
             && rows.len() == 2

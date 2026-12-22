@@ -2,6 +2,7 @@
 //! store (`admin._init_store_check`). Pure: the caller reads the folder and passes what it saw.
 
 use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// The names a folder may hold and still become a store (`admin._INIT_ALLOWED`).
 const ALLOWED: [&str; 11] = [
@@ -91,6 +92,22 @@ pub(super) fn normalize(raw: &str) -> String {
     }
 }
 
+/// `str(Path(raw))` on Windows for a relative path or one on a drive letter: `\` separators, empty and `.`
+/// components dropped, `..` kept, an empty path is `.`. `None` for any other prefix (UNC, `\\?\`).
+/// Only meaningful where `std` parses Windows paths.
+pub(super) fn normalize_windows(raw: &str) -> Option<String> {
+    let mut parts = PathBuf::new();
+    for part in Path::new(raw).components() {
+        match part {
+            Component::CurDir => {}
+            Component::Prefix(prefix) if !matches!(prefix.kind(), Prefix::Disk(_)) => return None,
+            other => parts.push(other),
+        }
+    }
+    let text = parts.to_str()?;
+    Some(if text.is_empty() { "." } else { text }.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Kind, Seen, Verdict, decide, normalize};
@@ -119,6 +136,26 @@ mod tests {
         ] {
             assert_eq!(normalize(raw), shown, "{raw}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_print_as_pathlib_prints_them() {
+        for (raw, shown) in [
+            ("a//b/./c/", r"a\b\c"),
+            (r"C:/x\.\y\", r"C:\x\y"),
+            ("C:x", "C:x"),
+            (r"\x", r"\x"),
+            ("./", "."),
+            ("..\\a/..", r"..\a\.."),
+        ] {
+            assert_eq!(
+                super::normalize_windows(raw).as_deref(),
+                Some(shown),
+                "{raw}"
+            );
+        }
+        assert_eq!(super::normalize_windows(r"\\server\share"), None);
     }
 
     #[test]

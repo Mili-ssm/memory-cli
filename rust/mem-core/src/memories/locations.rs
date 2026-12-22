@@ -67,6 +67,8 @@ pub struct Locations<'a> {
     /// `None` when the store is not a folder; else its links and whether Python reads them with no problem.
     links: OnceCell<Option<Checked>>,
     resolved: RefCell<HashMap<PathBuf, Found>>,
+    /// The day written into the registry when this resolver makes Python's writes itself ([`Locations::capturing`]).
+    capture: Option<String>,
 }
 
 impl<'a> Locations<'a> {
@@ -89,7 +91,17 @@ impl<'a> Locations<'a> {
             registry: OnceCell::new(),
             links: OnceCell::new(),
             resolved: RefCell::new(HashMap::new()),
+            capture: None,
         }
+    }
+
+    /// For the capture, which has no Python behind it: the registry writes Python makes while it resolves are made
+    /// here (a link found by remote is recorded as `today`, a flag that no longer fits is cleared, with Python's
+    /// line on stderr), and a registry that cannot be read over live links is [`Refusal::Unreachable`].
+    #[must_use]
+    pub(crate) fn capturing(mut self, today: &str) -> Self {
+        self.capture = Some(today.to_owned());
+        self
     }
 
     /// The registered projects, read once.
@@ -204,7 +216,14 @@ impl<'a> Locations<'a> {
         if let Some(known) = self.resolved.borrow().get(project) {
             return known.clone();
         }
-        let answer = self.decide(project, &|| git_remotes(project, self.env));
+        let answer = match self.decide(project, &|| git_remotes(project, self.env)) {
+            Err(Refusal::Records(link)) if self.capture.is_some() => {
+                let today = self.capture.as_deref().unwrap_or_default();
+                register::set_link(self.env, project, today, &link.slug);
+                Ok(Some(link))
+            }
+            other => other,
+        };
         self.resolved
             .borrow_mut()
             .insert(project.to_owned(), answer.clone());
@@ -227,6 +246,9 @@ impl<'a> Locations<'a> {
         // record in the registry fails as quietly (`set_registry_link` swallows the `ValueError`).
         let registry = match self.registry() {
             Ok(registry) => registry,
+            Err(Invalid) if live && self.capture.is_some() => {
+                return Err(Refusal::Unreachable(None));
+            }
             Err(Invalid) if live => {
                 return Err(python("a registry of projects that cannot be read"));
             }
@@ -264,17 +286,44 @@ impl<'a> Locations<'a> {
         if let Some(slug) = flagged {
             let link = self.named(slug, found, "the registry")?;
             if !shares_remote(link, remotes.as_deref().unwrap_or_default()) {
-                return Err(python("a registry flag the repository does not fit"));
+                // the path was reused by another repository: the flag goes and does not decide
+                self.drop_flag(project, "a registry flag the repository does not fit", || {
+                    format!(
+                        "mem: the folder at this path is no longer the linked project {slug}; ignoring this \
+                         machine's registry link. If this is the same project, run \"mem projects link\" here."
+                    )
+                })?;
+            } else if link.unlinked {
+                self.drop_flag(project, "a registry flag for an unlinked project", || {
+                    format!(
+                        "mem: {slug} was unlinked on another machine; run \"mem projects unlink\" in this project \
+                         to copy its memories back to .memory/."
+                    )
+                })?;
+                return Ok(None);
+            } else {
+                return Ok(Some(link.clone()));
             }
-            if link.unlinked {
-                return Err(python("a registry flag for an unlinked project"));
-            }
-            return Ok(Some(link.clone()));
         }
         let (Some(links), Some(remotes)) = (found, remotes) else {
             return Ok(None);
         };
         self.by_remote(entry, links, &remotes, registry_usable)
+    }
+
+    /// A stale registry flag: Python removes it and says `line`; else the command is Python's (`why`).
+    fn drop_flag(
+        &self,
+        project: &Path,
+        why: &str,
+        line: impl FnOnce() -> String,
+    ) -> Result<(), Refusal> {
+        if self.capture.is_none() {
+            return Err(python(why));
+        }
+        register::clear_link(self.env, project);
+        crate::platform::text_mode::write_stderr(&format!("{}\n", line()));
+        Ok(())
     }
 
     /// `_by_remote`: the live link one of the remotes names, `origin` first. Python records the match in the
@@ -298,7 +347,12 @@ impl<'a> Locations<'a> {
         }
         let tombstoned = remotes.iter().any(|r| find_by_remote(links, r).is_some());
         if tombstoned && writes && entry.is_some_and(|e| e.link.is_some()) {
-            return Err(python("an unlinked mark that clears a registry flag"));
+            if self.capture.is_none() {
+                return Err(python("an unlinked mark that clears a registry flag"));
+            }
+            if let Some(entry) = entry {
+                register::clear_link(self.env, &entry.path);
+            }
         }
         Ok(None)
     }

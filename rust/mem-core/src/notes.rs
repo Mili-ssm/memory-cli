@@ -51,6 +51,7 @@ pub use find::{
 pub use import::{Request as ImportRequest, import_notes, recover_import};
 pub use index::{Rendered, apply_index, check_index, check_index_after, render_pending};
 pub use integrate::candidates as integrate_candidates;
+pub use integrate::rows::{Action, Row, parse_rows};
 pub use integrate::{BadLog, IntegrateRowsRequest, Stamps, integrate_rows, integrate_stamps};
 pub use mark::{Request as MarkRequest, Verb as MarkVerb, mark_note};
 pub use new::{Request as NewRequest, new_note};
@@ -71,7 +72,7 @@ pub use search_eval::{EVAL_FILE, Eval, Report as EvalReport, Tally, search_eval}
 pub use show::{Answer, Flags, Mode, note_block, synthesis_block};
 pub use split::{
     SplitApplyRequest, candidate as split_candidate, split_apply, split_preview,
-    status as split_status,
+    status as split_status, undo as split_undo,
 };
 pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
 pub use synthesis::{

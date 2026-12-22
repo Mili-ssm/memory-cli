@@ -27,7 +27,8 @@ mod visible;
 #[cfg(test)]
 mod tests;
 
-pub use charset::UnsupportedCharset;
+pub use charset::{UnsupportedCharset, decode_replacing};
+pub use visible::html_text;
 
 /// The plain text of an HTML document: no script, style or page chrome, one line per block, spaces collapsed, a
 /// single final newline.
