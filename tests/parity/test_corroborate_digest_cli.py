@@ -103,13 +103,10 @@ def make(root: Path, impl: str, tools: dw.Install, *, seeded: bool = True) -> Wo
     fake.folder.mkdir()
     fake.install()
     codex = FakeCodex(fake.folder)
-    temp = str(root / "tmp")
     env = {
         **dw.environment(root, tools, fake),
         "MEM_MEMORIES": str(root / "gmem"),
-        "TMPDIR": temp,
-        "TEMP": temp,
-        "TMP": temp,
+        **dw.own_temp(root),
         "PYTHONUTF8": "1",
         "MEM_TEST_CLOCK": "1",
         "MEM_TODAY": DAY,

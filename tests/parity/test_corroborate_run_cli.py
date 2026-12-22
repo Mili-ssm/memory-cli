@@ -121,9 +121,7 @@ def world(root: Path, impl: str, tools: dw.Install, files: dict[str, str]) -> dw
         "PYTHONUTF8": "1",
         "MEM_COUNT_TEMP_PROJECTS": "1",
         "CLAUDE_CODE_EXECPATH": str(fake.binary),
-        "TMPDIR": str(root / "tmp"),
-        "TEMP": str(root / "tmp"),
-        "TMP": str(root / "tmp"),
+        **dw.own_temp(root),
     }
     return dw.World(
         root, impl, ENTRY, tools, root / "gmem", root / "data" / "corroborate", fake, env

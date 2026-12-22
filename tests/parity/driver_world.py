@@ -217,6 +217,13 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
     return env
 
 
+def own_temp(root: Path) -> dict[str, str]:
+    """A temporary folder inside the world. Without one Windows Python and Rust fall back to different folders."""
+    temp = root / "tmp"
+    temp.mkdir(exist_ok=True)
+    return dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temp))
+
+
 def spellings(path: str) -> list[str]:
     """The ways a path shows up in text: as is, with forward slashes (Windows) and as a JSON string holds it (every
     backslash doubled), longest first so that a longer spelling is never cut by a shorter one."""

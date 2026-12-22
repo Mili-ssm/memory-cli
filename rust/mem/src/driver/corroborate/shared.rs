@@ -33,11 +33,13 @@ pub(super) fn claude_of(flag: Option<&str>, env: &Env) -> Option<String> {
         .filter(|claude| !claude.is_empty())
 }
 
-/// `Path(raw).expanduser()`; a path this build cannot expand is kept as written.
+/// `Path(raw).expanduser()`, with this system's separators; the user part this build cannot expand is kept.
 pub(super) fn expanded(raw: &OsStr, env: &Env) -> PathBuf {
     raw.to_str()
         .and_then(|text| config::expand_user(text, env).ok())
         .unwrap_or_else(|| PathBuf::from(raw))
+        .components()
+        .collect()
 }
 
 /// `jobs.repo_above`: the nearest folder, `folder` or an ancestor, that holds an entry named `.git`.
@@ -63,7 +65,7 @@ pub(super) fn sheet_of(given: Option<&OsStr>, env: &Env) -> Result<Option<PathBu
             "--sheet is inside a repository ({}); the sheet holds memory text",
             repo.display()
         )),
-        None => Ok(Some(sheet)),
+        None => Ok(Some(sheet.components().collect())),
     }
 }
 

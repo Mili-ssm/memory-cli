@@ -61,7 +61,7 @@ def world(root: Path, impl: str, tools: dw.Install) -> dw.World:
     (root / "fake").mkdir()
     fake = FakeClaude(root / "fake")
     fake.install()
-    env = dw.environment(root, tools, fake)
+    env = dw.environment(root, tools, fake) | dw.own_temp(root)
     env |= {
         "MEM_MEMORIES": str(store),
         "MEM_COUNT_TEMP_PROJECTS": "1",
