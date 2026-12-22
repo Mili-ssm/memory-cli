@@ -1,5 +1,5 @@
-"""Writes `cases.json`: what the functions of `memory_cli/corroborate/decide.py` (through `actions`) give for
-hand-picked and seeded random lessons, model answers and registries.
+"""Writes `cases.json`: what the functions of `memory_cli/corroborate/decide.py` (through `actions`) and the session
+command lines of `run.py` give for hand-picked and seeded random lessons, model answers and registries.
 
 `rust/mem-core/tests/corroborate_golden.rs` runs the Rust port over the same inputs and compares. Python 3.12 is the
 reference (CI's parity legs): `uv run --python 3.12 python rust/mem-core/tests/golden/corroborate/generate.py` from
@@ -20,7 +20,8 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO))
 
-from memory_cli.corroborate import decide
+from memory_cli.core import runner
+from memory_cli.corroborate import decide, run
 from memory_cli.memories import records
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.model import Memory
@@ -887,6 +888,27 @@ def state_after_cases() -> list[dict]:
     return out
 
 
+def session_cases() -> list:
+    """The command lines of the sessions: Claude's, and Codex's with the prompt it reads on stdin."""
+    out = []
+    for model, budget, brief in (("haiku", 0.5, "Read x.\nWrite y."), ("sonnet", 1 / 3, "é {0}")):
+        work, settings = Path("/w/run 1/propose"), Path("/w/run 1/settings.json")
+        limits = run.SessionLimits(model, budget)
+        spec = run.session_spec("claude", work, brief, settings, limits)
+        prompt = f"{brief}\n\n{run.CODEX_IO_ADDENDUM}"
+        out.append({
+            "brief": brief,
+            "model": model,
+            "budget": budget,
+            "work": str(work),
+            "settings": str(settings),
+            "claude": run.session_cmd("claude", work, brief, settings, limits),
+            "codex": runner.codex_command(spec, "codex", work, writes=True),
+            "codex_prompt": prompt,
+        })
+    return out
+
+
 def build() -> dict:
     return {
         "today": TODAY.isoformat(),
@@ -906,6 +928,7 @@ def build() -> dict:
         "bad_reword_answers": bad_reword_answers(),
         "same": same_cases(),
         "state_after": state_after_cases(),
+        "sessions": session_cases(),
     }
 
 

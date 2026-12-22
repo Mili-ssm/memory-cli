@@ -4,6 +4,8 @@
 //! The journal, the saved copies and `seen.json` are read and written as Python reads and writes them: each version
 //! undoes the runs of the other.
 
+pub mod applier;
+pub mod ask;
 pub mod journal;
 mod status;
 mod undo;

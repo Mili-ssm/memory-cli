@@ -10,12 +10,16 @@ use mem_core::corroborate::{
     reword_survivors, same_text, validate_check, validate_fill, validate_groups, validate_reword,
     validate_verdicts, verification_lines,
 };
+#[cfg(unix)]
+use mem_core::corroborate::{CODEX_IO_ADDENDUM, SessionLimits, session_spec};
 use mem_core::memories::{
     Attempts, KINDS, Memory, ORIGINS, REACHES, STATUSES, Scope, TRIAGES, WEIGHTS, attempt_count,
     claim_digest, fill_key,
 };
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_state};
+#[cfg(unix)]
+use mem_core::{headless, runner};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -533,5 +537,30 @@ fn the_state_after_a_rewording_is_pythons() {
         });
         assert_eq!(new.dumps(Mode::Ascii), text(&case["new"]), "state {i}");
         assert_eq!(giveup, strings(&case["giveup"]), "state {i}");
+    }
+}
+
+/// A POSIX golden: on Windows the folder of a permission rule and of `-C` is written otherwise.
+#[cfg(unix)]
+#[test]
+fn a_session_of_either_runner_has_the_command_line_of_python() {
+    let cases = list(&cases()["sessions"]);
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let brief = text(&case["brief"]);
+        let limits = SessionLimits {
+            model: text(&case["model"]),
+            max_budget: case["budget"].as_f64().expect("a number"),
+        };
+        let work = Path::new(text(&case["work"]));
+        let settings = Path::new(text(&case["settings"]));
+        let spec = session_spec("claude", work, brief, settings, limits);
+        assert_eq!(headless::command(&spec), strings(&case["claude"]));
+        let codex = runner::codex_command(&spec, "codex", work, true).expect("a codex model");
+        assert_eq!(codex, strings(&case["codex"]));
+        assert_eq!(
+            format!("{brief}\n\n{CODEX_IO_ADDENDUM}"),
+            text(&case["codex_prompt"])
+        );
     }
 }

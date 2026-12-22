@@ -5,14 +5,20 @@
 //! handles and each project's key come in as parameters.
 
 mod actions;
+mod apply;
 mod collect;
 mod fill;
 mod fingerprint;
 mod groups;
 mod reword;
+mod sessions;
 mod verdicts;
 
 pub use actions::{Action, ActionKind, actions};
+pub use apply::{
+    CaseArgs, REMEMBER_BODY, case_confirms, first_case, has_verdict, planned, refused_by_verdict,
+    remember_args, stable_key,
+};
 pub use collect::{Lesson, MAX_LESSONS, Project, ProjectMemories, collect, counted_projects};
 pub use fill::{
     CheckItem, FILL_CAP, FillRecord, Filled, check_lines, fill_candidates, fill_lines,
@@ -24,6 +30,7 @@ pub use reword::{
     Proposal, REWORD_ATTEMPTS, REWORD_CAP, Survivor, reword_blocks, reword_candidates, reword_key,
     reword_open, reword_outcome, reword_state_after, reword_survivors, same_text, validate_reword,
 };
+pub use sessions::{CODEX_IO_ADDENDUM, SessionLimits, Spend, session_spec};
 pub use verdicts::validate_verdicts;
 
 /// A lesson a session is asked about: its id in the pass and its record.

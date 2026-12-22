@@ -4,13 +4,14 @@
 use super::Step;
 use super::jobs::truncate_failure;
 use mem_core::platform::write_lock::run_retrying;
-use mem_core::platform::{executables, interrupt};
+use mem_core::platform::{capture, executables, interrupt};
 use mem_core::py::{self, PyError};
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
 pub(crate) struct Done {
@@ -105,6 +106,57 @@ impl Mem<'_> {
         check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
         done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
     }
+}
+
+/// What [`run_bounded`] runs a child with: the environment as it is, a working folder and a time limit.
+pub(crate) struct Bounded<'a> {
+    pub exe: &'a Path,
+    pub env: &'a HashMap<String, String>,
+    pub cwd: &'a Path,
+    pub timeout: Duration,
+    /// Hears the retries and a child that could not run.
+    pub note: &'a dyn Fn(&str),
+}
+
+/// `mem_child.run`: `mem ARGS` with `input` on its standard input, again while it exits busy on the write lock.
+/// `None` when it could not run, ran past its limit, or an interrupt is pending (which also kills a running one).
+pub(crate) fn run_bounded(child: &Bounded<'_>, args: &[&str], input: Option<&str>) -> Option<Done> {
+    let failed = |why: &str| (child.note)(&format!("mem could not run ({why})"));
+    let attempt = || {
+        if interrupt::requested().is_some() {
+            return None;
+        }
+        let Some(exe) = child.exe.to_str() else {
+            failed("OSError");
+            return None;
+        };
+        let cmd: Vec<String> = std::iter::once(exe)
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        match capture::run_captured(
+            &cmd,
+            child.cwd,
+            child.env,
+            input.map(str::as_bytes),
+            child.timeout,
+            &Instant::now,
+        ) {
+            Ok(done) if done.timed_out => failed("TimeoutExpired"),
+            Ok(done) => {
+                return Some(Done {
+                    code: done
+                        .code
+                        .unwrap_or_else(|| done.signal.map_or(-1, |signal| -signal)),
+                    stdout: text(&done.stdout),
+                    stderr: text(&done.stderr),
+                });
+            }
+            Err(_) => failed("OSError"),
+        }
+        None
+    };
+    run_retrying(attempt, |done| done.code, |line| (child.note)(line), sleep)
 }
 
 /// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
