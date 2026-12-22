@@ -3,7 +3,10 @@
 use super::{Digest, DigestState, Topics, Unhashable, heading_print, line_print};
 use crate::files::code_points;
 use crate::memories::{Memory, valid_short};
+use crate::py::json::Mode;
+use crate::py::json::value::PyValue;
 use crate::py::squash;
+use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
 
 /// Tries of one heading or one line before it is left alone.
@@ -62,6 +65,26 @@ pub fn line_key(m: &Memory, lessons: &[&Memory]) -> Result<String, Unhashable> {
 
 fn has_short(m: &Memory) -> bool {
     m.short.as_deref().is_some_and(valid_short)
+}
+
+/// The hash of the keys of every text asked for: what the count of failed sessions belongs to.
+///
+/// # Errors
+/// [`Unhashable`] for a lesson Python cannot fingerprint.
+pub fn asked_print(works: &[Work<'_>]) -> Result<String, Unhashable> {
+    let mut keys = Vec::new();
+    for w in works {
+        if w.heading == Heading::Write {
+            keys.push(heading_key(&w.topic, &w.lessons)?);
+        }
+        for m in &w.write {
+            keys.push(line_key(m, &w.lessons)?);
+        }
+    }
+    keys.sort_by(|a, b| code_points(a).cmp(code_points(b)));
+    let list = PyValue::List(keys.into_iter().map(PyValue::Str).collect());
+    let text = list.dumps(Mode::AsciiSurrogateEscape);
+    Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
 }
 
 /// `pruned`: the digest and the state without what no longer applies: topics that are not in `topics`, lines of

@@ -17,9 +17,9 @@ pub use choose::{Choice, choose};
 pub(crate) use choose::{OVER, eligible};
 pub use digest::{
     Counts, Digest, DigestFormatError, DigestPair, DigestState, Heading, Proposal, Proposals,
-    Ruled, Topics, Unhashable, Verdict, Verdicts, Work, blocks, decide, heading_key, heading_print,
-    heading_problem, line_key, line_print, line_problem, pairs, pruned, read_digest, topics_of,
-    validate, verdicts_of, work, write_digest,
+    Ruled, Topics, Unhashable, Verdict, Verdicts, Work, asked_print, blocks, decide, heading_key,
+    heading_print, heading_problem, line_key, line_print, line_problem, pair_text, pairs, pruned,
+    read_digest, topics_of, validate, verdicts_of, work, write_digest,
 };
 pub use print::{Parts, failed_after_load, more_lines, parts};
 pub use start::{Start, Stats, start};

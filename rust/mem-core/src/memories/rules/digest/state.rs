@@ -62,6 +62,27 @@ impl DigestState {
         ])
     }
 
+    /// The count of failed sessions belongs to one set of texts: another `fingerprint` starts it again. Gives the
+    /// count.
+    pub fn failures_of(&mut self, fingerprint: &str) -> i128 {
+        if self.fingerprint != PyValue::Str(fingerprint.to_owned()) {
+            self.failures = 0;
+        }
+        self.failures
+    }
+
+    /// One more session run that gave nothing for the texts of `fingerprint`.
+    pub fn count_failure(&mut self, fingerprint: &str) {
+        self.failures = self.failures.saturating_add(1);
+        self.fingerprint = PyValue::Str(fingerprint.to_owned());
+    }
+
+    /// The sessions answered: no failure is counted.
+    pub fn clear_failures(&mut self) {
+        self.failures = 0;
+        self.fingerprint = PyValue::Null;
+    }
+
     pub(super) fn tries_of(&self, key: &str) -> i128 {
         self.tries
             .iter()
@@ -74,5 +95,24 @@ impl DigestState {
             Some((_, n)) => *n = n.saturating_add(1),
             None => self.tries.push((key, 1)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DigestState, PyValue};
+
+    #[test]
+    fn failures_count_for_one_set_of_texts() {
+        let mut state = DigestState::from_value(&PyValue::Null);
+        assert_eq!(state.failures_of("a"), 0);
+        state.count_failure("a");
+        state.count_failure("a");
+        assert_eq!(state.failures_of("a"), 2);
+        assert_eq!(state.failures_of("b"), 0, "other texts start again");
+        state.count_failure("b");
+        assert_eq!(state.failures_of("b"), 1);
+        state.clear_failures();
+        assert_eq!(state, DigestState::from_value(&PyValue::Null));
     }
 }
