@@ -441,8 +441,11 @@ def test_an_interrupt_saves_nothing_more(tmp_path: Path, tools: dw.Install) -> N
 
 
 @pytest.mark.skipif(WINDOWS, reason="POSIX signals")
-@pytest.mark.parametrize("command", ["auto", "sweep"])
-@pytest.mark.parametrize("order", [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"])
+@pytest.mark.parametrize(
+    ("order", "command"),
+    [(order, command) for command in ("auto", "sweep") for order in (("py", "rs"), ("rs", "py"))],
+    ids=["py-then-rs", "rs-then-py", "py-then-rs-sweep", "rs-then-py-sweep"],
+)
 def test_one_version_goes_on_after_the_other_was_killed_between_two_windows(
     tmp_path: Path, tools: dw.Install, order: tuple[str, str], command: str
 ) -> None:
