@@ -4,6 +4,7 @@ calls are compared. `rust/mem/tests/corroborate_reword.rs` covers the entry `aut
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import signal
@@ -14,7 +15,6 @@ from memory_cli.core import jobs
 from memory_cli.core.platform import locks
 from memory_cli.memories import records
 from parity import driver_world as dw
-from parity.test_corroborate_fill_cli import unhashed, write
 from support.executables import WINDOWS
 from support.fakes.claude import FakeClaude
 
@@ -42,6 +42,11 @@ IDS = ("g:output", "p1:narrow", "p2:quote")
 @pytest.fixture(scope="module")
 def tools(tmp_path_factory: pytest.TempPathFactory) -> dw.Install:
     return dw.install(tmp_path_factory.mktemp("reword-install"), (ENTRY,))
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def lesson(claim: str, *, failed: int = 2, extra: str = "") -> str:
@@ -108,15 +113,25 @@ def rootless(w: dw.World, state: dict) -> dict:
 
 
 def unnamed(w: dw.World, state: dict) -> dict:
-    """`unhashed` for each entry, also those of two run folders that read as one name. Sorted by what they hold
-    after the masking: before it, the order follows hashes of the world's folder."""
+    """The state tree with what differs by construction made equal: a saved copy is named by a hash of its file's
+    path, a journal row holds the hash of a curation log (whose lines are timed) and a second run folder is numbered
+    only when both start within one second. Entries of one name are sorted by what they hold after that."""
+    names = {
+        hashlib.sha1(str(p).encode()).hexdigest()[:16]: p.relative_to(w.root).as_posix()
+        for p in w.root.rglob("*.md")
+    }
     found: dict[str, list] = {}
     for key, value in state.items():
-        for each in value if isinstance(value, list) else [value]:
-            name, shown = unhashed(w, {key: each}).popitem()
-            # a second run folder is numbered only when both start within one second
-            name = re.sub(r"<RUN>-\d+-reword", "<RUN>-reword", name)
-            found.setdefault(name, []).append(shown)
+        name = re.sub(r"<RUN>-\d+-reword", "<RUN>-reword", key)
+        head, _, last = name.rpartition("/")
+        if head.endswith("before"):
+            name = f"{head}/{names.get(last, last)}"
+        for kind, mode, content in value if isinstance(value, list) else [value]:
+            shown = content
+            if last == "journal.jsonl":
+                row = r'(\.curation-log", "created": \w+, "hash": )"\w+"'
+                shown = re.sub(row, r"\1<log>", content)
+            found.setdefault(name, []).append((kind, mode, shown))
     return {name: sorted(entries, key=repr) for name, entries in found.items()}
 
 
