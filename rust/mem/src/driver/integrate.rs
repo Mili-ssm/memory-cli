@@ -16,6 +16,7 @@ mod self_check;
 mod status;
 mod undo;
 
+use crate::driver::Step;
 use crate::driver::env::{self, Package};
 use crate::driver::mem_child::Mem;
 use crate::driver::refuse;
@@ -60,6 +61,30 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         return Some(2);
     };
     Some(dispatch(&given, &store, env))
+}
+
+pub(crate) use run::Finished;
+
+/// One run for `mem-auto`, which holds the run lock: any failure ends it.
+///
+/// # Errors
+/// What keeps the run from starting, and `KeyboardInterrupt`.
+pub(crate) fn run_locked(store: &Path, env: &Env, claude: &str, budget: f64) -> Step<Finished> {
+    let data = state_of(env)
+        .map_err(|()| mem_core::py::PyError::new("RuntimeError", "no state folder"))?;
+    let folder = |name: &str| {
+        store_dir(&data, name, store)
+            .map_err(|why| mem_core::py::PyError::new("OSError", format!("{why:?}")))
+    };
+    let places = Places {
+        store,
+        folder: folder("integrate")?,
+        auto: folder("auto")?,
+    };
+    let child = Child::of(env, store).ok_or_else(|| {
+        mem_core::py::PyError::new("OSError", "cannot find the mem binary beside this one")
+    })?;
+    run::finished(&places, &child, claude, budget)
 }
 
 /// The store the call is about, or `None` (the refusal printed) when there is none.

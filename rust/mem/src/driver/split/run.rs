@@ -7,7 +7,7 @@ use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::Done;
 use crate::driver::{Step, os};
 use mem_core::headless::Parsed;
-use mem_core::platform::files;
+use mem_core::platform::{files, interrupt};
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
 use mem_core::split_auto::{
@@ -96,6 +96,8 @@ impl<'a> Run<'a> {
         let mut full = vec!["synthesis", "split"];
         full.extend_from_slice(args);
         let found = (self.mem_call)(&full)?;
+        // a killed child is no answer: nothing may be decided from it
+        interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
         self.log(&format!(
             "mem synthesis split {}: exit {} {}",
             args.first().copied().unwrap_or_default(),

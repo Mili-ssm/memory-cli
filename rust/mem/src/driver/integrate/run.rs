@@ -98,6 +98,8 @@ struct Run<'a> {
     budget: f64,
     tallies: Vec<Tally>,
     spend_halted: bool,
+    /// Any failure ends the run (`mem-auto`).
+    stop_on_failure: bool,
     /// An intent could not be settled: no further candidate may be applied.
     unresolved: bool,
 }
@@ -479,6 +481,7 @@ impl Run<'_> {
             self.integrate_synthesis(index, cand)?;
             if self.spend_halted
                 || self.unresolved
+                || (self.stop_on_failure && !self.job.record.failures.is_empty())
                 || self
                     .job
                     .record
@@ -704,11 +707,46 @@ pub(super) fn command(places: &Places, env: &Env, given: &cli::Args) -> i32 {
     code
 }
 
+/// What a run that `mem-auto` started did.
+pub(crate) struct Finished {
+    pub run_id: String,
+    pub cost: f64,
+    pub failures: Vec<String>,
+    /// Each committed group with the handles it changed.
+    pub groups: Vec<(String, Vec<String>)>,
+    /// A spend or an unsettled intent stopped it.
+    pub halted: bool,
+}
+
+/// `run_locked(..., stop_on_failure=True)` for a caller that holds the run lock and installed the interrupt handlers.
+pub(super) fn finished(
+    places: &Places,
+    child: &Child,
+    claude: &str,
+    budget: f64,
+) -> Step<Finished> {
+    let mem = child.mem(places.store);
+    let call = |args: &[&str]| mem.call(args);
+    let run = start(places, child, &mem, &call, claude, (budget, true))?;
+    let record = &run.job.record;
+    Ok(Finished {
+        run_id: record.run_id.clone(),
+        cost: record.cost_usd(),
+        failures: record.failures.clone(),
+        groups: record
+            .groups
+            .iter()
+            .map(|group| (group.group_id.clone(), group.handles.clone()))
+            .collect(),
+        halted: run.spend_halted || run.unresolved,
+    })
+}
+
 /// `run_locked` and the report, for a caller that holds the lock.
 fn locked(places: &Places, child: &Child, claude: &str, budget: f64) -> i32 {
     let mem = child.mem(places.store);
     let call = |args: &[&str]| mem.call(args);
-    let outcome = start(places, child, &mem, &call, claude, budget);
+    let outcome = start(places, child, &mem, &call, claude, (budget, false));
     if let Some(signal) = interrupt::requested() {
         text_mode::write_stderr(&format!(
             "{NAME}: interrupted by {}\n",
@@ -731,7 +769,7 @@ fn start<'a>(
     mem: &'a Mem<'a>,
     call: &'a dyn Fn(&[&str]) -> Step<crate::driver::mem_child::Done>,
     claude: &'a str,
-    budget: f64,
+    (budget, stop_on_failure): (f64, bool),
 ) -> Step<Run<'a>> {
     let run_id = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
     let record = RunRecord::new(&run_id, &jobs::clock("%Y-%m-%dT%H:%M:%S%z")?);
@@ -751,6 +789,7 @@ fn start<'a>(
         budget,
         tallies: Vec::new(),
         spend_halted: false,
+        stop_on_failure,
         unresolved: false,
     };
     files::private_dir(&root).map_err(os(&root))?;

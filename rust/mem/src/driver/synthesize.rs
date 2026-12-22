@@ -16,6 +16,7 @@
 
 mod backfill;
 mod cli;
+pub(crate) mod for_auto;
 mod guard;
 mod lean;
 mod pipeline;

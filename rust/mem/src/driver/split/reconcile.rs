@@ -3,6 +3,7 @@
 use super::run::Run;
 use crate::driver::jobs::truncate_failure;
 use crate::driver::{Step, os};
+use mem_core::platform::interrupt;
 use mem_core::py::{self, PyError};
 use mem_core::split_auto::{INTENT_FILE, Receipt, read_intent, receipt_state, status_pending};
 
@@ -40,7 +41,9 @@ pub(super) fn reconcile(run: &mut Run) -> Step<bool> {
     let group = intent.group;
     let state = match settled_state(run, &group) {
         Ok(state) => state,
-        Err(error) if error.name == "KeyboardInterrupt" => return Err(error),
+        Err(error) if error.name == "KeyboardInterrupt" || interrupt::requested().is_some() => {
+            return Err(error);
+        }
         Err(error) => {
             let text = format!("split intent {group} not reconciled: {}", error.message);
             run.fail(&text.chars().take(FAILURE_LINE).collect::<String>())?;

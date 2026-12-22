@@ -51,6 +51,8 @@ struct World {
     apply: Apply,
     pending: bool,
     recover: i32,
+    /// `--recover` completes the apply of the intent: the receipt appears with it.
+    recover_commits: bool,
     calls: RefCell<Vec<Vec<String>>>,
     sessions: RefCell<Vec<Vec<String>>>,
     says: RefCell<VecDeque<Say>>,
@@ -76,6 +78,7 @@ impl World {
             apply: Apply::Commits,
             pending: false,
             recover: 0,
+            recover_commits: false,
             calls: RefCell::default(),
             sessions: RefCell::default(),
             says: RefCell::default(),
@@ -147,7 +150,16 @@ impl World {
             }
             Some("--preview") => done(self.preview, String::new()),
             Some("--status") => done(0, format!("{{\"pending\": {}}}", self.pending)),
-            Some("--recover") => done(self.recover, String::new()),
+            Some("--recover") => {
+                assert!(
+                    self.sessions.borrow().is_empty(),
+                    "a session before --recover"
+                );
+                if self.recover_commits {
+                    self.receipt(GROUP, "applied");
+                }
+                done(self.recover, String::new())
+            }
             Some("--apply") => {
                 let group = args[5];
                 if self.apply != Apply::Fails {
@@ -394,6 +406,20 @@ fn an_intent_that_committed_nothing_is_dropped_before_a_new_split() {
         assert_eq!(world.called("--apply"), 1);
         assert!(!world.intent().exists());
     }
+}
+
+#[test]
+fn a_pending_journal_is_recovered_before_the_receipt_decides() {
+    let mut world = World::new();
+    world.pending = true;
+    world.recover_commits = true;
+    world.leave_intent();
+    // no receipt until `--recover` writes it: a receipt read before would drop the intent and split again
+    let result = world.run(&[]);
+    assert_eq!(result.group.as_deref(), Some(GROUP));
+    assert_eq!(result.failures, Vec::<String>::new());
+    assert_eq!(world.called("--apply"), 0);
+    assert!(world.sessions.borrow().is_empty() && !world.intent().exists());
 }
 
 #[test]
