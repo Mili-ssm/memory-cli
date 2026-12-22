@@ -358,6 +358,30 @@ class Signalled(NamedTuple):
     session_gone: bool
 
 
+def kill_tree_midway(world: World, args: tuple[str, ...], session_pid: Callable[[], int]) -> None:
+    """Runs `args` in `world`'s version and, once a session is running, kills the driver with its whole tree (what a
+    hook's cleanup does, `taskkill /T /F` on Windows)."""
+    driver = subprocess.Popen(
+        [*world.command, *args],
+        env={**world.env, **({"MEM_IMPL": "python"} if world.impl == "py" else {})},
+        cwd=world.root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=not WINDOWS,
+    )
+    session = 0
+    try:
+        wait_for(session_pid, "the session to start")
+        session = session_pid()
+    finally:
+        process_mode._kill_tree(driver)  # pyright: ignore[reportPrivateUsage]
+        driver.wait(timeout=BOUND)
+    if (
+        not WINDOWS and session and alive(session)
+    ):  # a session in a group of its own outlives the driver
+        os.kill(session, signal.SIGKILL)
+
+
 def signal_run(
     world: World, args: tuple[str, ...], sig: int, session_pid: Callable[[], int]
 ) -> tuple[Signalled, Callable[[], str]]:

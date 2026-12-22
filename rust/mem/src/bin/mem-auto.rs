@@ -1,4 +1,4 @@
-//! `mem-auto`: the automatic curation run. Not routed yet: `driver::auto` answers it natively; `MEM_IMPL=python` and
+//! `mem-auto`: the automatic curation run. `driver::auto` answers it natively; `MEM_IMPL=python` and
 //! an environment that is no text go to the Python entry before anything is written (`driver::defer_to_python`).
 
 fn main() {

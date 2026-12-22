@@ -226,6 +226,36 @@ def test_a_retry_only_run_runs_the_marked_phase_and_keeps_the_window(tmp_path, t
     assert len(rs.fake.calls) == 1
 
 
+def test_a_synthesis_session_without_a_cost_stops_the_run_before_integration(tmp_path, tools):
+    _, rs = compare(tmp_path, tools, (CURATOR, {"exit": 1}), setup=due_topic)
+    found = status(rs)
+    assert found["state"] == "failed" and found["retry"] == ["integrate", "split"], found
+    assert len(rs.fake.calls) == 2
+
+
+def split_marked(world: irw.World) -> None:
+    write_status(state="failed", finished=time.time(), window=time.time(), retry=["split"])(world)
+
+
+def held_long_ago(world: irw.World) -> None:
+    """A held mark whose count window is old, so the records since it start a full run."""
+    write_status(state="failed", finished=1.0, window=1.0, retry=["integrate"], retry_held=True)(
+        world
+    )
+
+
+@pytest.mark.parametrize(
+    ("setup", "threshold", "sessions"),
+    [(split_marked, "1000", 0), (held_long_ago, "3", 2)],
+    ids=["split-mark-runs-split-alone", "a-full-run-clears-the-hold"],
+)
+def test_the_marks_an_earlier_run_left(tmp_path, tools, setup, threshold, sessions):
+    _, rs = compare(tmp_path, tools, (CURATOR, NONE), setup=setup, threshold=threshold)
+    found = status(rs)
+    assert found["state"] == "ok" and found["retry"] == [] and found["retry_held"] is False, found
+    assert len(rs.fake.calls) == sessions
+
+
 def test_a_run_finds_the_lock_busy_and_leaves(tmp_path, tools):
     held = []
 
@@ -366,6 +396,28 @@ def test_a_run_killed_in_a_phase_is_finished_by_the_other_version(tmp_path, tool
         assert len(world.fake.calls) == 3, "the retry runs the marked phase alone"
         ends.append((world, out))
     same(ends[0][0], ends[1][0], (ends[0][1], ends[1][1]))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"]
+)
+def test_a_run_killed_with_its_tree_by_one_version_is_finished_by_the_other(
+    tmp_path, tools, first, second
+):
+    """No lock outlives a killed tree: the next run takes the run lock and runs the marked phase."""
+    world = make(tmp_path / "cross", first, tools)
+    pid_file = world.root / "session.pid"
+    world.fake.plan(CURATOR, hanging(pid_file))
+    dw.kill_tree_midway(world, (*run_args(world), "--store", str(world.store)), pid_in(pid_file))
+    assert status(world)["state"] == "running" and status(world)["retry"] == ["integrate"]
+    world.fake.count_file.unlink(missing_ok=True)
+    world.fake.plan(NONE)
+    world.impl = second
+    out = world.start(*run_args(world))
+    assert out.code == 0 and status(world)["state"] == "ok" and status(world)["retry"] == [], (
+        out,
+        status(world),
+    )
 
 
 # -- the split phase ---------------------------------------------------------------------------------------------

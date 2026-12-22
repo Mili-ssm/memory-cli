@@ -286,6 +286,41 @@ def test_a_run_python_recorded_is_undone_by_rust_and_the_rest_by_python(
     assert "undone: 1" in pair.rs_out.out and "remaining: 0" in pair.rs_out.out
 
 
+def test_a_run_rust_integrated_is_undone_by_python(tmp_path: Path, tools: dw.Install) -> None:
+    def undo(world: World) -> dw.Outcome:
+        assert "n-new" in world.done_list()
+        (run_id,) = (path.name for path in world.folder.iterdir() if path.is_dir())
+        return world.python_start("--undo", run_id)
+
+    pair = compare(tmp_path, tools, "run", **run_with(lambda w: w.fake.plan(
+        {"result": w.rows("n-new")}, {"result": w.rows("n-new")}
+    ), after=undo), mixed=True)  # fmt: skip
+    assert "undone: 1" in pair.rs_out.out and "remaining: 0" in pair.rs_out.out
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"]
+)
+def test_a_run_killed_with_its_tree_by_one_version_does_not_stop_the_next_run_of_the_other(
+    tmp_path: Path, tools: dw.Install, first: str, second: str
+) -> None:
+    """No lock outlives a killed tree: the next run takes the run lock and integrates the note."""
+    world = iw.make(tmp_path / "cross", first, tools)
+    pid_file = world.root / "session.pid"
+    hang = f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); import time; time.sleep(60)"
+    world.fake.plan({"py": hang})
+
+    def session_pid() -> int:
+        return int(pid_file.read_text(encoding="utf-8") or 0) if pid_file.exists() else 0
+
+    dw.kill_tree_midway(world, ("run", "--store", str(world.store), *world.claude()), session_pid)
+    world.fake.count_file.unlink(missing_ok=True)
+    row = world.rows("n-new")
+    world.fake.plan({"result": row}, {"result": row})
+    final = resume_with(world, second)
+    assert final.code == 0 and "n-new" in world.done_list(), final
+
+
 @pytest.mark.parametrize(
     "argv",
     [
