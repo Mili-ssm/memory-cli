@@ -1,4 +1,4 @@
-//! `mem-corroborate`: the pass that matches lessons by meaning. Not routed yet: `undo`, `status` and `ack` run natively
+//! `mem-corroborate`: the pass that matches lessons by meaning. Not routed yet: `run`, `undo`, `status` and `ack` run natively
 //! (`driver::corroborate`), the other commands are refused as not ported; `MEM_IMPL=python` goes to the Python entry
 //! before anything is written (`driver::defer_to_python`).
 

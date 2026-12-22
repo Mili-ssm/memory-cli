@@ -1,5 +1,5 @@
 //! `mem-corroborate` (`entry/corroborate.py`, `corroborate/state.py`): the journal of a run, `undo`, `status` and
-//! `ack`. `run`, `auto`, `fill`, `reword`, `digest` and `--self-check` are not ported and are refused.
+//! `ack` and `run`. `auto`, `fill`, `reword`, `digest` and `--self-check` are not ported and are refused.
 //!
 //! The journal, the saved copies and `seen.json` are read and written as Python reads and writes them: each version
 //! undoes the runs of the other.
@@ -7,8 +7,12 @@
 pub mod applier;
 pub mod ask;
 pub mod journal;
+mod briefs;
+mod judge;
+mod run;
 mod status;
 mod undo;
+mod world;
 
 use crate::driver::{EXIT_USAGE, refuse};
 use crate::protocol::{self, Preflight};
@@ -19,7 +23,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 const NAME: &str = "mem-corroborate";
-const NOT_PORTED: [&str; 5] = ["run", "auto", "fill", "reword", "digest"];
+const NOT_PORTED: [&str; 4] = ["auto", "fill", "reword", "digest"];
 
 /// `entry/corroborate.py::main` for the argv `args`: the exit code, or `None` when Python must answer
 /// (`MEM_IMPL=python`, or a protocol the preflight defers).
@@ -41,6 +45,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
+    Run(Box<run::Options>),
     Undo(OsString),
     Status,
     Ack,
@@ -71,6 +76,7 @@ fn command() -> clap::Command {
                 .action(ArgAction::SetTrue)
                 .help("not ported to Rust yet"),
         )
+        .subcommand(run_command())
         .subcommand(
             clap::Command::new("undo")
                 .about("put back the files a run changed")
@@ -83,6 +89,38 @@ fn command() -> clap::Command {
         .subcommand(clap::Command::new("status").about("the last run"))
         .subcommand(clap::Command::new("ack").about("clear the failure line"))
         .subcommands(unported)
+}
+
+fn run_command() -> clap::Command {
+    let text = |name: &'static str| Arg::new(name).long(name).allow_hyphen_values(true);
+    let path = |name: &'static str| text(name).value_parser(clap::value_parser!(OsString));
+    clap::Command::new("run")
+        .about("match the lessons by meaning and apply the verified groups")
+        .infer_long_args(true)
+        .arg(text("claude"))
+        .arg(text("runner").value_parser(["claude", "codex"]))
+        .arg(text("budget").help("USD per session (default 0.25)"))
+        .arg(
+            Arg::new("dry_run")
+                .long("dry-run")
+                .action(ArgAction::SetTrue)
+                .help("run both sessions; write the plan to --out and change nothing else"),
+        )
+        .arg(path("out").help("with --dry-run: the file for the proposal, the verdicts and the planned actions"))
+        .arg(path("groups").help("apply a reviewed file in the model's format; starts no model session"))
+}
+
+fn run_options(given: &clap::ArgMatches) -> run::Options {
+    let text = |name: &str| given.get_one::<String>(name).cloned();
+    let path = |name: &str| given.get_one::<OsString>(name).cloned();
+    run::Options {
+        claude: text("claude"),
+        runner: text("runner"),
+        budget: text("budget"),
+        groups: path("groups"),
+        dry_run: given.get_flag("dry_run"),
+        out: path("out"),
+    }
 }
 
 /// What the argv asks for; help and usage errors are the exit code of the call.
@@ -100,6 +138,7 @@ fn parse(args: &[OsString]) -> Result<Call, i32> {
         return Ok(Call::NotPorted("--self-check".to_owned()));
     }
     match found.subcommand() {
+        Some(("run", given)) => Ok(Call::Run(Box::new(run_options(given)))),
         Some(("status", _)) => Ok(Call::Status),
         Some(("ack", _)) => Ok(Call::Ack),
         Some(("undo", given)) => given
@@ -119,6 +158,7 @@ fn dispatch(call: &Call, env: &Env) -> i32 {
         return refuse(NAME, "no state folder");
     };
     match call {
+        Call::Run(options) => run::command(folder, options, env),
         Call::Undo(stamp) => undo::command(&folder, stamp),
         Call::Status => status::show(&folder),
         Call::Ack => status::ack(&folder),
@@ -145,7 +185,16 @@ mod tests {
         assert_eq!(parse(&argv(&["undo", "r1"])), Ok(Call::Undo("r1".into())));
         assert_eq!(parse(&argv(&["status"])), Ok(Call::Status));
         assert_eq!(parse(&argv(&["ack"])), Ok(Call::Ack));
-        for name in ["run", "auto", "fill", "reword", "digest"] {
+        let options = super::run::Options {
+            dry_run: true,
+            out: Some("f".into()),
+            ..super::run::Options::default()
+        };
+        assert_eq!(
+            parse(&argv(&["run", "--dry-run", "--out", "f"])),
+            Ok(Call::Run(Box::new(options)))
+        );
+        for name in ["auto", "fill", "reword", "digest"] {
             assert_eq!(
                 parse(&argv(&[name, "--dry-run", "--out", "f", "--help"])),
                 Ok(Call::NotPorted(name.to_owned()))

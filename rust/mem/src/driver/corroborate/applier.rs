@@ -400,7 +400,7 @@ impl<'a> Applier<'a> {
         false
     }
 
-    fn fail(&mut self) -> bool {
+    pub(super) fn fail(&mut self) -> bool {
         self.counts.failed_actions += 1;
         false
     }

@@ -10,6 +10,7 @@ mod collect;
 mod fill;
 mod fingerprint;
 mod groups;
+mod pass;
 mod reword;
 mod sessions;
 mod verdicts;
@@ -26,6 +27,10 @@ pub use fill::{
 };
 pub use fingerprint::{fingerprint, lesson_fingerprint, lesson_lines};
 pub use groups::{Group, MAX_GROUPS, validate_groups, verification_lines};
+pub use pass::{
+    Ending, Judged, Line, MAX_RETRIES, Pairs, count_judgement, marks_after, next_state, plan_report,
+    refused_marks, skip_reason, without_refused,
+};
 pub use reword::{
     Proposal, REWORD_ATTEMPTS, REWORD_CAP, Survivor, reword_blocks, reword_candidates, reword_key,
     reword_open, reword_outcome, reword_state_after, reword_survivors, same_text, validate_reword,

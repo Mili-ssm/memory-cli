@@ -2,13 +2,12 @@
 //! the session itself.
 
 use crate::driver::mem_child::Mem;
-use crate::driver::paths::permission_rule;
+use crate::driver::paths::{global_memories, permission_rule};
 use crate::driver::session::type_name;
 use crate::driver::{Step, os, session};
-use mem_core::config::{self, Env, STORE_MARKER};
-use mem_core::files::{is_file, resolve};
+use mem_core::config::Env;
+use mem_core::files::resolve;
 use mem_core::headless::{self, Parsed, Session};
-use mem_core::memories::GLOBAL_DIR;
 use mem_core::py::{self, PyError};
 use mem_core::synthesize::summary::{Session as Kept, Summary, summary};
 use serde_json::Value;
@@ -245,34 +244,6 @@ pub(super) fn brief(name: &str, skill: Option<&Path>, given: &[(&str, &str)]) ->
             shown.join(", ")
         ),
     ))
-}
-
-/// `locations.global_memories_root`: the folder of global memories, as the background commands see it.
-fn global_memories(env: &Env) -> Option<PathBuf> {
-    let configured = || {
-        let file = config::config_dir(env)?.join("memories");
-        let text = String::from_utf8(std::fs::read(file).ok()?).ok()?;
-        py::splitlines(&text)
-            .into_iter()
-            .map(py::strip)
-            .find(|line| !line.is_empty())
-            .map(str::to_owned)
-    };
-    if let Some(named) = env
-        .get("MEM_MEMORIES")
-        .map(str::to_owned)
-        .or_else(configured)
-    {
-        if named == "~" || named.starts_with("~/") {
-            return match env.get("HOME") {
-                Some(home) => Some(Path::new(home).join(named.get(2..).unwrap_or_default())),
-                None => config::expand_user(&named, env).ok(),
-            };
-        }
-        return Some(PathBuf::from(named));
-    }
-    let store = config::resolve_store(None, env).ok().flatten()?;
-    (store.is_dir() && is_file(&store.join(STORE_MARKER))).then(|| store.join(GLOBAL_DIR))
 }
 
 /// `session_roots`: the folders a background session may read: the store, the global memories folder when it lies

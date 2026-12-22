@@ -3,6 +3,7 @@
 //! Reading is lenient: a bad optional value reads as absent, and a file that cannot be read or lacks a required
 //! field becomes a record with `error` set, never a failure of the load. Writing is `write` (`update`, `log_before`).
 
+pub mod background;
 mod command;
 mod confirm;
 mod curate;
