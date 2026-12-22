@@ -209,6 +209,11 @@ pub(super) fn window(args: &Args, env: &Env, vars: HashMap<String, String>) -> O
         project.to_string_lossy().into_owned(),
     );
     let today = local_time(crate::driver::jobs::now(), "%Y-%m-%d")?;
+    let found = context::capture_project(&env_of(&named), &project, &today);
+    if matches!(found, Ok(context::Project::Unreachable)) {
+        let why = "the project's linked memory folder cannot be reached".to_owned();
+        return Some(Ran::refused(args, EXIT_FAILED, why));
+    }
     let (places, recorded) = context::gather(&env_of(&named), &project, &today).ok()?;
     let trial = Trial {
         args,

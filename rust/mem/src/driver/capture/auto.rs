@@ -112,18 +112,21 @@ pub(super) fn log_unusable(data: &Path, trigger: &str, reason: &str) {
     let _ = jobs::append_json_line(&state::capture_dir(data), &line);
 }
 
-/// The project of a session that worked in `cwd`, with everything a window will read of it; `None` when this port
-/// cannot read it as Python does.
-pub(super) fn project_of(host: &Host, cwd: &Path) -> Option<Project> {
-    let found = context::capture_project(host.env, cwd).ok()?;
+/// The project of a session that worked in `cwd`, with everything a window will read of it.
+///
+/// # Errors
+/// Why this port cannot read it.
+pub(super) fn project_of(host: &Host, cwd: &Path) -> Result<Project, String> {
+    let today = local_time(jobs::now(), "%Y-%m-%d").ok_or("a clock out of range")?;
+    let found = context::capture_project(host.env, cwd, &today).map_err(|why| why.0)?;
     if let Project::Ready(project) = &found {
         let mut vars = host.vars.clone();
-        vars.insert("MEM_PROJECT".to_owned(), project.to_str()?.to_owned());
+        let name = project.to_str().ok_or("a project path that is not UTF-8")?;
+        vars.insert("MEM_PROJECT".to_owned(), name.to_owned());
         let env = Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        let today = local_time(jobs::now(), "%Y-%m-%d")?;
-        context::gather(&env, project, &today).ok()?;
+        context::gather(&env, project, &today).map_err(|why| why.0)?;
     }
-    Some(found)
+    Ok(found)
 }
 
 /// `auto` from a hook: the exit code, or `None` when Python must answer (nothing is written).
@@ -136,7 +139,7 @@ pub(super) fn hook(host: &Host, trigger: &str, input: &[u8]) -> Option<i32> {
     let request = Request {
         trigger,
         transcript: &transcript,
-        project: project_of(host, &cwd)?,
+        project: project_of(host, &cwd).ok()?,
         lock_wait: rules::LOCK_WAIT_SECONDS,
     };
     interrupt::install();

@@ -27,8 +27,6 @@ use std::io::{IsTerminal as _, Read as _};
 const NAME: &str = "mem-capture";
 /// The plugin option that lets a hook capture.
 const OPTION: &str = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE";
-/// A hook payload is a small JSON object; what goes past this is not one.
-const MAX_INPUT: u64 = 1 << 20;
 
 /// `entry/capture.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
@@ -85,17 +83,11 @@ fn background(hook: &cli::Hook, args: &[OsString], env: &Env) -> Option<i32> {
     })
 }
 
-/// The hook's standard input, bounded; empty for a terminal or an input that cannot be read.
+/// The hook's standard input, whole as Python's `json.load` reads it; empty for a terminal or an input that cannot be read.
 fn read_input() -> Vec<u8> {
     let mut bytes = Vec::new();
     let stdin = std::io::stdin();
-    if !stdin.is_terminal()
-        && stdin
-            .lock()
-            .take(MAX_INPUT)
-            .read_to_end(&mut bytes)
-            .is_err()
-    {
+    if !stdin.is_terminal() && stdin.lock().read_to_end(&mut bytes).is_err() {
         bytes.clear();
     }
     bytes

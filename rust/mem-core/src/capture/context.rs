@@ -40,10 +40,11 @@ impl Places {
 /// caller's, with `MEM_PROJECT` naming the project.
 ///
 /// # Errors
-/// [`Unsupported`] for what this port leaves to Python: a project Python resolves with a write, a broken
-/// `workspace.toml`, a path that is no text, no home folder.
+/// [`Unsupported`] for what this port cannot read: a linked project that cannot be reached, a store link or a remote
+/// URL it does not read as Python does, a path that is no text, no home folder. The registry writes Python makes
+/// while it resolves are made here.
 pub fn gather(env: &Env, project: &Path, today: &str) -> Result<(Places, Recorded), Unsupported> {
-    let folders = Folders::new(env, sandbox::active(env))?;
+    let folders = Folders::for_capture(env, sandbox::active(env), today)?;
     let store = resolve_store(None, env)
         .ok()
         .flatten()
@@ -91,8 +92,8 @@ pub enum Project {
 ///
 /// # Errors
 /// [`Unsupported`] for what this port leaves to Python.
-pub fn capture_project(env: &Env, cwd: &Path) -> Result<Project, Unsupported> {
-    let folders = Folders::new(env, sandbox::active(env))?;
+pub fn capture_project(env: &Env, cwd: &Path, today: &str) -> Result<Project, Unsupported> {
+    let folders = Folders::for_capture(env, sandbox::active(env), today)?;
     let Some(project) = folders.project_root(&resolve(cwd), None)? else {
         return Ok(Project::NoMemoryFolder);
     };

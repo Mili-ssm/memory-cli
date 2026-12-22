@@ -462,3 +462,125 @@ def test_the_binary_is_the_one_that_answered(tmp_path: Path, tools: dw.Install) 
     world = build(tmp_path, "rs", tools)
     assert run(world, "ack").code == 0
     assert world.command == [str(tools.binary(ENTRY))] and not world.python_drivers
+
+
+def git(folder: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("command", ["auto", "sweep"])
+def test_a_broken_workspace_file_loads_no_parents_and_captures(
+    tmp_path: Path, tools: dw.Install, command: str
+) -> None:
+    def scenario(world: World) -> list:
+        world.env["HOME"] = str(world.root)  # parents are looked for below the home folder only
+        write(world.project / ".memory" / "workspace.toml", "parents = [\n")
+        write(world.transcript, transcript_of(world, world.project), age_hours=7)
+        world.fake.plan(candidates(CLAIMS[0]))
+        return [auto(world) if command == "auto" else sweep(world)]
+
+    rs = compare(tmp_path, tools, scenario)
+    assert len(rs.fake.calls) == 1
+    assert log_lines(rs)[-1]["written"]["remembered"] == 1
+
+
+@pytest.mark.parametrize("case", ["by remote", "stale flag", "unlinked flag"])
+def test_a_linked_project_is_resolved_and_its_registry_written_as_python_does(
+    tmp_path: Path, tools: dw.Install, case: str
+) -> None:
+    registries = []
+
+    def scenario(world: World) -> list:
+        store = world.root / "store"
+        world.env["MEM_STORE"] = str(store)
+        write(store / "mem-store.yaml", "version: 1\n")
+        unlinked = "  unlinked: 2026-12-01\n" if case == "unlinked flag" else ""
+        remote = "y.org/b" if case == "stale flag" else "x.org/a"
+        yaml = f"link:\n  remotes: [{remote}]\n{unlinked}"
+        write(store / "projects" / "linked" / "mem-project.yaml", yaml)
+        if unlinked:  # remotes are read only while a live link or a flag can use them
+            write(store / "projects" / "live" / "mem-project.yaml", "link:\n  remotes: [z.org/l]\n")
+        git(world.project, "remote", "add", "origin", "https://x.org/a.git")
+        if case != "by remote":
+            entry = {"path": str(world.project), "seen": "2026-12-01", "link": "linked"}
+            write(world.state / "projects.json", json.dumps({"project": entry}))
+        world.fake.plan(candidates(CLAIMS[0]))
+        done = auto(world)
+        text = (world.state / "projects.json").read_text(encoding="utf-8")
+        found = json.loads(text).values()
+        registries.append([entry.get("link") for entry in found])
+        memories = dw.tree(world, store / "projects" / "linked")
+        registries.append(sorted(mask(str(entry)) for entry in memories.values()))
+        return [dw.Outcome(done.code, done.out, "")]
+
+    compare(tmp_path, tools, scenario)
+    assert registries[:2] == registries[2:]
+
+
+def test_an_unreachable_link_ends_a_run_by_hand_without_a_session(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    def scenario(world: World) -> list:
+        world.env["MEM_STORE"] = str(world.root / "store")
+        world.env["MEM_PROJECT_ID"] = "ghost"
+        out = str(world.root / "results" / "out.json")
+        done = run(world, "run", "--transcript", str(world.transcript), "--out", out,
+                   "--project", str(world.project))  # fmt: skip
+        return [dw.Outcome(done.code, done.out, "")]
+
+    rs = compare(tmp_path, tools, scenario)
+    assert rs.fake.calls == []
+
+
+def test_a_sweep_logs_a_project_it_cannot_read_and_goes_on(
+    tmp_path: Path, tools: dw.Install
+) -> None:
+    world = build(tmp_path, "rs", tools)
+    del world.env["MEM_PROJECT"]
+    world.env["MEM_STORE"] = str(world.root / "store")
+    live = "link:\n  remotes: [z.org/l]\n"
+    write(world.root / "store" / "projects" / "live" / "mem-project.yaml", live)
+    odd = world.root / "odd"
+    odd.mkdir()
+    subprocess.run(["git", "init", "-q", str(odd)], check=True)
+    git(odd, "remote", "add", "origin", "https://[::1]/a/b.git")
+    for n in range(10):
+        write(world.transcript.with_name(f"odd{n}.jsonl"), transcript_of(world, odd), age_hours=7)
+    write(world.transcript, transcript_of(world, world.project), age_hours=8)
+    world.fake.plan(candidates(CLAIMS[0]))
+    assert sweep(world).code == 0
+    lines = log_lines(world)
+    left = [line for line in lines if line.get("skipped", "") and "cannot read" in line["skipped"]]
+    assert len(left) == 10 and all("/" not in line["skipped"] for line in left)
+    assert [line["session"] for line in lines if "windows" in line] == ["abc"]
+    assert len(world.fake.calls) == 1 and not world.python_drivers
+    # nothing is marked swept: a later start looks at them again
+    assert len(list((world.state / "capture" / "sessions").iterdir())) == 1
+
+
+def test_a_sweep_refuses_an_excluded_idle_session(tmp_path: Path, tools: dw.Install) -> None:
+    def scenario(world: World) -> list:
+        write(world.transcript, transcript_of(world, world.project), age_hours=8)
+        # newer, so it comes first; it names no folder, so a sweep that looked at it would mark it
+        excluded = world.transcript.with_name("private.jsonl")
+        write(excluded, lines_for(SPEC), age_hours=7)
+        world.fake.plan(candidates(CLAIMS[0]))
+        return [run(world, "exclude", "--transcript", str(excluded)), sweep(world)]
+
+    rs = compare(tmp_path, tools, scenario)
+    assert len(rs.fake.calls) == 1
+    assert [line["session"] for line in log_lines(rs)] == ["abc"]
+    assert len(list((rs.state / "capture" / "sessions").iterdir())) == 1
+
+
+@pytest.mark.parametrize("command", ["auto", "sweep"])
+def test_a_large_hook_input_is_read_whole(tmp_path: Path, tools: dw.Install, command: str) -> None:
+    def scenario(world: World) -> list:
+        write(world.transcript, transcript_of(world, world.project), age_hours=7)
+        current = world.transcript if command == "auto" else current_of(world)
+        stdin = json.dumps({**json.loads(payload(world, current)), "pad": "x" * (3 << 20)})
+        world.fake.plan(candidates(CLAIMS[0]))
+        return [auto(world, stdin=stdin) if command == "auto" else run(world, "sweep", stdin=stdin)]
+
+    rs = compare(tmp_path, tools, scenario)
+    assert len(rs.fake.calls) == 1

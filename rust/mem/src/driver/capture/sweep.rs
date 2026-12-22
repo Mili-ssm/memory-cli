@@ -293,8 +293,8 @@ fn to_examine(host: &Host, file: &Found, setup: &Setup) -> Step<bool> {
 enum Candidate {
     /// Nothing to read, or nowhere to record it: its size is remembered.
     Done,
-    /// This port cannot read its project: left as it is.
-    Leave,
+    /// This port cannot read its project (why): logged and left as it is.
+    Leave(String),
     Run(PathBuf, Project),
 }
 
@@ -306,10 +306,23 @@ fn candidate(host: &Host, item: &Path) -> Step<Candidate> {
         return Ok(Candidate::Done);
     };
     Ok(match auto::project_of(host, &cwd) {
-        None => Candidate::Leave,
-        Some(project @ Project::Ready(_)) => Candidate::Run(item.to_path_buf(), project),
-        Some(_) => Candidate::Done,
+        Err(why) => Candidate::Leave(why),
+        Ok(project @ Project::Ready(_)) => Candidate::Run(item.to_path_buf(), project),
+        Ok(_) => Candidate::Done,
     })
+}
+
+/// One log line for a session the sweep cannot read, with the reason and no path.
+fn log_left(data: &Path, session: &str, why: &str) {
+    let text = |t: String| PyValue::Str(t);
+    let reason = format!("cannot read the project: {}", rules::without_paths(why));
+    let line = PyValue::Dict(vec![
+        ("t".to_owned(), text(state::utc_stamp(jobs::now()))),
+        ("trigger".to_owned(), text("sweep".to_owned())),
+        ("session".to_owned(), text(session.to_owned())),
+        ("skipped".to_owned(), text(reason)),
+    ]);
+    let _ = jobs::append_json_line(&state::capture_dir(data), &line);
 }
 
 /// Record what a sweep run settled; whether it started a model session.
@@ -350,6 +363,11 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
             }
             next
         };
+        if let Candidate::Leave(why) = &next {
+            // not an examination: it must not keep the older sessions out of reach
+            log_left(&host.data, &stem(&file.item), why);
+            continue;
+        }
         examined += 1;
         if let Candidate::Run(item, project) = next {
             let request = Request {
