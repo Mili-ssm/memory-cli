@@ -83,18 +83,18 @@ pub(super) fn args_of(found: &clap::ArgMatches) -> Args {
     }
 }
 
-fn say(line: &str) {
+pub(super) fn say(line: &str) {
     mem_core::platform::text_mode::write_stdout(&format!("{line}\n"));
 }
 
 /// `mem-corroborate: <why>` on stderr and `code`.
-fn complain(code: i32, why: &str) -> i32 {
+pub(super) fn complain(code: i32, why: &str) -> i32 {
     mem_core::platform::text_mode::write_stderr(&format!("{NAME}: {why}\n"));
     code
 }
 
 /// The exit code of a run that ended in `error`: the signal's for an interrupt.
-fn stopped(what: &str, error: &PyError) -> i32 {
+pub(super) fn stopped(what: &str, error: &PyError) -> i32 {
     match interrupt::requested() {
         Some(signal) => 128 + signal,
         None => complain(1, &format!("{what}: {}", error.text())),
@@ -102,7 +102,7 @@ fn stopped(what: &str, error: &PyError) -> i32 {
 }
 
 /// `budget_of`: a finite number above 0, else the default.
-fn budget_of(value: Option<&str>) -> f64 {
+pub(super) fn budget_of(value: Option<&str>) -> f64 {
     value
         .and_then(|text| text.trim().parse::<f64>().ok())
         .filter(|number| number.is_finite() && *number > 0.0)
@@ -110,7 +110,7 @@ fn budget_of(value: Option<&str>) -> f64 {
 }
 
 /// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`; `None` when it is empty or not found.
-fn claude_of(flag: Option<&str>, env: &Env) -> Option<String> {
+pub(super) fn claude_of(flag: Option<&str>, env: &Env) -> Option<String> {
     flag.map(str::to_owned)
         .or_else(|| {
             env.get("CLAUDE_CODE_EXECPATH")
@@ -137,7 +137,7 @@ pub struct Host<'a> {
 }
 
 impl Host<'_> {
-    fn sandboxed(&self) -> bool {
+    pub(super) fn sandboxed(&self) -> bool {
         self.env.get("MEM_SANDBOX") == Some("1")
     }
 }
@@ -200,8 +200,13 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
     }
 }
 
+/// `resolve_runner` for the other passes.
+pub(super) fn runner_for(host: &Host<'_>) -> Result<mem_core::runner::Runner, PyError> {
+    dry_run::runner_of(host)
+}
+
 /// `Path(raw).expanduser()`; a path this build cannot expand is kept as written.
-fn expanded(raw: &OsString, env: &Env) -> PathBuf {
+pub(super) fn expanded(raw: &OsString, env: &Env) -> PathBuf {
     raw.to_str()
         .and_then(|text| config::expand_user(text, env).ok())
         .unwrap_or_else(|| PathBuf::from(raw))
