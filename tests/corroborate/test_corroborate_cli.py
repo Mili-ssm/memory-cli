@@ -252,7 +252,7 @@ def test_auto_with_an_engine_that_cannot_load_writes_its_failed_status(w):
     stub.mkdir()
     (stub / "yaml.py").write_text('raise ImportError("no yaml in this test")\n')
     env = {"PYTHONPATH": str(stub), OPTION: "true"}
-    done = run(w, cmd="auto", env=env)
+    done = run(w, cmd="auto", env=env, python=True)
     assert done.returncode == 0 and not done.stdout and not done.stderr
     status = jobs.read_json(w.cdir / "status.json")
     assert status["state"] == "failed" and status["failure"]["reason"] == "engine import error"
@@ -262,10 +262,10 @@ def test_auto_with_an_engine_that_cannot_load_writes_its_failed_status(w):
         and list(log[0]) == ENGINE_LOG_KEYS
         and log[0]["failed"] == "engine import error"
     )
-    shown = run(w, cmd="status", claude=False, env=env)
+    shown = run(w, cmd="status", claude=False, env=env, python=True)
     assert shown.returncode == 0 and "unacknowledged failure: engine import error" in shown.stdout
-    assert run(w, cmd="ack", claude=False, env=env).returncode == 0
-    shown = run(w, cmd="status", claude=False, env=env)
+    assert run(w, cmd="ack", claude=False, env=env, python=True).returncode == 0
+    shown = run(w, cmd="status", claude=False, env=env, python=True)
     assert shown.returncode == 0 and "unacknowledged" not in shown.stdout
-    refused = run(w, "--dry-run", "--out", str(w.tmp / "o.json"), env=env)
+    refused = run(w, "--dry-run", "--out", str(w.tmp / "o.json"), env=env, python=True)
     assert refused.returncode == 1 and "cannot load the engine" in refused.stderr

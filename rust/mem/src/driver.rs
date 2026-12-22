@@ -114,13 +114,14 @@ pub(crate) fn defer_with_input(entry: &str, args: &[OsString], input: &[u8]) -> 
 }
 
 /// The entries this installation ships as native binaries (`resources.NATIVE_ENTRIES`).
-const NATIVE_ENTRIES: [&str; 6] = [
+const NATIVE_ENTRIES: [&str; 7] = [
     "mem-settle",
     "mem-synthesize",
     "mem-research",
     "mem-integrate",
     "mem-auto",
     "mem-capture",
+    "mem-corroborate",
 ];
 
 /// Starts the entry `entry` of this installation detached, under the environment `vars` of this run: its native

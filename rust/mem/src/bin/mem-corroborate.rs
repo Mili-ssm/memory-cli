@@ -1,6 +1,5 @@
-//! `mem-corroborate`: the pass that matches lessons by meaning. Not routed yet: `run`, `undo`, `status` and `ack` run natively
-//! (`driver::corroborate`), the other commands are refused as not ported; `MEM_IMPL=python` goes to the Python entry
-//! before anything is written (`driver::defer_to_python`).
+//! `mem-corroborate`: the pass that matches lessons by meaning. `driver::corroborate` answers it natively;
+//! `MEM_IMPL=python` goes to the Python entry before anything is written (`driver::defer_to_python`).
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

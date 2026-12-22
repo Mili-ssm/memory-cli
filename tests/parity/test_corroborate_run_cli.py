@@ -465,3 +465,32 @@ def test_a_killed_run_is_continued_by_either_version(tmp_path, tools):
         ends[first, second] = (done, half, shot(w))
     assert ends["py", "rs"] == ends["py", "py"]
     assert ends["rs", "py"] == ends["py", "py"]
+
+
+@posix
+@pytest.mark.parametrize(("first", "second"), [("py", "rs"), ("rs", "py")])
+def test_a_killed_run_is_undone_by_the_other_version(tmp_path, tools, first, second):
+    w = world(tmp_path / "w", first, tools, TWIN | SECOND)
+    before = shot(w)
+    killed_after_the_first_group(w)
+    assert shot(w)["p1"] != before["p1"]
+    ((folder,), w.impl) = (sorted((w.state / "runs").iterdir()), second)
+    done = w.run("undo", folder.name)
+    assert done.code == 0 and "undone" in done.out, done
+    assert shot(w)["p1"] == before["p1"]
+
+
+@pytest.mark.parametrize(("first", "second"), [("py", "rs"), ("rs", "py")])
+def test_a_run_killed_after_seen_json_is_closed_by_the_other_version(tmp_path, tools, first, second):
+    """`seen.json` is saved before the status: a run killed in between left `running` and the fingerprint."""
+    w = world(tmp_path / "w", first, tools, TWIN)
+    (done,) = runs(answers(TWINS))(w)
+    assert done[0] == 0, done
+    status_file = w.state / "status.json"
+    saved = json.loads(status_file.read_text(encoding="utf-8"))
+    status_file.write_text(json.dumps({**saved, "state": "running"}), encoding="utf-8")
+    seen = (w.state / "seen.json").read_bytes()
+    w.impl = second
+    (done,) = runs([])(w)
+    assert done[0] == 0 and "skipped" in done[1], done
+    assert (w.state / "seen.json").read_bytes() == seen and len(dw.calls(w)) == 2

@@ -313,15 +313,6 @@ def test_status_then_ack_then_status(tmp_path, tools, setup):
     assert [done[0] for done in calls] == [0, 0, 0]
 
 
-@pytest.mark.parametrize("command", ["auto"])
-def test_a_command_not_ported_is_refused(tmp_path, tools, command):
-    w = world(tmp_path / "w", "rs", tools)
-    done = w.run(command, "--dry-run")
-    assert (done.code, done.out) == (2, "")
-    assert "not ported" in done.err and command in done.err
-    assert not w.state.exists() and not w.python_drivers
-
-
 def scenario(root: Path) -> tuple[Path, Path]:
     """The actions of the Rust test `the_rows_and_the_saved_copy_are_those_python_writes`, journaled by Python."""
     run, gmem = root / "run", root / "gmem"
