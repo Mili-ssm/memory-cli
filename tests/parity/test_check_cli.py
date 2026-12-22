@@ -208,6 +208,9 @@ NATIVE: dict[str, Callable[[Path], object]] = {
         edit(r, LIT, "added: 2026-11-07", "added: 2026-02-30"),
         edit(r, LIT, "url: https://", "url: ftp://"),
     ),
+    "accented-author": lambda r: edit(r, LIT, "authors:", "authors: [Vâswâni]\nold:"),
+    "accented-author-of-another-name": lambda r: edit(r, LIT, "authors:", "authors: [Ünal]\nold:"),
+    "author-with-no-ascii-letter": lambda r: edit(r, LIT, "authors:", "authors: [中文]\nold:"),
     "empty-authors": lambda r: edit(r, LIT, "authors:", "authors: []\nold:"),
     "missing-heading": lambda r: edit(r, KNOW, "## Evidence\n", "## Proof\n"),
     "headings-out-of-order": lambda r: write(
@@ -320,6 +323,23 @@ NATIVE: dict[str, Callable[[Path], object]] = {
     "crlf-note": lambda r: write(r, KNOW, knowledge_note().replace("\n", "\r\n").encode()),
     "bom-note": lambda r: write(r, KNOW, b"\xef\xbb\xbf" + knowledge_note().encode()),
     "synthesis-part-without-sources": lambda r: synthesis(r, parts="## Part A\n\nA sentence.\n"),
+    "synthesis-summary-with-code-and-accents": lambda r: synthesis(
+        r, summary=f"Así `es [x](y.md)`, más.\n\n```\n{SOURCE_LINK}\n```\n\nLa caché ayuda — 3 €."
+    ),
+    "synthesis-reference-in-summary-with-accents": lambda r: synthesis(
+        r, summary=f"La `caché` ayuda. {SOURCE_LINK} [n](../knowledge/a/caf%C3%A9%23x.md)"
+    ),
+    "synthesis-summary-of-a-lone-reference": lambda r: synthesis(r, summary=SOURCE_LINK),
+    "synthesis-summary-opening-with-a-reference": lambda r: synthesis(
+        r, summary=f"{SOURCE_LINK} opens it. Then more. [n](../knowledge/a/b.md)"
+    ),
+    "synthesis-summary-with-crlf": lambda r: write(
+        r,
+        "syntheses/one.md",
+        (SYNTHESIS_HEAD.format(topics="computing") + f"## Summary\n\nIt `does`. {SOURCE_LINK}\n")
+        .replace("\n", "\r\n")
+        .encode(),
+    ),
     "synthesis-reference-in-summary": lambda r: synthesis(r, summary=f"It does. {SOURCE_LINK}"),
     "synthesis-reference-not-listed": lambda r: synthesis(
         r,
@@ -376,7 +396,6 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     # the line of a duplicate key's error is not proven, so the binary leaves it to Python
     "duplicate-key-in-note": lambda r: write(r, KNOW, "---\nclaim: a\nclaim: b\n---\nbody\n"),
     "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
-    "non-ascii-author": lambda r: edit(r, LIT, "Vaswani", "Vásquez"),
 }
 
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8

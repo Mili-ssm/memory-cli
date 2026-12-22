@@ -2,13 +2,12 @@
 //! problems of a part (`sources::problems`) or of the summary (`document.summary_problems`), then the references and
 //! sources that name a superseded note.
 //!
-//! A section this port cannot judge as Python does (a summary with code or non-ASCII text, a link whose escapes
-//! are read twice) is [`Stop::Unsupported`], and the command that asked goes to Python.
+//! A section this port cannot judge as Python does (a link whose escapes are read twice) is [`Stop::Unsupported`], and the command that asked goes to Python.
 
 use super::part::target_of;
 use super::references;
 use super::sources::{self, is_relative, links};
-use super::verdict::{Part, judged};
+use super::verdict::Part;
 use crate::notes::Stop;
 use crate::py::quote::unquote;
 use std::path::{Path, PathBuf};
@@ -22,23 +21,17 @@ fn file_of(target: &str) -> Option<String> {
     (unquote(&file) == file).then_some(file)
 }
 
-/// `document.summary_problems`: each reference of the summary.
-fn summary_messages(text: &str) -> Result<Vec<String>, Stop> {
-    if !judged(text) {
-        return Err(Stop::Unsupported);
-    }
-    let found = references::parse(text);
-    if found.unjudged || found.undecodable {
-        return Err(Stop::Unsupported);
-    }
+/// `document.summary_problems`: each reference of the summary, those with no sentence before them too.
+fn summary_messages(text: &str) -> Vec<String> {
+    let mut found = references::parse(text).refs;
+    found.sort_by_key(|reference| reference.start);
     found
-        .targets
         .iter()
-        .map(|target| {
-            let file = references::file_part(target).ok_or(Stop::Unsupported)?;
-            Ok(format!(
+        .map(|reference| {
+            let file = references::unquoted_file(reference.target(text));
+            format!(
                 "reference {file} stands in the Summary, which is not a part: a reference stands after the sentence it supports, in a part"
-            ))
+            )
         })
         .collect()
 }
@@ -108,7 +101,7 @@ pub(in crate::notes) fn section_messages(
     superseded: &[Superseded],
 ) -> Result<Vec<String>, Stop> {
     if super::verdict::is_summary(&section.handle) {
-        return summary_messages(&section.text);
+        return Ok(summary_messages(&section.text));
     }
     let mut out = sources::problems(&section.text, &|target| target_of(root, target))
         .map_err(|_| Stop::Unsupported)?;

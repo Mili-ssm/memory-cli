@@ -2,9 +2,10 @@
 //! arguments, the known topics, the template body and the day to the note's path and text.
 //!
 //! The plan answers only what Python accepts. Every refusal of Python (a blank text, an unknown topic, a name that
-//! breaks the rules, an author that is not ASCII, a name that reads as an instruction) and every input this port
+//! breaks the rules, a name that reads as an instruction) and every input this port
 //! cannot vouch for is `Err` with the reason, and the command hands the call over before it writes.
 
+use super::super::check::slug as author_slug;
 use super::super::topics::Topics;
 use crate::frontmatter;
 use crate::py::int::int_text;
@@ -122,14 +123,6 @@ fn instruction_word(stem: &str) -> Option<&'static str> {
         .find_map(|at| IMPERATIVES.iter().copied().find(|word| *word == tokens[at]))
 }
 
-/// `note_files.slugify` of an ASCII text: its lowercase letters and digits.
-fn slugify(text: &str) -> String {
-    text.to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        .collect()
-}
-
 /// `_starts_with_author`: the slug's first tokens spell the author again.
 fn repeats_author(slug: &str, first: &str) -> bool {
     let tokens: Vec<&str> = slug.split('-').collect();
@@ -212,11 +205,11 @@ fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result
         .filter(|n| !n.is_empty())
         .collect();
     let first = names.first().ok_or("no author")?;
-    if !first.is_ascii() {
-        return Err("an author that needs Unicode folding".into());
+    let first = author_slug(first);
+    if first.is_empty() {
+        return Err("an author with no letter or digit in ASCII".into());
     }
-    let first = slugify(first);
-    if first.is_empty() || repeats_author(slug, &first) || slug.split('-').next() == Some(year) {
+    if repeats_author(slug, &first) || slug.split('-').next() == Some(year) {
         return Err("a slug that repeats the author or the year".into());
     }
     let name = format!("{year}-{first}-{slug}");

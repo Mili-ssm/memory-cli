@@ -9,9 +9,11 @@ use crate::notes::discover::is_unworded;
 use crate::notes::meta::get;
 use crate::notes::{Note, Stop};
 use crate::py;
+use crate::py::chars::is_assigned;
 use crate::yaml::Value;
 use crate::yaml::python::str_of;
 use std::path::Path;
+use unicode_normalization::UnicodeNormalization;
 
 const BASELINE_HEADING: &str = "Baseline and contribution";
 
@@ -146,15 +148,15 @@ pub(super) fn fields(context: &Context, out: &mut Vec<Problem>) -> Result<(), St
     Ok(())
 }
 
-/// The slug of an ASCII author name (`slugify`); `None` for a name with other characters, which Python
-/// normalizes (NFKD) first.
-pub(in crate::notes) fn slug(name: &str) -> Option<String> {
-    name.is_ascii().then(|| {
-        name.to_ascii_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            .collect()
-    })
+/// `slugify`: the ASCII letters and digits of an author name after NFKD, in lower case (Müller -> muller). A character
+/// unassigned in Unicode 15.0 is dropped first, as in `synthesis::headings::handle_of`.
+pub(in crate::notes) fn slug(name: &str) -> String {
+    name.chars()
+        .filter(|&c| is_assigned(c))
+        .nfkd()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 pub(in crate::notes) fn starts_with_author(tokens: &[&str], first: &str) -> bool {
@@ -198,7 +200,7 @@ fn literature(note: &Note, out: &mut Vec<Problem>) -> Result<(), Stop> {
         let Some(Value::Str(lead)) = names.first() else {
             return Err(Stop::Unsupported);
         };
-        if slug(lead).ok_or(Stop::Unsupported)? != first {
+        if slug(lead) != first {
             out.push(Problem::new(
                 &note.rel,
                 key_line(&note.text, "authors"),

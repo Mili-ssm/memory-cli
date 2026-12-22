@@ -1,4 +1,4 @@
-use super::{Args, instruction_word, plan, repeats_author, slugify};
+use super::{Args, author_slug, instruction_word, plan, repeats_author};
 use crate::notes::topics::Topics;
 
 const TOPICS: &str = "cache: {}\nqueue: {parent: cache}\n";
@@ -64,7 +64,8 @@ fn the_name_rules() {
     assert_eq!(instruction_word("limits-so"), None);
     assert!(repeats_author("ethereum-org-x", "ethereumorg"));
     assert!(!repeats_author("hopper", "gracehopper"));
-    assert_eq!(slugify("O'Neil Jr."), "oneiljr");
+    assert_eq!(author_slug("O'Neil Jr."), "oneiljr");
+    assert_eq!(author_slug("Zoë Ünal-Łuk"), "zoeunaluk");
 }
 
 #[test]
