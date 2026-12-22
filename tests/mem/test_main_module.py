@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import tomllib
 
 import pytest
 from memory_cli.core import resources
@@ -56,17 +57,17 @@ def test_an_unknown_bin_name_is_rejected():
     assert "unknown --bin name" in done.stderr
 
 
-def test_every_console_script_entry_has_a_bin_name_and_vice_versa():
+def test_every_driver_binary_has_a_bin_name_and_vice_versa():
     names = set(re.findall(r'name == "([^"]+)"', MAIN.read_text(encoding="utf-8")))
-    pyproject = (PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8")
-    scripts = set(re.findall(r'^(mem-[a-z]+) = "memory_cli', pyproject, re.MULTILINE))
-    scripts.discard("mem-py")  # the launcher behind the Rust `mem`, not an entry with a bin name
-    assert scripts, "no console scripts found in pyproject.toml"
-    driver_binaries = {
-        name for name in hatch_binaries.read() if name != "mem"
-    }  # a native binary that defers to its entry
+    driver_binaries = {name for name in hatch_binaries.read() if name != "mem"}
     assert driver_binaries, "no driver binaries found in hatch_build.py"
-    assert names == scripts | driver_binaries
+    assert names == driver_binaries
+
+
+def test_no_driver_is_a_console_script():
+    """A script of that name would take the place of the binary in the installation."""
+    project = tomllib.loads((PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    assert list(project["project"]["scripts"]) == ["mem-py"]
 
 
 def test_a_closed_pipe_ends_quietly_with_the_sigpipe_status(tmp_path):

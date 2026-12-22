@@ -211,7 +211,8 @@ pub(crate) fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
     }
 }
 
-/// `jobs.take_run_lock(dir)`: the lock of a state folder; `None` when another run holds it.
+/// `jobs.take_run_lock(dir)`: the lock of a state folder; `None` when another run holds it. End it with
+/// `locks::release`: a lock that is only dropped stays taken while a child another thread starts still has the handle.
 ///
 /// # Errors
 /// The folder or the lock file cannot be made.

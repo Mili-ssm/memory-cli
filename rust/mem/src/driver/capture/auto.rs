@@ -9,7 +9,7 @@ use mem_core::capture::background::{self as rules, LogLine};
 use mem_core::capture::context::{self, Project};
 use mem_core::capture::state::{self, Session};
 use mem_core::config::{Env, expand_user, local_time};
-use mem_core::platform::{files, interrupt};
+use mem_core::platform::{files, interrupt, locks};
 use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use std::fs::{self, File};
@@ -201,7 +201,9 @@ pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, Stopped> {
         }
     };
     let line = job.line;
-    drop(job.lock);
+    if let Some(lock) = job.lock {
+        locks::release(lock);
+    }
     if corroborate {
         let mut args = vec!["auto"];
         if let Some(claude) = &host.claude {

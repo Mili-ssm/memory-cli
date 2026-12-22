@@ -19,7 +19,7 @@ use mem_core::corroborate::{
     validate_fill,
 };
 use mem_core::memories::{claim_digest, fill_key};
-use mem_core::platform::safe_io;
+use mem_core::platform::{locks, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::PyValue;
@@ -153,7 +153,7 @@ pub fn fill_with(
         sessions,
     };
     let done = run.locked(has_claude);
-    drop(lock);
+    locks::release(lock);
     done
 }
 

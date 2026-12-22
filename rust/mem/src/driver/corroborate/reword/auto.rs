@@ -22,7 +22,7 @@ use mem_core::corroborate::{
 };
 use mem_core::files::{resolve, store_hash};
 use mem_core::memories::Memory;
-use mem_core::platform::{interrupt, safe_io};
+use mem_core::platform::{interrupt, locks, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value};
 use std::collections::HashMap;
@@ -257,7 +257,7 @@ impl Run<'_, '_> {
             return Ok(());
         };
         let done = self.locked();
-        drop(lock);
+        locks::release(lock);
         done
     }
 
