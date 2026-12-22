@@ -152,6 +152,13 @@ pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     }
 }
 
+/// Whether a write of a record of `scope` and `origin` asks the caller to check for a due settle run: a global one
+/// not made by a pipeline, while the session start hook's flag is on. Whether a run is due, and its start, are the
+/// caller's.
+pub(super) fn asks_settle_check(env: &Env, scope: Scope, origin: Option<&str>) -> bool {
+    scope == Scope::Global && origin != Some("pipeline") && env.get("MEM_SETTLE_AUTO") == Some("1")
+}
+
 /// The answer of a command that refuses before it writes: `mem: <message>` on stderr, exit 2.
 pub(super) fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)

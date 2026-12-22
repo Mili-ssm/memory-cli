@@ -4,8 +4,8 @@ Same method as `test_triage_cli.py`: one machine (a project in a git repository,
 data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the
 Rust binary; exit code, stdout, stderr and every file under the machine are compared. The native cases run a
 binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing,
-creates no lock or folder and hands the call over. A global write while the settle flag is on is Python's (it may
-start a settle run).
+creates no lock or folder and hands the call over. The settle run a global edit may start is proven in
+`test_settle_start_cli.py`.
 """
 
 from __future__ import annotations
@@ -816,20 +816,12 @@ def not_a_file_log(work: Path) -> None:
 
 DEFERRED = {
     "nothing-asked": (["g-plain"], {}),
-    "body-settle-flag-global": (
-        ["g-plain", "--body-file", f"{BODIES}/plain.md"],
-        {"MEM_SETTLE_AUTO": "1"},
-    ),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
     "dash-value": (["g-plain", "--claim", "-x"], {}),
     "two-handles": (["g-plain", "both", "--claim", "Fine new claim words here"], {}),
     "help": (["--help"], {}),
-    "settle-flag-global": (
-        ["g-plain", "--claim", "Fine new claim words here"],
-        {"MEM_SETTLE_AUTO": "1"},
-    ),
 }
 
 

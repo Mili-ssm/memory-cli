@@ -515,7 +515,6 @@ def test_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path)
 
 
 DEFERRED = {
-    "global-settle-flag": ([*LESSON, "x y", "--global"], {"MEM_SETTLE_AUTO": "1"}, "project"),
     "global-uncertain-context": (
         [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
         {},

@@ -131,7 +131,7 @@ fn a_global_write_goes_to_the_global_folder_and_makes_the_terms_list() {
 }
 
 #[test]
-fn a_global_write_that_may_start_a_settle_run_is_deferred_and_a_term_refused_before_any_write() {
+fn a_term_is_refused_before_any_write_and_a_flagged_global_write_asks_for_a_settle_check() {
     let (world, folder) = global_world();
     let config = world.dir.path().join("config");
     let terms = config.join("agent-memory/forbidden-terms");
@@ -147,16 +147,18 @@ fn a_global_write_that_may_start_a_settle_run_is_deferred_and_a_term_refused_bef
         Env::from_pairs(pairs)
     };
     let cwd = world.project.clone();
-    let env = base(&[("MEM_SETTLE_AUTO", "1")]);
-    let mut global = call(&env, &cwd, "lesson", "Fine");
-    global.scope = Scope::Global;
-    assert!(matches!(run(&global), Outcome::Defer(_)));
     // a hard term is refused as Python words it, with no write
     let env = base(&[]);
     let mut global = call(&env, &cwd, "lesson", "About ACME");
     global.scope = Scope::Global;
     assert!(matches!(run(&global), Outcome::Done { code: 4, .. }));
     assert!(!folder.exists());
+    let env = base(&[("MEM_SETTLE_AUTO", "1")]);
+    let mut global = call(&env, &cwd, "lesson", "Fine");
+    global.scope = Scope::Global;
+    let answer = remembered(&global);
+    assert!(matches!(answer.outcome, Outcome::Done { code: 0, .. }));
+    assert!(answer.settle_check);
 }
 
 #[test]
@@ -175,20 +177,13 @@ fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the
         Env::from_pairs(pairs)
     };
     let cwd = world.project.clone();
-    let settle = env(&[("MEM_SETTLE_AUTO", "1")]);
     let plain = env(&[]);
-    let mut flagged = call(&settle, &cwd, "lesson", "Fine");
-    flagged.scope = Scope::Global;
     let mut bad_date = call(&plain, &cwd, "lesson", "Fine");
     bad_date.scope = Scope::Global;
     bad_date.until = Some("2027-13-45");
     let mut refused = call(&plain, &cwd, "lesson", " ");
     refused.scope = Scope::Global;
-    for (case, answer) in [
-        ("settle flag", run(&flagged)),
-        ("bad date", run(&bad_date)),
-        ("empty claim", run(&refused)),
-    ] {
+    for (case, answer) in [("bad date", run(&bad_date)), ("empty claim", run(&refused))] {
         let deferred = matches!(answer, Outcome::Defer(_));
         assert_eq!(deferred, case != "empty claim", "{case}");
     }

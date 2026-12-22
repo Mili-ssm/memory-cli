@@ -5,8 +5,7 @@
 //! The command runs in Python's order under the write lock: the refusals that print, the load, the identical-claim
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
 //! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
-//! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
-//! run, a settings file whose problem only Python can word) is decided before the
+//! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a settings file whose problem only Python can word) is decided before the
 //! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
 //! could not read it again.
@@ -33,13 +32,15 @@ use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
-    Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_shape, defer_unported, done,
-    in_read_only_store, log_usage_line, plan_registry, read_only_refusal, refresh_registry,
+    Outcome, READ_ONLY_MEMORIES, asks_settle_check, defer_byte_exact, defer_shape, defer_unported,
+    done, in_read_only_store, log_usage_line, plan_registry, read_only_refusal, refresh_registry,
     refuse_unreachable, run_locked, strict_date,
 };
 use super::locations::Resolved;
 use super::model::{short_problems, short_refusal};
-use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic};
+use super::{
+    Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, quarantined, valid_short, valid_topic,
+};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter;
@@ -59,7 +60,6 @@ use text::{readable, related};
 
 pub use text::{may_hold_secret, same_claim, slug_of, uncertain, words};
 
-const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
 const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
 const SHORT_LIMIT: usize = 120;
 
@@ -640,7 +640,7 @@ fn log_remembered(call: &Call, scope: &str) {
     log_usage_line(call.store, &entry, call.env, call.cwd);
 }
 
-fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
+fn apply(call: &Call, plan: &Plan, settle_check: &mut bool) -> Result<Outcome, Outcome> {
     let Target {
         scope,
         project,
@@ -687,6 +687,11 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     if let (Some(project), Some(_)) = (project, &plan.registry) {
         refresh_registry(call.env, project, call.today);
     }
+    // a record written into quarantine asks for no settle run
+    *settle_check = asks_settle_check(call.env, *scope, call.origin)
+        && !load_memories(folder, *scope)
+            .iter()
+            .any(|m| m.handle == handle && quarantined(m));
     let mut stderr = String::new();
     if exclude_failed {
         stderr.push_str(
@@ -721,6 +726,8 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
 pub struct Remembered {
     pub outcome: Outcome,
     pub announced: String,
+    /// The write was made and asks for a settle check (`asks_settle_check`, and the record is not quarantined).
+    pub settle_check: bool,
 }
 
 impl Remembered {
@@ -728,6 +735,7 @@ impl Remembered {
         Self {
             outcome,
             announced: String::new(),
+            settle_check: false,
         }
     }
 }
@@ -753,6 +761,7 @@ pub fn run(call: &Call) -> Remembered {
     if let Some(outcome) = deferral_before_lock(call, &first) {
         return Remembered::plain(outcome);
     }
+    let mut settle_check = false;
     let (mut plan, linking) = match link::decide(call, &first.target) {
         Err(outcome) => return Remembered::plain(outcome),
         Ok(link::Decision::Stay) => (first, no_link(String::new())),
@@ -776,8 +785,9 @@ pub fn run(call: &Call) -> Remembered {
             // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
             // leaves the registry written
             plan.target.record(call);
-            plan.lifetimes
-                .announced(run_locked(call.env, || apply(call, &plan)))
+            plan.lifetimes.announced(run_locked(call.env, || {
+                apply(call, &plan, &mut settle_check)
+            }))
         }),
     };
     // a notice that the store holds the folder is Python's to print again when it takes the call over
@@ -786,7 +796,11 @@ pub fn run(call: &Call) -> Remembered {
     } else {
         linking.lines
     };
-    Remembered { outcome, announced }
+    Remembered {
+        outcome,
+        announced,
+        settle_check,
+    }
 }
 
 fn no_link(lines: String) -> Linking {
@@ -817,6 +831,7 @@ fn linked(call: &Call, first: Plan, slug: &str) -> Result<(Plan, Linking), Remem
         Err(outcome) => Err(Remembered {
             outcome,
             announced: lines,
+            settle_check: false,
         }),
     }
 }
@@ -876,16 +891,12 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
     if related(&readable(&live), &plan.claim).is_none() {
         return Some(Outcome::unported("a count this port cannot order"));
     }
-    // the write is certain here: `_remember_log` starts a settle run after a global one (not a pipeline's)
-    (plan.target.scope == Scope::Global
-        && call.origin != Some("pipeline")
-        && call.env.get(SETTLE_FLAG) == Some("1"))
-    .then(|| Outcome::unported("a global write that may start a settle run"))
+    None
 }
 
 /// The values the parser of Python refuses before anything else runs (the binary answers the refusal from its option
 /// table), and the calls only Python answers: a
-/// transcript origin (sessions and their standing), a global write while the settle flag may start a run.
+/// transcript origin (sessions and their standing).
 fn parsed(call: &Call) -> Result<(), Outcome> {
     let dates = [call.until, call.valid_until, call.seen_on];
     if !KINDS.contains(&call.kind)

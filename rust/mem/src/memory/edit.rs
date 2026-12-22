@@ -11,6 +11,7 @@
 //! answer like Python before it writes goes to `mem-py` unchanged: the decision is made before the lock and the
 //! first write.
 
+use super::settle;
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
@@ -107,9 +108,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         today: &today,
         sandboxed: sandbox::active(&env),
     };
-    cli::answer(edit(&call, &words.options, &|| {
+    let edited = edit(&call, &words.options, &|| {
         stdin::python_text(stdin::read_all()?, &env)
-    }))
+    });
+    let handled = cli::answer(edited.outcome);
+    if edited.settle_check {
+        settle::start::if_due(&env, store, &today);
+    }
+    handled
 }
 
 #[cfg(test)]

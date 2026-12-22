@@ -5,26 +5,32 @@
 //!
 //! Native: `--claim`, `--context`, `--short`, `--user-read`, `--reworded`, `--topic`, `--no-load`,
 //! `--index-only`, `--load`, `--shrink`, `--body-file` (a file, or standard input read by the caller) and
-//! `--reword-failed`. A global write while the settle flag may start a run goes to Python, decided before anything
-//! is written.
+//! `--reword-failed`. A written edit of a global record asks its caller for a settle check ([`Edited`]).
 
 use super::command::act::{Call, Command, Effect, Plan, run_with, run_without_registry};
 use super::command::scope::Naming;
-use super::command::{Outcome, defer_unported, done, refuse, run_locked};
+use super::command::{Outcome, asks_settle_check, defer_unported, done, refuse, run_locked};
 use super::model::{short_problems, short_refusal};
 use super::scan::secret_in;
 use super::sightings::version_list;
 use super::write::CURATION_LOG;
-use super::{Memory, Scope, valid_short, valid_topic};
+use super::{Memory, valid_short, valid_topic};
 use crate::files::body::{Unread, body_text};
 use crate::py::{is_space, line_count, squash, word_count};
 use crate::yaml::Value;
+use std::cell::Cell;
 
-const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
 const SHORT_LIMIT: usize = 120;
 /// `syntheses.edit.SHRINK_RATIO`: a text with fewer words than this share of the old one is a shrink.
 const SHRINK_RATIO: f64 = 0.8;
 const MIN_SENTENCE_WORDS: usize = 6;
+
+/// What `mem memory edit` answers.
+pub struct Edited {
+    pub outcome: Outcome,
+    /// The edit was written and asks for a settle check (`asks_settle_check`).
+    pub settle_check: bool,
+}
 
 const COMMAND: Command = Command {
     name: "memory",
@@ -430,7 +436,23 @@ pub fn asks_nothing(options: &Options) -> bool {
 /// that needs no memory is answered under the write lock, as Python's is. `stdin` is standard input as Python
 /// reads it, for `--body-file -`; `None` when the caller cannot vouch for the text.
 #[must_use]
-pub fn edit(call: &Call, options: &Options, stdin: &dyn Fn() -> Option<String>) -> Outcome {
+pub fn edit(call: &Call, options: &Options, stdin: &dyn Fn() -> Option<String>) -> Edited {
+    let asks = Cell::new(false);
+    let outcome = answered(call, options, stdin, &asks);
+    let settle_check = asks.get() && matches!(outcome, Outcome::Done { code: 0, .. });
+    Edited {
+        outcome,
+        settle_check,
+    }
+}
+
+/// [`edit`]'s answer; `asks` is set by the edit of a record that asks for a settle check once it is written.
+fn answered(
+    call: &Call,
+    options: &Options,
+    stdin: &dyn Fn() -> Option<String>,
+    asks: &Cell<bool>,
+) -> Outcome {
     if options.reword_failed {
         return reword_failed(call, options);
     }
@@ -477,15 +499,8 @@ pub fn edit(call: &Call, options: &Options, stdin: &dyn Fn() -> Option<String>) 
         &texts,
         |memory| checks(options, &cleaned, memory),
         |memory| {
-            let plan = plan(options, &cleaned, memory, call.today)?;
-            // the edit is certain here: a global one starts a settle run when the flag is on, which only Python does
-            if memory.scope == Scope::Global
-                && memory.origin != Some("pipeline")
-                && call.env.get(SETTLE_FLAG) == Some("1")
-            {
-                return defer_unported("a global write that may start a settle run");
-            }
-            Ok(plan)
+            asks.set(asks_settle_check(call.env, memory.scope, memory.origin));
+            plan(options, &cleaned, memory, call.today)
         },
     )
 }

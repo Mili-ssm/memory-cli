@@ -125,7 +125,11 @@ const NATIVE_ENTRIES: [&str; 6] = [
 /// Starts the entry `entry` of this installation detached, under the environment `vars` of this run: its native
 /// binary once it is registered, else its Python entry (`resources.mem_command`). Nothing is waited on and a
 /// failure to start is ignored.
-pub(crate) fn start_entry(entry: &str, args: &[&str], vars: HashMap<String, String>) {
+#[expect(
+    clippy::implicit_hasher,
+    reason = "the map is the child's environment as `env::child_env` takes it"
+)]
+pub fn start_entry(entry: &str, args: &[&str], vars: HashMap<String, String>) {
     let named = Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let package = env::package_of(&named).unwrap_or(env::Package::Absent);
     let child = env::child_env(vars, package.parent());

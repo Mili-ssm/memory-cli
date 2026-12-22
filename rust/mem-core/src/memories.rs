@@ -59,7 +59,7 @@ pub use curation::{
     decisions, due_counts, due_line,
 };
 pub use distinct::{distinct, distinct_deferral, distinct_pair};
-pub use edit::{Load as EditLoad, Options as EditOptions, asks_nothing, edit};
+pub use edit::{Edited, Load as EditLoad, Options as EditOptions, asks_nothing, edit};
 pub(crate) use lifetimes::lapsed_days;
 pub use lifetimes_report::{LifetimesCall, lifetimes_report};
 pub use listing::{

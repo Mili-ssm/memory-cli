@@ -6,6 +6,8 @@
 //! subcommand, an `=` form, an abbreviation, `--help`, a value that starts with a dash and a parse error go to
 //! `mem-py` unchanged.
 
+pub(super) mod start;
+
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
