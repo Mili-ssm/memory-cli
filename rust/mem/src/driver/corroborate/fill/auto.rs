@@ -187,6 +187,17 @@ struct Passed {
     topic: String,
 }
 
+/// What reached the records.
+#[derive(Default)]
+struct Reached {
+    /// The ids written.
+    applied: Vec<String>,
+    /// The apply failed: what it wrote was read back from the records.
+    failed: bool,
+    /// Why the run stopped once the records were written.
+    stopped: Option<String>,
+}
+
 /// Why each refused lesson was refused, and what passed the writer session and the code check.
 struct Proposals {
     refused: Vec<(String, String)>,
@@ -452,12 +463,12 @@ impl Auto<'_, '_> {
 
     /// Applies what passed, charges the attempts and sends the lessons that used their last one to triage.
     fn settle(&mut self, plan: &mut Plan, mut proposals: Proposals) -> Result<Report, PyError> {
-        let (applied, apply_failed) = self.apply(plan, &mut proposals)?;
-        let used_up = match charge(plan, &applied, &proposals.refused) {
+        let reached = self.apply(plan, &mut proposals)?;
+        let used_up = match charge(plan, &reached.applied, &proposals.refused) {
             Ok(used_up) => used_up,
             Err(why) => return self.finish(Some(why)),
         };
-        if apply_failed {
+        if reached.failed {
             plan.state.failed(&plan.fingerprint);
         } else {
             plan.state.succeeded();
@@ -473,36 +484,21 @@ impl Auto<'_, '_> {
                 self.report.left += 1;
             }
         }
-        self.finish(apply_failed.then(|| "the apply failed".to_owned()))
+        self.finish(reached.stopped)
     }
 
-    /// The ids written, and whether the apply failed: then what reached the records is read back from them.
-    fn apply(
-        &mut self,
-        plan: &Plan,
-        proposals: &mut Proposals,
-    ) -> Result<(Vec<String>, bool), PyError> {
+    /// Writes what passed. After a failed apply, what reached the records is read back from them.
+    fn apply(&mut self, plan: &Plan, proposals: &mut Proposals) -> Result<Reached, PyError> {
         let items: Vec<PyValue> = proposals
             .passed
             .iter()
             .filter_map(|item| Some(item_value(item, plan.lessons.get(&item.id)?)))
             .collect();
         if items.is_empty() {
-            return Ok((Vec::new(), false));
+            return Ok(Reached::default());
         }
         let run = fill_run_folder(self.host.cdir)?;
-        let done = apply_fill(self.host, self.tool, &items, &run, false).and_then(|done| {
-            let handles = done
-                .applied
-                .iter()
-                .filter_map(|id| plan.lessons.get(id))
-                .map(|l| PyValue::Str(l.handle.clone()))
-                .collect();
-            let path = run.join("applied.json");
-            write_private(&path, PyValue::List(handles).dumps(Mode::Ascii).as_bytes())
-                .map_err(os(&path))?;
-            Ok(done)
-        });
+        let done = apply_fill(self.host, self.tool, &items, &run, false);
         match done {
             Ok(done) => {
                 proposals.refused.extend(
@@ -513,10 +509,25 @@ impl Auto<'_, '_> {
                 self.report.written = done.written;
                 self.report.dropped = done.dropped;
                 self.report.left = done.failed;
-                Ok((done.applied, false))
+                let stopped = record_applied(plan, &run, &done.applied)
+                    .err()
+                    .map(|error| {
+                        let why = format!("applied.json could not be written: {}", error.message);
+                        log_to(&run, &why);
+                        why
+                    });
+                Ok(Reached {
+                    applied: done.applied,
+                    failed: false,
+                    stopped,
+                })
             }
             Err(error) if error.name == "KeyboardInterrupt" => Err(error),
-            Err(_) => {
+            Err(error) => {
+                log_to(
+                    &run,
+                    &format!("the apply failed: {}: {}", error.name, error.message),
+                );
                 let applied = self.written_ids(&proposals.passed);
                 proposals.refused.extend(
                     proposals
@@ -525,7 +536,11 @@ impl Auto<'_, '_> {
                         .filter(|item| !applied.contains(&item.id))
                         .map(|item| (item.id.clone(), APPLY_REFUSAL.to_owned())),
                 );
-                Ok((applied, true))
+                Ok(Reached {
+                    applied,
+                    failed: true,
+                    stopped: Some("the apply failed".to_owned()),
+                })
             }
         }
     }
@@ -573,6 +588,22 @@ impl Auto<'_, '_> {
             )
             .is_some_and(|done| done.code == 0)
     }
+}
+
+/// A line in the run's log; one that cannot be written is let go, the status keeps the reason.
+fn log_to(run: &Path, text: &str) {
+    let _ = jobs::append_log(run, text);
+}
+
+/// `applied.json`: the handles of the lessons written.
+fn record_applied(plan: &Plan, run: &Path, applied: &[String]) -> Step<()> {
+    let handles = applied
+        .iter()
+        .filter_map(|id| plan.lessons.get(id))
+        .map(|l| PyValue::Str(l.handle.clone()))
+        .collect();
+    let path = run.join("applied.json");
+    write_private(&path, PyValue::List(handles).dumps(Mode::Ascii).as_bytes()).map_err(os(&path))
 }
 
 /// The fill item of a short form that passed; it names no `load`.

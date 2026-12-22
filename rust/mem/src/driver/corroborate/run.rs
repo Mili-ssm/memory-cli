@@ -233,10 +233,19 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// `seen.json`: empty when it is missing or no JSON object.
+    /// `seen.json`: empty when it is missing or no JSON object. One that cannot be read stops the pass: written anew
+    /// it would lose the refusal marks.
     fn seen(&self) -> Result<Pairs, Fail> {
-        let Ok(text) = fs::read_to_string(self.cdir.join("seen.json")) else {
-            return Ok(Vec::new());
+        let text = match fs::read_to_string(self.cdir.join("seen.json")) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(StopError {
+                    short: "seen.json unreadable",
+                    detail: format!("seen.json: {error}"),
+                }
+                .into());
+            }
         };
         match parse_value_wide(&text) {
             Ok(Some(PyValue::Dict(pairs))) => Ok(pairs),

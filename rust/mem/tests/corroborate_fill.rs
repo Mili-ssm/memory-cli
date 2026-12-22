@@ -21,6 +21,8 @@ struct World {
     env: Env,
     process: HashMap<String, String>,
     cdir: PathBuf,
+    /// The `mem` the run calls.
+    mem: PathBuf,
 }
 
 fn record(claim: &str) -> String {
@@ -57,7 +59,37 @@ impl World {
             env,
             process,
             cdir,
+            mem: PathBuf::from(env!("CARGO_BIN_EXE_mem")),
         }
+    }
+
+    /// Calls `mem` through a shell script that runs `body`, `$mem` the real one; its folder is the run's.
+    fn wrap_mem(&mut self, body: &str) {
+        let path = self.root.join("mem-wrapper");
+        let text = format!("#!/bin/sh\nmem='{}'\n{body}\n", env!("CARGO_BIN_EXE_mem"));
+        // written by a child: a test thread that spawns meanwhile must not hold it open for writing
+        let made = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf %s \"$1\" > \"$2\" && chmod 700 \"$2\"",
+                "sh",
+                &text,
+            ])
+            .arg(&path)
+            .status()
+            .expect("sh");
+        assert!(made.success());
+        self.mem = path;
+    }
+
+    /// The text of `name` in the only run folder.
+    fn run_file(&self, name: &str) -> String {
+        let run = fs::read_dir(self.cdir.join("runs"))
+            .expect("runs")
+            .next()
+            .expect("a run")
+            .expect("entry");
+        fs::read_to_string(run.path().join(name)).expect("run file")
     }
 
     /// One run whose sessions answer `answers` by name (`write`, `check`); the names asked.
@@ -68,7 +100,7 @@ impl World {
             cdir: &self.cdir,
         };
         let tool = Tool {
-            mem: PathBuf::from(env!("CARGO_BIN_EXE_mem")),
+            mem: self.mem.clone(),
             env: self.process.clone(),
         };
         let mut asked = Vec::new();
@@ -239,4 +271,87 @@ fn a_held_lock_stops_the_run_before_anything() {
     assert_eq!(report.stopped.as_deref(), Some("a run is going"));
     assert!(!w.cdir.join("status.json").exists());
     drop(lock);
+}
+
+#[test]
+fn a_claim_changed_after_the_plan_is_not_written() {
+    let w = World::new();
+    let path = w.root.join("gmem/flaky.md");
+    let (report, _) = w.run(|name| {
+        if name == "check" {
+            fs::write(&path, record("A slow test may hide a real race.")).expect("the edit");
+            return Some(verdict(true));
+        }
+        Some(writer(GOOD))
+    });
+    assert_eq!((report.written, report.left), (0, 1));
+    assert!(!w.record_text().contains("short:"), "{}", w.record_text());
+}
+
+/// Runs over two lessons that both pass the checks.
+fn run_two(w: &World) -> Report {
+    fs::write(w.root.join("gmem/other.md"), record(CLAIM)).expect("record");
+    let items = ["flaky", "other"]
+        .map(|handle| format!(r#"{{"id": "g:{handle}", "short": "{GOOD}", "topic": "testing"}}"#));
+    let verdicts =
+        ["flaky", "other"].map(|handle| format!(r#"{{"id": "g:{handle}", "faithful": true}}"#));
+    w.run(|name| {
+        Some(if name == "write" {
+            format!(r#"{{"items": [{}]}}"#, items.join(","))
+        } else {
+            format!(r#"{{"verdicts": [{}]}}"#, verdicts.join(","))
+        })
+    })
+    .0
+}
+
+#[test]
+fn an_apply_that_fails_after_one_write_reads_it_back_and_charges_both() {
+    let mut w = World::new();
+    // the journal of the first edit cannot be written
+    w.wrap_mem("\"$mem\" \"$@\"\ncode=$?\nmkdir journal.jsonl\nexit $code");
+    let report = run_two(&w);
+    assert_eq!(report.stopped.as_deref(), Some("the apply failed"));
+    let other = fs::read_to_string(w.root.join("gmem/other.md")).expect("record");
+    let written = [w.record_text(), other]
+        .iter()
+        .filter(|text| text.contains(GOOD))
+        .count();
+    assert_eq!(written, 1);
+    let attempts = w.attempts();
+    let Some(PyValue::Dict(lessons)) = attempts.get("lessons") else {
+        panic!("{attempts:?}");
+    };
+    let mut counts: Vec<_> = lessons
+        .iter()
+        .map(|(_, held)| held.get("count").cloned())
+        .collect();
+    counts.sort_by_key(|count| format!("{count:?}"));
+    assert_eq!(counts, [Some(PyValue::Int(1)), Some(PyValue::Int(2))]);
+    let failures = attempts.get("failures").and_then(|f| f.get("count"));
+    assert_eq!(failures, Some(&PyValue::Int(1)));
+    let log = w.run_file("log.txt");
+    assert!(log.contains("the apply failed: "), "{log}");
+}
+
+#[test]
+fn an_applied_json_that_cannot_be_written_keeps_the_writes_and_counts_no_failure() {
+    let mut w = World::new();
+    w.wrap_mem("mkdir -p applied.json\nexec \"$mem\" \"$@\"");
+    let (report, _) = w.run(answers(GOOD, true));
+    assert_eq!((report.written, report.dropped, report.left), (1, 0, 0));
+    let why = report.stopped.expect("why");
+    assert!(
+        why.starts_with("applied.json could not be written"),
+        "{why}"
+    );
+    assert!(w.record_text().contains(GOOD));
+    let failures = w
+        .attempts()
+        .get("failures")
+        .and_then(|f| f.get("count"))
+        .cloned();
+    assert_eq!(failures, Some(PyValue::Int(0)));
+    let log = w.run_file("log.txt");
+    assert!(log.contains("applied.json could not be written"), "{log}");
 }

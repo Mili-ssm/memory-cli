@@ -251,6 +251,7 @@ def test_a_first_digest_then_one_changed_lesson_then_a_prune(worlds: list[World]
     assert "gone" in worlds[1].digest_file.read_text(encoding="utf-8")
     same(worlds)
     assert "gone" not in worlds[1].digest_file.read_text(encoding="utf-8")
+    assert "gone" not in worlds[1].tries_file.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -324,6 +325,12 @@ def test_three_failures_wait_for_the_lessons_to_change(worlds: list[World]) -> N
         plan(worlds, lambda w: session(w, "write", "no"))
         same(worlds)
     assert "waiting" in same(worlds)["stopped"]
+    for world in worlds:
+        records.update(world.lessons()[1], TODAY, claim="A changed claim may be asked again.")
+    asked = len(worlds[1].fake.calls)
+    plan(worlds, writer, checker)
+    assert same(worlds)["stopped"] is None
+    assert len(worlds[1].fake.calls) == asked + 2
 
 
 @pytest.mark.parametrize("taken", ["digest_file", "tries_file"])

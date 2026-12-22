@@ -203,6 +203,18 @@ def status(snapshot: dict) -> dict:
     return json.loads(snapshot["state"]["status.json"][0].replace("<t>", "0").replace("<n>", "0"))
 
 
+def test_an_unreadable_seen_file_stops_the_run_and_is_not_written(tmp_path, tools):
+    # wanted difference: Python reads it as empty and writes it anew, losing the refusal marks
+    w = world(tmp_path / "w", "rs", tools, TWIN)
+    w.state.mkdir(parents=True, mode=0o700)
+    (w.state / "seen.json").write_bytes(b'{"refused": "\xff"}')
+    w.fake.plan(*answers(TWINS))
+    done = w.run("run")
+    assert done.code == 1 and "seen.json unreadable" in done.out, done
+    assert (w.state / "seen.json").read_bytes() == b'{"refused": "\xff"}'
+    assert not dw.calls(w) and w.native_drivers and not w.python_drivers
+
+
 def test_nothing_to_compare(tmp_path, tools):
     (done,), snap = both(tmp_path, tools, {}, runs([]))
     assert done[0] == 0 and "skipped: no lessons" in done[1]

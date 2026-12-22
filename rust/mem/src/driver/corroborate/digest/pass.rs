@@ -104,16 +104,22 @@ fn unhashable(_: Unhashable) -> PyError {
     PyError::new("UnicodeEncodeError", "a lesson that cannot be encoded")
 }
 
-/// `digest_auto`: never fails; a failure is a result with `stopped` set. An interrupt is left pending for the caller.
+/// `digest_auto`: a failure is a result with `stopped` set.
+///
+/// # Errors
+/// `KeyboardInterrupt`.
 pub(in crate::driver::corroborate) fn digest_auto(
     params: &Params,
     folder: &Path,
     env: &Env,
-) -> Outcome {
+) -> Step<Outcome> {
     let mut result = Outcome::default();
     match guarded(params, folder, env, &mut result) {
-        Ok(()) => result,
-        Err(_) => result.stop("the step failed"),
+        Ok(()) => Ok(result),
+        Err(error) if error.name == "KeyboardInterrupt" || interrupt::requested().is_some() => {
+            Err(error)
+        }
+        Err(_) => Ok(result.stop("the step failed")),
     }
 }
 

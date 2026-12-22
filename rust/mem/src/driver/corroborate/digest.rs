@@ -139,6 +139,10 @@ pub(super) fn command_run(args: &Args, folder: &Path, env: &Env) -> i32 {
         refuse(NAME, &format!("interrupted by {}", interrupt::name(signal)));
         return interrupt::exit_code(signal);
     }
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => return refuse(NAME, &format!("{}: {}", error.name, error.message)),
+    };
     write_stdout(&format!("{}\n", result.to_json()));
     i32::from(result.stopped.is_some())
 }
