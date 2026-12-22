@@ -719,7 +719,7 @@ def fetch_cases():
                 got = {"text": web.fetch_text("http://p/")}
         except web.NotCheckedError as exc:
             got = {"error": "not_checked", "message": str(exc)}
-        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - recorded, the Rust side must refuse too
+        except Exception as exc:  # ruff: ignore[blind-except] - recorded, the Rust side must refuse too
             got = {"error": type(exc).__name__, "message": str(exc)}
         out.append({"header": header, "body_hex": body.hex(), **got})
     return out
