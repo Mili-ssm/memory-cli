@@ -12,6 +12,10 @@ const DEFAULT_MODEL: &str = "haiku";
 const NOT_PORTED: [&str; 4] = ["auto", "sweep", "exclude", "ack"];
 
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per command-line flag"
+)]
 pub(super) struct Args {
     pub transcript: String,
     pub out: String,

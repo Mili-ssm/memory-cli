@@ -250,7 +250,7 @@ fn write_work(
     }
     let lines: String = listed(&trial.recorded.lines)
         .iter()
-        .map(|line| format!("{line}\n"))
+        .map(|line| [line.as_str(), "\n"].concat())
         .collect();
     paths::write_private(&work.join("recorded.txt"), &lines)?;
     let (rules, cut) = if trial.args.no_rules {
