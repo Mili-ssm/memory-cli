@@ -45,7 +45,7 @@ fn failed(why: String) -> Asked {
 }
 
 /// `template.format(**{key: input}, out=out)`: `{{` and `}}` are braces.
-fn filled(template: &str, values: &[(&str, &Path)]) -> Step<String> {
+pub(super) fn filled(template: &str, values: &[(&str, &Path)]) -> Step<String> {
     let template = py::universal_newlines(template);
     let mut rest = template.as_str();
     let mut out = String::new();

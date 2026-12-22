@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Failed fills on one claim after which the fill gives up.
-const FILL_ATTEMPTS: i64 = 2;
+pub const FILL_ATTEMPTS: i64 = 2;
 const FILE: &str = "fill-attempts.json";
 /// Past this an integer read as a float: its digits are lost, and Python still sees an integer.
 const EXACT_INTEGER: f64 = 9.0e18;

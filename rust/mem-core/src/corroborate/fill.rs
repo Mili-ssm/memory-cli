@@ -1,7 +1,15 @@
 //! The automatic short-form fill: the lessons it is asked about (`fill_records`, `fill_candidates`), the ones it
 //! leaves to the owner (`fill_wont_write`), and in `session` the text exchanged with the models.
 
+mod items;
 mod session;
+mod state;
+
+pub use items::{
+    DryItem, FillItem, Known, claim_unchanged, dry_items, dry_text, item_refusal, load_flag,
+    parse_item, scope_name, user_wrote_short,
+};
+pub use state::{FILL_FAILURES, FillState, fill_fingerprint, screen_proposals};
 
 pub(super) use session::KEPT_CHARS;
 pub use session::{

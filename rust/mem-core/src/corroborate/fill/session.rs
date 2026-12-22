@@ -82,9 +82,19 @@ pub struct Filled {
 }
 
 fn filled(id: String, item: &PyValue) -> Filled {
-    let short = item.get("short").and_then(string).unwrap_or_default();
+    // a short form Python holds with a lone surrogate is never stored with a replacement character
+    let lone = matches!(item.get("short"), Some(PyValue::LoneStr(_)));
+    let short = item
+        .get("short")
+        .filter(|_| !lone)
+        .and_then(string)
+        .unwrap_or_default();
     let topic = item.get("topic").and_then(string).unwrap_or_default();
-    let problem = fill_problem(&short, &topic);
+    let problem = if lone {
+        Some("short holds a lone surrogate".to_owned())
+    } else {
+        fill_problem(&short, &topic)
+    };
     Filled {
         id,
         short: short.chars().take(KEPT_CHARS).collect(),

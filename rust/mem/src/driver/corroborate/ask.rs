@@ -11,7 +11,7 @@ use mem_core::corroborate::{CODEX_IO_ADDENDUM, Spend};
 use mem_core::headless::{self, Session};
 use mem_core::platform::interrupt;
 use mem_core::py::PyError;
-use mem_core::py::json::value::{PyValue, parse_value};
+use mem_core::py::json::value::{PyValue, parse_value, parse_value_state};
 use mem_core::runner::{self, NO_CODEX, Runner};
 use std::collections::HashMap;
 use std::fs;
@@ -134,14 +134,24 @@ pub fn missing_codex(spend: &Spend, process: &HashMap<String, String>) -> Option
     (spend.runner == Runner::Codex && runner::find_codex(process).is_none()).then_some(NO_CODEX)
 }
 
-/// The JSON of `path`, or `None` when it is missing, too large or not JSON.
-#[must_use]
-pub fn read_object(path: &Path) -> Option<PyValue> {
+/// [`read_object`] that also holds a text with a lone surrogate, so that one item can be refused and not the file.
+pub(super) fn read_value(path: &Path) -> Option<PyValue> {
+    parse_value_state(&answer_text(path)?).ok().flatten()
+}
+
+/// The text of `path`, or `None` when it is missing, too large or not UTF-8.
+fn answer_text(path: &Path) -> Option<String> {
     let found = fs::metadata(path).ok()?;
     if !found.is_file() || found.len() > MAX_FILE_BYTES {
         return None;
     }
-    parse_value(&fs::read_to_string(path).ok()?).ok().flatten()
+    fs::read_to_string(path).ok()
+}
+
+/// The JSON of `path`, or `None` when it is missing, too large or not JSON.
+#[must_use]
+pub fn read_object(path: &Path) -> Option<PyValue> {
+    parse_value(&answer_text(path)?).ok().flatten()
 }
 
 #[cfg(test)]

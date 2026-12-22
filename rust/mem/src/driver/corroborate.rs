@@ -1,5 +1,5 @@
 //! `mem-corroborate` (`entry/corroborate.py`, `corroborate/state.py`): the journal of a run, `undo`, `status` and
-//! `ack`. `run`, `auto`, `fill`, `reword`, `digest` and `--self-check` are not ported and are refused.
+//! `ack`, and `fill`. `run`, `auto`, `reword`, `digest` and `--self-check` are not ported and are refused.
 //!
 //! The journal, the saved copies and `seen.json` are read and written as Python reads and writes them: each version
 //! undoes the runs of the other.
@@ -8,6 +8,7 @@ pub mod applier;
 pub mod ask;
 pub mod ask_file;
 pub mod briefs;
+pub mod fill;
 pub mod journal;
 mod status;
 mod undo;
@@ -22,7 +23,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 const NAME: &str = "mem-corroborate";
-const NOT_PORTED: [&str; 5] = ["run", "auto", "fill", "reword", "digest"];
+const NOT_PORTED: [&str; 4] = ["run", "auto", "reword", "digest"];
 
 /// `entry/corroborate.py::main` for the argv `args`: the exit code, or `None` when Python must answer
 /// (`MEM_IMPL=python`, or a protocol the preflight defers).
@@ -47,6 +48,7 @@ enum Call {
     Undo(OsString),
     Status,
     Ack,
+    Fill(Box<fill::Args>),
     NotPorted(String),
 }
 
@@ -85,6 +87,7 @@ fn command() -> clap::Command {
         )
         .subcommand(clap::Command::new("status").about("the last run"))
         .subcommand(clap::Command::new("ack").about("clear the failure line"))
+        .subcommand(fill::subcommand())
         .subcommands(unported)
 }
 
@@ -105,6 +108,7 @@ fn parse(args: &[OsString]) -> Result<Call, i32> {
     match found.subcommand() {
         Some(("status", _)) => Ok(Call::Status),
         Some(("ack", _)) => Ok(Call::Ack),
+        Some(("fill", given)) => Ok(Call::Fill(Box::new(fill::args_of(given)))),
         Some(("undo", given)) => given
             .get_one::<OsString>("stamp")
             .map(|stamp| Call::Undo(stamp.clone()))
@@ -125,6 +129,7 @@ fn dispatch(call: &Call, env: &Env) -> i32 {
         Call::Undo(stamp) => undo::command(&folder, stamp),
         Call::Status => status::show(&folder),
         Call::Ack => status::ack(&folder),
+        Call::Fill(args) => fill::command(args, env, &folder),
         Call::NotPorted(_) => EXIT_USAGE,
     }
 }
@@ -148,7 +153,7 @@ mod tests {
         assert_eq!(parse(&argv(&["undo", "r1"])), Ok(Call::Undo("r1".into())));
         assert_eq!(parse(&argv(&["status"])), Ok(Call::Status));
         assert_eq!(parse(&argv(&["ack"])), Ok(Call::Ack));
-        for name in ["run", "auto", "fill", "reword", "digest"] {
+        for name in ["run", "auto", "reword", "digest"] {
             assert_eq!(
                 parse(&argv(&[name, "--dry-run", "--out", "f", "--help"])),
                 Ok(Call::NotPorted(name.to_owned()))

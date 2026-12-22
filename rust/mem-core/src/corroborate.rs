@@ -21,8 +21,10 @@ pub use apply::{
 };
 pub use collect::{Lesson, MAX_LESSONS, Project, ProjectMemories, collect, counted_projects};
 pub use fill::{
-    CheckItem, FILL_CAP, FillRecord, Filled, check_lines, fill_candidates, fill_lines,
-    fill_problem, fill_records, fill_wont_write, validate_check, validate_fill,
+    CheckItem, DryItem, FILL_CAP, FILL_FAILURES, FillItem, FillRecord, FillState, Filled, Known,
+    check_lines, claim_unchanged, dry_items, dry_text, fill_candidates, fill_fingerprint,
+    fill_lines, fill_problem, fill_records, fill_wont_write, item_refusal, load_flag, parse_item,
+    scope_name, screen_proposals, user_wrote_short, validate_check, validate_fill,
 };
 pub use fingerprint::{fingerprint, lesson_fingerprint, lesson_lines};
 pub use groups::{Group, MAX_GROUPS, validate_groups, verification_lines};
