@@ -1,14 +1,32 @@
-//! The digest file of the loaded lessons and its fingerprints (`digest/lessons.py`: `read`, `topics_of`;
-//! `memories/fingerprints.py`).
+//! The digest of the loaded lessons (`digest/lessons.py`, `memories/fingerprints.py`): the file and its fingerprints
+//! here; what one run asks for (`work`), the model answers (`answer`), the ruling on them (`ruling`) and the step's
+//! state (`state`) below. Only [`write_digest`] has an effect.
+
+mod answer;
+mod ruling;
+mod state;
+mod work;
+
+pub use answer::{
+    DigestFormatError, DigestPair, Proposal, Proposals, Verdict, Verdicts, heading_problem,
+    line_problem, pairs, validate, verdicts_of,
+};
+pub use ruling::{Counts, Ruled, decide};
+pub use state::DigestState;
+pub use work::{Heading, Work, blocks, heading_key, line_key, pruned, work};
 
 use super::super::{Memory, Unsupported};
 use super::choose::{INDEX, OVER, choose};
 use crate::files::{code_points, escape_json};
-use crate::py::json;
+use crate::platform::safe_io::replace_file;
+use crate::py::json::dump::{Layout, dumps_with};
+use crate::py::json::value::PyValue;
+use crate::py::json::{self, Mode};
 use crate::py::{line_count, squash, strip};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
+use std::io;
 use std::path::Path;
 
 const FILE: &str = "rules-digest.json";
@@ -19,7 +37,7 @@ const MIN_LESSONS: usize = 2;
 /// A handle or claim holds a stand-in for an undecodable file name byte: Python cannot encode it to hash it, so its
 /// digest path fails and the block prints without the digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Unhashable;
+pub struct Unhashable;
 
 /// One lesson's stored line and what it was written from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +67,38 @@ impl Digest {
         self.topics.is_empty()
     }
 
+    /// The file's text: `json.dumps(digest, ensure_ascii=False, indent=1, sort_keys=True)`.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let text = |s: &str| PyValue::Str(s.to_owned());
+        let entry = |fields: Vec<(&str, PyValue)>| {
+            PyValue::Dict(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+        };
+        let topics = self.topics.iter().map(|(name, t)| {
+            let lines = t.lines.iter().map(|(handle, l)| {
+                let fields = vec![
+                    ("text", text(&l.text)),
+                    ("of", text(&l.of)),
+                    ("under", text(&l.under)),
+                ];
+                (handle.clone(), entry(fields))
+            });
+            let fields = vec![
+                ("heading", text(&t.heading)),
+                ("of", text(&t.of)),
+                ("lines", PyValue::Dict(lines.collect())),
+            ];
+            (name.clone(), entry(fields))
+        });
+        let root = entry(vec![("topics", PyValue::Dict(topics.collect()))]);
+        dumps_with(&root, Mode::Utf8, Layout::indented(1).sorted())
+    }
+
     /// `fingerprints.heading`: the stored heading when it was written for exactly these lessons and claims.
     ///
     /// # Errors
     /// [`Unhashable`] for a lesson Python cannot fingerprint.
-    pub(super) fn heading(
-        &self,
-        topic: &str,
-        lessons: &[&Memory],
-    ) -> Result<Option<&str>, Unhashable> {
+    pub fn heading(&self, topic: &str, lessons: &[&Memory]) -> Result<Option<&str>, Unhashable> {
         let Some(entry) = self.topics.get(topic) else {
             return Ok(None);
         };
@@ -69,7 +110,7 @@ impl Digest {
     ///
     /// # Errors
     /// [`Unhashable`] for a lesson Python cannot fingerprint.
-    pub(super) fn line(
+    pub fn line(
         &self,
         topic: &str,
         m: &Memory,
@@ -110,11 +151,19 @@ pub(super) fn fingerprint(parts: &[&str]) -> Result<String, Unhashable> {
     Ok(format!("{:.16x}", Sha256::digest(text.as_bytes())))
 }
 
-fn line_print(m: &Memory) -> Result<String, Unhashable> {
+/// `fingerprints.line_print`: of the lesson's claim and short form.
+///
+/// # Errors
+/// [`Unhashable`] for a lesson Python cannot fingerprint.
+pub fn line_print(m: &Memory) -> Result<String, Unhashable> {
     fingerprint(&[&m.claim, m.short.as_deref().unwrap_or("")])
 }
 
-fn heading_print(lessons: &[&Memory]) -> Result<String, Unhashable> {
+/// `fingerprints.heading_print`: of the handles and claims, in the order of the handles.
+///
+/// # Errors
+/// [`Unhashable`] for a lesson Python cannot fingerprint.
+pub fn heading_print(lessons: &[&Memory]) -> Result<String, Unhashable> {
     let mut sorted: Vec<&&Memory> = lessons.iter().collect();
     sorted.sort_by(|a, b| code_points(&a.handle).cmp(code_points(&b.handle)));
     let parts: Vec<&str> = sorted
@@ -193,10 +242,22 @@ pub fn read_digest(data: Option<&Path>) -> Result<Digest, Unsupported> {
     })
 }
 
+/// `digest.write`: replaces the file in `data` (made when missing) as a whole.
+///
+/// # Errors
+/// Any I/O error; the old file stays.
+pub fn write_digest(data: &Path, digest: &Digest) -> io::Result<()> {
+    std::fs::create_dir_all(data)?;
+    replace_file(&data.join(FILE), digest.to_json().as_bytes(), None)
+}
+
+/// The ready global lessons by topic.
+pub type Topics<'a> = HashMap<String, Vec<&'a Memory>>;
+
 /// `topics_of`: the ready global lessons (loaded, or left as over the limit or index only) by topic, topics with
 /// two or more.
 #[must_use]
-pub fn topics_of<'a>(global: &'a [Memory], today: &str) -> HashMap<String, Vec<&'a Memory>> {
+pub fn topics_of<'a>(global: &'a [Memory], today: &str) -> Topics<'a> {
     let choice = choose(&[], global, today);
     let mut groups: HashMap<String, Vec<&Memory>> = HashMap::new();
     let left = choice
