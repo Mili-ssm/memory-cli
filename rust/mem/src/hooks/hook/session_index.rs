@@ -10,7 +10,7 @@
 //! time-out, or when the child fails, the fixed rules text is printed, as Python prints it.
 //!
 //! Handed to Python whole, before the input is read (`needs_python`): Windows, the Codex host (its options come from
-//! config files), a sweep wanted where the binary cannot learn the interpreter and its `memory_cli` folder, a default store Python spells another
+//! config files), a sweep wanted with neither a `mem-capture` binary nor a known interpreter, a default store Python spells another
 //! way, and a current folder that is gone.
 
 mod check_cache;
@@ -20,7 +20,7 @@ mod options;
 pub(in crate::hooks) mod record;
 mod sweep;
 
-use super::{input, status};
+use super::{detached, input, status};
 use mem_core::config::{self, Env};
 use mem_core::platform::WINDOWS;
 use mem_core::session::{Index, Started, fixed_rules, session_start};
@@ -36,7 +36,7 @@ pub(super) fn needs_python(env: &Env) -> bool {
         || std::env::current_dir().is_err()
         || options::store_spelled_by_python(env)
         || (env.get_exact(options::AUTO_CAPTURE) == Some("true")
-            && mem::installation::install(env).is_none())
+            && detached::target(env, Some(sweep::ENTRY)).is_none())
 }
 
 /// The text the engine's reads answer, with the log line written for it; `None` when Python must give it.
@@ -114,10 +114,10 @@ pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
     let input = super::payload::decode(&input::read_stdin(input::DEADLINE));
     let env = options::exported(env);
     if env.get_exact(options::AUTO_CAPTURE) == Some("true")
-        && let Some(install) = mem::installation::install(&env)
+        && let Some(target) = detached::target(&env, Some(sweep::ENTRY))
     {
         let runner = env.get_exact(options::RUNNER).unwrap_or_default();
-        sweep::start(&env, &install, &input, runner);
+        sweep::start(&env, &target, &input, runner);
     }
     check_cache::forget_failed(&env);
     let mut text = session_text(&env, &input, started);

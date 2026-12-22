@@ -3,18 +3,18 @@
 //! [--claude PATH]` detached with the hook's input on its standard input (trailing newlines dropped, one added, as the
 //! bash fed it). The input need not be JSON. The Codex host reads its options from config files: Python's.
 //!
-//! A capture wanted where the interpreter of the installation cannot be learned goes to Python before standard
-//! input is read (`needs_python`).
+//! A capture wanted with neither a `mem-capture` binary nor a known interpreter goes to Python before standard input
+//! is read (`needs_python`).
 
 use super::detached;
 use super::input;
-use mem::installation;
 use mem_core::config::Env;
 use mem_core::platform::executables::find_claude;
 use mem_core::session::handoff::INSTRUCTION;
 
 const AUTO_CAPTURE: &str = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE";
 const RUNNER: &str = "CLAUDE_PLUGIN_OPTION_RUNNER";
+const ENTRY: &str = "mem-capture";
 
 fn captures(env: &Env) -> bool {
     env.get_exact(AUTO_CAPTURE) == Some("true")
@@ -22,14 +22,14 @@ fn captures(env: &Env) -> bool {
 
 /// Whether the capture the hook must start cannot be started by this port.
 pub(super) fn needs_python(env: &Env) -> bool {
-    captures(env) && installation::install(env).is_none()
+    captures(env) && detached::target(env, Some(ENTRY)).is_none()
 }
 
 /// The text the hook prints; it reads standard input and starts the capture first when one is wanted.
 pub(super) fn output(env: &Env) -> Vec<u8> {
     if captures(env) {
         let raw = input::decode(&input::read_stdin(input::DEADLINE));
-        if let Some(install) = installation::install(env) {
+        if let Some(target) = detached::target(env, Some(ENTRY)) {
             let claude = find_claude(env.vars());
             let mut args = vec!["auto", "--trigger", "pre-compact"];
             if !claude.is_empty() {
@@ -39,8 +39,7 @@ pub(super) fn output(env: &Env) -> Vec<u8> {
             let runner = env.get_exact(RUNNER).unwrap_or_default();
             detached::start(
                 env,
-                &install,
-                Some("mem-capture"),
+                &target,
                 &args,
                 Some(&text),
                 &[("MEM_RUNNER_OPTION", runner)],

@@ -1,12 +1,12 @@
 //! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status`,
-//! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (not its `--tail`) on the Claude host (`session_index`,
+//! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (its `--tail` included) on the Claude host (`session_index`,
 //! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` on both (`post_compact`).
 //!
 //! A bad `--host` and an unknown or missing event are Python's usage refusals, answered here (`refusal`).
 //!
 //! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
 //! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
-//! there: a known event this port leaves (the Codex host forms, `session-end --tail`), an event word that is not text
+//! there: a known event this port leaves (the Codex host forms), an event word that is not text
 //! (other words are only compared), an `offload-policy` whose environment holds a variable it reads (`READS`) that is not
 //! text, any other event whose environment holds a variable that is not text, and a `session-env` or `session-index`
 //! that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
@@ -58,6 +58,7 @@ enum Native {
     PostCompact,
     PreCompact,
     SessionEnd,
+    SessionEndTail,
     SessionEnv,
     SessionIndex,
     SessionIndexStatus,
@@ -114,13 +115,13 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
     let event = words.first().filter(|word| !word.starts_with('-'))?;
     match *event {
         "offload-policy" => Some(Native::OffloadPolicy { codex }),
-        // the Codex host takes its options from config files, which Python reads; the detached tail is Python's too
-        "session-end"
-            if !codex
-                && env.get_exact("MEM_HOST") != Some("codex")
-                && !session_end::is_tail(words) =>
-        {
-            Some(Native::SessionEnd)
+        // the Codex host takes its options from config files, which Python reads
+        "session-end" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
+            Some(if session_end::is_tail(words) {
+                Native::SessionEndTail
+            } else {
+                Native::SessionEnd
+            })
         }
         "session-env" if !session_env::settles(env) => Some(Native::SessionEnv),
         "session-index" if positional(words).first() == Some(&"status") => {
@@ -178,10 +179,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
         Native::SessionEnd => {
-            // never reads standard input before it knows: Python answers where the store or interpreter is unknown
-            return session_end::run(&env)
-                .or_unported("a store or interpreter this port does not know")
-                .map(|()| 0);
+            // never reads standard input before it knows: Python answers where the store or the program is unknown
+            return session_end::run(&env).map_or_else(cli::unported, |()| Ok(0));
+        }
+        Native::SessionEndTail => {
+            session_end::run_tail(&env, &words); // reads no standard input, prints nothing
+            return Ok(0);
         }
         Native::SessionEnv => {
             if std::env::current_dir().is_err() {
@@ -205,10 +208,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             status::output(&env)
         }
         Native::SessionStartSync => {
-            // never reads standard input; Python answers where the store or the interpreter is unknown
-            return session_start_sync::run(&env)
-                .or_unported("a store or interpreter this port does not know")
-                .map(|()| 0);
+            // never reads standard input; Python answers where the store or the program is unknown
+            return session_start_sync::run(&env).map_or_else(cli::unported, |()| Ok(0));
         }
         Native::PostCompact => {
             if WINDOWS {
@@ -389,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn session_end_is_native_but_for_its_tail() {
+    fn session_end_and_its_tail_are_native() {
         let none = Env::default();
         assert_eq!(plan(&["session-end"], &none), Some(Native::SessionEnd));
         assert_eq!(
@@ -400,7 +401,11 @@ mod tests {
             &["session-end", "--tail"][..],
             &["session-end", "--host=claude", "--tail", "--auto"],
         ] {
-            assert_eq!(plan(words, &none), None, "the tail is Python's: {words:?}");
+            assert_eq!(
+                plan(words, &none),
+                Some(Native::SessionEndTail),
+                "{words:?}"
+            );
         }
     }
 
