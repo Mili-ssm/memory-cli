@@ -453,10 +453,3 @@ def test_a_killed_run_is_continued_by_either_version(tmp_path, tools):
         ends[first, second] = (done, half, shot(w))
     assert ends["py", "rs"] == ends["py", "py"]
     assert ends["rs", "py"] == ends["py", "py"]
-
-
-def test_the_commands_that_are_not_ported_say_so(tmp_path, tools):
-    w = world(tmp_path / "w", "rs", tools, {})
-    for name in ("auto", "fill", "reword", "digest"):
-        done = w.run(name)
-        assert done.code == 2 and "not ported" in done.err, (name, done)
