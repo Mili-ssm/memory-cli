@@ -30,7 +30,7 @@ const MAX_CANDIDATES_BYTES: u64 = 1_000_000;
 const MIN_OWNER_LINES: usize = 3;
 /// A window this long is read with fewer owner lines: autonomous work (ADR 0049 of Agent-Skills).
 const MIN_TAIL_CHARS: usize = 10_000;
-const NO_CLAUDE: &str = "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)";
+pub(super) const NO_CLAUDE: &str = "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)";
 const EXIT_FAILED: i32 = 1;
 
 /// The resolved request of one window.
@@ -122,25 +122,86 @@ fn project_of(args: &Args, given: PathBuf, vars: &HashMap<String, String>) -> Op
     Some(found.unwrap_or(given))
 }
 
+/// How one window ended: what `auto` counts and saves.
+pub(super) struct Ran {
+    pub code: i32,
+    pub first: usize,
+    pub last: usize,
+    pub modeled: bool,
+    pub cost: Option<f64>,
+    pub more: bool,
+    pub reason: Option<String>,
+    pub kept: usize,
+    pub dropped: usize,
+    /// Outcome and reason of each candidate applied.
+    pub rows: Vec<(&'static str, Option<String>)>,
+}
+
+pub(super) enum End {
+    Ran(Ran),
+    /// The signal that ends the run.
+    Stopped(i32),
+}
+
+impl Ran {
+    fn of(code: i32, since: usize, report: Report) -> Self {
+        Self {
+            code,
+            first: since.saturating_add(1),
+            last: report.last,
+            modeled: report.modeled,
+            cost: report.cost,
+            more: report.more,
+            reason: report.reason,
+            kept: report.candidates.len(),
+            dropped: report.dropped.len(),
+            rows: report
+                .written
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| (row.applied.outcome, row.applied.reason))
+                .collect(),
+        }
+    }
+
+    /// A window refused before the transcript was read.
+    fn refused(args: &Args, code: i32, why: String) -> End {
+        say(&why);
+        let report = Report {
+            last: args.since_line,
+            reason: Some(why),
+            ..Report::default()
+        };
+        End::Ran(Self::of(code, args.since_line, report))
+    }
+}
+
 /// The exit code of the run, or `None` when Python must answer (decided before anything is written).
 pub(super) fn run(args: &Args, env: &Env, vars: HashMap<String, String>) -> Option<i32> {
+    Some(match window(args, env, vars)? {
+        End::Ran(ran) => ran.code,
+        End::Stopped(signal) => 128 + signal,
+    })
+}
+
+/// One window (`run_window_of`); `None` as for [`run`].
+pub(super) fn window(args: &Args, env: &Env, vars: HashMap<String, String>) -> Option<End> {
     let transcript = expand_user(&args.transcript, env).ok()?;
     let given = given_folder(args, env)?;
     if args.project.is_some() && !given.is_dir() {
-        say(&format!("--project is not a folder: {}", name_of(&given)));
-        return Some(EXIT_USAGE);
+        let why = format!("--project is not a folder: {}", name_of(&given));
+        return Some(Ran::refused(args, EXIT_USAGE, why));
     }
     let project = project_of(args, given, &vars)?;
     // looked for before the session is paid for
     let mem = sibling_mem();
     if args.write && mem.is_none() {
-        say("cannot find the mem binary beside this one");
-        return Some(EXIT_FAILED);
+        let why = "cannot find the mem binary beside this one".to_owned();
+        return Some(Ran::refused(args, EXIT_FAILED, why));
     }
     let out = expand_user(&args.out, env).ok()?;
-    if let Some(refusal) = out_refusal(&out) {
-        say(&refusal);
-        return Some(EXIT_FAILED);
+    if let Some(refusal) = out_refusal(&out, args.allow_out_in_repo) {
+        return Some(Ran::refused(args, EXIT_FAILED, refusal));
     }
     let mut named = vars.clone();
     named.insert(
@@ -164,8 +225,11 @@ pub(super) fn run(args: &Args, env: &Env, vars: HashMap<String, String>) -> Opti
         ..Report::default()
     };
     Some(match read_window(&trial, env, &mut report) {
-        Ok(code) => finish(&trial, &report, &out, code),
-        Err(Stopped(signal)) => 128 + signal,
+        Ok(code) => {
+            let code = finish(&trial, &report, &out, code);
+            End::Ran(Ran::of(code, args.since_line, report))
+        }
+        Err(Stopped(signal)) => End::Stopped(signal),
     })
 }
 
@@ -175,10 +239,10 @@ fn parent_of(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn out_refusal(out: &Path) -> Option<String> {
+fn out_refusal(out: &Path, allow_in_repo: bool) -> Option<String> {
     let parent = parent_of(out);
     let resolved = resolve(&std::path::absolute(parent).unwrap_or_else(|_| parent.to_owned()));
-    if let Some(repo) = paths::repo_above(&resolved) {
+    if let Some(repo) = paths::repo_above(&resolved).filter(|_| !allow_in_repo) {
         return Some(format!(
             "--out is inside a repository ({}); the result holds session text",
             repo.display()
@@ -187,9 +251,9 @@ fn out_refusal(out: &Path) -> Option<String> {
     is_link(out).then(|| "--out is a symlink; refusing to write through it".to_owned())
 }
 
-fn claude_of(args: &Args, env: &Env) -> Option<String> {
-    args.claude
-        .clone()
+pub(super) fn claude_of(given: Option<&str>, env: &Env) -> Option<String> {
+    given
+        .map(str::to_owned)
         .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
         .or_else(|| executables::resolve("claude", env.get("PATH"), true))
         .filter(|claude| !claude.is_empty())
@@ -227,7 +291,7 @@ fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Result<i32, Sto
         report.reason = Some("too short".to_owned());
         return Ok(0);
     }
-    let Some(claude) = claude_of(trial.args, env) else {
+    let Some(claude) = claude_of(trial.args.claude.as_deref(), env) else {
         return failed(report, NO_CLAUDE.to_owned());
     };
     let made = tempfile::Builder::new().prefix("mem-capture-").tempdir();
@@ -510,7 +574,7 @@ fn finish(trial: &Trial, report: &Report, out: &Path, code: i32) -> i32 {
     }
     if code != 0 {
         say(report.reason.as_deref().unwrap_or_default());
-    } else {
+    } else if !trial.args.quiet {
         text_mode::write_stdout(&format!("{}\n", report.summary(trial.args.since_line)));
     }
     code

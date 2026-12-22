@@ -12,6 +12,7 @@
 //!   outcome.
 //! - Reading files: [`extract_path`] opens the transcript, [`prompt::rules_text`] the owner's instruction files,
 //!   [`context`] the memories of a window; [`state`] reads and writes the background capture's state.
+//! - The background capture: [`background`] holds what `auto` and `sweep` decide.
 //!
 //! A transcript is untrusted and the extract goes to a model: what Python leaves out (meta lines, compact
 //! summaries, tool output beyond the first line of a failure, text that is not the owner's) is left out here too.
@@ -19,6 +20,7 @@
 //! code point as in Python, so lengths and offsets agree.
 
 pub mod apply;
+pub mod background;
 pub mod claude;
 pub mod codex;
 pub mod context;

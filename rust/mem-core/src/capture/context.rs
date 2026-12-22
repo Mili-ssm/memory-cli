@@ -76,6 +76,33 @@ pub fn gather(env: &Env, project: &Path, today: &str) -> Result<(Places, Recorde
     Ok((places, recorded))
 }
 
+/// What the background capture finds for the folder a session worked in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Project {
+    /// A project with a memory folder.
+    Ready(PathBuf),
+    /// The project is linked to a memory folder that cannot be reached.
+    Unreachable,
+    /// No project, or one without a memory folder.
+    NoMemoryFolder,
+}
+
+/// The project of `cwd` (`records.project_root` of the resolved folder) and whether it can be captured into.
+///
+/// # Errors
+/// [`Unsupported`] for what this port leaves to Python.
+pub fn capture_project(env: &Env, cwd: &Path) -> Result<Project, Unsupported> {
+    let folders = Folders::new(env, sandbox::active(env))?;
+    let Some(project) = folders.project_root(&resolve(cwd), None)? else {
+        return Ok(Project::NoMemoryFolder);
+    };
+    Ok(match folders.reachable_memory_folder(&project)? {
+        None => Project::Unreachable,
+        Some(folder) if folder.is_dir() => Project::Ready(project),
+        Some(_) => Project::NoMemoryFolder,
+    })
+}
+
 /// `under_temp`: whether `path` is under a temporary folder, where a trial copy of a project is not a second
 /// project. Never with `MEM_COUNT_TEMP_PROJECTS=1` (the tests).
 #[must_use]

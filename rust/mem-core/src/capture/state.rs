@@ -212,6 +212,18 @@ fn utc_day(now: f64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// `datetime.now(UTC).isoformat(timespec="seconds")` for `now`.
+#[must_use]
+pub fn utc_stamp(now: f64) -> String {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a second count, far below 2^63"
+    )]
+    let seconds = (now.floor() as i64).rem_euclid(86_400);
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("{}T{hour:02}:{minute:02}:{second:02}+00:00", utc_day(now))
+}
+
 #[must_use]
 pub fn sweeps_today(data: &Path, now: f64) -> u64 {
     let found = read_json(&capture_dir(data).join(SWEEP_DAY_NAME));

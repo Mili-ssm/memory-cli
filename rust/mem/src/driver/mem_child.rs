@@ -3,6 +3,7 @@
 
 use super::Step;
 use super::jobs::truncate_failure;
+use mem_core::platform::processes::spawn_detached;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::platform::{executables, interrupt};
 use mem_core::py::{self, PyError};
@@ -176,6 +177,19 @@ fn once_timed(
         stdout: text(&stdout.join().ok()?),
         stderr: text(&stderr.join().ok()?),
     })
+}
+
+/// `popen_detached` of `program` under exactly `env`, its standard streams closed; a failure to start is ignored.
+pub(crate) fn start_detached(program: &Path, args: &[&str], env: &HashMap<String, String>) {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = spawn_detached(&mut command);
 }
 
 /// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
