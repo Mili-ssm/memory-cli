@@ -212,7 +212,8 @@ fn integrate_phase(run: &Run, account: &mut Account) -> Step<()> {
         done.cost,
         done.failures.len()
     ))?;
-    let bad = !done.failures.is_empty() || overspent(run, done.cost, remaining, Phase::Integrate)?;
+    let over = overspent(run, done.cost, remaining, Phase::Integrate)?;
+    let bad = over || !done.failures.is_empty();
     if !bad {
         account.retry.remove(&Phase::Integrate);
     }
