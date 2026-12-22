@@ -100,7 +100,21 @@ pub fn to_json(memories: &[Memory]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::stem;
+    use super::{Scope, load_memories, stem};
+
+    #[test]
+    fn a_folder_large_enough_for_several_threads_loads_in_name_order() {
+        let folder = tempfile::tempdir().expect("folder");
+        let names: Vec<String> = (0..150).map(|n| format!("m-{n:03}")).collect();
+        for name in names.iter().rev() {
+            let text = format!("---\nkind: lesson\nclaim: Claim {name}.\n---\n");
+            std::fs::write(folder.path().join(format!("{name}.md")), text).expect("record");
+        }
+        let found = load_memories(folder.path(), Scope::Global);
+        let handles: Vec<&str> = found.iter().map(|m| m.handle.as_str()).collect();
+        assert_eq!(handles, names);
+        assert!(found.iter().all(|m| m.claim.contains(&m.handle)));
+    }
 
     #[test]
     fn stem_follows_pathlib() {

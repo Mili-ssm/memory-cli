@@ -129,6 +129,34 @@ mod tests {
     }
 
     #[test]
+    fn one_thread_that_is_told_to_stop_stops_the_others() {
+        let items = [0_u8; 400];
+        let (asked, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        // true once: only the shared flag can end the other threads
+        let found = map_on(
+            4,
+            &items,
+            &|| asked.fetch_add(1, Ordering::Relaxed) == 0,
+            &|_| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                done.fetch_add(1, Ordering::Relaxed)
+            },
+        );
+        assert!(found.is_none());
+        assert!(done.load(Ordering::Relaxed) < 300, "the others went on");
+    }
+
+    #[test]
+    fn the_first_error_in_input_order_comes_first() {
+        let items: Vec<usize> = (0..100).collect();
+        let found = map_on(4, &items, &|| false, &|n| {
+            if n % 30 == 7 { Err(*n) } else { Ok(()) }
+        });
+        let all: Result<Vec<()>, usize> = found.expect("not stopped").into_iter().collect();
+        assert_eq!(all, Err(7));
+    }
+
+    #[test]
     fn a_small_input_stays_on_the_calling_thread() {
         assert_eq!(workers_for(0), 1);
         assert_eq!(workers_for(2 * ITEMS_PER_WORKER - 1), 1);
