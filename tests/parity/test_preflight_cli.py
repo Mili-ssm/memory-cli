@@ -325,9 +325,9 @@ BINARY_HANDS_THE_CALL_OVER = {
 NOT_ANSWERED_ALONE = PYTHON_WORDS_THE_CALL | BINARY_HANDS_THE_CALL_OVER
 
 
-# on Windows `diagnostics` answers only `--help` natively (`report.rs`), and `init` and `signal` hand every call to
-# Python (`init.rs`, `signal.rs`)
-WINDOWS_HANDS_OVER = {"report::run", "init::run", "signal::run"}
+# on Windows `diagnostics` answers only `--help` natively (`report.rs`) and `signal` hands every call to Python
+# (`signal.rs`)
+WINDOWS_HANDS_OVER = {"report::run", "signal::run"}
 
 
 @pytest.mark.parametrize("name", [name for name in NATIVE if name not in NOT_ANSWERED_ALONE])

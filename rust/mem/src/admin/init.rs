@@ -3,8 +3,8 @@
 //! `mem init [FOLDER]`: make the folder (the default store without one) a writable store, as Python does: the
 //! folders, the four templates, `mem-store.yaml` and `topics.yaml` of what is missing, then the forbidden-terms list
 //! of the machine. Everything else goes to `mem-py` unchanged, before any side effect: `--root`, an option, an empty
-//! folder or one that starts with a dash, a folder that is not text, `~user`, no folder to default to, Windows, the
-//! protocol and clock environments. From the first write on nothing is handed over: a failing write ends the
+//! folder or one that starts with a dash, a folder that is not text, `~user`, no folder to default to, a Windows UNC or
+//! `\\?\` folder, the protocol and clock environments. From the first write on nothing is handed over: a failing write ends the
 //! call as Python does (`mem: {error}`, exit 2), because Python refuses a folder that holds part of a store.
 //!
 //! The templates come from the binary (embedded from `memory_cli/templates/` at build time), not from the installed
@@ -19,7 +19,7 @@ use crate::cli::{Handled, OrDefer};
 use create::create;
 use mem_core::config::{self, Env};
 use mem_core::memories::make_terms_list;
-use plan::{Kind, Seen, Verdict, decide, normalize};
+use plan::{Kind, Seen, Verdict, decide, normalize, normalize_windows};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -42,16 +42,25 @@ fn parse(rest: &[OsString]) -> Option<Target<'_>> {
     }
 }
 
+/// `str(Path(raw))` on this system; `None` for a Windows form this port does not spell.
+fn printed(raw: &str) -> Option<String> {
+    if cfg!(windows) {
+        normalize_windows(raw)
+    } else {
+        Some(normalize(raw))
+    }
+}
+
 /// The folder as Python prints it; `None` when this port cannot say.
 fn folder_text(target: Target, env: &Env) -> Option<String> {
     let raw = match target {
         Target::Named(word) => word.to_owned(),
-        Target::Default => config::default_store_path_for(false, env)?
+        Target::Default => config::default_store_path_for(cfg!(windows), env)?
             .to_str()?
             .to_owned(),
     };
-    let expanded = config::expand_user(&normalize(&raw), env).ok()?;
-    Some(normalize(expanded.to_str()?))
+    let expanded = config::expand_user(&printed(&raw)?, env).ok()?;
+    printed(expanded.to_str()?)
 }
 
 fn look(folder: &Path) -> Option<Seen> {
@@ -95,9 +104,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     }
     let target = parse(rest).or_unparsed(&["init"], rest)?;
     let env = Env::from_process();
-    if cfg!(windows) {
-        return cli::unported("a Windows folder this port does not create");
-    }
     let text = folder_text(target, &env).or_unported("a folder path this port cannot spell")?;
     let folder = PathBuf::from(&text);
     let (stdout, stderr, code) = match decide(
