@@ -1,6 +1,6 @@
 //! What the bash `session-index.sh` exported before it ran `mem session-index --hook`, which `handle` of
 //! `hooks/session_index.py` adds to its own environment (`export_options`): the store, `loaded_rules`, `rules_layout`.
-//! (The Codex options are not ported: a Codex call goes to Python.)
+//! (The Codex options are already in `env`: `hook/codex.rs`.)
 
 use super::super::session_env::prints_as_written;
 use mem_core::config::{self, Env};

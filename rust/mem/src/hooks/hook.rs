@@ -1,12 +1,13 @@
 //! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status`,
-//! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (its `--tail` included) on the Claude host (`session_index`,
-//! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` on both (`post_compact`).
+//! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (its `--tail` included) (`session_index`,
+//! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` (`post_compact`), on both
+//! hosts. On Codex one step (`codex`) turns the host into an environment before a handler that reads options runs.
 //!
 //! A bad `--host` and an unknown or missing event are Python's usage refusals, answered here (`refusal`).
 //!
 //! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
 //! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
-//! there: a known event this port leaves (the Codex host forms), an event word that is not text
+//! there: a Codex option file no environment can hold (a NUL), an event word that is not text
 //! (other words are only compared), an `offload-policy` whose environment holds a variable it reads (`READS`) that is not
 //! text, any other event whose environment holds a variable that is not text, and a `session-env` or `session-index`
 //! that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
@@ -16,6 +17,7 @@
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
 
+pub(in crate::hooks) mod codex;
 mod detached;
 mod input;
 mod offload_policy;
@@ -63,7 +65,17 @@ enum Native {
     SessionIndex,
     SessionIndexStatus,
     SessionStartSync,
-    SubagentStart,
+    SubagentStart { codex: bool },
+}
+
+impl Native {
+    /// Whether Python's handler takes the host's options first (`options.apply_host_options`).
+    fn takes_options(&self) -> bool {
+        matches!(
+            self,
+            Self::PreCompact | Self::SessionEnd | Self::SessionIndex | Self::SessionStartSync
+        )
+    }
 }
 
 /// The `--host` value (`--host V` or `--host=V`), else `MEM_HOST`, else claude; `None` for a bad `--host`.
@@ -115,33 +127,21 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
     let event = words.first().filter(|word| !word.starts_with('-'))?;
     match *event {
         "offload-policy" => Some(Native::OffloadPolicy { codex }),
-        // the Codex host takes its options from config files, which Python reads
-        "session-end" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
-            Some(if session_end::is_tail(words) {
-                Native::SessionEndTail
-            } else {
-                Native::SessionEnd
-            })
-        }
+        "session-end" => Some(if session_end::is_tail(words) {
+            Native::SessionEndTail
+        } else {
+            Native::SessionEnd
+        }),
         "session-env" if !session_env::settles(env) => Some(Native::SessionEnv),
         "session-index" if positional(words).first() == Some(&"status") => {
             Some(Native::SessionIndexStatus)
         }
-        // the Codex host takes its options from config files, which Python reads
-        "session-index" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
-            Some(Native::SessionIndex)
-        }
-        // the Codex host takes its options (the store included) from config files, which Python reads
-        "session-start-sync" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
-            Some(Native::SessionStartSync)
-        }
+        "session-index" => Some(Native::SessionIndex),
+        "session-start-sync" => Some(Native::SessionStartSync),
         // the check reads nothing of the host's options
         "post-compact" => Some(Native::PostCompact),
-        "pre-compact" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
-            Some(Native::PreCompact)
-        }
-        // the Codex host may name the plugin launcher as the command, which Python resolves
-        "subagent-start" if !codex => Some(Native::SubagentStart),
+        "pre-compact" => Some(Native::PreCompact),
+        "subagent-start" => Some(Native::SubagentStart { codex }),
         _ => None,
     }
 }
@@ -176,6 +176,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if unreadable {
         return cli::unported("an environment that is not text");
     }
+    let codex = codex_host(&words, &env) == Some(true);
+    let env = if codex && native.takes_options() {
+        codex::applied(&env).or_unported("an option file that holds a NUL")?
+    } else {
+        env
+    };
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
         Native::SessionEnd => {
@@ -201,7 +207,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             if session_index::needs_python(&env) {
                 return cli::unported("a hook state this port leaves to Python"); // before standard input is read or anything is written
             }
-            session_index::output(&env, started)
+            session_index::output(&env, started, codex)
         }
         Native::SessionIndexStatus => {
             input::drain_stdin(input::DEADLINE);
@@ -229,18 +235,18 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             if pre_compact::needs_python(&env) {
                 return cli::unported("a hook state this port leaves to Python"); // before standard input is read
             }
-            pre_compact::output(&env)
+            pre_compact::output(&env, codex)
         }
-        Native::SubagentStart => {
-            if subagent_start::needs_python_here() {
-                return cli::unported("a hook state this port leaves to Python"); // before standard input is read
-            }
+        Native::SubagentStart { codex } => {
+            // before standard input is read
+            let command = subagent_start::command(&env, codex)
+                .or_unported("a hook state this port leaves to Python")?;
             let raw = input::read_stdin(input::DEADLINE);
             if payload::folder_is_gone(&payload::decode(&raw)) {
                 gone_folder("subagent-start");
                 return Ok(0);
             }
-            subagent_start::output(&input::decode(&raw))
+            subagent_start::output(&input::decode(&raw), &command)
         }
     };
     let mut stdout = std::io::stdout().lock();
@@ -304,42 +310,30 @@ mod tests {
         assert_eq!(plan(&["session-env", "x"], &none), Some(Native::SessionEnv));
         assert_eq!(
             plan(&["subagent-start", "--host=claude"], &none),
-            Some(Native::SubagentStart)
+            Some(Native::SubagentStart { codex: false })
         );
         assert_eq!(
             plan(&["session-start-sync", "--host=claude", "x"], &none),
             Some(Native::SessionStartSync)
         );
         assert_eq!(plan(&["pre-compact"], &none), Some(Native::PreCompact));
-        for event in ["session-start-sync", "pre-compact", "session-end"] {
-            assert_eq!(plan(&[event, "--host", "codex"], &none), None, "{event}");
+        // the Codex host runs the same events: its options are taken once the event is chosen
+        for (event, native) in [
+            ("session-start-sync", Native::SessionStartSync),
+            ("pre-compact", Native::PreCompact),
+            ("session-end", Native::SessionEnd),
+            ("session-index", Native::SessionIndex),
+            ("subagent-start", Native::SubagentStart { codex: true }),
+        ] {
             assert_eq!(
-                plan(&[event], &env(&[("MEM_HOST", "codex")])),
-                None,
+                plan(&[event, "--host", "codex"], &none),
+                Some(native),
                 "{event}"
             );
         }
-
-        assert_eq!(plan(&["subagent-start", "--host", "codex"], &none), None);
-        assert_eq!(
-            plan(&["subagent-start"], &env(&[("MEM_HOST", "codex")])),
-            None
-        );
         for words in [&["session-index"][..], &["session-index", "full", "x"]] {
             assert_eq!(plan(words, &none), Some(Native::SessionIndex), "{words:?}");
         }
-        assert_eq!(
-            plan(&["session-index"], &env(&[("MEM_HOST", "codex")])),
-            None,
-            "the Codex host reads its options from config files"
-        );
-        assert_eq!(
-            plan(
-                &["session-index", "--host", "claude"],
-                &env(&[("MEM_HOST", "codex")])
-            ),
-            None
-        );
         assert_eq!(
             plan(
                 &["session-env"],
@@ -358,8 +352,6 @@ mod tests {
             &[][..],
             &["--host", "codex"],
             &["session-index", "--host", "status"],
-            &["session-index", "--host", "codex"],
-            &["session-index", "--host=codex", "full"],
             &["no-such-event"],
             &["offload-policy", "--host"],
             &["offload-policy", "--host", "Codex"],

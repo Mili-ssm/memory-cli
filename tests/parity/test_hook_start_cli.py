@@ -350,24 +350,86 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
     assert done.code == 0
 
 
+# --- the Codex host: the options come from config files, then the handler runs as for Claude -----------------------
+
+
+def option_files(root: Path, files: Mapping[str, bytes]) -> None:
+    folder = root / "config" / "agent-memory"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    for name, content in files.items():
+        (folder / name).write_bytes(content)
+
+
+# the `auto_capture` file and the variable of the same option; whether a capture starts
+OPTION_RULES: dict[str, tuple[dict[str, bytes], str | None, bool]] = {
+    "absent": ({}, None, False),
+    "exact": ({"auto_capture": b"true\n"}, None, True),
+    "no-final-newline": ({"auto_capture": b"true"}, None, True),
+    "blank": ({"auto_capture": b"  \t \n"}, None, False),
+    "blank-first-line": ({"auto_capture": b"\ntrue\n"}, None, False),
+    "extra-spaces": ({"auto_capture": b" \t true  \nfalse\n"}, None, True),
+    "crlf": ({"auto_capture": b"true\r\nfalse\r\n"}, None, True),
+    "not-utf8": ({"auto_capture": b"true\n\xff\n"}, None, False),
+    "bom": ({"auto_capture": b"\xef\xbb\xbftrue\n"}, None, False),
+    "wrong-case": ({"auto_capture": b"TRUE\n"}, None, False),
+    "variable-beats-file": ({"auto_capture": b"true\n"}, "false", False),
+    "variable-without-file": ({}, "true", True),
+    "empty-variable-yields-to-file": ({"auto_capture": b"true\n"}, "", True),
+}
+
+
+@POSIX
+@pytest.mark.parametrize("case", OPTION_RULES)
+def test_a_codex_option_is_read_from_its_file_by_pythons_rules(case, rig):
+    files, variable, captures = OPTION_RULES[case]
+    _, _, root = rig
+    root.mkdir()
+    option_files(root, files)
+    env = {} if variable is None else {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": variable}
+    done = both(rig, [*PRE, "--host", "codex"], '{"a": 1}', child=captures, **env)
+    assert (done.code, done.out, done.err) == (0, b"", b"")  # Codex ignores a PreCompact output
+    if captures:
+        assert done.child is not None
+        assert "MEM_HOST=codex\n" in done.child
+
+
 @POSIX
 @pytest.mark.parametrize(
     ("args", "env"),
-    [
-        ([*SYNC, "--host", "codex"], {}),
-        (SYNC, {"MEM_HOST": "codex"}),
-        ([*PRE, "--host", "codex"], {}),
-        (PRE, {"MEM_HOST": "codex"}),
-    ],
+    [([*SYNC, "--host", "codex"], {}), (SYNC, {"MEM_HOST": "codex"})],
+    ids=["flag", "environment"],
 )
-def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
-    folder, command, root = rig
+def test_a_codex_sync_starts_natively_with_the_options_in_its_environment(args, env, rig):
+    _, _, root = rig
     root.mkdir()
-    drop_launcher(folder)  # nothing to hand the call to: the binary says so
-    done = call([str(command)], args, root, CLAUDE_PLUGIN_OPTION_STORE="/s", **env)
-    assert b"mem-py" in done.stderr
-    assert done.returncode != 0
-    assert_nothing_started(folder)
+    option_files(root, {"store": b"/named\n", "memories": b" /mine \n", "research_depth": b"deep"})
+    done = both(rig, args, **env)
+    assert done.child is not None
+    for line in (
+        "MEM_HOST=codex",
+        "MEM_STORE=/named",
+        "MEM_MEMORIES=/mine",
+        "CLAUDE_PLUGIN_OPTION_RESEARCH_DEPTH=deep",
+    ):
+        assert f"{line}\n" in done.child
+
+
+@POSIX
+@pytest.mark.parametrize(
+    ("args", "env", "codex"),
+    [
+        ([*PRE, "--host", "claude"], {"MEM_HOST": "codex"}, False),
+        (PRE, {"MEM_HOST": "codex"}, True),
+    ],
+    ids=["claude-flag-codex-environment", "environment"],
+)
+def test_the_host_of_the_call_decides_what_pre_compact_prints(args, env, codex, rig):
+    _, _, root = rig
+    root.mkdir()
+    option_files(root, {"auto_capture": b"true\n"})
+    done = both(rig, args, "{}", child=codex, **env)
+    assert done.out == (b"" if codex else (handoff.INSTRUCTION + "\n").encode())
 
 
 @POSIX
@@ -415,10 +477,8 @@ def native_alone(
 
 
 @POSIX
-def test_a_start_where_the_interpreter_is_unknown_goes_to_python_before_it_runs_anything(
-    mem_binary, tmp_path
-):
-    """The id is kept from the time it handed over: the sibling `mem` needs no interpreter."""
+def test_a_sync_with_an_unknown_interpreter_starts_the_sibling_mem(mem_binary, tmp_path):
+    """A native start runs the sibling `mem`, so an interpreter the binary cannot know changes nothing."""
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False)
     done = native_alone(folder, command, tmp_path / "run", SYNC, CLAUDE_PLUGIN_OPTION_STORE="/s")
@@ -515,8 +575,8 @@ def test_pre_compact_with_auto_capture_starts_the_capture_with_the_input(rig):
 
 
 @POSIX
-def test_pre_compact_with_a_capture_and_no_interpreter_goes_to_python_unread(mem_binary, tmp_path):
-    """The id is kept from the time it handed over: the sibling `mem-capture` needs no interpreter."""
+def test_a_capture_with_an_unknown_interpreter_starts_the_sibling_mem_capture(mem_binary, tmp_path):
+    """The capture is the sibling `mem-capture`, so the hook answers and starts it with no interpreter."""
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False)
     done = native_alone(
@@ -728,26 +788,52 @@ def test_session_end_refuses_the_protocols_python_refuses_and_starts_nothing(val
     assert done.err.startswith(b"memory: this mem")
 
 
+CODEX_OPTIONS = {
+    "auto_capture": b"true\n",
+    "auto_curation": b"true\r\n",
+    "auto_settle": b" true \n",
+    "memories": b"/the/memories\n",
+    "store": b"/the/store\n",
+}
+
+
+@POSIX
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [([*END, "--host", "codex"], {}), (END, {"MEM_HOST": "codex"})],
+    ids=["flag", "environment"],
+)
+def test_a_codex_session_end_starts_what_its_option_files_ask_for(args, env, end_rig):
+    _, _, root = end_rig
+    root.mkdir()
+    option_files(root, CODEX_OPTIONS)
+    done = both_end(end_rig, "{}", count=2, args=args, env={"CLAUDE_CODE_EXECPATH": "/c", **env})
+    assert set(done.children) == {
+        "args: -P -m memory_cli --bin mem-capture auto --trigger session-end --claude /c",
+        "args: -P -m memory_cli hook session-end --tail --claude /c --auto --settle",
+    }
+    for seen, _ in done.children.values():
+        assert "MEM_HOST=codex\n" in seen
+        assert "MEM_STORE=/the/store\n" in seen
+
+
 @POSIX
 @pytest.mark.parametrize(
     ("args", "env"),
     [
-        ([*END, "--host", "codex"], {}),
-        (END, {"MEM_HOST": "codex"}),
         ([*END, "--tail"], {"MEM_HOST": "codex"}),
         ([*END, "--host", "codex", "--tail", "--claude", "/c", "--auto"], {}),
     ],
+    ids=["environment", "flag"],
 )
-def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(args, env, end_rig):
-    folder, command, root = end_rig
+def test_a_codex_tail_is_native_and_reads_no_option_file(args, env, end_rig):
+    _, _, root = end_rig
     root.mkdir()
-    drop_launcher(folder)
-    before = tree(root, folder)
-    done = call([str(command)], args, root, **FULL, **env)
-    assert b"mem-py" in done.stderr
-    assert done.returncode != 0
-    assert not finished(folder, 1, GRACE)
-    assert tree(root, folder) == before  # no lock, folder or file was created
+    option_files(root, CODEX_OPTIONS)
+    count = 2 if "--auto" in args else 1
+    done = both_end(end_rig, "", count=count, args=args, env={"MEM_STORE": "/s", **env})
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+    assert all("CLAUDE_PLUGIN_OPTION_" not in seen for seen, _ in done.children.values())
 
 
 @POSIX
@@ -760,8 +846,8 @@ def test_session_end_with_no_claude_found_starts_a_tail_without_the_option(end_r
 
 
 @POSIX
-def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_binary, tmp_path):
-    """The id is kept from the time it handed over: the sibling binaries need no interpreter."""
+def test_session_end_with_an_unknown_interpreter_starts_the_sibling_binaries(mem_binary, tmp_path):
+    """The capture and the tail are sibling binaries: no interpreter is needed to start them."""
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False, recorder=keyed_start)
     done = native_alone(folder, command, tmp_path / "run", END, "{}", **FULL)

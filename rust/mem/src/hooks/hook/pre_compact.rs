@@ -1,7 +1,7 @@
-//! `mem hook pre-compact` on the Claude host: the port of `hooks/pre_compact.py`. It prints the handoff instruction for
-//! the summary, then, with the option `auto_capture` exactly `true`, starts `mem-capture auto --trigger pre-compact
+//! `mem hook pre-compact`: the port of `hooks/pre_compact.py`. It prints the handoff instruction for the summary
+//! (nothing on Codex, which ignores this hook's output), then, with the option `auto_capture` exactly `true`, starts `mem-capture auto --trigger pre-compact
 //! [--claude PATH]` detached with the hook's input on its standard input (trailing newlines dropped, one added, as the
-//! bash fed it). The input need not be JSON. The Codex host reads its options from config files: Python's.
+//! bash fed it). The input need not be JSON.
 //!
 //! A capture wanted with neither a `mem-capture` binary nor a known interpreter goes to Python before standard input
 //! is read (`needs_python`).
@@ -26,7 +26,7 @@ pub(super) fn needs_python(env: &Env) -> bool {
 }
 
 /// The text the hook prints; it reads standard input and starts the capture first when one is wanted.
-pub(super) fn output(env: &Env) -> Vec<u8> {
+pub(super) fn output(env: &Env, codex: bool) -> Vec<u8> {
     if captures(env) {
         let raw = input::decode(&input::read_stdin(input::DEADLINE));
         if let Some(target) = detached::target(env, Some(ENTRY)) {
@@ -47,6 +47,9 @@ pub(super) fn output(env: &Env) -> Vec<u8> {
         }
     } else {
         input::drain_stdin(input::DEADLINE);
+    }
+    if codex {
+        return Vec::new();
     }
     format!("{INSTRUCTION}\n").into_bytes()
 }

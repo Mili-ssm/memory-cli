@@ -408,20 +408,23 @@ def _slow_run(command: list[str], root: Path, files: Files) -> Result:
 
 # --- what goes to Python ------------------------------------------------------------------------------------------
 
-# `session-start-sync`, `pre-compact` and `session-end` are native on the Claude host (Task 11d): their plain forms are compared with
-# Python in `test_hook_start_cli.py` (the `--tail` too); only the Codex forms, which Python reads config files for, are
-# deferred here.
+# `session-start-sync`, `pre-compact`, `session-end` (the `--tail` too) and `session-index` are compared with Python in
+# `test_hook_start_cli.py` and `test_hook_session_index_cli.py`, on both hosts.
 # `post-compact` is native on both hosts: `test_hook_post_compact_cli.py`.
 DEFERRED = {
     "session-env": ["session-env"],
-    "session-index-codex": ["session-index", "--host", "codex"],
-    "session-index-codex-other-argument": ["session-index", "--host=codex", "x"],
+}
+CODEX_NATIVE = {
     "session-start-sync-codex": ["session-start-sync", "--host", "codex"],
     "pre-compact-codex": ["pre-compact", "--host", "codex"],
-    "session-end-codex": ["session-end", "--host", "codex"],
-    "session-end-tail": ["session-end", "--host", "codex", "--tail"],
-    "subagent-start-codex": ["subagent-start", "--host", "codex"],
 }
+if os.name != "nt":  # Windows hands every `subagent-start` to Python
+    CODEX_NATIVE["subagent-start-codex"] = ["subagent-start", "--host", "codex"]
+
+
+@pytest.mark.parametrize("case", CODEX_NATIVE, ids=list(CODEX_NATIVE))
+def test_a_codex_call_with_nothing_to_start_is_native(case, commands, tmp_path):
+    native(commands, tmp_path, CODEX_NATIVE[case], stdin=b"{}")
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))

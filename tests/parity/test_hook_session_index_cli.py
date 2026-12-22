@@ -608,6 +608,26 @@ def test_a_sweep_with_no_interpreter_is_handed_over_before_anything_is_read(
     assert out[3] == before  # nothing written
 
 
+def path_with_mem(commands) -> str:
+    return os.pathsep.join([str(Path(commands["lone"][0]).parent), os.environ["PATH"]])
+
+
+def path_without_mem() -> str:
+    return os.pathsep.join(
+        p for p in os.environ["PATH"].split(os.pathsep) if not (Path(p) / "mem").exists()
+    )
+
+
+def codex_native(commands, machine, tmp_path, args: list[str], name: str = "lone", **kw) -> Result:
+    """Python and the binary `name` agree on a Codex call."""
+    kw = {"stdin": payload(machine), **kw}
+    python = side(commands["python"], machine, tmp_path / "python", args, **kw)
+    rust = side(commands[name], machine, tmp_path / name, args, **kw)
+    assert rust == python
+    assert python[0] == 0
+    return python
+
+
 @pytest.mark.parametrize(
     ("args", "env"),
     [
@@ -618,12 +638,82 @@ def test_a_sweep_with_no_interpreter_is_handed_over_before_anything_is_read(
     ],
     ids=["codex", "codex-joined", "env-codex", "claude-flag-codex-env"],
 )
-def test_the_codex_host_is_handed_over(args, env, commands, shared, tmp_path):
+def test_the_codex_host_is_native(args, env, commands, shared, tmp_path):
+    out = codex_native(
+        commands, shared, tmp_path, args, env={**env, "PATH": path_with_mem(commands)}
+    )
+    assert b"auto memory" not in out[1]
+    assert log_lines(out)[0]["host"] == "codex"
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"loaded_rules": b" false \r\nrest\n"},
+        {"rules_layout": b"digest\n"},
+        {"rules_layout": b"\n digest\n", "loaded_rules": b"false\xff\n"},
+    ],
+    ids=["loaded-rules-crlf-spaces", "rules-layout", "blank-and-not-utf8"],
+)
+def test_the_codex_option_files_reach_the_text(files, commands, shared, tmp_path):
+    config = tmp_path / "config"
+    shutil.copytree(shared.env["XDG_CONFIG_HOME"], config)
+    (config / "agent-memory").mkdir(exist_ok=True)
+    for name, content in files.items():
+        (config / "agent-memory" / name).write_bytes(content)
+    env = {"XDG_CONFIG_HOME": str(config), "PATH": path_with_mem(commands)}
+    codex_native(commands, shared, tmp_path, ["--host", "codex"], env=env)
+
+
+def test_codex_without_a_mem_command_is_told_the_plugins(commands, shared, tmp_path):
+    plugin = tmp_path / "a plugin"
+    (plugin / "hooks").mkdir(parents=True)
+    out = codex_native(
+        commands,
+        shared,
+        tmp_path,
+        ["--host", "codex"],
+        env={"PATH": path_without_mem()},
+        data_files={"plugin-root": str(plugin).encode()},
+    )
+    assert f"run it as '{plugin}/bin/mem', or install".encode() in out[1]
+
+
+def test_codex_without_a_mem_command_is_told_the_one_beside_the_interpreter(
+    commands, shared, tmp_path
+):
+    """The `mem-py` beside the binary names the interpreter and runs nothing, so a hand-over would print nothing."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    shutil.copy2(commands["lone"][0], folder / "mem")
+    # a shebang-only `mem-py` runs nothing and only names the interpreter: it is laid out in `rust-only` too
+    with LAUNCHER.open("rb") as launcher:
+        (folder / "mem-py").write_bytes(launcher.readline())
+    (folder / "mem-py").chmod(0o755)
+    out = codex_native(
+        {**commands, "beside": [str(folder / "mem")]},
+        shared,
+        tmp_path,
+        ["--host", "codex"],
+        "beside",
+        env={"PATH": path_without_mem()},
+    )
+    assert b"memory: mem is not installed as a command" in out[1]
+
+
+def test_codex_with_a_mem_command_nobody_can_name_goes_to_python_unread(commands, shared, tmp_path):
     before = files_of(shared.home / "state" / "agent-memory")
     out = side(
-        commands["lone"], shared, tmp_path / "run", args, stdin=payload(shared), warm=False, env=env
+        commands["lone"],
+        shared,
+        tmp_path / "run",
+        ["--host", "codex"],
+        stdin=payload(shared),
+        warm=False,
+        env={"PATH": path_without_mem()},
     )
     assert out[0] != 0
+    assert "mem-py" in out[2]
     assert out[3] == before
 
 

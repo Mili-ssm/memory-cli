@@ -14,14 +14,15 @@
 //! another way, JSON only Python reads, a `cwd` Python's `Path` spells another way, and a plugin-root record that
 //! Python would write (`record::is_current`).
 //!
-//! Left to Python, by design: `MEM_HOST=codex` with no `mem` launcher on PATH (Python then names the absolute
-//! command), a parse error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for, which names its own reason in the
+//! Left to Python, by design: `MEM_HOST=codex` with no `mem` launcher on PATH where the absolute command Python names
+//! cannot be told (`hook/codex.rs`), a parse error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for, which names its own reason in the
 //! hand-over (Python would print what the port does not reproduce, or rewrite a due-count cache holding floats or
 //! numbers serde cannot read). Every line is gathered before any is written, so a call that
 //! turns out to need Python has printed nothing.
 //!
 //! `--help` comes from clap.
 
+use super::hook::codex;
 use super::hook::session_index::{log, record};
 use super::hook::{payload, post_compact};
 use crate::cli;
@@ -196,7 +197,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         .or_unported("a project folder Python spells another way")?;
     let began = Instant::now();
     let Started {
-        text,
+        mut text,
         stats,
         registry,
         due_cache,
@@ -211,6 +212,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if hook && !record::is_current(&env) {
         return cli::unported("the plugin-root record is due a write"); // Python writes it: before any write here
     }
+    text.push_str(
+        &codex::mem_note(&env)
+            .or_unported("the Codex host's `mem` command this port cannot name")?,
+    );
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
         let _ = register::write(&planned);

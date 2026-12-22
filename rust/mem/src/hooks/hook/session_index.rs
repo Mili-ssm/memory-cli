@@ -9,8 +9,8 @@
 //! binary, given the same input and exports, and the hook waits for it as long as is left of `TIME_LIMIT`; on a
 //! time-out, or when the child fails, the fixed rules text is printed, as Python prints it.
 //!
-//! Handed to Python whole, before the input is read (`needs_python`): Windows, the Codex host (its options come from
-//! config files), a sweep wanted with neither a `mem-capture` binary nor a known interpreter, a default store Python spells another
+//! Handed to Python whole, before the input is read (`needs_python`): Windows, a Codex host whose `mem` command
+//! this port cannot name, a sweep wanted with neither a `mem-capture` binary nor a known interpreter, a default store Python spells another
 //! way, and a current folder that is gone.
 
 mod check_cache;
@@ -20,7 +20,7 @@ mod options;
 pub(in crate::hooks) mod record;
 mod sweep;
 
-use super::{detached, input, status};
+use super::{codex, detached, input, status};
 use mem_core::config::{self, Env};
 use mem_core::platform::WINDOWS;
 use mem_core::session::{Index, Started, fixed_rules, session_start};
@@ -35,6 +35,7 @@ pub(super) fn needs_python(env: &Env) -> bool {
     WINDOWS
         || std::env::current_dir().is_err()
         || options::store_spelled_by_python(env)
+        || codex::mem_note(env).is_none()
         || (env.get_exact(options::AUTO_CAPTURE) == Some("true")
             && detached::target(env, Some(sweep::ENTRY)).is_none())
 }
@@ -49,7 +50,7 @@ fn native(env: &Env, input: &str) -> Option<String> {
     }
     let began = Instant::now();
     let Started {
-        text,
+        mut text,
         stats,
         due_cache,
         ..
@@ -61,13 +62,18 @@ fn native(env: &Env, input: &str) -> Option<String> {
         writes_registry: false,
     })
     .ok()?;
+    text.push_str(&codex::mem_note(env)?);
     if let Some(cache) = due_cache {
         cache.write();
     }
     log::append(
         env,
         &log::Entry {
-            host: "claude",
+            host: if env.get_exact("MEM_HOST") == Some("codex") {
+                "codex"
+            } else {
+                "claude"
+            },
             source: super::payload::source(payload.as_ref()).map(log::Source::Text),
             millis: i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX),
             chars: text.chars().count(),
@@ -110,7 +116,7 @@ fn text_within(
 }
 
 /// What the hook prints for `started` (the instant it began) and `env`; reads standard input.
-pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
+pub(super) fn output(env: &Env, started: Instant, codex: bool) -> Vec<u8> {
     let input = super::payload::decode(&input::read_stdin(input::DEADLINE));
     let env = options::exported(env);
     if env.get_exact(options::AUTO_CAPTURE) == Some("true")
@@ -125,7 +131,7 @@ pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
         text.pop();
     }
     if text.is_empty() {
-        text = fixed_rules(false).into_bytes();
+        text = fixed_rules(codex).into_bytes(); // the host of the call, as Python's `fallback`
     }
     let mut out = status::output(&env);
     out.extend_from_slice(&text);

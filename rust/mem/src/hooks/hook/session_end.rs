@@ -1,10 +1,10 @@
-//! `mem hook session-end` on the Claude host: the port of `hooks/session_end.py`. Silent, always exit 0. In order, as
+//! `mem hook session-end`: the port of `hooks/session_end.py`. Silent, always exit 0. In order, as
 //! Python: the store env (`session_start_sync::exported`), the input (read to its end or 2 s), then with the option
 //! `auto_capture` exactly `true` `mem-capture auto --trigger session-end [--claude PATH]` detached with the input on
 //! its standard input, then ONE detached `mem hook session-end --tail [--claude PATH] [--auto] [--settle]` with its
 //! input closed (`tail`: the commit, then `mem-auto` and `mem-settle` started together).
 //!
-//! The Codex host reads its options from config files (Python's). Where the store spelling is not known exactly, or
+//! Where the store spelling is not known exactly, or
 //! neither a native binary nor the interpreter for a start is, the call goes to Python before standard input is read
 //! (`run` returns why).
 
