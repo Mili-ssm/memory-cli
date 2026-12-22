@@ -1,5 +1,6 @@
-use super::{Journal, before_name, watch, watch_folder};
+use super::{Journal, Watched, watch, watch_folder};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 /// The rows the Python `Journal` writes for the same actions (`tests/parity/test_corroborate_state_cli.py` proves it
 /// and undoes them), with the temporary folder as `<ROOT>` and `/` as the separator.
@@ -20,13 +21,13 @@ fn the_rows_and_the_saved_copy_are_those_python_writes() {
     fs::write(&a, "two\n").unwrap();
     fs::write(&b, "new\n").unwrap();
     fs::write(gmem.join(".curation-log"), "x\n").unwrap();
-    journal.commit("write_global", before, Some(&gmem)).unwrap();
+    journal.commit("write_global", before).unwrap();
     let before = watch(std::slice::from_ref(&a));
     fs::write(&a, "three\n").unwrap();
-    journal.commit("merge", before, None).unwrap();
+    journal.commit("merge", before).unwrap();
     let before = watch(std::slice::from_ref(&b));
     fs::remove_file(&b).unwrap();
-    journal.commit("cases", before, None).unwrap();
+    journal.commit("cases", before).unwrap();
 
     let written = fs::read_to_string(run.join("journal.jsonl")).unwrap();
     let root = temp.path().to_str().unwrap().replace('\\', "\\\\");
@@ -34,13 +35,43 @@ fn the_rows_and_the_saved_copy_are_those_python_writes() {
         written.replace(&root, "<ROOT>").replace("\\\\", "/"),
         GOLDEN
     );
-    let copies: Vec<_> = fs::read_dir(run.join("before"))
+    assert_eq!(copies(&run), [b"one\n"]);
+}
+
+/// The texts of the saved copies of `run`.
+fn copies(run: &Path) -> Vec<Vec<u8>> {
+    fs::read_dir(run.join("before"))
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    assert_eq!(copies, [before_name(a.to_str().unwrap())]);
+        .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_saved_copy_is_named_by_the_hash_of_its_path_as_python_names_it() {
+    let run = tempfile::tempdir().unwrap();
+    let path = PathBuf::from("/nonexistent/gmem/a.md");
+    let before = Watched {
+        files: vec![(path, Some(b"one\n".to_vec()))],
+        folder: None,
+    };
+    Journal::new(run.path()).commit("merge", before).unwrap();
+    // hashlib.sha1(b"/nonexistent/gmem/a.md").hexdigest()[:16]
+    let name = "b2ae7ab027ad42d0";
     assert_eq!(
-        fs::read(run.join("before").join(&copies[0])).unwrap(),
+        fs::read(run.path().join("before").join(name)).unwrap(),
         b"one\n"
     );
+}
+
+#[test]
+fn a_record_that_was_there_but_not_watched_is_not_journaled_as_created() {
+    let temp = tempfile::tempdir().unwrap();
+    let (a, b) = (temp.path().join("a.md"), temp.path().join("b.md"));
+    fs::write(&a, "one\n").unwrap();
+    fs::write(&b, "old\n").unwrap();
+    let before = watch(std::slice::from_ref(&a));
+    fs::write(&a, "two\n").unwrap();
+    Journal::new(temp.path()).commit("merge", before).unwrap();
+    let rows = fs::read_to_string(temp.path().join("journal.jsonl")).unwrap();
+    assert_eq!(rows.lines().count(), 1, "{rows}");
 }

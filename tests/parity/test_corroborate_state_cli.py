@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -246,6 +248,41 @@ def test_the_undo_of_a_fill_run_leaves_seen_json(tmp_path, tools):
 def test_a_stamp_that_names_no_run(tmp_path, tools, stamp):
     (done,) = both(tmp_path, tools, python_run, ("undo", stamp))
     assert done[0] == 2
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that refuses new files"
+)
+def test_an_undo_that_cannot_forget_the_run_can_be_run_again(tmp_path, tools):
+    """The Rust order, unlike Python's: `seen.json` before the `undone` marker."""
+    w = world(tmp_path / "w", "rs", tools)
+    run = python_run(w)
+    write(w.state / "run.lock", "")
+    w.state.chmod(0o500)
+    try:
+        failed = w.run("undo", "one")
+    finally:
+        w.state.chmod(0o700)
+    assert failed.code == 1 and "seen.json" in failed.err
+    assert not (run / "undone").exists()
+    assert w.run("undo", "one").code == 0
+    seen = json.loads((w.state / "seen.json").read_text(encoding="utf-8"))
+    assert "fingerprint" not in seen and list(seen["refused"]) == ["L1"]
+    assert (run / "undone").exists()
+
+
+def test_a_created_memory_that_cannot_be_read_refuses_the_undo(tmp_path, tools):
+    """Python takes any read error for a file that is gone; only "not found" does here."""
+    w = world(tmp_path / "w", "rs", tools)
+    run = python_run(w)
+    (w.store / "b.md").unlink()
+    (w.store / "b.md").mkdir()
+    before = seen_state(w)
+    done = w.run("undo", "one")
+    assert done.code == 1 and "b.md" in done.err and not done.out
+    after = seen_state(w)
+    after["state"].pop("/run.lock", None)
+    assert after == before and not (run / "undone").exists()
 
 
 def status_file(**data: object) -> Callable[[dw.World], None]:

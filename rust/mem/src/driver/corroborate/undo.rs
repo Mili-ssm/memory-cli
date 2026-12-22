@@ -71,13 +71,14 @@ fn undo_and_forget(folder: &Path, run: &Path) -> Result<String, String> {
     };
     let todo = plan(run)?;
     restore(&todo)?;
-    let marker = run.join("undone");
-    write_private(&marker, b"").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
+    // Before the marker, unlike Python: a failed write here is retried by the next undo, which finds no marker.
     if let Some(text) = forget {
         let path = folder.join("seen.json");
         safe_io::replace_file(&path, text.as_bytes(), Some(0o600))
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
+    let marker = run.join("undone");
+    write_private(&marker, b"").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(format!("undone: {} files", todo.len()))
 }
 
@@ -159,8 +160,15 @@ fn plan(run: &Path) -> Result<Vec<Restore>, String> {
 /// `_to_restore`: `None` when `file` is restored already.
 fn to_restore(run: &Path, file: &str, row: &PyValue) -> Result<Option<Restore>, String> {
     let path = as_python(Path::new(file));
-    // Python reads `Path("")` as the folder `.`, which cannot be read as a file.
-    let now = read_bytes(&path);
+    // Only "not found" is a file that is gone (Python takes every read error for that): a file that cannot be read
+    // may hold anything.
+    let now = match fs::read(&path) {
+        Ok(data) => Some(data),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!("cannot read {file}: {error}: nothing was changed"));
+        }
+    };
     let saved = if row.get("created").is_some_and(PyValue::truthy) {
         if now.is_none() {
             return Ok(None);

@@ -20,7 +20,11 @@ const CURATION_LOG: &str = ".curation-log";
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// The files watched over one action, with their text before it.
-pub type Watched = Vec<(PathBuf, Option<Vec<u8>>)>;
+pub struct Watched {
+    files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// The folder [`watch_folder`] listed: only then is a record that appears there one the action created.
+    folder: Option<PathBuf>,
+}
 
 /// `str(Path(path))`: the text of a path as pathlib holds it.
 pub(super) fn as_python(path: &Path) -> PathBuf {
@@ -82,20 +86,24 @@ fn lessons(folder: &Path) -> Vec<PathBuf> {
 }
 
 fn add(watched: &mut Watched, path: PathBuf) {
-    if !watched.iter().any(|(known, _)| *known == path) {
+    if !watched.files.iter().any(|(known, _)| *known == path) {
         let text = read_bytes(&path);
-        watched.push((path, text));
+        watched.files.push((path, text));
     }
 }
 
 /// `Journal.watch`: `paths` and the curation log beside each.
 #[must_use]
 pub fn watch(paths: &[PathBuf]) -> Watched {
-    let mut watched = Watched::new();
+    let mut watched = Watched {
+        files: Vec::new(),
+        folder: None,
+    };
     for path in paths {
         add(&mut watched, as_python(path));
     }
     let logs: Vec<PathBuf> = watched
+        .files
         .iter()
         .filter_map(|(path, _)| Some(path.parent()?.join(CURATION_LOG)))
         .collect();
@@ -110,6 +118,7 @@ pub fn watch(paths: &[PathBuf]) -> Watched {
 pub fn watch_folder(folder: &Path) -> Watched {
     let mut watched = watch(&lessons(folder));
     add(&mut watched, as_python(&folder.join(CURATION_LOG)));
+    watched.folder = Some(folder.to_path_buf());
     watched
 }
 
@@ -129,24 +138,24 @@ impl Journal {
         }
     }
 
-    /// `Journal.commit`: journals every watched file that changed; with `folder`, the records that appeared in it
-    /// count as created.
+    /// `Journal.commit`: journals every watched file that changed; after [`watch_folder`], the records that appeared
+    /// in the folder count as created.
     ///
     /// # Errors
     /// The saved copy or the row cannot be written, or a path is not UTF-8.
-    pub fn commit(
-        &mut self,
-        action: &str,
-        mut before: Watched,
-        folder: Option<&Path>,
-    ) -> Result<(), PyError> {
-        for path in folder.map(lessons).unwrap_or_default() {
+    pub fn commit(&mut self, action: &str, mut before: Watched) -> Result<(), PyError> {
+        for path in before
+            .folder
+            .take()
+            .map(|f| lessons(&f))
+            .unwrap_or_default()
+        {
             let path = as_python(&path);
-            if !before.iter().any(|(known, _)| *known == path) {
-                before.push((path, None));
+            if !before.files.iter().any(|(known, _)| *known == path) {
+                before.files.push((path, None));
             }
         }
-        for (path, old) in before {
+        for (path, old) in before.files {
             let now = read_bytes(&path);
             if now != old {
                 self.record(action, &path, old.as_deref(), now.as_deref())?;
