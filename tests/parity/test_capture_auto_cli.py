@@ -527,8 +527,9 @@ def test_the_binary_is_the_one_that_answered(tmp_path: Path, tools: dw.Install) 
 def test_a_hooks_start_reaches_rust_and_its_killed_tree_frees_the_lock(
     tmp_path: Path, tools: dw.Install, trigger: str
 ) -> None:
-    """A hook starts `python -m memory_cli --bin mem-capture` until task Z: the binary beside that interpreter
-    answers, and on Windows, where the interpreter waits for it, killing the tree leaves no holder of the lock."""
+    """A start through the interpreter (`python -m memory_cli --bin mem-capture`, what a hook runs where the binary is
+    missing beside it) is answered by the binary of that interpreter, and on Windows, where the interpreter waits for
+    it, killing the tree leaves no holder of the lock."""
     world = build(tmp_path, "rs", tools)
     root = world.root / "install"
     log = world.root / "python-starts.log"
