@@ -3,6 +3,7 @@
 use super::parse::parse_text;
 use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
+use crate::parallel;
 use crate::platform::safe_io::read_text_bounded;
 use std::path::{Path, PathBuf};
 
@@ -67,13 +68,14 @@ pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
 }
 
 /// `load_memories_within`: like `load_memories`, but `None` (nothing loaded) when the folder holds more than
-/// `max_files` `*.md` files, counted before any is read, or when `out_of_time` says so between two files.
+/// `max_files` `*.md` files, counted before any is read, or when `out_of_time` says so between two files. The files
+/// of a large folder are read on several threads, each asking `out_of_time` before its next one.
 #[must_use]
 pub fn load_memories_within(
     folder: &Path,
     scope: Scope,
     max_files: usize,
-    mut out_of_time: impl FnMut() -> bool,
+    out_of_time: impl Fn() -> bool + Sync,
 ) -> Option<Vec<Memory>> {
     if !loadable(folder, scope) {
         return Some(Vec::new());
@@ -82,14 +84,9 @@ pub fn load_memories_within(
     if names.len() > max_files {
         return None;
     }
-    let mut found = Vec::new();
-    for (name, path) in paths_in(names, scope) {
-        if out_of_time() {
-            return None;
-        }
-        found.push(read(&path, scope, stem(&name)));
-    }
-    Some(found)
+    parallel::map_unless(&paths_in(names, scope), out_of_time, |(name, path)| {
+        read(path, scope, stem(name))
+    })
 }
 
 /// The canonical JSON the differential tests compare: an array of the records, field by field.
