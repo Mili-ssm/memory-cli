@@ -366,11 +366,11 @@ pub(crate) fn quarantined(memory: &Memory) -> bool {
 }
 
 /// The tally of one version: the cases it was current for.
-pub(super) struct Tally {
-    pub(super) since: String,
-    pub(super) text: String,
-    pub(super) worked: usize,
-    pub(super) failed: usize,
+pub(crate) struct Tally {
+    pub(crate) since: String,
+    pub(crate) text: String,
+    pub(crate) worked: usize,
+    pub(crate) failed: usize,
 }
 
 impl Tally {
@@ -383,7 +383,7 @@ const FAILED_TO_LIST: usize = 2;
 
 /// `version_list` as (date, text): the versions in file order (the loader sorted them); a lesson written before
 /// versions existed reads as one version dated `released`, or `created`, when its short form is not empty.
-pub(super) fn version_list(memory: &Memory) -> Vec<(String, String)> {
+pub(crate) fn version_list(memory: &Memory) -> Vec<(String, String)> {
     let found: Vec<(String, String)> = memory
         .versions
         .iter()
@@ -472,7 +472,7 @@ pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
 }
 
 /// `tallies`: one per version; a case counts for the last version dated earlier than the case.
-pub(super) fn tallies(memory: &Memory) -> Vec<Tally> {
+pub(crate) fn tallies(memory: &Memory) -> Vec<Tally> {
     let mut found: Vec<Tally> = version_list(memory)
         .into_iter()
         .map(|(since, text)| Tally {

@@ -12,8 +12,8 @@ mod start;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use choose::eligible;
 pub use choose::{Choice, choose};
+pub(crate) use choose::{OVER, eligible};
 pub use digest::{Digest, read_digest, topics_of};
 pub use print::{Parts, failed_after_load, more_lines, parts};
 pub use start::{Start, Stats, start};

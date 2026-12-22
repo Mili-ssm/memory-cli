@@ -16,7 +16,7 @@ pub struct Group {
 }
 
 /// The text of a JSON string; a lone surrogate, which a Rust string cannot hold, reads as U+FFFD.
-fn string(value: &PyValue) -> Option<String> {
+pub(super) fn string(value: &PyValue) -> Option<String> {
     match value {
         PyValue::Str(text) => Some(text.clone()),
         PyValue::LoneStr(points) => Some(

@@ -54,7 +54,7 @@ pub use curate::{
 };
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
-    decisions, due_counts, due_line,
+    attempt_count, claim_digest, decisions, due_counts, due_line, fill_key,
 };
 pub use distinct::{distinct, distinct_deferral, distinct_pair};
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
@@ -81,6 +81,7 @@ pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
+pub(crate) use model::{short_fault, short_problems};
 pub use move_memory::move_memory;
 pub use parse::parse_text;
 pub use project_children::{ProjectsChildrenCall, projects_children};
@@ -103,7 +104,8 @@ pub use show::{
 };
 pub use sightings::standing;
 pub(crate) use sightings::{
-    case_of, counted, has_case, quarantined, session_key, sessions, sighting_entry,
+    case_of, counted, got_worse, has_case, projects, quarantined, session_key, sessions,
+    sighting_entry, tallies, version_list,
 };
 pub use supersede::{supersede, supersede_deferral, supersede_pair};
 pub use terms::{Class as TermsClass, Request as TermsRequest, terms_command};

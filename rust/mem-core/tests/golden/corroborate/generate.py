@@ -7,6 +7,7 @@ the repository root writes the file; `--check` only compares. Synthetic data onl
 """
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import hashlib
@@ -139,6 +140,17 @@ USED = {
     "owner_confirmed",
     "general",
     "log",
+    "body",
+    "short",
+    "topic",
+    "triage",
+    "load",
+    "versions",
+    "released",
+    "reviewed",
+    "reworded",
+    "reword_failed",
+    "last_observed",
 }
 
 
@@ -419,6 +431,433 @@ def action_cases() -> list[dict]:
     return out
 
 
+# --- the second half: the fill and the rewording ---
+
+SHORTS = [
+    None,
+    "",
+    "   ",
+    " padded ",
+    "two\nlines",
+    "ends with a break\n",
+    "sep\u2028arator",
+    "Use tabs.",
+    "Always use tabs",
+    "x" * 120,
+    "x" * 121,
+    "é" * 120,
+    "\U0001f600" * 121,
+    "see https://a.b",
+    "see HTTP\u017f://a.b",
+    "The owner\u2019s view",
+    "can\u2019t fail",
+]
+SIGNALS = ["owner_correction", "rework", "owner_approval", "unknown", "delegation_failed", ""]
+
+
+def body_text() -> str:
+    lines = [
+        RANDOM.choice([
+            f"- Seen again ({RANDOM.choice(SIGNALS)}): quote",
+            f"Seen again ({RANDOM.choice(SIGNALS)}) Seen again (rework)",
+            "Seen again (rework",
+            "plain line",
+        ])
+        for _ in range(RANDOM.choice([0, 0, 1, 3, 5]))
+    ]
+    return RANDOM.choice(["\n", "\r\n", "\u2028"]).join(lines)
+
+
+def cased_log() -> list[str]:
+    return [
+        f"2026-12-{RANDOM.randint(1, 17):02d} session {RANDOM.choice('abcdefg')} "
+        f"{RANDOM.choice(['failed', 'failed', 'failed', 'worked', 'seen'])}"
+        for _ in range(RANDOM.choice([0, 1, 3, 4, 6, 8]))
+    ]
+
+
+def loaded_memory(handle: str, scope: str) -> Memory:
+    """Mostly able to load as a rule, so the fill's and the rewording's gates are reached."""
+    short = RANDOM.choice([None, f"short of {handle}", f"short of {handle}", *SHORTS])
+    versions = RANDOM.choice([
+        [],
+        [],
+        ["2026-12-01 first wording", f"2026-12-05 short of {handle}"],
+        ["2026-12-03 Use tabs."],
+        ["not a version", "2026-12-02 one"],
+    ])
+    return memory(
+        handle,
+        scope,
+        claim=RANDOM.choice([*TEXTS, "it may help", "Always use tabs"]),
+        context=RANDOM.choice([None, None, *TEXTS]),
+        created=day(RANDOM.choice([None, 17, 30])),
+        sources=RANDOM.choice([SESSIONS[:1], SESSIONS[:3], SESSIONS, ["session a", "session z"]]),
+        short=short,
+        topic=RANDOM.choice([None, "git", "two words", "other", "Bad", "x" * 25]),
+        owner_confirmed=RANDOM.choice([None, None, day(3)]),
+        weight=RANDOM.choice([None, "light", "strong"]),
+        triage=RANDOM.choice([None, None, None, "pending"]),
+        load=RANDOM.choice([None, None, None, None, "no", "index"]),
+        log=cased_log(),
+        versions=versions,
+        released=RANDOM.choice([None, day(12)]),
+        reviewed=RANDOM.choice([None, None, None, day(17), day(2)]),
+        reworded=RANDOM.choice([None, None, None, day(13), day(17)]),
+        reword_failed=RANDOM.choice([None, None, None, day(13), day(17)]),
+        general=RANDOM.choice([None, None, None, "m:g0", "g1"]),
+        body=body_text(),
+        error=RANDOM.choice([None] * 12 + ["bad"]),
+    )
+
+
+Store = tuple[list[tuple[Path, list[Memory]]], list[Memory]]
+
+
+def random_store() -> Store:
+    projects = [
+        (
+            Path(path),
+            [loaded_memory(f"m{i}", "project") for i in range(RANDOM.choice([0, 3, 8, 16]))],
+        )
+        for path in ["/w/a", "/w/b"][: RANDOM.choice([0, 1, 2, 2])]
+    ]
+    return projects, [loaded_memory(f"g{i}", "global") for i in range(RANDOM.choice([0, 2, 6]))]
+
+
+def store_row(store: Store) -> dict:
+    projects, global_memories = store
+    return {
+        "projects": [
+            {"path": str(p), "key": key_of(p), "memories": [shown(m) for m in ms]}
+            for p, ms in projects
+        ],
+        "global": [shown(m) for m in global_memories],
+    }
+
+
+@contextlib.contextmanager
+def loaded(store: Store):
+    """The store as `decide` reads it; yields the project paths."""
+    projects, global_memories = store
+    held = dict(projects)
+    with (
+        fake(decide, "project_memories", lambda p: held[p]),
+        fake(records, "load_memories", lambda folder, scope: global_memories),
+        fake(records, "project_key", key_of),
+    ):
+        yield [p for p, _ in projects]
+
+
+def random_attempts(store: Store) -> dict:
+    projects, global_memories = store
+    out = {}
+    pairs = [(p, m) for p, ms in projects for m in ms] + [(None, m) for m in global_memories]
+    for p, m in pairs:
+        if RANDOM.random() < 0.5:
+            key = f"g:{m.handle}" if p is None else f"{key_of(p)}:{m.handle}"
+            out[key] = odd_entry(decide.claim_digest(m))
+    return out
+
+
+def odd_entry(digest: str) -> object:
+    return RANDOM.choice([
+        {"digest": digest, "count": RANDOM.choice([0, 1, 2, 3, -5, True, False, 2.0, "2", None])},
+        {"digest": digest, "count": 2},
+        {"digest": "stale", "count": 9},
+        {"digest": digest},
+        {"count": 2},
+        None,
+        [digest, 2],
+        "2",
+    ])
+
+
+def fill_cases() -> list[dict]:
+    out = []
+    for _ in range(20):
+        store = random_store()
+        attempts = random_attempts(store)
+        with loaded(store) as paths:
+            found = decide.fill_records(paths, None)
+            candidates = decide.fill_candidates(paths, None, TODAY, 100)
+            automatic = decide.fill_candidates(paths, None, TODAY, 100, attempts)
+            capped = decide.fill_candidates(paths, None, TODAY, 2, attempts)
+            out.append({
+                "store": store_row(store),
+                "attempts": attempts,
+                "records": [[i, None if p is None else str(p)] for i, p, _ in found],
+                "keys": [decide.fill_key(p, m.handle) for _, p, m in found],
+                "reword_keys": [decide.reword_key(p, m.handle) for _, p, m in found],
+                "digests": [decide.claim_digest(m) for _, _, m in found],
+                "candidates": [i for i, _ in candidates],
+                "automatic": [i for i, _ in automatic],
+                "capped": [i for i, _ in capped],
+                "wont_write": [decide.fill_wont_write(m, p, attempts, TODAY) for _, p, m in found],
+                "lines": decide.fill_lines(candidates),
+            })
+    return out
+
+
+def attempt_cases() -> list[dict]:
+    entries = [
+        None,
+        3,
+        "text",
+        [],
+        {},
+        {"digest": "d"},
+        {"count": 2},
+        {"digest": "e", "count": 2},
+        {"digest": 1, "count": 2},
+        *[
+            {"digest": "d", "count": c}
+            for c in [0, 1, 2, 7, -5, True, False, None, "2", 2.0, 2.5, [2], 2**62]
+        ],
+    ]
+    return [{"entry": e, "count": decide.attempt_count(e, "d")} for e in entries]
+
+
+def answer_row(raw: object) -> str:
+    return json.dumps(raw)
+
+
+def check_cases() -> dict:
+    ids = ["a", "b"]
+
+    def verdict(ident, faithful: object = True):
+        return {"id": ident, "faithful": faithful, "reason": "why"}
+
+    lists = [
+        [verdict("a"), verdict("b")],
+        [verdict("b", False), verdict("a", 1)],
+        [verdict("a", "true"), {"id": "b"}],
+        [verdict("a")],
+        [verdict("a"), verdict("a"), verdict("b")],
+        [verdict("a"), verdict("b"), verdict("z"), verdict("z"), None, 3, "x", {}, verdict(1)],
+        [],
+    ]
+    raws = [None, [], {}, {"verdicts": {}}, *[{"verdicts": v} for v in lists]]
+    items = [
+        ("a", "a  claim\n", None, "a short"),
+        ("b", "", " ", " two\tspaces "),
+        ("c", "claim", "con\u2028text", ""),
+    ]
+    return {
+        "ids": ids,
+        "validate": [{"raw": answer_row(r), "seen": decide.validate_check(r, ids)} for r in raws],
+        "none_asked": decide.validate_check({"verdicts": [verdict("a")]}, []),
+        "items": items,
+        "lines": decide.check_lines(items),
+        "no_lines": decide.check_lines([]),
+    }
+
+
+def fill_answer_cases() -> dict:
+    ids = [f"i{n}" for n in range(len(SHORTS) + 6)]
+    texts = [s for s in SHORTS if s is not None]
+    topics = ["git", "two words", "three word topic", "other", "", "Bad", "a-1", "x" * 25, " git"]
+    problems = [
+        {"short": s, "topic": t, "problem": decide.fill_problem(s, t)}
+        for s in [*texts, "  x\n", "x" * 301]
+        for t in topics
+    ]
+    items: list[object] = [
+        {"id": i, "short": s, "topic": RANDOM.choice(topics)}
+        for i, s in zip(ids, SHORTS, strict=False)
+    ]
+    items += [
+        {"id": ids[-1], "short": 5, "topic": True},
+        {"id": ids[-2]},
+        {"id": ids[-3], "short": "é" * 400, "topic": None},
+        {"id": ids[0], "short": "again", "topic": "git"},
+        {"id": "nope", "short": "x", "topic": "git"},
+        {"id": 1},
+        {"id": None},
+        {"short": "x"},
+        None,
+        "text",
+        [],
+    ]
+    raws = [None, [], {}, {"items": {}}, {"items": []}, {"items": items}]
+    out = []
+    for raw in raws:
+        kept, reasons = decide.validate_fill(raw, ids)
+        out.append({"raw": answer_row(raw), "kept": list(kept.items()), "reasons": reasons})
+    return {"ids": ids, "problems": problems, "validate": out}
+
+
+def reword_answer_cases() -> list[dict]:
+    out = []
+    wordings = [
+        *[s for s in SHORTS if s is not None],
+        "  first WORDING!; ",
+        "First   wording",
+        "a new wording",
+        "it helps",
+        "it may help",
+        "never fails",
+        "x" * 400,
+        "\u039f\u0394\u039f\u03a3.",
+    ]
+    for n in range(24):
+        items = []
+        for i in range(RANDOM.randint(0, 6)):
+            m = loaded_memory(f"m{i}", RANDOM.choice(["project", "global"]))
+            if n % 3 == 0:
+                m = dataclasses.replace(m, versions=["2026-12-01 first wording"])
+            items.append((f"p1:m{i}", m))
+        listed: list[object] = [
+            {"id": i, "short": RANDOM.choice(wordings)} for i, _ in items if RANDOM.random() < 0.85
+        ]
+        listed += RANDOM.sample(
+            [None, 3, {}, {"id": 1}, {"id": "nope", "short": "x"}, {"id": "p1:m0", "short": 4},
+             {"id": "p1:m1"}, {"id": "p1:m0", "short": "second"}],
+            RANDOM.randint(0, 4),
+        )  # fmt: skip
+        RANDOM.shuffle(listed)
+        raw = {"items": listed}
+        proposed = decide.validate_reword(raw, items)
+        kept, refused = decide.reword_survivors(proposed, items)
+        accepted = [i for i, _, _ in kept if RANDOM.random() < 0.5]
+        out.append({
+            "items": [[i, m.scope, shown(m)] for i, m in items],
+            "raw": answer_row(raw),
+            "proposed": [{"id": i, **p} for i, p in proposed.items()],
+            "kept": [[i, s] for i, _, s in kept],
+            "refused": list(refused.items()),
+            "accepted": accepted,
+            "outcome": list(decide.reword_outcome(items, proposed, accepted).items()),
+            "blocks": decide.reword_blocks(items),
+        })
+    return out
+
+
+def bad_reword_answers() -> list[str]:
+    out = []
+    for raw in [None, [], {}, {"items": {}}, {"items": "x"}, {"verdicts": []}]:
+        try:
+            decide.validate_reword(raw, [])
+        except ValueError:
+            out.append(answer_row(raw))
+    return out
+
+
+def same_cases() -> list[dict]:
+    pairs = [
+        ("Use tabs.", " use   TABS !; "),
+        ("Use tabs", "Use tab"),
+        ("ΟΔΟΣ", "οδος"),
+        ("İ", "i"),
+        ("a\u3000b", "a b"),
+        ("a.", "a?"),
+        (":a:", "a"),
+        ("", " .!"),
+    ]
+    return [{"a": a, "b": b, "same": decide.same_text(a, b)} for a, b in pairs]
+
+
+def reword_entry(versions: list[str]) -> object:
+    version = RANDOM.choice([*versions, "2026-12-05", "2026-12-01"])
+    return RANDOM.choice([
+        {
+            "version": version,
+            "count": RANDOM.choice([0, 1, 1, 2, -3, True, 2.0, "2", None]),
+            "spent": RANDOM.choice([True, False, False, 1, "true", None]),
+        },
+        {"version": version, "count": 1, "spent": False, "extra": 1.5},
+        {"version": version},
+        {"version": 20261205, "count": 2, "spent": True},
+        {},
+        None,
+        [version],
+        "x",
+    ])
+
+
+def random_state(keys: list[tuple[str, list[str]]]) -> dict:
+    lessons = {k: reword_entry(v) for k, v in keys if RANDOM.random() < 0.5}
+    lessons["other:key"] = {"version": "2026-01-01", "count": 1, "spent": True}
+    state = {"first": [1, None], "lessons": lessons, "last": "é"}
+    return RANDOM.choice([state, state, state, {}, {"lessons": None}, {"lessons": {}, "x": 1}])
+
+
+def reword_cases() -> list[dict]:
+    out = []
+    for _ in range(30):
+        store = random_store()
+        with loaded(store) as paths:
+            found = decide.fill_records(paths, None)
+            keys = [
+                (
+                    decide.reword_key(p, m.handle),
+                    [v[0].isoformat() for v in records.version_list(m)],
+                )
+                for _, p, m in found
+            ]
+            state = random_state(keys)
+            out.append({
+                "store": store_row(store),
+                "state": json.dumps(state),
+                "candidates": [i for i, _ in decide.reword_candidates(paths, None, TODAY, state)],
+                "every": [
+                    i for i, _ in decide.reword_candidates(paths, None, TODAY, state, every=True)
+                ],
+                "open": [
+                    [decide.reword_open(m, TODAY - datetime.timedelta(back)) for back in (0, 2, 17)]
+                    for _, _, m in found
+                ],
+            })
+    return out
+
+
+def state_after_items() -> tuple[list, dict, list, list]:
+    """(items, where, rows for Rust, the state keys with their versions) of one step."""
+    items, where, rows, keys = [], {}, [], []
+    for i in range(RANDOM.randint(0, 5)):
+        scope = RANDOM.choice(["project", "global"])
+        m = loaded_memory(f"m{i}", scope)
+        folder = Path(f"/w/{RANDOM.choice('ab')}")
+        path = folder / ".memory" / f"m{i}.md"
+        m = dataclasses.replace(m, path=path)
+        ident = f"x{i}"
+        items.append((ident, m))
+        known = RANDOM.choice(["absent", "none", "other"])
+        if known != "absent":
+            where[ident] = None if known == "none" else Path("/w/c")
+        project = where.get(ident, None if scope == "global" else folder)
+        keys.append((
+            f"g:m{i}" if project is None else f"{key_of(project)}:m{i}",
+            [v[0].isoformat() for v in records.version_list(m)],
+        ))
+        rows.append([ident, scope, shown(m), str(path)])
+    return items, where, rows, keys
+
+
+def state_after_cases() -> list[dict]:
+    words = ["written", "same_text", "refused_code", "refused_check", "no_proposal", "changed",
+             "failed_edit"]  # fmt: skip
+    out = []
+    for _ in range(50):
+        items, where, rows, keys = state_after_items()
+        state = random_state(keys)
+        outcome = {i: RANDOM.choice(words) for i, _ in items if RANDOM.random() < 0.85}
+        before = json.dumps(state)
+        with fake(records, "project_key", key_of):
+            new, giveup = decide.reword_state_after(state, items, outcome, TODAY, where)
+        assert before == json.dumps(state)
+        out.append({
+            "items": rows,
+            "where": {k: None if v is None else str(v) for k, v in where.items()},
+            "keys": {str(p): key_of(p) for p in map(Path, ["/w/a", "/w/b", "/w/c"])},
+            "state": before,
+            "outcome": list(outcome.items()),
+            "new": json.dumps(new),
+            "giveup": giveup,
+        })
+    return out
+
+
 def build() -> dict:
     return {
         "today": TODAY.isoformat(),
@@ -429,6 +868,15 @@ def build() -> dict:
         "groups": group_cases(),
         "verdicts": verdict_cases(),
         "actions": action_cases(),
+        "fill": fill_cases(),
+        "attempts": attempt_cases(),
+        "check": check_cases(),
+        "fill_answers": fill_answer_cases(),
+        "reword": reword_cases(),
+        "reword_answers": reword_answer_cases(),
+        "bad_reword_answers": bad_reword_answers(),
+        "same": same_cases(),
+        "state_after": state_after_cases(),
     }
 
 
