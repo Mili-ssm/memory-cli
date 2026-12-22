@@ -752,7 +752,37 @@ def damaged(machine: Machine, change: Callable[[str], str]) -> Callable[[Path], 
     return setup
 
 
+def naming(machine: Machine, member: str) -> Callable[[Path], None]:
+    """The receipt of a split whose new synthesis is named `member` instead."""
+    quoted = json.dumps("syntheses/queue.md")
+    return damaged(machine, lambda text: text.replace(quoted, json.dumps(member)))
+
+
+def under_a_linked_folder(machine: Machine) -> Callable[[Path], None]:
+    """A split whose moved notes now sit behind a folder that is a symlink."""
+    split = applied_by([str(LAUNCHER)], machine)
+
+    def setup(work: Path) -> None:
+        split(work)
+        folder = store_of(work) / "knowledge" / "queue"
+        real = folder.rename(folder.with_name("real-queue"))
+        try:
+            folder.symlink_to(real.name, target_is_directory=True)
+        except OSError:
+            pytest.skip("this machine cannot make symlinks")
+
+    return setup
+
+
 UNDO_REFUSED = {
+    "a-member-above-the-store": (lambda m: naming(m, "../x.md"), GROUP, "../x.md"),
+    "an-absolute-member": (lambda m: naming(m, "/nowhere/x.md"), GROUP, "/nowhere/x.md"),
+    "a-member-spelled-with-a-backslash": (
+        lambda m: naming(m, "syntheses\\x.md"),
+        GROUP,
+        "syntheses\\x.md",
+    ),
+    "a-member-under-a-linked-folder": (under_a_linked_folder, GROUP, "symlink"),
     "already-undone": (undone, GROUP, GROUP),
     "an-edited-new-synthesis": (
         lambda m: changed_after(m, "syntheses/queue.md"),
@@ -767,7 +797,7 @@ UNDO_REFUSED = {
     "an-unknown-group": (lambda m: applied_by([str(LAUNCHER)], m), "f" * 32, "f" * 32),
     "a-group-on-a-store-never-split": (lambda _: lambda work: None, GROUP, GROUP),
     "an-invalid-group": (lambda m: applied_by([str(LAUNCHER)], m), "nope", "invalid split group"),
-    "a-receipt-that-is-not-json": (lambda m: damaged(m, lambda _: "{"), GROUP, ""),
+    "a-receipt-that-is-not-json": (lambda m: damaged(m, lambda _: "{"), GROUP, GROUP),
     "a-receipt-with-a-wrong-digest": (
         lambda m: damaged(m, lambda t: t.replace('"digest": "', '"digest": "0', 1)),
         GROUP,

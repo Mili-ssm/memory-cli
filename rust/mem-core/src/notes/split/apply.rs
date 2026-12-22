@@ -163,8 +163,8 @@ pub(super) fn put(root: &Path, path: &Path, data: &[u8]) -> Result<(), PutError>
     })
 }
 
-/// `_write`: publish the journal, replace each file with `replace` (delete it when it has no replacement), roll back and clear on a failure, clear when
-/// done.
+/// `_write`: publish the journal, replace each file with `replace` (delete it when it has no replacement), roll back
+/// and clear on a failure, clear when done.
 pub(super) fn write(root: &Path, journal: &FileJournal, all: &[Change], replace: &Replace) -> Step {
     if let Err(error) = journal.publish(all) {
         return Step::stop(&error.message);
