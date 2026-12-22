@@ -7,7 +7,7 @@
 use super::applier::{Applier, Setup};
 use super::ask::{StopError, interrupted};
 use super::journal::{Journal, write_private};
-use super::lessons::World;
+use super::world::{Registry, World};
 use super::{NAME, judge};
 use crate::driver::{env as child, jobs, refuse};
 use mem_core::config::{self, Env};
@@ -20,6 +20,7 @@ use mem_core::platform::executables;
 use mem_core::platform::files;
 use mem_core::platform::interrupt;
 use mem_core::platform::safe_io;
+use mem_core::platform::sandbox;
 use mem_core::platform::text_mode::write_stdout;
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
@@ -35,6 +36,14 @@ use std::time::{Duration, SystemTime};
 const DEFAULT_BUDGET: f64 = 0.25;
 const KEEP_RUNS: usize = 20;
 const KEEP_RUN_AGE: Duration = Duration::from_hours(14 * 24);
+/// A registry this run cannot read.
+fn unreadable(detail: &str) -> StopError {
+    StopError {
+        short: "registry unreadable",
+        detail: format!("registry: {detail}"),
+    }
+}
+
 /// The characters of a failure that the status keeps.
 const REASON_CAP: usize = 300;
 
@@ -243,8 +252,16 @@ impl Run<'_> {
         let seen = self.seen()?;
         let marks = refused_marks(&seen);
         let env = self.env;
-        let world = World::read(env)?;
-        let lessons = world.collect(&|text| self.log(text))?;
+        let sandboxed = sandbox::active(env);
+        let registry = Registry::read(env, sandboxed).map_err(unreadable)?;
+        let today = config::today(env);
+        let count = |run: &Self| {
+            registry
+                .count(env, sandboxed, &today, &|text| run.log(text))
+                .map_err(unreadable)
+        };
+        let world = count(self)?;
+        let lessons = world.lessons(env, &today);
         let before = fingerprint(&lessons);
         self.line.lessons = lessons.len();
         let always = self.groups.is_some() || self.dry_run();
@@ -267,7 +284,7 @@ impl Run<'_> {
         }
         let refused = self.apply(&judged, refused, &lessons, &root, &world)?;
         interrupted()?;
-        let after = world.collect(&|text| self.log(text))?;
+        let after = count(self)?.lessons(env, &today);
         let (marks, marked) = marks_after(&marks, &lessons, &after, &refused);
         let end = Ending {
             failing: self.line.failed_actions > 0 || judged.incomplete,
@@ -308,7 +325,7 @@ impl Run<'_> {
         refused: BTreeSet<String>,
         lessons: &[Lesson],
         root: &Path,
-        world: &World<'_>,
+        world: &World,
     ) -> Result<BTreeSet<String>, Fail> {
         if judged.kept.is_empty() {
             return Ok(refused);

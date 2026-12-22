@@ -33,7 +33,7 @@ impl Marks {
 }
 
 /// `_git_above`.
-pub(in crate::memories) fn git_above(project: &Path) -> bool {
+fn git_above(project: &Path) -> bool {
     project.ancestors().any(|p| p.join(".git").exists())
 }
 

@@ -11,6 +11,8 @@ BRIEFS = Path(__file__).resolve().parents[2] / "rust/mem/src/driver/corroborate/
 @pytest.mark.parametrize(
     ("name", "brief"),
     [
+        ("propose", run.PROPOSE_BRIEF),
+        ("verify", run.VERIFY_BRIEF),
         ("fill", run.FILL_BRIEF),
         ("check", run.CHECK_BRIEF),
         ("reword", run.REWORD_BRIEF),

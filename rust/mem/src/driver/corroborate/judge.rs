@@ -4,9 +4,10 @@
 use super::ask::{
     self, PROPOSE_MODEL, StopError, VERIFY_MODEL, missing_codex, read_object, run_on,
 };
+use super::ask_file::filled;
+use super::briefs::{PROPOSE_BRIEF, VERIFY_BRIEF};
 use super::journal::write_private;
 use super::run::{Fail, Run};
-use super::run_briefs::{PROPOSE, VERIFY};
 use mem_core::corroborate::{
     Judged, Lesson, Pairs, SessionLimits, session_spec, validate_groups, validate_verdicts,
     verification_lines, without_refused,
@@ -119,9 +120,8 @@ fn holds_list(data: &PyValue, key: &str) -> bool {
 fn propose(run: &mut Run<'_>, root: &Path, lines: &str) -> Result<PyValue, Fail> {
     let work = stage_folder(root, "propose", "lessons.txt", lines)?;
     let out = work.join("groups.json");
-    let brief = PROPOSE
-        .replace("{lessons}", &work.join("lessons.txt").to_string_lossy())
-        .replace("{out}", &out.to_string_lossy());
+    let input = work.join("lessons.txt");
+    let brief = filled(PROPOSE_BRIEF, &[("lessons", &input), ("out", &out)])?;
     session(run, &work, &brief, Stage::Propose)?;
     Ok(answer(&out))
 }
@@ -136,9 +136,8 @@ fn verify(
     let text = as_lines(&verification_lines(&judged.proposed, lessons));
     let work = stage_folder(root, "verify", "groups.txt", &text)?;
     let out = work.join("verdicts.json");
-    let brief = VERIFY
-        .replace("{groups}", &work.join("groups.txt").to_string_lossy())
-        .replace("{out}", &out.to_string_lossy());
+    let input = work.join("groups.txt");
+    let brief = filled(VERIFY_BRIEF, &[("groups", &input), ("out", &out)])?;
     session(run, &work, &brief, Stage::Verify)?;
     let data = answer(&out);
     judged.incomplete |= !holds_list(&data, "verdicts");

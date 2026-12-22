@@ -1,10 +1,11 @@
-//! What fill, reword and digest look at (`_fill_world`): the counted projects, the global memories folder and the
-//! registry's name of each project. Memories are read when asked, so a caller sees what it wrote.
+//! What the passes look at (`run.py::_read_world`, `_fill_world`): the counted projects, the global memories folder and
+//! the registry's name of each project. Memories are read when asked, so a caller sees what it wrote.
 
 use crate::driver::env::global_memories;
 use mem_core::config::Env;
-use mem_core::corroborate::{Project, ProjectMemories, counted_projects};
-use mem_core::files::{resolve, store_hash};
+use mem_core::corroborate::{Lesson, Project, ProjectMemories, collect, counted_projects};
+use mem_core::files::resolve;
+use mem_core::memories::background::{lapsed_days, sighting_key};
 use mem_core::memories::locations::{Entry, Locations};
 use mem_core::memories::search::{Marks, marks_at_start};
 use mem_core::memories::{Memory, Scope, load_memories};
@@ -52,6 +53,67 @@ fn under_temp(env: &Env, path: &Path) -> bool {
         .any(|root| here.starts_with(resolve(root)))
 }
 
+/// The registry as read once; each count looks at the folders anew.
+pub(super) struct Registry {
+    paths: Vec<PathBuf>,
+    names: HashMap<PathBuf, String>,
+}
+
+impl Registry {
+    /// # Errors
+    /// What is wrong with the registry.
+    pub(super) fn read(env: &Env, sandboxed: bool) -> Result<Self, &'static str> {
+        let locations = locations(env, sandboxed)?;
+        let entries = locations
+            .registry()
+            .map_err(|_| "projects.json cannot be read or has an unexpected shape")?;
+        Ok(Self {
+            paths: entries.iter().map(|entry| entry.path.clone()).collect(),
+            names: names(entries),
+        })
+    }
+
+    /// The world now. `today` is the ISO date a recorded link gets; `log` gets a line for each project whose memory
+    /// folder cannot be told, which is left out.
+    ///
+    /// # Errors
+    /// What is wrong with the store.
+    pub(super) fn count(
+        &self,
+        env: &Env,
+        sandboxed: bool,
+        today: &str,
+        log: &dyn Fn(&str),
+    ) -> Result<World, &'static str> {
+        let locations = locations(env, sandboxed)?;
+        let mut folders = HashMap::new();
+        let projects = counted_projects(
+            self.paths.iter().map(PathBuf::as_path),
+            |path| under_temp(env, path),
+            |path| {
+                if !path.is_dir() {
+                    return None;
+                }
+                let folder = folder_of(&locations, env, today, path, log).filter(|f| f.is_dir())?;
+                let real = resolve(&folder);
+                folders.insert(path.to_owned(), folder);
+                Some(real)
+            },
+        );
+        folders.retain(|path, _| projects.contains(path));
+        Ok(World {
+            names: self.names.clone(),
+            global: global_memories(env),
+            projects,
+            folders,
+        })
+    }
+}
+
+fn locations(env: &Env, sandboxed: bool) -> Result<Locations<'_>, &'static str> {
+    Locations::new(env, sandboxed).map_err(|_| "a ~user store path")
+}
+
 fn names(registry: &[Entry]) -> HashMap<PathBuf, String> {
     let mut sorted: Vec<&Entry> = registry.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
@@ -65,8 +127,23 @@ fn names(registry: &[Entry]) -> HashMap<PathBuf, String> {
 
 /// The memory folder of `project`, recording a link found by remote as Python does; `None` for a linked folder that
 /// cannot be reached or resolved here.
-fn folder_of(locations: &Locations<'_>, env: &Env, today: &str, project: &Path) -> Option<PathBuf> {
-    let found = locations.resolve_folder(project).ok()?;
+fn folder_of(
+    locations: &Locations<'_>,
+    env: &Env,
+    today: &str,
+    project: &Path,
+    log: &dyn Fn(&str),
+) -> Option<PathBuf> {
+    let found = match locations.resolve_folder(project) {
+        Ok(found) => found,
+        Err(refusal) => {
+            log(&format!(
+                "project skipped: {}: {refusal:?}",
+                project.display()
+            ));
+            return None;
+        }
+    };
     // best effort, as Python: an unrecorded link is found again by the next run
     found.record(env, today);
     Some(found.folder)
@@ -78,35 +155,29 @@ impl World {
     /// # Errors
     /// `ValueError` when the registry cannot be read.
     pub fn read(env: &Env, sandboxed: bool, today: &str) -> Result<Self, PyError> {
-        let unreadable = || PyError::new("ValueError", "the registry cannot be read");
-        let locations = Locations::new(env, sandboxed).map_err(|_| unreadable())?;
-        let registry = locations.registry().map_err(|_| unreadable())?;
-        let mut folders = HashMap::new();
-        let projects = counted_projects(
-            registry.iter().map(|entry| entry.path.as_path()),
-            |path| under_temp(env, path),
-            |path| {
-                if !path.is_dir() {
-                    return None;
-                }
-                let folder = folder_of(&locations, env, today, path).filter(|f| f.is_dir())?;
-                let real = resolve(&folder);
-                folders.insert(path.to_owned(), folder);
-                Some(real)
-            },
-        );
-        folders.retain(|path, _| projects.contains(path));
-        Ok(Self {
-            names: names(registry),
-            global: global_memories(env),
-            projects,
-            folders,
-        })
+        Registry::read(env, sandboxed)
+            .and_then(|registry| registry.count(env, sandboxed, today, &|_| {}))
+            .map_err(|_| PyError::new("ValueError", "the registry cannot be read"))
     }
 
     /// Each project's memories now, without those its repository commits.
     #[must_use]
     pub fn project_memories(&self) -> Vec<ProjectMemories> {
+        self.loaded(|_| None) // only `collect` reads the `lapsed` lifetime
+    }
+
+    /// The lessons as the files hold them now (`decide.collect`).
+    pub(super) fn lessons(&self, env: &Env, today: &str) -> Vec<Lesson> {
+        let projects = self.loaded(|folder| lapsed_days(env, Some(folder), Scope::Project));
+        collect(
+            &projects,
+            self.global_memories(),
+            today,
+            lapsed_days(env, None, Scope::Global),
+        )
+    }
+
+    fn loaded(&self, lapsed: impl Fn(&Path) -> Option<i64>) -> Vec<ProjectMemories> {
         self.projects
             .iter()
             .filter_map(|path| Some((path, self.folders.get(path)?)))
@@ -120,10 +191,9 @@ impl World {
                 ProjectMemories {
                     project: Project {
                         path: path.clone(),
-                        key: store_hash(&resolve(path).to_string_lossy()),
+                        key: sighting_key(path),
                     },
-                    // only `collect`, which these three passes do not call, reads it
-                    lapsed: None,
+                    lapsed: lapsed(folder),
                     tracked,
                     memories: load_memories(folder, Scope::Project),
                 }
@@ -159,7 +229,8 @@ mod tests {
             r#"{{"b": {{"path": "{text}/alpha/"}}, "a": {{"path": "{text}/alpha"}}, "c": {{"path": "{text}/bare"}}, "d": {{"path": "{text}/gone"}}}}"#
         );
         fs::write(root.join("data/projects.json"), registry).expect("registry");
-        let record = "---\nkind: lesson\nclaim: One.\ncreated: '2026-11-01'\n---\n";
+        let record =
+            "---\nkind: lesson\nclaim: One.\ncreated: '2026-11-01'\norigin: transcript\n---\n";
         let vars = |temp: &str| {
             Env::from_pairs(
                 [
@@ -187,6 +258,10 @@ mod tests {
             0,
             "a temporary folder holds no project"
         );
+        // `.memory` with its own `.git` is never read, with or without a repository around it
+        assert_eq!(world.lessons(&vars("1"), "2026-12-18").len(), 2);
+        fs::create_dir(root.join("alpha/.memory/.git")).expect("folder");
+        assert_eq!(world.lessons(&vars("1"), "2026-12-18").len(), 1);
         fs::write(root.join("data/projects.json"), "[").expect("registry");
         assert_eq!(
             World::read(&vars("1"), false, "2026-12-18")

@@ -27,7 +27,6 @@ pub(crate) use lifetimes::forget_after_of;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-pub(in crate::memories) use tracked::git_above;
 
 pub use hits::ScopeHits;
 pub use line::{handle_line, memory_line};

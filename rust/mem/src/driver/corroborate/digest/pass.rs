@@ -7,7 +7,7 @@ use super::super::journal::write_private;
 use super::sheet;
 use crate::driver::{Step, env::global_memories, env::process_vars, jobs, os};
 use mem_core::config::{self, Env};
-use mem_core::corroborate::{SessionLimits, Spend};
+use mem_core::corroborate::{FILL_FAILURES, SessionLimits, Spend};
 use mem_core::memories::rules::{
     Counts, Digest, DigestState, Proposals, Ruled, Topics, Unhashable, Verdicts, Work, asked_print,
     blocks, decide, pair_text, pairs, pruned, read_digest, topics_of, validate, verdicts_of, work,
@@ -25,8 +25,6 @@ use std::path::{Path, PathBuf};
 const STATE_NAME: &str = "digest-attempts.json";
 const WRITER_OUT: &str = "digest-write.json";
 const CHECK_OUT: &str = "digest-check.json";
-/// `FILL_FAILURES`: failed runs on the same texts after which the step waits for them to change.
-const FAILURE_LIMIT: i128 = 3;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const UNWRITTEN: &str = "the digest or its state could not be written";
 const UNREADABLE: &str =
@@ -229,7 +227,7 @@ impl Pass<'_> {
             return self.idle(&state);
         }
         let fingerprint = asked_print(self.works).map_err(unhashable)?;
-        if state.failures_of(&fingerprint) >= FAILURE_LIMIT {
+        if state.failures_of(&fingerprint) >= FILL_FAILURES {
             result.topics = 0;
             result.stopped = Some("waiting for the lessons to change".to_owned());
             return Ok(());
