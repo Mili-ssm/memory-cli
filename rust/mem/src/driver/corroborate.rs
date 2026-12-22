@@ -6,9 +6,12 @@
 
 pub mod applier;
 pub mod ask;
+pub mod ask_file;
+pub mod briefs;
 pub mod journal;
 mod status;
 mod undo;
+pub mod world;
 
 use crate::driver::{EXIT_USAGE, refuse};
 use crate::protocol::{self, Preflight};
