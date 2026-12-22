@@ -13,7 +13,7 @@ const ONE_SIGHTING: usize = 1;
 const PROJECT_FIRST: usize = 3;
 /// A project lesson loads once this many sessions held it, unless the owner confirmed it.
 const MIN_SESSIONS: usize = 2;
-pub(super) const OVER: &str = "over the limit";
+pub(crate) const OVER: &str = "over the limit";
 pub(super) const PENDING: &str = "awaits triage";
 pub(super) const INDEX: &str = "index only";
 

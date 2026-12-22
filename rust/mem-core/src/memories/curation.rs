@@ -8,7 +8,7 @@ mod fill;
 mod session;
 
 pub(in crate::memories) use fill::project_key;
-pub use fill::{Attempts, Fill};
+pub use fill::{Attempts, Fill, attempt_count, claim_digest, fill_key};
 pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_line};
 
 use super::Unsupported;
