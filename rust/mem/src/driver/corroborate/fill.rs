@@ -12,7 +12,7 @@ use super::shared::{append_log, budget_of, claude_of, expanded};
 use crate::driver::env::{self, child_env};
 use crate::driver::{Step, jobs};
 use mem_core::config::Env;
-use mem_core::platform::{interrupt, locks};
+use mem_core::platform::interrupt;
 use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use mem_core::usage;
@@ -194,7 +194,7 @@ fn apply_file(host: &Host<'_>, items: &OsString) -> i32 {
     };
     let code =
         apply_locked(host, &tool, &items).unwrap_or_else(|error| stopped("fill failed", &error));
-    locks::release(lock);
+    drop(lock);
     code
 }
 

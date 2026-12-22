@@ -5,8 +5,8 @@
 use super::NAME;
 use super::journal::{as_python, before_name, digest, read_bytes, write_private};
 use crate::driver::{jobs, refuse};
+use mem_core::platform::safe_io;
 use mem_core::platform::text_mode::{write_stderr, write_stdout};
-use mem_core::platform::{locks, safe_io};
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
 use std::ffi::OsStr;
@@ -38,7 +38,7 @@ pub(super) fn command(folder: &Path, stamp: &OsStr) -> i32 {
     } else {
         undo_and_forget(folder, &run)
     };
-    locks::release(lock);
+    drop(lock);
     match result {
         Ok(message) => {
             write_stdout(&format!("{NAME}: {message}\n"));

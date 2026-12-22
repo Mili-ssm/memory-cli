@@ -16,7 +16,7 @@ use crate::driver::jobs;
 use mem_core::config::Env;
 use mem_core::corroborate::{SessionLimits, session_spec};
 use mem_core::headless;
-use mem_core::platform::{files, locks, modes, text_mode};
+use mem_core::platform::{files, modes, text_mode};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -83,7 +83,7 @@ fn lock(cdir: &Path) -> Check {
         modes::has_mode(cdir, 0o700).map_err(said)?,
         "the state folder is not private",
     )?;
-    locks::release(held);
+    drop(held);
     Ok(())
 }
 

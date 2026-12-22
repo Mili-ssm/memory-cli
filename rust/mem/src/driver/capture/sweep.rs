@@ -3,7 +3,8 @@
 
 use super::Host;
 use super::auto::{self, Request, Stopped, count_lines, log_unusable, usable_path};
-use crate::driver::{Step, jobs, os};
+use crate::driver::jobs::{self, RunLock};
+use crate::driver::{Step, os};
 use mem_core::capture::background::{self as rules, LogLine};
 use mem_core::capture::context::Project;
 use mem_core::capture::state::{self, ExclusionRegistryError};
@@ -109,7 +110,7 @@ fn sweep(host: &Host, transcript: &Path, hook: &PyValue) -> Result<(), Halt> {
 }
 
 /// The capture lock of one step; `None` while a capture holds it.
-fn lock(host: &Host) -> Step<Option<File>> {
+fn lock(host: &Host) -> Step<Option<RunLock>> {
     jobs::take_lock(&state::capture_dir(&host.data))
 }
 

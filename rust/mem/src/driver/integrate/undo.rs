@@ -5,7 +5,6 @@ use super::{Child, NAME, Places};
 use crate::driver::jobs;
 use mem_core::config::Env;
 use mem_core::integrate::undo::{MemDone, undo};
-use mem_core::platform::locks;
 use mem_core::platform::text_mode::{write_stderr, write_stdout};
 
 const REFUSED: i32 = 2;
@@ -44,7 +43,7 @@ pub(super) fn command(places: &Places, env: &Env, run_id: &str) -> i32 {
             .map_err(|error| error.text())
     };
     let result = undo(places.store, &places.folder, run_id, &mut call);
-    locks::release(lock);
+    drop(lock);
     match result {
         Err(stopped) => {
             if stopped.undone > 0 {

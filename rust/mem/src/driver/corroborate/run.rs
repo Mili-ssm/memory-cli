@@ -19,7 +19,6 @@ use mem_core::corroborate::{
 use mem_core::files::{io_error, resolve};
 use mem_core::platform::files;
 use mem_core::platform::interrupt;
-use mem_core::platform::locks;
 use mem_core::platform::safe_io;
 use mem_core::platform::sandbox;
 use mem_core::platform::text_mode::write_stdout;
@@ -461,9 +460,7 @@ impl<'a> Run<'a> {
         if lock.is_some() {
             prune_runs(&self.cdir.join("runs"));
         }
-        if let Some(lock) = lock {
-            locks::release(lock);
-        }
+        drop(lock);
         match signal {
             Some(signal) if done.is_err() => Some(interrupt::exit_code(signal)),
             _ => None,

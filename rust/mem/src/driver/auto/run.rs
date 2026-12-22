@@ -6,7 +6,7 @@ use super::state::{State, Status, get, held, marked, names, window_start};
 use crate::driver::Step;
 use crate::driver::jobs::{self, truncate_failure};
 use mem_core::config::Env;
-use mem_core::platform::{executables, interrupt, locks, text_mode};
+use mem_core::platform::{executables, interrupt, text_mode};
 use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use std::collections::{BTreeSet, HashMap};
@@ -80,7 +80,7 @@ fn locked(store: &Path, env: &Env, claude: Option<&str>, given: &Args) -> Step<(
         // the failure has nowhere else to go when the status cannot be written
         let _ = finish(&state, &account);
     }
-    locks::release(lock);
+    drop(lock);
     Ok(())
 }
 

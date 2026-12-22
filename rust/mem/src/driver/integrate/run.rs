@@ -30,7 +30,7 @@ use mem_core::integrate::state::{
     GroupRecord, Intent, RunRecord, delete_intent, mark_done, read_done, write_intent, write_record,
 };
 use mem_core::notes::{Action, Row};
-use mem_core::platform::{files, interrupt, locks, text_mode};
+use mem_core::platform::{files, interrupt, text_mode};
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::{PyValue, parse_value};
@@ -703,7 +703,7 @@ pub(super) fn command(places: &Places, env: &Env, given: &cli::Args) -> i32 {
     };
     let budget = super::dry_run::budget_of(given.budget.as_deref());
     let code = locked(places, &child, &claude, budget);
-    locks::release(lock);
+    drop(lock);
     code
 }
 

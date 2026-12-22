@@ -6,7 +6,7 @@ use super::state::State;
 use crate::driver::env::{self, check_env};
 use crate::driver::{jobs, mem_child};
 use mem_core::config::Env;
-use mem_core::platform::{locks, modes, text_mode};
+use mem_core::platform::{modes, text_mode};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -77,7 +77,7 @@ fn run_checks(env: &Env, tmp: &Path) -> Check {
     let lock_held =
         || mem_core::store_history::auto_state::run_lock_held(Some(&state.data), &store);
     holds(lock_held(), "the held lock is not seen")?;
-    locks::release(held);
+    drop(held);
     holds(!lock_held(), "the released lock still looks held")?;
     holds(
         modes::has_mode(&state.dir, DIR_MODE).unwrap_or(false),

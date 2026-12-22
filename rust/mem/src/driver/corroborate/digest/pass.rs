@@ -15,7 +15,7 @@ use mem_core::memories::rules::{
     write_digest,
 };
 use mem_core::memories::{Memory, Scope, load_memories};
-use mem_core::platform::{interrupt, locks, safe_io};
+use mem_core::platform::{interrupt, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
@@ -130,7 +130,7 @@ fn guarded(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> S
         return Ok(());
     };
     let done = locked(params, folder, env, result);
-    locks::release(lock);
+    drop(lock);
     done
 }
 

@@ -211,13 +211,23 @@ pub(crate) fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
     }
 }
 
-/// `jobs.take_run_lock(dir)`: the lock of a state folder; `None` when another run holds it. End it with
-/// `locks::release`: a lock that is only dropped stays taken while a child another thread starts still has the handle.
+/// The run lock of a state folder, unlocked when it goes out of scope. Closing the file is not enough: the lock would
+/// stay taken while a child another thread is starting still has the handle.
+#[derive(Debug)]
+pub(crate) struct RunLock(File);
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// `jobs.take_run_lock(dir)`: the lock of a state folder; `None` when another run holds it.
 ///
 /// # Errors
 /// The folder or the lock file cannot be made.
-pub(crate) fn take_lock(dir: &Path) -> Result<Option<File>, PyError> {
-    take_run_lock(dir)
+pub(crate) fn take_lock(dir: &Path) -> Result<Option<RunLock>, PyError> {
+    Ok(take_run_lock(dir)?.map(RunLock))
 }
 
 /// Whether [`take_lock`] can succeed where nothing is made yet: the nearest folder that exists accepts writes and

@@ -23,7 +23,7 @@ use mem_core::integrate::plan::{
 use mem_core::integrate::state::{
     Intent, RunRecord, delete_intent, read_done, read_intent, write_intent,
 };
-use mem_core::platform::{locks, text_mode};
+use mem_core::platform::text_mode;
 use mem_core::py::json::value::{PyValue, parse_value};
 use std::path::Path;
 
@@ -89,7 +89,7 @@ fn lock(tmp: &Path) -> Check {
         .flatten()
         .ok_or("the run lock cannot be taken")?;
     let second_refused = matches!(jobs::take_lock(&dir), Ok(None));
-    locks::release(held);
+    drop(held);
     require(
         second_refused,
         "a second taker of the run lock was not refused",
@@ -97,7 +97,7 @@ fn lock(tmp: &Path) -> Check {
     let again = jobs::take_lock(&dir).ok().flatten();
     let freed = again.is_some();
     if let Some(file) = again {
-        locks::release(file);
+        drop(file);
     }
     require(freed, "the run lock was not released")
 }
