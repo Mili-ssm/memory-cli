@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
 pub(crate) struct Done {
@@ -98,13 +99,83 @@ impl Mem<'_> {
         args: &[&str],
         input: Option<&str>,
         check: impl Fn() -> std::io::Result<()>,
-        pause: impl FnMut(std::time::Duration),
+        pause: impl FnMut(Duration),
     ) -> Result<Done, PyError> {
         let once = || check().ok().and_then(|()| self.once(args, input));
         let done = run_retrying(once, |done| done.code, |_| {}, pause);
         check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
         done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
     }
+}
+
+/// `mem_child.run` with a timeout: the argv `cmd` under `env`, in the caller's folder, `input` on its standard
+/// input, again while it exits busy on the write lock. `None` when it could not start, ran past `timeout` or an
+/// interrupt is pending.
+pub(crate) fn run_timed(
+    cmd: &[String],
+    env: &HashMap<String, String>,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Option<Done> {
+    let once = || {
+        interrupt::check().ok()?;
+        once_timed(cmd, env, input, timeout)
+    };
+    run_retrying(once, |done| done.code, |_| {}, sleep)
+}
+
+fn once_timed(
+    cmd: &[String],
+    env: &HashMap<String, String>,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Option<Done> {
+    let (exe, args) = cmd.split_first()?;
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear()
+        .envs(env)
+        .spawn()
+        .ok()?;
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        let text = text.to_owned();
+        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+    }
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().ok()? {
+            break status;
+        }
+        if started.elapsed() >= timeout || interrupt::check().is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        sleep(Duration::from_millis(10));
+    };
+    Some(Done {
+        code: status.code().unwrap_or(-1),
+        stdout: text(&stdout.join().ok()?),
+        stderr: text(&stderr.join().ok()?),
+    })
 }
 
 /// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.

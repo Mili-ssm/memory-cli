@@ -1,6 +1,6 @@
-//! The pure core of `mem-capture` (`memory_cli/capture/`): what a transcript becomes before a model reads it and
-//! what comes back from the model. Functions of text and values; the sessions, the `mem` children, the state
-//! files and the command line stay with the caller.
+//! The core of `mem-capture` (`memory_cli/capture/`): what a transcript becomes before a model reads it and what
+//! comes back from the model, and the files the capture reads and keeps. The sessions, the `mem` children and the
+//! command line stay with the caller.
 //!
 //! - Reading: [`lines`] splits a transcript as Python's text mode does, [`extract`] keeps a bounded window of
 //!   events, decoded by [`claude`] (Claude Code transcripts) or [`codex`] (Codex rollouts) through the pieces of
@@ -8,7 +8,10 @@
 //! - Checking: [`parts`] splits an extract, [`counts`](parts::counts) tallies its lines, [`validate`] keeps or
 //!   drops the candidates a model proposes, with Python's reasons.
 //! - Telling the model: [`prompt`] holds the brief, the recorded claims, the owner's rules and the session spec.
-//! - Applying: [`apply`] builds the `mem` command lines and reads a `mem` answer into an outcome.
+//! - Applying: [`apply`] decides what is skipped, builds the `mem` command lines and reads a `mem` answer into an
+//!   outcome.
+//! - Reading files: [`extract_path`] opens the transcript, [`prompt::rules_text`] the owner's instruction files,
+//!   [`context`] the memories of a window; [`state`] reads and writes the background capture's state.
 //!
 //! A transcript is untrusted and the extract goes to a model: what Python leaves out (meta lines, compact
 //! summaries, tool output beyond the first line of a failure, text that is not the owner's) is left out here too.
@@ -17,8 +20,8 @@
 
 pub mod apply;
 pub mod claude;
-pub mod context;
 pub mod codex;
+pub mod context;
 mod digits;
 pub mod event_lines;
 pub mod extract;

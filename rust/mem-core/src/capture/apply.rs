@@ -6,6 +6,7 @@
 
 use super::parts::outcome;
 use super::validate::Kept;
+use crate::memories::Memory;
 use crate::py::{splitlines, strip};
 
 /// `bin/mem`: this session already counted, or the claim is already recorded.
@@ -39,6 +40,37 @@ fn done(outcome: &'static str, handle: Option<String>) -> Applied {
         handle,
         reason: None,
     }
+}
+
+/// Why a candidate is skipped before any `mem` call, else `None`. A `g:` link needs a project that is not under a
+/// temporary folder (`temporary`) and a record that is still an active transcript one; a `m:` link needs a memory of
+/// this project. The memories are read only for the link that asks for them.
+pub fn skip_reason(
+    item: &Kept,
+    temporary: impl FnOnce() -> bool,
+    global: impl FnOnce() -> Vec<Memory>,
+    project: impl FnOnce() -> Vec<Memory>,
+) -> Option<&'static str> {
+    let linked = item.same_as.as_deref().filter(|s| !s.is_empty())?;
+    if let Some(handle) = linked.strip_prefix("g:") {
+        if temporary() {
+            return Some("a temporary project");
+        }
+        let still = global()
+            .iter()
+            .any(|m| m.handle == handle && m.origin == Some("transcript") && m.status == "active");
+        return (!still).then_some("not a global memory any more");
+    }
+    let ours = project()
+        .iter()
+        .any(|m| linked.strip_prefix("m:") == Some(&m.handle));
+    (!ours).then_some("not a memory of this project any more")
+}
+
+/// A candidate skipped for `reason` without a `mem` call.
+#[must_use]
+pub fn not_applied(reason: &str) -> Applied {
+    skipped(None, reason)
 }
 
 /// `_seen_on`: the `--seen-on` argument for the day a session ended, when known.
@@ -172,5 +204,64 @@ pub fn global_sighting_result(handle: &str, code: i32) -> Applied {
         0 => done("sighting", Some(handle.to_owned())),
         MEM_EXIT_COUNTED => skipped(None, "this session already counted"),
         _ => skipped(None, failed_reason(code)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kept, skip_reason};
+    use crate::memories::{Memory, Scope, load_memories};
+
+    fn item(same_as: Option<&str>) -> Kept {
+        let text = String::new;
+        Kept {
+            kind: text(),
+            signal: text(),
+            reach: text(),
+            weight: text(),
+            form: text(),
+            claim: text(),
+            context: text(),
+            evidence: text(),
+            same_as: same_as.map(str::to_owned),
+        }
+    }
+
+    fn memories(origin: &str, status: &str) -> Vec<Memory> {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let text =
+            format!("---\nkind: pitfall\nclaim: c\norigin: {origin}\nstatus: {status}\n---\n");
+        std::fs::write(dir.path().join("one.md"), text).expect("a memory");
+        load_memories(dir.path(), Scope::Global)
+    }
+
+    #[test]
+    fn a_link_whose_target_is_gone_or_a_temporary_project_is_skipped() {
+        let none = Vec::new;
+        let ours = || memories("transcript", "active");
+        let of = |same: &str, temporary, global: Vec<Memory>, project: Vec<Memory>| {
+            skip_reason(&item(Some(same)), || temporary, || global, || project)
+        };
+        assert_eq!(skip_reason(&item(None), || true, none, none), None);
+        assert_eq!(
+            of("g:one", true, ours(), none()),
+            Some("a temporary project")
+        );
+        assert_eq!(of("g:one", false, ours(), none()), None);
+        for gone in [
+            none(),
+            memories("owner", "active"),
+            memories("transcript", "refuted"),
+        ] {
+            assert_eq!(
+                of("g:one", false, gone, ours()),
+                Some("not a global memory any more")
+            );
+        }
+        assert_eq!(of("m:one", true, none(), ours()), None);
+        assert_eq!(
+            of("m:two", false, ours(), ours()),
+            Some("not a memory of this project any more")
+        );
     }
 }

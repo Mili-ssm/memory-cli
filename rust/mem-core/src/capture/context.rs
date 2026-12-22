@@ -74,3 +74,20 @@ pub fn gather(env: &Env, project: &Path, today: &str) -> Result<(Places, Recorde
     );
     Ok((places, recorded))
 }
+
+/// `under_temp`: whether `path` is under a temporary folder, where a trial copy of a project is not a second
+/// project. Never with `MEM_COUNT_TEMP_PROJECTS=1` (the tests).
+#[must_use]
+pub fn under_temp(env: &Env, path: &Path) -> bool {
+    if env.get("MEM_COUNT_TEMP_PROJECTS") == Some("1") {
+        return false;
+    }
+    let here = resolve(path);
+    let named = ["TMPDIR", "TEMP", "TMP"]
+        .iter()
+        .filter_map(|name| env.get(name))
+        .map(PathBuf::from);
+    named
+        .chain([std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()])
+        .any(|root| here.starts_with(resolve(&root)))
+}

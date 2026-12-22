@@ -41,7 +41,10 @@ fn session_and_sweep_files_are_the_ones_python_writes() {
     assert_eq!(text(&path), AFTER_SWEEP);
     note_sweep(dir.path(), NOW).expect("noted");
     note_sweep(dir.path(), NOW).expect("noted");
-    assert_eq!(text(&capture_dir(dir.path()).join(SWEEP_DAY_NAME)), SWEEP_DAY);
+    assert_eq!(
+        text(&capture_dir(dir.path()).join(SWEEP_DAY_NAME)),
+        SWEEP_DAY
+    );
 }
 
 #[test]
@@ -91,7 +94,11 @@ fn a_corrupt_session_file_reads_as_a_new_session() {
     ] {
         let dir = data();
         put(&session_path(dir.path(), "s"), body);
-        assert_eq!(read_session(dir.path(), "s"), Session::default(), "{body:?}");
+        assert_eq!(
+            read_session(dir.path(), "s"),
+            Session::default(),
+            "{body:?}"
+        );
         assert!(matches!(swept_size(dir.path(), "s"), None | Some(0)));
         put(&capture_dir(dir.path()).join(SWEEP_DAY_NAME), body);
         assert_eq!(sweeps_today(dir.path(), NOW), 0);
@@ -113,7 +120,11 @@ fn an_exclusion_registry_that_cannot_be_read_fails_closed() {
         br"{}",
     ] {
         put(&file, body);
-        assert_eq!(exclusions(dir.path()), Err(ExclusionRegistryError), "{body:?}");
+        assert_eq!(
+            exclusions(dir.path()),
+            Err(ExclusionRegistryError),
+            "{body:?}"
+        );
         assert!(exclude(dir.path(), Path::new("t")).is_err());
         assert_eq!(fs::read(&file).expect("kept"), body);
     }

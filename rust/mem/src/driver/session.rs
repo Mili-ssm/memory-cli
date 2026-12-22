@@ -39,6 +39,19 @@ pub(crate) fn run(
     })
 }
 
+/// A session whose stream is not logged (a capture window): what it printed, decoded strictly.
+///
+/// # Errors
+/// The session cannot be started or its output is no UTF-8.
+pub(crate) fn raw(
+    cmd: &[String],
+    work: &Path,
+    env: &HashMap<String, String>,
+    timeout: Duration,
+) -> Result<String, RunError> {
+    headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now).map(|raw| raw.stdout)
+}
+
 /// `' '.join(answer.split())[:200]`, or Python's `AttributeError` for an answer that is no text.
 pub(crate) fn answer_line(answer: &Value) -> Step<String> {
     let kind = match answer {
