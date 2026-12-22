@@ -5,6 +5,7 @@ use crate::memories::{Memory, Scope, standing};
 use crate::py::dates::epoch_days;
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_LESSONS: usize = 150;
@@ -86,7 +87,10 @@ pub fn counted_projects<'a>(
 /// The project memories corroboration may use: never one its repository commits. `tracked` holds the handles git
 /// tracks; `None` means that every one counts as tracked.
 #[must_use]
-pub fn repository_free(memories: Vec<Memory>, tracked: Option<&HashSet<String>>) -> Vec<Memory> {
+pub fn repository_free<S: BuildHasher>(
+    memories: Vec<Memory>,
+    tracked: Option<&HashSet<String, S>>,
+) -> Vec<Memory> {
     let Some(tracked) = tracked else {
         return Vec::new();
     };

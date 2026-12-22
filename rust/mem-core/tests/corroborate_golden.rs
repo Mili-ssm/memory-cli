@@ -192,11 +192,11 @@ fn collect_takes_the_same_lessons_in_the_same_order() {
     }
 }
 
-// The paths of the golden are POSIX ones.
-#[cfg(unix)]
 #[test]
 fn counted_projects_and_tracked_memories_match_python() {
-    for case in list(&cases()["counted"]) {
+    // the golden's paths and order are POSIX: on Windows pathlib folds case, so these cases do not hold there
+    let posix = cfg!(not(windows));
+    for case in list(&cases()["counted"]).iter().filter(|_| posix) {
         let registry = strings(&case["registry"]);
         let got = counted_projects(registry.iter().map(Path::new), |path| {
             case["folders"][path.to_str()?].as_str().map(PathBuf::from)
@@ -251,7 +251,6 @@ fn verdicts_keep_the_groups_python_keeps() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_group_gives_pythons_actions_in_pythons_order() {
     let rows = list(&cases()["actions"]);
