@@ -10,6 +10,7 @@ mod fold;
 mod list;
 mod secret;
 
+pub(crate) use fold::vouched;
 pub use fold::{fold, term_hits};
 pub use list::{ListError, Term, parse_term, read_terms};
 pub use secret::secret_in;

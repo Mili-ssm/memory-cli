@@ -27,8 +27,8 @@ mod topic;
 use crate::driver::{EXIT_USAGE, refuse};
 use crate::protocol::{self, Preflight};
 use cli::Parsed;
-use mem_core::config::{self, Env, STORE_MARKER};
-use mem_core::files::{is_file, resolve};
+use mem_core::config::{Env, STORE_MARKER};
+use mem_core::files::is_file;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -71,12 +71,7 @@ fn codex_refused(args: &cli::Args, env: &Env) -> Option<i32> {
 /// The store the run is about (`--store`, else the one `mem` resolves) when it is a writable one; else the message
 /// is printed and `None` returned.
 fn store_of(args: &cli::Args, env: &Env) -> Option<PathBuf> {
-    let found = match &args.store {
-        Some(raw) => config::expand_user(raw, env)
-            .ok()
-            .map(|path| resolve(&path)),
-        None => config::resolve_store(None, env).ok().flatten(),
-    };
+    let found = crate::driver::env::resolve_store(args.store.as_deref(), env);
     match found {
         Some(store) if is_file(&store.join(STORE_MARKER)) => Some(store),
         other => {

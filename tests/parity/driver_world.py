@@ -357,10 +357,11 @@ class Signalled(NamedTuple):
 
 def signal_run(
     world: World, args: tuple[str, ...], sig: int, session_pid: Callable[[], int]
-) -> tuple[Signalled, Callable[[], None]]:
+) -> tuple[Signalled, Callable[[], str]]:
     """Starts the driver with `args`, signals it with `sig` once the session it started is up (`session_pid` returns
     its pid, 0 before), waits for it to end and reports its exit code and whether the session is gone. The second
-    value ends what is left (the session and the driver, by pid): the caller reads the state first, then calls it."""
+    value ends what is left (the session and the driver, by pid) and returns what the driver wrote on standard error: the
+    caller reads the state first, then calls it."""
     env = {**world.env, **({"MEM_IMPL": "python"} if world.impl == "py" else {})}
     driver = subprocess.Popen(
         [*world.command, *args],
@@ -371,11 +372,11 @@ def signal_run(
     )
     session = 0
 
-    def cleanup() -> None:
+    def cleanup() -> str:
         for pid in (session, driver.pid):
             if pid and alive(pid):
                 os.kill(pid, signal.SIGKILL)
-        driver.communicate(timeout=BOUND)
+        return driver.communicate(timeout=BOUND)[1].decode("utf-8", "replace")
 
     try:
         wait_for(session_pid, "the session to start")

@@ -14,6 +14,7 @@ pub mod integrate;
 mod jobs;
 mod mem_child;
 mod paths;
+pub mod research;
 mod session;
 pub mod settle;
 pub mod split;

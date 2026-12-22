@@ -69,7 +69,7 @@ def mem_command(entry: str | None = None) -> list[str]:
 # The entries the wheel ships as native binaries (`hatch_build.BINARIES` without `mem`). Any other entry's file beside
 # the interpreter is its console-script launcher (on Windows an `.exe` trampoline into this Python), never a binary
 # to hand over to: Windows cannot exec, so the hand-over would leave a waiting parent whose kill misses the real run.
-NATIVE_ENTRIES = frozenset({"mem-settle", "mem-synthesize"})
+NATIVE_ENTRIES = frozenset({"mem-settle", "mem-synthesize", "mem-research"})
 
 
 def sibling_binary(name: str, executable: str, env: Mapping[str, str]) -> Path | None:
