@@ -1,0 +1,5 @@
+{"action": "write_global", "file": "<ROOT>/gmem/a.md", "created": false, "hash": "27dd8ed44a83ff94d557f9fd0412ed5a8cbca69ea04922d88c01184a07300a5a"}
+{"action": "write_global", "file": "<ROOT>/gmem/.curation-log", "created": true, "hash": "73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac"}
+{"action": "write_global", "file": "<ROOT>/gmem/b.md", "created": true, "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"}
+{"action": "merge", "file": "<ROOT>/gmem/a.md", "created": false, "hash": "f6936912184481f5edd4c304ce27c5a1a827804fc7f329f43d273b8621870776"}
+{"action": "cases", "file": "<ROOT>/gmem/b.md", "created": true, "hash": null}

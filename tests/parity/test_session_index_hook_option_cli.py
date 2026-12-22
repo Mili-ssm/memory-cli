@@ -411,6 +411,25 @@ def test_the_codex_host_without_a_launcher_goes_to_python(commands, shared, tmp_
     assert "memory: mem is not installed as a command" in out[1]
 
 
+@ON_POSIX
+def test_the_codex_host_is_told_the_plugins_mem_natively(commands, shared, tmp_path):
+    plugin = tmp_path / "plugin"
+    (plugin / "hooks").mkdir(parents=True)
+    bare = os.pathsep.join(
+        p for p in os.environ["PATH"].split(os.pathsep) if not (Path(p) / "mem").exists()
+    )
+    out = native(
+        commands,
+        shared,
+        tmp_path,
+        payload(shared),
+        "--hook",
+        env={"MEM_HOST": "codex", "PATH": bare},
+        data_files={"plugin-root": str(plugin).encode()},
+    )
+    assert f"run it as {plugin}/bin/mem, or install" in out[1]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows only: every hook call goes to Python")
 def test_windows_hands_the_hook_call_over(commands, shared, tmp_path):
     handed_over(commands, shared, tmp_path, payload(shared), "--hook")

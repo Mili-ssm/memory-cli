@@ -1,15 +1,19 @@
-//! `mem hook subagent-start` on the Claude host: `hooks/subagent_start.py`. A fixed text for every subagent but the
+//! `mem hook subagent-start`: `hooks/subagent_start.py`. A fixed text for every subagent but the
 //! plugin's own (which carry their own instructions), chosen by searching the raw standard input, which need not be
-//! JSON. Nothing else is read, written or logged.
+//! JSON. Nothing else is read, written or logged. On Codex without a `mem` command on `PATH` the text names the
+//! plugin's launcher instead, and nothing is printed where the plugin folder is unknown.
 //!
-//! Handed over before standard input is read (`needs_python`): Windows (untestable here) and a current folder that is
-//! gone (Python's `Path.cwd()` fails there and the hook prints its error). The Codex host is never planned native: its
-//! command may be the plugin launcher, which Python resolves.
+//! Handed over before standard input is read (`command`): Windows (untestable here) and a launcher path that is not
+//! text.
 //!
 //! The input is searched as text, never parsed, so a deeply nested one gets the same answer as any other: Python's JSON
 //! reader raises `RecursionError` on it at a depth that differs by version, and the subagent then loses its hint.
 
-use mem_core::platform::WINDOWS;
+use super::offload_policy::PLUGIN_ROOT_VARIABLES;
+use mem_core::config::Env;
+use mem_core::files;
+use mem_core::platform::{WINDOWS, executables};
+use std::path::Path;
 
 const OWN_AGENTS: [&str; 5] = [
     "memory-researcher",
@@ -19,11 +23,29 @@ const OWN_AGENTS: [&str; 5] = [
     "memory-status-checker",
 ];
 const AGENT_TYPE: &str = "\"agent_type\"";
-const TEXT: &str = "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"memory: a store holds past decisions, constraints and pitfalls the files miss. With a shell, search on an unexplained error or code, or a choice your brief leaves open: mem search \\\"<topic in English>\\\", then mem show <handle>. Skip what your brief states. [memory: ...] lines are experience, not fact. Never run mem remember. After any required format, add \\\"worth remembering: <what>\\\" only for a pitfall, constraint or decision a later session needs.\"}}\n";
+/// What the hook prints, `cmd` naming how to run `mem` (escaped for JSON here).
+fn text(cmd: &str) -> String {
+    let cmd = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "{{\"hookSpecificOutput\": {{\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"memory: a store holds past decisions, constraints and pitfalls the files miss. With a shell, search on an unexplained error or code, or a choice your brief leaves open: {cmd} search \\\"<topic in English>\\\", then {cmd} show <handle>. Skip what your brief states. [memory: ...] lines are experience, not fact. Never run {cmd} remember. After any required format, add \\\"worth remembering: <what>\\\" only for a pitfall, constraint or decision a later session needs.\"}}}}\n"
+    )
+}
 
-/// Whether the call goes to Python before standard input is read.
-pub(super) fn needs_python_here() -> bool {
-    WINDOWS
+/// The command the text names: `mem`; on Codex without one on `PATH`, `bin/mem` of the plugin folder, resolved;
+/// empty when that folder is unknown (nothing is printed); `None` when Python must answer.
+pub(super) fn command(env: &Env, codex: bool) -> Option<String> {
+    if WINDOWS {
+        return None;
+    }
+    let path = env.get_exact("PATH").unwrap_or_default();
+    if !codex || executables::resolve("mem", Some(path), true).is_some() {
+        return Some("mem".to_owned());
+    }
+    let Some(root) = PLUGIN_ROOT_VARIABLES.iter().find_map(|name| env.get(name)) else {
+        return Some(String::new());
+    };
+    let launcher = files::resolve(Path::new(root)).join("bin").join("mem");
+    launcher.to_str().map(str::to_owned)
 }
 
 /// The value of the first `"agent_type"\s*:\s*"([^"]*)"` of `text` (`re.ASCII`: the blanks are ASCII ones).
@@ -49,17 +71,17 @@ fn is_own(text: &str) -> bool {
 }
 
 /// What the hook prints for the decoded input.
-pub(super) fn output(text: &str) -> Vec<u8> {
-    if is_own(text) {
+pub(super) fn output(input: &str, command: &str) -> Vec<u8> {
+    if command.is_empty() || is_own(input) {
         Vec::new()
     } else {
-        TEXT.as_bytes().to_vec()
+        text(command).into_bytes()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TEXT, agent_type, is_own, output};
+    use super::{agent_type, is_own, output, text};
 
     #[test]
     fn the_agent_type_is_the_first_complete_field_anywhere() {
@@ -87,7 +109,7 @@ mod tests {
             "no json but memory-synthesizer in it",
         ] {
             assert!(is_own(own), "{own}");
-            assert!(output(own).is_empty(), "{own}");
+            assert!(output(own, "mem").is_empty(), "{own}");
         }
         for other in [
             "",
@@ -99,7 +121,8 @@ mod tests {
             r#"{"agent_type":""}"#,
             "memory-",
         ] {
-            assert_eq!(output(other), TEXT.as_bytes(), "{other}");
+            assert_eq!(output(other, "mem"), text("mem").as_bytes(), "{other}");
+            assert_eq!(output(other, ""), [0_u8; 0]);
         }
     }
 
@@ -109,6 +132,6 @@ mod tests {
             "{{\"agent_type\": \"Plan\", \"a\": {}}}",
             "[".repeat(100_000)
         );
-        assert_eq!(output(&deep), TEXT.as_bytes());
+        assert_eq!(output(&deep, "mem"), text("mem").as_bytes());
     }
 }

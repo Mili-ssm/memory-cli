@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
-from memory_cli.core import resources
+from memory_cli.core import jobs, resources
+from memory_cli.core.platform import locks
 from parity.write_cli_world import place_launcher
 from support import process_mode
 from support.executables import WINDOWS
@@ -217,6 +218,13 @@ def environment(root: Path, tools: Install | None, fake: FakeClaude) -> dict[str
     return env
 
 
+def own_temp(root: Path) -> dict[str, str]:
+    """A temporary folder inside the world. Without one Windows Python and Rust fall back to different folders."""
+    temp = root / "tmp"
+    temp.mkdir(exist_ok=True)
+    return dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temp))
+
+
 def spellings(path: str) -> list[str]:
     """The ways a path shows up in text: as is, with forward slashes (Windows) and as a JSON string holds it (every
     backslash doubled), longest first so that a longer spelling is never cut by a shorter one."""
@@ -351,6 +359,21 @@ def wait_for(condition: Callable[[], object], what: str) -> None:
     while not condition():
         assert time.monotonic() < end, f"timed out waiting for {what}"
         time.sleep(0.05)
+
+
+def assert_lock_comes_free(folder: Path) -> None:
+    """The run lock of `folder` can be taken once a killed tree has gone: `taskkill /T /F` returns before Windows has
+    ended the grandchildren, so it is asked for until `BOUND`."""
+    taken: list[int] = []
+
+    def take() -> bool:
+        lock = jobs.take_run_lock(folder)
+        if lock is not None:
+            taken.append(lock)
+        return bool(taken)
+
+    wait_for(take, "the killed tree to free the run lock")
+    locks.release(taken[0])
 
 
 class Signalled(NamedTuple):

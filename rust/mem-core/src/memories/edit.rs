@@ -10,7 +10,7 @@
 use super::command::act::{Call, Command, Effect, Plan, run_with, run_without_registry};
 use super::command::scope::Naming;
 use super::command::{Outcome, asks_settle_check, defer_unported, done, refuse, run_locked};
-use super::model::{short_problems, short_refusal};
+use super::model::{ascii_short_problems, short_refusal};
 use super::scan::secret_in;
 use super::sightings::version_list;
 use super::write::CURATION_LOG;
@@ -235,7 +235,7 @@ fn checks(options: &Options, cleaned: &Cleaned, memory: &Memory) -> Result<(), O
     if let Some(short) = cleaned.short.as_deref().filter(|short| !short.is_empty())
         && !options.user_read
     {
-        match short_problems(claim, short) {
+        match ascii_short_problems(claim, short) {
             None => return defer_unported("a short form with characters outside ASCII"),
             Some(reasons) if !reasons.is_empty() => return Err(refuse(&short_refusal(&reasons))),
             Some(_) => {}

@@ -4,7 +4,8 @@
 use super::cli::Args;
 use super::window::{self, End, NO_CLAUDE, Ran};
 use super::{Host, NAME};
-use crate::driver::{Step, jobs, os, start_entry};
+use crate::driver::jobs::{self, RunLock};
+use crate::driver::{Step, os, start_entry};
 use mem_core::capture::background::{self as rules, LogLine};
 use mem_core::capture::context::{self, Project};
 use mem_core::capture::state::{self, Session};
@@ -66,7 +67,7 @@ fn pause(seconds: f64) -> Result<(), Stopped> {
 ///
 /// # Errors
 /// The lock file cannot be made, or a signal ends the wait (`KeyboardInterrupt`).
-pub(super) fn take_lock(env: &Env, folder: &Path, wait: f64) -> Step<Option<File>> {
+pub(super) fn take_lock(env: &Env, folder: &Path, wait: f64) -> Step<Option<RunLock>> {
     let wait = rules::seconds(env.get("MEM_CAPTURE_LOCK_WAIT"), wait);
     let poll = rules::seconds(env.get("MEM_CAPTURE_LOCK_POLL"), rules::LOCK_POLL_SECONDS)
         .max(rules::MIN_LOCK_POLL_SECONDS);
@@ -157,7 +158,7 @@ struct Job<'a> {
     start: Instant,
     line: LogLine,
     logged: bool,
-    lock: Option<File>,
+    lock: Option<RunLock>,
     saved: Session,
     new: u64,
     modeled: u64,

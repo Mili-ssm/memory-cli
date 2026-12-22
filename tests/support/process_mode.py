@@ -40,10 +40,6 @@ MODE = "python-process"
 RUST_MODE = "rust"
 RUST_ONLY_MODE = "rust-only"  # `rust` with no `mem-py` beside the binary
 RUST_BINARIES = hatch_binaries.read()  # `hatch_build.BINARIES`
-# Driver binaries that are written and tested but not registered (not in `BINARIES`, `NATIVE_ENTRIES` or the wheel):
-# the harness builds and lays them out, and only `mem_command(entry, native=True)` reaches one; every other caller
-# still gets Python for that entry. A binary leaves this list when its last pull request registers it. Now: none.
-UNROUTED_BINARIES: tuple[str, ...] = ()
 STARTS_LOG = (
     "starts.log"  # the Python starts of the Windows driver install (`support.driver_install`)
 )
@@ -62,11 +58,6 @@ _HANDOVERS: set[str] = (
 )  # the kinds of the hand-over lines the binary printed since `reset_starts`
 # The line the binary prints, after its own first line, when `mem-py` is not beside it (`fallback::handover_line`).
 HANDOVER_LINE = re.compile(r"^mem: hand-over \((unported|byte-exact|unclassified)\)", re.MULTILINE)
-
-
-def shipped_and_unrouted() -> tuple[str, ...]:
-    """The binaries the harness builds and lays out: the registered ones and `UNROUTED_BINARIES`."""
-    return (*RUST_BINARIES, *UNROUTED_BINARIES)
 
 
 def mode() -> str | None:
@@ -113,7 +104,7 @@ def note_direct_start(argv: object) -> bool:
     stem = program.name.removesuffix(".exe")
     if _is_python_start(argv, program, scripts):
         _STARTS["python"] += 1
-    elif stem in shipped_and_unrouted():
+    elif stem in RUST_BINARIES:
         folders = {scripts, Path(_RUST["dir"] or "\0").resolve()}
         if program.parent.resolve() not in folders:
             _STARTS["rust"] += 1
@@ -166,7 +157,7 @@ def _build_rust_binaries() -> dict[str, Path]:
 def _cargo_build() -> dict[str, Path]:
     """`cargo build` of every binary in `RUST_BINARIES`, named one by one: never "the last executable `-p mem` built"."""
     rust_root = Path(__file__).resolve().parents[2] / "rust"
-    bins = [part for name in shipped_and_unrouted() for part in ("--bin", name)]
+    bins = [part for name in RUST_BINARIES for part in ("--bin", name)]
     built = subprocess.run(
         [
             "cargo",
@@ -190,7 +181,7 @@ def _cargo_build() -> dict[str, Path]:
         name = message.get("target", {}).get("name")
         if message.get("reason") == "compiler-artifact" and message.get("executable") and name:
             found[name] = Path(message["executable"])
-    if missing := [name for name in shipped_and_unrouted() if name not in found]:
+    if missing := [name for name in RUST_BINARIES if name not in found]:
         raise RuntimeError(f"cargo built no executable for {missing}")
     return found
 
@@ -210,10 +201,7 @@ def _rust_binaries() -> dict[str, Path]:
     if not given:
         return _build_rust_binaries()
     beside = Path(given).parent
-    return {
-        name: Path(given) if name == "mem" else beside / _exe(name)
-        for name in shipped_and_unrouted()
-    }
+    return {name: Path(given) if name == "mem" else beside / _exe(name) for name in RUST_BINARIES}
 
 
 def _binary_path(folder: str, name: str) -> Path:
@@ -250,19 +238,18 @@ def prepare() -> str | None:
             raise RuntimeError(f"MEM_IMPL=rust needs {binary} (the binaries and the launcher)")
     folder = tempfile.mkdtemp(prefix="mem-tests-rust-")
     _lay_out(folder, binaries, launcher if handover_allowed() else None)
-    if missing := [n for n in shipped_and_unrouted() if not _binary_path(folder, n).is_file()]:
+    if missing := [n for n in RUST_BINARIES if not _binary_path(folder, n).is_file()]:
         raise RuntimeError(f"MEM_IMPL=rust laid out no binary for {missing} in {folder}")
     _RUST["dir"] = os.environ[RUST_DIR_VAR] = folder
     return folder
 
 
-def mem_command(entry: str | None, *, native: bool = False) -> list[str]:
+def mem_command(entry: str | None) -> list[str]:
     """What starts `mem` (or the `mem-*` entry): the binary in `MEM_IMPL=rust` (the driver binaries as an install
     ships them, in place of the Python console script; one that is missing fails the test, never runs Python in its
-    place), else this installation's Python. `native=True` also reaches an entry of `UNROUTED_BINARIES`, which every
-    other caller gets as Python (and in the Python mode this stays Python)."""
+    place), else this installation's Python."""
     name = entry or "mem"
-    if rust() and (name in RUST_BINARIES or (native and name in UNROUTED_BINARIES)):
+    if rust() and name in RUST_BINARIES:
         assert _RUST["dir"], "process_mode.prepare() did not run"
         binary = _binary_path(_RUST["dir"], name)
         assert binary.is_file(), f"MEM_IMPL=rust: the binary {binary} is missing"

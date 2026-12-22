@@ -42,14 +42,14 @@ fn normal_session(text: &str) -> bool {
 }
 
 /// A case of the log: `<YYYY-MM-DD> session <id> <outcome>` (`sightings.Case`).
-pub(super) struct Case<'a> {
-    pub(super) on: String,
-    pub(super) session: &'a str,
-    pub(super) outcome: &'a str,
+pub(crate) struct Case<'a> {
+    pub(crate) on: String,
+    pub(crate) session: &'a str,
+    pub(crate) outcome: &'a str,
 }
 
 /// `sightings.case`: the case of a log entry, else `None`.
-fn case(entry: &str) -> Option<Case<'_>> {
+pub(crate) fn case_of(entry: &str) -> Option<Case<'_>> {
     let (Some(date), Some(tail)) = (entry.get(..10), entry.get(11..)) else {
         return None;
     };
@@ -73,7 +73,7 @@ fn case(entry: &str) -> Option<Case<'_>> {
 /// Whether `entry` is a case (`sightings.case` is not None).
 #[must_use]
 pub(super) fn is_case(entry: &str) -> bool {
-    case(entry).is_some()
+    case_of(entry).is_some()
 }
 
 /// `sightings._version`: (date, short form) of a version entry `<YYYY-MM-DD> <short form>`, else `None`.
@@ -139,12 +139,12 @@ pub(super) fn sighting(source: &str) -> Option<(String, Option<String>)> {
 }
 
 /// `session_key`: the normalized `session <id>` part of a session source (the project left out), else `None`.
-pub(super) fn session_key(source: &str) -> Option<String> {
+pub(crate) fn session_key(source: &str) -> Option<String> {
     sighting(source).map(|(session, _)| session)
 }
 
 /// `sighting_entry`: the entry of a sighting as it is stored.
-pub(super) fn sighting_entry(session: &str, key: Option<&str>) -> String {
+pub(crate) fn sighting_entry(session: &str, key: Option<&str>) -> String {
     key.map_or_else(
         || session.to_owned(),
         |key| format!("{session} project {key}"),
@@ -206,7 +206,7 @@ pub(super) fn case_entry(on: &str, session: &str, outcome: &str) -> String {
 
 /// `counted`: whether the sighting entry adds nothing: its session is counted and either it names no project or
 /// the session already carries one.
-pub(super) fn counted(memory: &Memory, source: &str) -> bool {
+pub(crate) fn counted(memory: &Memory, source: &str) -> bool {
     let Some((session, key)) = sighting(source) else {
         return false;
     };
@@ -223,11 +223,11 @@ pub(super) fn counted(memory: &Memory, source: &str) -> bool {
 
 /// `has_case`: whether a case of session `key` with `outcome` adds nothing: the session has an entry with that
 /// outcome, or the outcome is `seen` and the session has any entry.
-pub(super) fn has_case(memory: &Memory, key: &str, outcome: &str) -> bool {
+pub(crate) fn has_case(memory: &Memory, key: &str, outcome: &str) -> bool {
     let mut mine = memory
         .log
         .iter()
-        .filter_map(|entry| case(entry))
+        .filter_map(|entry| case_of(entry))
         .filter(|found| found.session == key)
         .map(|found| found.outcome)
         .peekable();
@@ -366,11 +366,11 @@ pub(crate) fn quarantined(memory: &Memory) -> bool {
 }
 
 /// The tally of one version: the cases it was current for.
-pub(super) struct Tally {
-    pub(super) since: String,
-    pub(super) text: String,
-    pub(super) worked: usize,
-    pub(super) failed: usize,
+pub(crate) struct Tally {
+    pub(crate) since: String,
+    pub(crate) text: String,
+    pub(crate) worked: usize,
+    pub(crate) failed: usize,
 }
 
 impl Tally {
@@ -383,7 +383,7 @@ const FAILED_TO_LIST: usize = 2;
 
 /// `version_list` as (date, text): the versions in file order (the loader sorted them); a lesson written before
 /// versions existed reads as one version dated `released`, or `created`, when its short form is not empty.
-pub(super) fn version_list(memory: &Memory) -> Vec<(String, String)> {
+pub(crate) fn version_list(memory: &Memory) -> Vec<(String, String)> {
     let found: Vec<(String, String)> = memory
         .versions
         .iter()
@@ -439,7 +439,9 @@ pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
     // (session, outcome) -> (day, entry) of the earliest case
     let mut earliest: Vec<Earliest> = Vec::new();
     for entry in &entries {
-        let Some(found) = case(entry) else { continue };
+        let Some(found) = case_of(entry) else {
+            continue;
+        };
         let key = (found.session, found.outcome);
         match earliest.iter_mut().find(|(held, _)| *held == key) {
             Some((_, (day, kept))) => {
@@ -462,7 +464,7 @@ pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
         .collect();
     let mut result: Vec<String> = entries
         .into_iter()
-        .filter(|entry| case(entry).is_none() || chosen.contains(entry))
+        .filter(|entry| case_of(entry).is_none() || chosen.contains(entry))
         .cloned()
         .collect();
     result.sort_by(|a, b| day_key(a).cmp(day_key(b)));
@@ -470,7 +472,7 @@ pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
 }
 
 /// `tallies`: one per version; a case counts for the last version dated earlier than the case.
-pub(super) fn tallies(memory: &Memory) -> Vec<Tally> {
+pub(crate) fn tallies(memory: &Memory) -> Vec<Tally> {
     let mut found: Vec<Tally> = version_list(memory)
         .into_iter()
         .map(|(since, text)| Tally {
@@ -480,7 +482,7 @@ pub(super) fn tallies(memory: &Memory) -> Vec<Tally> {
             failed: 0,
         })
         .collect();
-    for case in memory.log.iter().filter_map(|e| case(e)) {
+    for case in memory.log.iter().filter_map(|e| case_of(e)) {
         if case.outcome == "seen" {
             continue;
         }
@@ -539,7 +541,7 @@ pub(crate) fn got_worse(memory: &Memory) -> bool {
     let recent = memory
         .log
         .iter()
-        .filter_map(|e| case(e))
+        .filter_map(|e| case_of(e))
         .filter(|c| {
             c.outcome == "failed"
                 && memory.reviewed.as_ref().is_none_or(|since| c.on > *since)

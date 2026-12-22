@@ -109,6 +109,57 @@ impl Mem<'_> {
     }
 }
 
+/// What [`run_bounded`] runs a child with: the environment as it is, a working folder and a time limit.
+pub(crate) struct Bounded<'a> {
+    pub exe: &'a Path,
+    pub env: &'a HashMap<String, String>,
+    pub cwd: &'a Path,
+    pub timeout: Duration,
+    /// Hears the retries and a child that could not run.
+    pub note: &'a dyn Fn(&str),
+}
+
+/// `mem_child.run`: `mem ARGS` with `input` on its standard input, again while it exits busy on the write lock.
+/// `None` when it could not run, ran past its limit, or an interrupt is pending (which also kills a running one).
+pub(crate) fn run_bounded(child: &Bounded<'_>, args: &[&str], input: Option<&str>) -> Option<Done> {
+    let failed = |why: &str| (child.note)(&format!("mem could not run ({why})"));
+    let attempt = || {
+        if interrupt::requested().is_some() {
+            return None;
+        }
+        let Some(exe) = child.exe.to_str() else {
+            failed("OSError");
+            return None;
+        };
+        let cmd: Vec<String> = std::iter::once(exe)
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        match capture::run_captured(
+            &cmd,
+            child.cwd,
+            child.env,
+            input.map(str::as_bytes),
+            child.timeout,
+            &Instant::now,
+        ) {
+            Ok(done) if done.timed_out => failed("TimeoutExpired"),
+            Ok(done) => {
+                return Some(Done {
+                    code: done
+                        .code
+                        .unwrap_or_else(|| done.signal.map_or(-1, |signal| -signal)),
+                    stdout: text(&done.stdout),
+                    stderr: text(&done.stderr),
+                });
+            }
+            Err(_) => failed("OSError"),
+        }
+        None
+    };
+    run_retrying(attempt, |done| done.code, |line| (child.note)(line), sleep)
+}
+
 /// `mem_child.run` with a timeout: the argv `cmd` under `env`, in the caller's folder, `input` on its standard
 /// input, again while it exits busy on the write lock. `None` when it could not start, ran past `timeout` or an
 /// interrupt is pending.

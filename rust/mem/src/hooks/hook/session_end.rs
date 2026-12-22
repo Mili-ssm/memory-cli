@@ -1,18 +1,18 @@
-//! `mem hook session-end` on the Claude host: the port of `hooks/session_end.py` (the hook, not its `--tail`). Silent,
-//! always exit 0. In order, as Python: the store env (`session_start_sync::exported`), the input (read to its end or
-//! 2 s), then with the option `auto_capture` exactly `true` `mem-capture auto --trigger session-end [--claude PATH]`
-//! detached with the input on its standard input, then ONE detached `mem hook session-end --tail [--claude PATH]
-//! [--auto] [--settle]` with its input closed. The tail (the commit, then `mem-auto` and `mem-settle` started
-//! together) is what Python's own child runs: `<python> -m memory_cli hook ...` is Python's, so `--tail` called here
-//! goes to Python, which starts the same children.
+//! `mem hook session-end`: the port of `hooks/session_end.py`. Silent, always exit 0. In order, as
+//! Python: the store env (`session_start_sync::exported`), the input (read to its end or 2 s), then with the option
+//! `auto_capture` exactly `true` `mem-capture auto --trigger session-end [--claude PATH]` detached with the input on
+//! its standard input, then ONE detached `mem hook session-end --tail [--claude PATH] [--auto] [--settle]` with its
+//! input closed (`tail`: the commit, then `mem-auto` and `mem-settle` started together).
 //!
-//! The Codex host reads its options from config files (Python's). Where the store spelling or the interpreter of the
-//! installation is not known exactly the call goes to Python before standard input is read (`run` returns `None`).
+//! Where the store spelling is not known exactly, or
+//! neither a native binary nor the interpreter for a start is, the call goes to Python before standard input is read
+//! (`run` returns why).
+
+mod tail;
 
 use super::detached;
 use super::input;
-use super::session_start_sync::exported;
-use mem::installation;
+use super::session_start_sync::{NO_PROGRAM, UNKNOWN_STORE, exported};
 use mem_core::config::Env;
 use mem_core::platform::executables::find_claude;
 
@@ -22,7 +22,7 @@ const AUTO_SETTLE: &str = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE";
 const RUNNER: &str = "CLAUDE_PLUGIN_OPTION_RUNNER";
 const TAIL: &str = "--tail";
 
-/// Whether the call is the detached tail, which Python runs (`words` follows the event).
+/// Whether the call is the detached tail (`words` follows the event).
 pub(super) fn is_tail(words: &[&str]) -> bool {
     super::positional(words).first() == Some(&TAIL)
 }
@@ -48,38 +48,41 @@ fn tail_arguments<'a>(env: &'a Env, claude: &'a str) -> Vec<&'a str> {
     args
 }
 
-/// Runs the handler; `None` when Python must (nothing was read, started or written).
-pub(super) fn run(env: &Env) -> Option<()> {
-    let exported = exported(env)?;
-    let install = installation::install(&exported)?;
+/// Runs the handler; an error is why Python must (nothing was read, started or written).
+pub(super) fn run(env: &Env) -> Result<(), &'static str> {
+    let exported = exported(env).ok_or(UNKNOWN_STORE)?;
+    let capture = if is_true(&exported, AUTO_CAPTURE) {
+        Some(detached::target(&exported, Some("mem-capture")).ok_or(NO_PROGRAM)?)
+    } else {
+        None
+    };
+    let tail = detached::target(&exported, None).ok_or(NO_PROGRAM)?;
     let raw = input::decode(&input::read_stdin(input::DEADLINE));
     let claude = find_claude(exported.vars());
     let runner = exported.get_exact(RUNNER).unwrap_or_default();
     let extra = [("MEM_RUNNER_OPTION", runner)];
-    if is_true(&exported, AUTO_CAPTURE) {
+    if let Some(capture) = capture {
         let mut args = vec!["auto", "--trigger", "session-end"];
         if !claude.is_empty() {
             args.extend(["--claude", &claude]);
         }
         let text = format!("{}\n", raw.trim_end_matches('\n'));
-        detached::start(
-            &exported,
-            &install,
-            Some("mem-capture"),
-            &args,
-            Some(&text),
-            &extra,
-        );
+        detached::start(&exported, &capture, &args, Some(&text), &extra);
     }
     detached::start(
         &exported,
-        &install,
-        None,
+        &tail,
         &tail_arguments(&exported, &claude),
         None,
         &extra,
     );
-    Some(())
+    Ok(())
+}
+
+/// Runs `mem hook session-end --tail`; `words` follows the event.
+pub(super) fn run_tail(env: &Env, words: &[&str]) {
+    let positional = super::positional(words);
+    tail::run(env, positional.get(1..).unwrap_or_default());
 }
 
 #[cfg(test)]
