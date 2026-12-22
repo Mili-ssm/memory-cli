@@ -82,7 +82,7 @@ fn claude_answer(
     let env = runner::session_env(process);
     let done = session::ask(&headless::command(spec), work, &env, SESSION_TIMEOUT)?;
     let cost = if done.has_result { done.cost } else { 0.0 };
-    spend.claude(cost, done.cost_known);
+    spend.claude(cost);
     Ok(Answer {
         has_result: done.has_result,
         error: done.error,
@@ -104,7 +104,7 @@ fn codex_answer(
         ..spec.clone()
     };
     let done = codex::ask(process, &spec, work, SESSION_TIMEOUT)?;
-    spend.codex(done.tokens, done.has_result);
+    spend.codex(done.tokens);
     let cap = runner::token_cap(process);
     let failure = if i128::from(spend.tokens) > cap {
         Some(format!(
