@@ -4,11 +4,11 @@
 pub mod auto;
 mod edit;
 
-use super::fill::{Host, Tool, budget_of, claude_of, complain, expanded, say, stopped};
+use super::fill::{Host, Tool, complain, say, stopped};
+use super::shared::{budget_of, claude_of, sheet_of};
 use crate::driver::env;
 use auto::Options;
 use mem_core::config::Env;
-use mem_core::files::resolve;
 use mem_core::platform::interrupt;
 use mem_core::py::{self, json::Mode};
 use std::ffi::OsString;
@@ -77,25 +77,6 @@ fn limit_of(value: Option<&str>) -> Option<i64> {
     py::int::int(text).map(|n| i64::try_from(n).unwrap_or_else(|_| past(n)))
 }
 
-/// The sheet's path, or why it may not be written there: it holds memory text.
-fn sheet_of(sheet: Option<&OsString>, env: &Env) -> Result<Option<PathBuf>, String> {
-    let Some(path) = sheet.map(|raw| expanded(raw, env)) else {
-        return Ok(None);
-    };
-    let resolved = resolve(&path);
-    let folder = resolved.parent().unwrap_or(&resolved);
-    let repo = folder
-        .ancestors()
-        .find(|above| above.join(".git").symlink_metadata().is_ok());
-    match repo {
-        Some(repo) => Err(format!(
-            "--sheet is inside a repository ({}); the sheet holds memory text",
-            repo.display()
-        )),
-        None => Ok(Some(path)),
-    }
-}
-
 /// `mem-corroborate reword`.
 pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
     let Some(limit) = limit_of(args.limit.as_deref()) else {
@@ -108,7 +89,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
             "--every goes with --dry-run: it takes lessons that did not get worse, for a trial on a copy",
         );
     }
-    let sheet = match sheet_of(args.sheet.as_ref(), env) {
+    let sheet = match sheet_of(args.sheet.as_deref(), env) {
         Ok(sheet) => sheet,
         Err(why) => return complain(2, &why),
     };

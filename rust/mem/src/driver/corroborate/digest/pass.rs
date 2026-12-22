@@ -4,6 +4,7 @@ use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL};
 use super::super::ask_file::{AskJob, ask};
 use super::super::briefs::{DIGEST_BRIEF, DIGEST_CHECK_BRIEF};
 use super::super::journal::write_private;
+use super::super::shared::claude_of;
 use super::sheet;
 use crate::driver::{Step, env::global_memories, env::process_vars, jobs, os};
 use mem_core::config::{self, Env};
@@ -14,7 +15,7 @@ use mem_core::memories::rules::{
     write_digest,
 };
 use mem_core::memories::{Memory, Scope, load_memories};
-use mem_core::platform::{executables, interrupt, locks, safe_io};
+use mem_core::platform::{interrupt, locks, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
@@ -205,16 +206,6 @@ fn runner_of(process: &HashMap<String, String>, env: &Env) -> Step<Runner> {
     ])
 }
 
-/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`.
-fn claude_of(params: &Params, env: &Env) -> Option<String> {
-    params
-        .claude
-        .clone()
-        .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-        .filter(|claude| !claude.is_empty())
-}
-
 /// One run of the step past the lock.
 struct Pass<'a> {
     params: &'a Params,
@@ -238,7 +229,7 @@ impl Pass<'_> {
             result.stopped = Some("waiting for the lessons to change".to_owned());
             return Ok(());
         }
-        let Some(claude) = claude_of(self.params, env) else {
+        let Some(claude) = claude_of(self.params.claude.as_deref(), env) else {
             result.stopped = Some("no claude binary".to_owned());
             return Ok(());
         };

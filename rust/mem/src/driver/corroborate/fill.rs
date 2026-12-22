@@ -8,6 +8,7 @@ mod dry_run;
 
 use super::ask::{interrupted, read_value};
 use super::journal::write_private;
+use super::shared::{append_log, budget_of, claude_of, expanded};
 use crate::driver::env::{self, child_env};
 use crate::driver::{Step, jobs};
 use mem_core::config::{self, Env};
@@ -19,13 +20,10 @@ use mem_core::usage;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const NAME: &str = "mem-corroborate";
-/// `DEFAULT_BUDGET`: USD per session.
-const DEFAULT_BUDGET: f64 = 0.25;
 const USAGE: &str = "usage: mem-corroborate fill --dry-run --out FILE [--claude PATH] [--budget USD] | fill --items FILE";
 
 /// The argv of `fill`.
@@ -99,32 +97,6 @@ pub(super) fn stopped(what: &str, error: &PyError) -> i32 {
         Some(signal) => 128 + signal,
         None => complain(1, &format!("{what}: {}", error.text())),
     }
-}
-
-/// `budget_of`: a finite number above 0, else the default.
-pub(super) fn budget_of(value: Option<&str>) -> f64 {
-    value
-        .and_then(|text| text.trim().parse::<f64>().ok())
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(DEFAULT_BUDGET)
-}
-
-/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`; `None` when it is empty or not found.
-pub(super) fn claude_of(flag: Option<&str>, env: &Env) -> Option<String> {
-    flag.map(str::to_owned)
-        .or_else(|| {
-            env.get("CLAUDE_CODE_EXECPATH")
-                .filter(|path| !path.is_empty())
-                .map(str::to_owned)
-        })
-        .or_else(|| {
-            mem_core::platform::executables::resolve(
-                "claude",
-                Some(env.get_exact("PATH").unwrap_or("")),
-                true,
-            )
-        })
-        .filter(|claude| !claude.is_empty())
 }
 
 /// What every form of `fill` runs on: this process's environment, the one the settings are read from, and the state
@@ -205,13 +177,6 @@ pub(super) fn runner_for(host: &Host<'_>) -> Result<mem_core::runner::Runner, Py
     dry_run::runner_of(host)
 }
 
-/// `Path(raw).expanduser()`; a path this build cannot expand is kept as written.
-pub(super) fn expanded(raw: &OsString, env: &Env) -> PathBuf {
-    raw.to_str()
-        .and_then(|text| config::expand_user(text, env).ok())
-        .unwrap_or_else(|| PathBuf::from(raw))
-}
-
 /// `fill --items FILE`.
 fn apply_file(host: &Host<'_>, items: &OsString) -> i32 {
     let path = expanded(items, host.env);
@@ -273,8 +238,7 @@ fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
             PyValue::Int(i128::try_from(start.elapsed().as_millis()).unwrap_or(i128::MAX)),
         ),
     ];
-    append_json_line(host.cdir, &PyValue::dumps_pairs(&line, Mode::Utf8))
-        .map_err(crate::driver::os(host.cdir))?;
+    append_log(host.cdir, &line).map_err(crate::driver::os(host.cdir))?;
     let name = run.file_name().unwrap_or_default().to_string_lossy();
     say(&format!(
         "{NAME}: fill: {} asked, {} written, {} dropped, {} failed; undo with: {NAME} undo {name}",
@@ -284,18 +248,6 @@ fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
         done.failed
     ));
     Ok(i32::from(done.failed > 0))
-}
-
-/// `jobs.append_log`: one line of `log.jsonl` in the state folder.
-fn append_json_line(cdir: &Path, line: &str) -> io::Result<()> {
-    mem_core::platform::files::private_dir(cdir)?;
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(cdir.join("log.jsonl"))?
-        .write_all(format!("{line}\n").as_bytes())
 }
 
 #[cfg(test)]

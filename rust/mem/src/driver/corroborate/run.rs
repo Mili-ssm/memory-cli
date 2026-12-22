@@ -7,6 +7,7 @@
 use super::applier::{Applier, Setup};
 use super::ask::{StopError, interrupted};
 use super::journal::{Journal, write_private};
+use super::shared::{append_log, budget_of, claude_of, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
 use crate::driver::{env as child, jobs, refuse};
@@ -16,7 +17,6 @@ use mem_core::corroborate::{
     lesson_lines, marks_after, next_state, plan_report, refused_marks, skip_reason,
 };
 use mem_core::files::{io_error, resolve};
-use mem_core::platform::executables;
 use mem_core::platform::files;
 use mem_core::platform::interrupt;
 use mem_core::platform::safe_io;
@@ -33,7 +33,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const DEFAULT_BUDGET: f64 = 0.25;
 const KEEP_RUNS: usize = 20;
 const KEEP_RUN_AGE: Duration = Duration::from_hours(14 * 24);
 /// A registry this run cannot read.
@@ -120,7 +119,36 @@ fn append_line(folder: &Path, line: &str) {
     let _ = jobs::append_log(folder, line);
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    fn new(
+        cdir: PathBuf,
+        env: &'a Env,
+        process: HashMap<String, String>,
+        claude: String,
+        budget: f64,
+    ) -> Self {
+        Self {
+            env,
+            process,
+            claude,
+            budget,
+            line: Line {
+                t: mem_core::usage::utc_now().replace('Z', "+00:00"),
+                runner: "claude",
+                ..Line::default()
+            },
+            spend: Spend::new(Runner::Claude),
+            cdir,
+            scratch: None,
+            folder: None,
+            groups: None,
+            out: None,
+            start: jobs::now(),
+            logged: false,
+            failed_reason: None,
+        }
+    }
+
     pub(super) fn log(&self, text: &str) {
         if let Some(folder) = &self.folder {
             append_line(folder, text);
@@ -138,10 +166,8 @@ impl Run<'_> {
         #[expect(clippy::cast_possible_truncation, reason = "a run's milliseconds")]
         let ms = ((jobs::now() - self.start) * 1000.0) as i64;
         self.line.ms = ms;
-        files::private_dir(&self.cdir).map_err(|error| Fail::io(&self.cdir, &error))?;
-        let path = self.cdir.join("log.jsonl");
-        let text = PyValue::dumps_pairs(&self.line.entries(), Mode::Utf8);
-        append_private(&path, &format!("{text}\n")).map_err(|error| Fail::io(&path, &error))?;
+        append_log(&self.cdir, &self.line.entries())
+            .map_err(|error| Fail::io(&self.cdir.join("log.jsonl"), &error))?;
         self.logged = true;
         Ok(())
     }
@@ -444,14 +470,6 @@ fn put(path: &Path, text: &str) -> Result<(), Fail> {
     write_private(path, text.as_bytes()).map_err(|error| Fail::io(path, &error))
 }
 
-fn append_private(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(path)?, text.as_bytes())
-}
-
 /// The marks this run added (for `undo`), then `seen.json`.
 fn save_seen(
     cdir: &Path,
@@ -493,19 +511,6 @@ fn prune_runs(runs: &Path) {
     }
 }
 
-/// The nearest folder, `folder` or an ancestor, that holds an entry named `.git`.
-fn repo_above(folder: &Path) -> Option<&Path> {
-    folder
-        .ancestors()
-        .find(|at| fs::symlink_metadata(at.join(".git")).is_ok())
-}
-
-fn expanded(text: &std::ffi::OsStr, env: &Env) -> PathBuf {
-    text.to_str()
-        .and_then(|text| config::expand_user(text, env).ok())
-        .unwrap_or_else(|| PathBuf::from(text))
-}
-
 /// The usage errors of `cmd_run`.
 fn refused_form(options: &Options, env: &Env) -> Option<String> {
     let given = |v: &Option<OsString>| v.as_ref().is_some_and(|v| !v.is_empty());
@@ -527,24 +532,15 @@ fn refused_form(options: &Options, env: &Env) -> Option<String> {
     ))
 }
 
-fn claude_of(options: &Options, env: &Env) -> String {
-    options
-        .claude
-        .clone()
-        .or_else(|| {
-            env.get("CLAUDE_CODE_EXECPATH")
-                .map(str::to_owned)
-                .filter(|named| !named.is_empty())
-        })
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-        .unwrap_or_default()
-}
-
-fn budget_of(value: Option<&str>) -> f64 {
-    value
-        .and_then(py::float)
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(DEFAULT_BUDGET)
+/// The pass as `auto` runs it: a full run, nothing printed. An interrupt is left pending for the caller.
+pub(super) fn execute(
+    cdir: &Path,
+    env: &Env,
+    process: HashMap<String, String>,
+    claude: String,
+    budget: f64,
+) {
+    Run::new(cdir.to_path_buf(), env, process, claude, budget).execute();
 }
 
 /// `cmd_run`: the exit code.
@@ -572,29 +568,22 @@ pub(super) fn command(cdir: PathBuf, options: &Options, env: &Env) -> i32 {
         Some(Err(error)) => return refuse(NAME, &format!("no temporary folder: {error}")),
         made => made.and_then(Result::ok),
     };
+    let groups = options
+        .groups
+        .as_ref()
+        .filter(|groups| !groups.is_empty())
+        .map(|groups| expanded(groups, env));
     let mut run = Run {
-        env,
-        process,
-        claude: claude_of(options, env),
-        budget: budget_of(options.budget.as_deref()),
-        line: Line {
-            t: mem_core::usage::utc_now().replace('Z', "+00:00"),
-            runner: "claude",
-            ..Line::default()
-        },
-        spend: Spend::new(Runner::Claude),
-        cdir,
         scratch,
-        folder: None,
-        groups: options
-            .groups
-            .as_ref()
-            .filter(|groups| !groups.is_empty())
-            .map(|groups| expanded(groups, env)),
+        groups,
         out,
-        start: jobs::now(),
-        logged: false,
-        failed_reason: None,
+        ..Run::new(
+            cdir,
+            env,
+            process,
+            claude_of(options.claude.as_deref(), env).unwrap_or_default(),
+            budget_of(options.budget.as_deref()),
+        )
     };
     if let Some(code) = run.execute() {
         return code;

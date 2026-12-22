@@ -1,5 +1,5 @@
 //! `mem-corroborate` (`entry/corroborate.py`, `corroborate/state.py`): the journal of a run, `undo`, `status` and
-//! `ack`, `run`, `fill`, `reword` and `digest`. `auto` and `--self-check` are not ported and are refused.
+//! `ack`, `run`, `fill`, `reword`, `digest`, `auto` and `--self-check`.
 //!
 //! The journal, the saved copies and `seen.json` are read and written as Python reads and writes them: each version
 //! undoes the runs of the other.
@@ -7,6 +7,7 @@
 pub mod applier;
 pub mod ask;
 pub mod ask_file;
+mod auto;
 pub mod briefs;
 mod digest;
 pub mod fill;
@@ -14,6 +15,8 @@ pub mod journal;
 mod judge;
 pub mod reword;
 mod run;
+mod self_check;
+mod shared;
 mod status;
 mod undo;
 pub mod world;
@@ -27,7 +30,6 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 const NAME: &str = "mem-corroborate";
-const NOT_PORTED: [&str; 1] = ["auto"];
 
 /// `entry/corroborate.py::main` for the argv `args`: the exit code, or `None` when Python must answer
 /// (`MEM_IMPL=python`, or a protocol the preflight defers).
@@ -56,24 +58,13 @@ enum Call {
     Fill(Box<fill::Args>),
     Digest(digest::Args),
     Reword(Box<reword::Args>),
-    NotPorted(String),
+    Auto(auto::Args),
+    SelfCheck,
 }
 
 fn command() -> clap::Command {
-    let unported = NOT_PORTED.map(|name| {
-        clap::Command::new(name)
-            .about("not ported to Rust yet")
-            .disable_help_flag(true)
-            .arg(
-                Arg::new("rest")
-                    .num_args(0..)
-                    .trailing_var_arg(true)
-                    .allow_hyphen_values(true)
-                    .value_parser(clap::value_parser!(OsString)),
-            )
-    });
     clap::Command::new(NAME)
-        .about("the commands of the corroboration pass that need no model")
+        .about("the corroboration pass over the lessons")
         .disable_version_flag(true)
         .disable_help_subcommand(true)
         .infer_long_args(true)
@@ -81,7 +72,7 @@ fn command() -> clap::Command {
             Arg::new("self_check")
                 .long("self-check")
                 .action(ArgAction::SetTrue)
-                .help("not ported to Rust yet"),
+                .help("no model: prove the briefs, gates, lock and undo"),
         )
         .subcommand(run_command())
         .subcommand(
@@ -98,7 +89,7 @@ fn command() -> clap::Command {
         .subcommand(fill::subcommand())
         .subcommand(digest::command())
         .subcommand(reword::subcommand())
-        .subcommands(unported)
+        .subcommand(auto::subcommand())
 }
 
 fn run_command() -> clap::Command {
@@ -150,7 +141,7 @@ fn parse(args: &[OsString]) -> Result<Call, i32> {
         }
     })?;
     if found.get_flag("self_check") {
-        return Ok(Call::NotPorted("--self-check".to_owned()));
+        return Ok(Call::SelfCheck);
     }
     match found.subcommand() {
         Some(("run", given)) => Ok(Call::Run(Box::new(run_options(given)))),
@@ -163,16 +154,21 @@ fn parse(args: &[OsString]) -> Result<Call, i32> {
             .get_one::<OsString>("stamp")
             .map(|stamp| Call::Undo(stamp.clone()))
             .ok_or(EXIT_USAGE),
-        Some((name, _)) => Ok(Call::NotPorted(name.to_owned())),
-        None => Err(refuse(NAME, "error: a command is required")),
+        Some(("auto", given)) => Ok(Call::Auto(auto::args_of(given))),
+        Some(_) | None => Err(refuse(NAME, "error: a command is required")),
     }
 }
 
 fn dispatch(call: &Call, env: &Env) -> i32 {
-    if let Call::NotPorted(name) = call {
-        return refuse(NAME, &format!("`{name}` is not ported to Rust yet"));
+    if *call == Call::SelfCheck {
+        return self_check::command();
     }
-    let Some(folder) = state_folder(env) else {
+    let folder = state_folder(env);
+    // `auto` says nothing, whatever is missing
+    if let Call::Auto(args) = call {
+        return folder.map_or(0, |folder| auto::command(args, env, &folder));
+    }
+    let Some(folder) = folder else {
         return refuse(NAME, "no state folder");
     };
     match call {
@@ -183,7 +179,7 @@ fn dispatch(call: &Call, env: &Env) -> i32 {
         Call::Fill(args) => fill::command(args, env, &folder),
         Call::Digest(args) => digest::command_run(args, &folder, env),
         Call::Reword(args) => reword::command(args, env, &folder),
-        Call::NotPorted(_) => EXIT_USAGE,
+        Call::Auto(_) | Call::SelfCheck => EXIT_USAGE,
     }
 }
 
@@ -219,12 +215,11 @@ mod tests {
             parse(&argv(&["digest", "--dry-run", "--sheet", "s"])),
             Ok(Call::Digest(_))
         ));
-        for name in ["auto"] {
-            assert_eq!(
-                parse(&argv(&[name, "--dry-run", "--out", "f", "--help"])),
-                Ok(Call::NotPorted(name.to_owned()))
-            );
-        }
+        assert!(matches!(
+            parse(&argv(&["auto", "--claude", "x", "--runner", "codex"])),
+            Ok(Call::Auto(_))
+        ));
+        assert_eq!(parse(&argv(&["--self-check"])), Ok(Call::SelfCheck));
     }
 
     #[test]

@@ -7,19 +7,16 @@ mod pass;
 mod sheet;
 
 use super::NAME;
+use super::shared::{budget_of, sheet_of};
 use crate::driver::{EXIT_USAGE, refuse};
 use clap::{Arg, ArgAction, ArgMatches, value_parser};
-use mem_core::config::{self, Env};
-use mem_core::files::resolve;
+use mem_core::config::Env;
 use mem_core::platform::interrupt;
 use mem_core::platform::text_mode::{write_stderr, write_stdout};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 pub(super) use pass::{Params, digest_auto};
-
-/// `DEFAULT_BUDGET`: USD per session.
-const DEFAULT_BUDGET: f64 = 0.25;
 
 /// The options as given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -79,44 +76,9 @@ impl Args {
     }
 }
 
-/// `jobs.budget_of`: a finite number above 0, else the default.
-fn budget_of(given: Option<&str>) -> f64 {
-    given
-        .and_then(|text| text.trim().parse::<f64>().ok())
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(DEFAULT_BUDGET)
-}
-
-/// `jobs.repo_above`: the nearest folder, `folder` or an ancestor, that holds an entry named `.git`.
-fn repo_above(folder: &Path) -> Option<&Path> {
-    folder
-        .ancestors()
-        .find(|each| each.join(".git").symlink_metadata().is_ok())
-}
-
-/// The sheet's path, or the refusal: a sheet holds memory text and must not lie in a repository.
-fn sheet_of(given: Option<&OsString>, env: &Env) -> Result<Option<PathBuf>, String> {
-    let Some(given) = given.filter(|given| !given.is_empty()) else {
-        return Ok(None);
-    };
-    let sheet = match given.to_str() {
-        Some(text) => config::expand_user(text, env)
-            .map_err(|_| format!("--sheet {text}: that user's home is not known"))?,
-        None => PathBuf::from(given),
-    };
-    let real = resolve(&sheet);
-    match real.parent().and_then(repo_above) {
-        Some(repo) => Err(format!(
-            "--sheet is inside a repository ({}); the sheet holds memory text",
-            repo.display()
-        )),
-        None => Ok(Some(sheet)),
-    }
-}
-
 /// `cmd_digest`: the result as one JSON line; exit 1 when the step stopped early.
 pub(super) fn command_run(args: &Args, folder: &Path, env: &Env) -> i32 {
-    let sheet = match sheet_of(args.sheet.as_ref(), env) {
+    let sheet = match sheet_of(args.sheet.as_deref(), env) {
         Ok(sheet) => sheet,
         Err(message) => {
             write_stderr(&format!("{NAME}: {message}\n"));

@@ -63,7 +63,7 @@ fn is_stamp(text: &str) -> bool {
 
 /// The undo, then, for a run of the pass (a fill run never touched its `seen.json`), the forgetting of it. The
 /// pass's memory is read first: one that cannot be read refuses the undo before anything is written.
-fn undo_and_forget(folder: &Path, run: &Path) -> Result<String, String> {
+pub(super) fn undo_and_forget(folder: &Path, run: &Path) -> Result<String, String> {
     let forget = if run.join("fill").exists() {
         None
     } else {
