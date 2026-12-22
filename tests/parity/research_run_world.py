@@ -117,6 +117,7 @@ def make(root: Path, impl: str, tools: dw.Install, with_notes: bool = True) -> W
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert done.returncode == 0, done.stderr
