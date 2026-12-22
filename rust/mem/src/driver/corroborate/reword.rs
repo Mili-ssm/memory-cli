@@ -12,7 +12,7 @@ use mem_core::config::Env;
 use mem_core::platform::interrupt;
 use mem_core::py::{self, json::Mode};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The argv of `reword`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -11,15 +11,13 @@ use super::journal::write_private;
 use super::shared::{append_log, budget_of, claude_of, expanded};
 use crate::driver::env::{self, child_env};
 use crate::driver::{Step, jobs};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::platform::interrupt;
 use mem_core::py::PyError;
-use mem_core::py::json::Mode;
 use mem_core::py::json::value::PyValue;
 use mem_core::usage;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

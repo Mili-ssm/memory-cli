@@ -82,7 +82,10 @@ def binaries(tmp_path_factory) -> dict[str, Path]:
     try:
         built = process_mode._build_rust_binaries()  # pyright: ignore[reportPrivateUsage]
         private = tmp_path_factory.mktemp("driver-start")
-        found = {name: private / built[name].name for name in (*NO_STORE, "mem-capture", "mem-corroborate")}
+        found = {
+            name: private / built[name].name
+            for name in (*NO_STORE, "mem-capture", "mem-corroborate")
+        }
         for name, copy in found.items():
             shutil.copy2(built[name], copy)
     except (OSError, subprocess.CalledProcessError, RuntimeError, KeyError) as exc:

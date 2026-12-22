@@ -14,7 +14,7 @@ use mem_core::config::Env;
 use mem_core::platform::interrupt;
 use mem_core::platform::text_mode::{write_stderr, write_stdout};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) use pass::{Params, digest_auto};
 

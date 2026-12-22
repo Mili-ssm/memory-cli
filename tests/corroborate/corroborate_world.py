@@ -205,7 +205,12 @@ def run(w, *args, **options: Unpack[RunOptions]):
     full.update(env or {})
     if corr:  # a copy of the package (`fake_plugin`): it comes first on the path, before the installed one
         full["PYTHONPATH"] = os.pathsep.join(filter(None, [str(corr), full.get("PYTHONPATH")]))
-    argv = [*corroborate_command(bool(corr) or options.get("python", False)), cmd, *(["--claude", str(w.fake)] if claude else []), *args]
+    argv = [
+        *corroborate_command(bool(corr) or options.get("python", False)),
+        cmd,
+        *(["--claude", str(w.fake)] if claude else []),
+        *args,
+    ]
     return subprocess.run(argv, env=full, capture_output=True, text=True, timeout=300, check=False)
 
 

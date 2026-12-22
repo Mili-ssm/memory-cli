@@ -22,10 +22,10 @@ use mem_core::platform::interrupt;
 use mem_core::platform::safe_io;
 use mem_core::platform::sandbox;
 use mem_core::platform::text_mode::write_stdout;
+use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::{PyValue, parse_value_wide};
-use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -35,11 +35,13 @@ use std::time::{Duration, SystemTime};
 
 const KEEP_RUNS: usize = 20;
 const KEEP_RUN_AGE: Duration = Duration::from_hours(14 * 24);
-/// A registry this run cannot read.
-fn unreadable(detail: &str) -> StopError {
+/// A registry this run cannot read; the run's log names the file.
+fn unreadable(env: &Env, detail: &str) -> StopError {
+    let file = config::state_dir(env).map(|data| data.join("projects.json"));
+    let file = file.map_or_else(String::new, |file| file.display().to_string());
     StopError {
         short: "registry unreadable",
-        detail: format!("registry: {detail}"),
+        detail: format!("registry: {file}: {detail}"),
     }
 }
 
@@ -288,12 +290,12 @@ impl<'a> Run<'a> {
         let marks = refused_marks(&seen);
         let env = self.env;
         let sandboxed = sandbox::active(env);
-        let registry = Registry::read(env, sandboxed).map_err(unreadable)?;
+        let registry = Registry::read(env, sandboxed).map_err(|why| unreadable(env, why))?;
         let today = config::today(env);
         let count = |run: &Self| {
             registry
                 .count(env, sandboxed, &today, &|text| run.log(text))
-                .map_err(unreadable)
+                .map_err(|why| unreadable(env, why))
         };
         let world = count(self)?;
         let lessons = world.lessons(env, &today);
