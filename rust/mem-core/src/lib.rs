@@ -10,6 +10,7 @@ pub mod integrate;
 pub mod memories;
 pub mod net;
 pub mod notes;
+mod parallel;
 pub mod platform;
 pub mod py;
 pub mod research;

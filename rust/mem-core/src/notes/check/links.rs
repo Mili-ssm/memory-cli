@@ -5,6 +5,7 @@ use crate::files;
 use crate::notes::Stop;
 use crate::notes::discover::read_text;
 use crate::notes::search::links::relative_links;
+use crate::parallel;
 use std::path::{Path, PathBuf};
 
 const PROJECTS_DIR: &str = "projects";
@@ -77,36 +78,45 @@ fn exists(folder: &Path, file_part: &str) -> bool {
 }
 
 pub(super) fn broken(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
-    for path in markdown_files(context.root)? {
-        let Ok(text) = read_text(&path) else {
-            continue;
-        };
-        let rel = path
-            .strip_prefix(context.root)
-            .ok()
-            .and_then(|p| {
-                p.components()
-                    .map(|c| c.as_os_str().to_str())
-                    .collect::<Option<Vec<_>>>()
-            })
-            .map(|parts| parts.join("/"))
-            .ok_or(Stop::Unsupported)?;
-        let folder = path.parent().unwrap_or(context.root);
-        for link in relative_links(&text, false) {
-            if windows_odd(&link.file_part) {
-                return Err(Stop::Unsupported);
-            }
-            if !exists(folder, &link.file_part) {
-                out.push(Problem::new(
-                    &rel,
-                    link.line,
-                    format!(
-                        "broken link {}: fix the path or remove the link",
-                        link.target
-                    ),
-                ));
-            }
-        }
+    for found in parallel::map(&markdown_files(context.root)?, |path| {
+        broken_in(context.root, path)
+    }) {
+        out.extend(found?);
     }
     Ok(())
+}
+
+/// The broken links of one file; none for a file that is not text.
+fn broken_in(root: &Path, path: &Path) -> Result<Vec<Problem>, Stop> {
+    let mut out = Vec::new();
+    let Ok(text) = read_text(path) else {
+        return Ok(out);
+    };
+    let rel = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(|p| {
+            p.components()
+                .map(|c| c.as_os_str().to_str())
+                .collect::<Option<Vec<_>>>()
+        })
+        .map(|parts| parts.join("/"))
+        .ok_or(Stop::Unsupported)?;
+    let folder = path.parent().unwrap_or(root);
+    for link in relative_links(&text, false) {
+        if windows_odd(&link.file_part) {
+            return Err(Stop::Unsupported);
+        }
+        if !exists(folder, &link.file_part) {
+            out.push(Problem::new(
+                &rel,
+                link.line,
+                format!(
+                    "broken link {}: fix the path or remove the link",
+                    link.target
+                ),
+            ));
+        }
+    }
+    Ok(out)
 }
