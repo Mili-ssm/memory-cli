@@ -10,7 +10,7 @@
 //! value (a whole negative number such as `-5`, or a word with a space, judged by `cli::is_dash_value`; `-` alone
 //! is a value too; any other dash-led word goes to `mem-py`), a body on standard input (`--body-file -`) Python
 //! would decode differently (read last, after every other decision; a hand-over then forwards the bytes), and a call the engine cannot answer like Python
-//! before it writes (a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
+//! before it writes (a claim a record from a transcript holds, a scan hit ...).
 
 use super::settle;
 use crate::cli;
