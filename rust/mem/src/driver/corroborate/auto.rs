@@ -104,17 +104,15 @@ fn loaded_rules_passes(start: &Start<'_>) {
     // fill and reword edit records through `mem`; the digest does not
     let tool = Tool::of(&host);
     let claude = start.claude.as_deref();
-    if let Some(tool) = &tool {
-        logged(start.cdir, "fill", || {
-            fill_auto(&host, tool, claude, start.budget).map(|report| report.value())
-        });
-    }
-    if env.get_exact("CLAUDE_PLUGIN_OPTION_AUTO_REWORD") == Some("true")
-        && let Some(tool) = &tool
-    {
-        logged(start.cdir, "reword", || {
-            reword_auto(&host, tool, claude, start.budget, &Options::default())
-                .map(|report| report.value())
+    logged(start.cdir, "fill", || match &tool {
+        Some(tool) => fill_auto(&host, tool, claude, start.budget).map(|report| report.value()),
+        None => Ok(no_mem()),
+    });
+    if env.get_exact("CLAUDE_PLUGIN_OPTION_AUTO_REWORD") == Some("true") {
+        logged(start.cdir, "reword", || match &tool {
+            Some(tool) => reword_auto(&host, tool, claude, start.budget, &Options::default())
+                .map(|report| report.value()),
+            None => Ok(no_mem()),
         });
     }
     if env.get_exact("CLAUDE_PLUGIN_OPTION_RULES_LAYOUT") == Some("digest") {
@@ -129,6 +127,12 @@ fn loaded_rules_passes(start: &Start<'_>) {
             digest_auto(&params, start.cdir, env).map(|outcome| outcome.value())
         });
     }
+}
+
+/// The result of a pass that cannot edit records: a broken installation shows in the log.
+fn no_mem() -> PyValue {
+    let why = "cannot find the mem binary beside this one".to_owned();
+    PyValue::Dict(vec![("stopped".to_owned(), PyValue::Str(why))])
 }
 
 /// `_logged_pass`: runs a pass and appends its result and duration to the log. A pass that fails writes no line;

@@ -535,6 +535,19 @@ def test_auto_runs_the_passes_its_options_ask(tmp_path, tools, options):
     assert bool(shot["state"]) == (options[OPTION] == "true")
 
 
+def test_auto_with_no_mem_beside_the_binary_says_so_in_the_log(tmp_path, tools):
+    folder = tmp_path / "alone"
+    folder.mkdir()
+    shutil.copy2(tools.binary(ENTRY), folder / tools.binary(ENTRY).name)
+    w = world(tmp_path / "w", "rs", dw.Install(bin=folder, hook=tools.hook), {})
+    done = w.run("auto", env=EVERY_PASS)
+    assert (done.code, done.out, done.err) == (0, "", "")
+    lines = (w.state / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    passes = {k: v for x in lines for k, v in json.loads(x).items() if k in {"fill", "reword"}}
+    assert passes.keys() == {"fill", "reword"}
+    assert all("mem binary" in found["stopped"] for found in passes.values())
+
+
 def seed_digest(w: dw.World) -> None:
     """Global lessons with a short form and a topic: nothing for the fill, something for the digest."""
     for claim, short in (

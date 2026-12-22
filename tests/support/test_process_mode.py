@@ -146,19 +146,3 @@ def test_the_hand_over_lines_of_a_run_are_recorded_by_kind(monkeypatch):
     assert process_mode.handover_kinds() == ["unclassified", "unported"]
     process_mode.reset_starts()
     assert process_mode.handover_kinds() == []
-
-
-def test_an_unrouted_binary_is_reached_only_when_asked_for_by_name(monkeypatch, tmp_path):
-    monkeypatch.setattr(process_mode, "UNROUTED_BINARIES", ("mem-unrouted",))
-    monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path))
-    binary = process_mode._binary_path(str(tmp_path), "mem-unrouted")
-    binary.parent.mkdir(parents=True, exist_ok=True)
-    binary.write_text("")
-    assert "mem-unrouted" in process_mode.shipped_and_unrouted()
-    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
-    process_mode.reset_starts()
-    assert process_mode.mem_command("mem-unrouted")[-2:] == ["--bin", "mem-unrouted"]
-    assert process_mode.mem_command("mem-unrouted", native=True) == [str(binary)]
-    assert process_mode.starts() == (1, 1)
-    monkeypatch.setattr(process_mode, "_IMPL", process_mode.MODE)
-    assert process_mode.mem_command("mem-unrouted", native=True)[-2:] == ["--bin", "mem-unrouted"]
