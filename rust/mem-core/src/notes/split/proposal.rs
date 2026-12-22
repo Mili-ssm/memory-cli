@@ -84,14 +84,13 @@ pub(super) fn parse(text: &str) -> Result<Proposal, Outcome> {
     })
 }
 
-/// Whether `Path(file)` prints as `file` does in Python's error texts (no doubled, trailing or `.` separators; on
-/// Windows only a bare name, since Python prints `\\` for `/` there).
+/// Whether `Path(file)` prints as `file` does in Python's error texts (no doubled, trailing or `.` separators). On
+/// Windows a refusal shows the path as it was given, where Python prints `\` for `/`.
 fn prints_as_given(file: &str) -> bool {
     let odd = ["//", "/./", "\0"];
-    let windows_path = cfg!(windows) && file.contains(['/', '\\', ':']);
     let normalized = !(file.starts_with("./") || file.ends_with('/') || file.ends_with("/."));
     let named = !file.is_empty() && file != ".";
-    named && normalized && !windows_path && !odd.iter().any(|piece| file.contains(piece))
+    named && normalized && !odd.iter().any(|piece| file.contains(piece))
 }
 
 /// `_proposal(path)`: reads the file and parses it. A file that cannot be opened or is not UTF-8 is refused with

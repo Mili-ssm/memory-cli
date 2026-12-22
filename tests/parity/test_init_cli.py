@@ -35,8 +35,8 @@ if TYPE_CHECKING:
 
 pytestmark = [
     pytest.mark.slow,
-    # native `init` defers every Windows call (`installation::install` answers None there): nothing native to compare
-    pytest.mark.skipif(os.name == "nt", reason="native init is POSIX-only"),
+    # the installation is made of symlinks and `sh`; Windows is compared in `test_init_portable_cli.py`
+    pytest.mark.skipif(os.name == "nt", reason="the installation of these cases is POSIX-only"),
 ]
 
 TOPICS = "notes: {description: General notes}\n"

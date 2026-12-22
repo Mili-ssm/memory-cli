@@ -35,8 +35,8 @@ pub(super) fn repr(text: &str) -> String {
     out
 }
 
-/// `str(OSError(errno, strerror, path))`: `[Errno 13] Permission denied: '/x'`; the platform's own wording when the
-/// error has no errno.
+/// `str(OSError(errno, strerror, path))`: `[Errno 13] Permission denied: '/x'` (`[WinError N]` on Windows, whose codes
+/// are Win32's); the platform's own wording when the error has no code.
 pub(super) fn os_error(error: &Error, path: &Path) -> String {
     let Some(code) = error.raw_os_error() else {
         return error.to_string();
@@ -45,7 +45,8 @@ pub(super) fn os_error(error: &Error, path: &Path) -> String {
     let reason = text
         .strip_suffix(&format!(" (os error {code})"))
         .unwrap_or(&text);
-    format!("[Errno {code}] {reason}: {}", repr(&path.to_string_lossy()))
+    let tag = if cfg!(windows) { "WinError" } else { "Errno" };
+    format!("[{tag} {code}] {reason}: {}", repr(&path.to_string_lossy()))
 }
 
 #[cfg(test)]
@@ -60,7 +61,7 @@ mod tests {
         assert_eq!(repr("a\\b\n\t\u{1}\u{7f}é"), "'a\\\\b\\n\\t\\x01\\x7fé'");
     }
 
-    /// POSIX codes: on Windows 13 is another error, and native `init` defers there.
+    /// POSIX codes: on Windows 13 is another error.
     #[cfg(unix)]
     #[test]
     fn an_os_error_reads_as_python_words_it() {

@@ -457,7 +457,7 @@ def splittable(world: irw.World) -> None:
 
 
 def moves_a_note(store: Path) -> str:
-    return f"p = {str(store / 'knowledge/test/n5.md')!r}; t = open(p).read(); open(p, 'w').write(t.replace('[root]', '[child]'))"
+    return f"p = {str(store / 'knowledge/test/n5.md')!r}; t = open(p).read(); open(p, 'w', newline='\\n').write(t.replace('[root]', '[child]'))"
 
 
 def editor(py: str = "") -> dict:
