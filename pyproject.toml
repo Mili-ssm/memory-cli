@@ -34,7 +34,6 @@ Repository = "https://github.com/Mili-ssm/memory-cli"
 [project.scripts]
 # `mem-auto`, `mem-integrate`, `mem-research`, `mem-settle` and `mem-synthesize` are not here: they ship as binaries (hatch_build.py) that defer to `python -m memory_cli --bin <name>`
 mem-py = "memory_cli.launcher:main"  # the Rust `mem` binary runs this for every command it has not ported
-mem-capture = "memory_cli.entry.capture:main"
 mem-corroborate = "memory_cli.entry.corroborate:main"
 
 [dependency-groups]

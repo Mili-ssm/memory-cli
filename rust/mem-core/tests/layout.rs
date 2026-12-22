@@ -18,7 +18,13 @@ const RANKS: &[&[&str]] = &[
     &["store_history"],
     &["memories"],
     &["notes"],
-    &["session", "synthesize", "capture", "integrate", "split_auto"],
+    &[
+        "session",
+        "synthesize",
+        "capture",
+        "integrate",
+        "split_auto",
+    ],
     &["research"],
 ];
 

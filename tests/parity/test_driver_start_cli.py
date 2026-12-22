@@ -82,7 +82,7 @@ def binaries(tmp_path_factory) -> dict[str, Path]:
     try:
         built = process_mode._build_rust_binaries()  # pyright: ignore[reportPrivateUsage]
         private = tmp_path_factory.mktemp("driver-start")
-        found = {name: private / built[name].name for name in NO_STORE}
+        found = {name: private / built[name].name for name in (*NO_STORE, "mem-capture")}
         for name, copy in found.items():
             shutil.copy2(built[name], copy)
     except (OSError, subprocess.CalledProcessError, RuntimeError, KeyError) as exc:
@@ -164,3 +164,29 @@ def test_the_binary_with_mem_impl_python_hands_the_argv_to_python(tmp_path, bina
     through = run(install, [install.bin / binaries[name].name, *args], MEM_IMPL="python")
     assert through == python and said_by(name, case, through) in {None, "python"}
     assert install.starts(name) == [("python", [*entry_args(name), *args])]
+
+
+CAPTURE = "mem-capture"
+# each command of the capture that needs nothing set up: a hook's two, the owner's two and a `run` with no transcript
+CAPTURE_COMMANDS = {
+    "run": ["run", "--transcript", "nowhere", "--out", "out.json"],
+    "auto": ["auto", "--trigger", "session-end"],
+    "pre-compact": ["auto", "--trigger", "pre-compact"],
+    "sweep": ["sweep"],
+    "exclude": ["exclude", "--transcript", "nowhere"],
+    "ack": ["ack"],
+}
+
+
+@pytest.mark.parametrize("command", CAPTURE_COMMANDS)
+def test_each_capture_command_starts_rust_and_no_python_driver(tmp_path, binaries, command):
+    install = make_install(tmp_path / "install", binaries[CAPTURE])
+    args = CAPTURE_COMMANDS[command]
+    option = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true", "MEM_CAPTURE_DELAY": "0"}
+    routed = run(install, entry(install, CAPTURE, *args), **option)
+    assert install.starts(CAPTURE) == [("", [*entry_args(CAPTURE), *args])]
+    install.log.unlink()
+    python = run(install, entry(install, CAPTURE, *args), MEM_IMPL="python", **option)
+    assert install.starts(CAPTURE) == [("python", [*entry_args(CAPTURE), *args])]
+    assert routed[0] == python[0] and bool(routed[1]) == bool(python[1])
+    assert bool(routed[2]) == bool(python[2])

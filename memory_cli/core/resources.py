@@ -75,6 +75,7 @@ NATIVE_ENTRIES = frozenset({
     "mem-research",
     "mem-integrate",
     "mem-auto",
+    "mem-capture",
 })
 
 

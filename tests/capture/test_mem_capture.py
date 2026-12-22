@@ -9,10 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from capture_world import capture_command
 from memory_cli.capture import apply as capture_apply
 from memory_cli.capture import prompt as capture_prompt
 from memory_cli.capture import window as capture_window
-from memory_cli.core import headless, mem_child, resources, write_lock
+from memory_cli.core import headless, mem_child, write_lock
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
@@ -22,7 +23,6 @@ from support.markers import needs_uv, posix_permissions, process_temp_roots
 from support.modes import assert_mode
 from support.privileges import running_as_root
 
-CAPTURE = resources.mem_command("mem-capture")
 MODE_FILE = 0o600
 MODE_DIR = 0o700
 USAGE_EXIT = 2
@@ -100,7 +100,7 @@ def _run_argv(w, extra, transcript_path):
 
 def run_process(w, *extra, mode="good", env=None, transcript_path=None):
     """`run` as a real `bin/mem-capture` process: the one launch check per command path (the others run in-process)."""
-    cmd = [*CAPTURE, *_run_argv(w, extra, transcript_path)]
+    cmd = [*capture_command(), *_run_argv(w, extra, transcript_path)]
     # the suite's conftest sets MEM_PROJECT to an isolated folder; mem-capture resolves --project like mem does, so drop it
     base = {k: v for k, v in os.environ.items() if k != "MEM_PROJECT"}
     return subprocess.run(

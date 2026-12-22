@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -21,6 +22,8 @@ from memory_cli.core import jobs
 from memory_cli.core.platform import locks
 from parity import driver_world as dw
 from parity.capture_run_world import CLAIM, ENTRY, make, session, tools
+from parity.write_cli_world import write_launcher
+from support import driver_install, process_mode
 from support.capture import GOOD, OWNER, SPEC, lines_for
 from support.executables import WINDOWS
 
@@ -311,8 +314,10 @@ def test_ack_closes_a_stale_running_status(tmp_path: Path, tools: dw.Install) ->
     assert capture_file(rs, "status.json")["state"] == "failed"
 
 
-def transcript_of(world: World, cwd: Path) -> str:
-    return json.dumps({"type": "system", "cwd": str(cwd)}) + "\n" + lines_for(SPEC)
+def transcript_of(world: World, cwd: Path, pad: int = 0) -> str:
+    """A session that names its folder; with `pad` its lines do not fit one window."""
+    lines = lines_for(LONG, pad=pad) if pad else lines_for(SPEC)
+    return json.dumps({"type": "system", "cwd": str(cwd)}) + "\n" + lines
 
 
 @pytest.mark.parametrize("case", ["idle", "busy", "twice", "day limit"])
@@ -392,11 +397,14 @@ BLOCK = (
 )
 
 
-def signalled(world: World, sig: int) -> int:
-    """Start `auto`, send `sig` once the blocking session is up, and end what is left; the driver's exit code."""
+AUTO = ("auto", "--trigger", "session-end")
+
+
+def signalled(world: World, sig: int, command: tuple[str, ...] = AUTO) -> int:
+    """Start `command`, send `sig` once the blocking session is up, and end what is left; the driver's exit code."""
     pid_file = world.root / "session.pid"
     driver = subprocess.Popen(
-        [*world.command, "auto", "--trigger", "session-end"],
+        [*world.command, *command],
         env=environment(world),
         cwd=world.root,
         stdin=subprocess.PIPE,
@@ -406,7 +414,8 @@ def signalled(world: World, sig: int) -> int:
     session_pid = 0
     try:
         assert driver.stdin is not None
-        driver.stdin.write(payload(world).encode())
+        current = world.transcript if command == AUTO else current_of(world)
+        driver.stdin.write(payload(world, current).encode())
         driver.stdin.close()
         dw.wait_for(lambda: pid_file.exists() and pid_file.read_text(), "the session to start")
         session_pid = int(pid_file.read_text())
@@ -432,36 +441,128 @@ def test_an_interrupt_saves_nothing_more(tmp_path: Path, tools: dw.Install) -> N
 
 
 @pytest.mark.skipif(WINDOWS, reason="POSIX signals")
+@pytest.mark.parametrize("command", ["auto", "sweep"])
 @pytest.mark.parametrize("order", [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"])
 def test_one_version_goes_on_after_the_other_was_killed_between_two_windows(
-    tmp_path: Path, tools: dw.Install, order: tuple[str, str]
+    tmp_path: Path, tools: dw.Install, order: tuple[str, str], command: str
 ) -> None:
+    """Killed with the first window's offset saved and the second window's session up: the other version goes on
+    from that offset, and no claim is recorded twice."""
+
     def killed_then_resumed(name: str, first: str, second: str) -> dict:
         world = build(tmp_path / name, first, tools)
-        write(world.transcript, lines_for(LONG, pad=8000))
+        write(world.transcript, transcript_of(world, world.project, pad=8000), age_hours=7)
         world.fake.plan(
             candidates(CLAIMS[0]), {"py": BLOCK}, candidates(CLAIMS[1]), candidates(CLAIMS[2])
         )
-        signalled(world, signal.SIGKILL)
+        signalled(world, signal.SIGKILL, AUTO if command == "auto" else ("sweep",))
         saved = shown(world)["capture"]
         world.impl = second
+        # a sweep leaves the killed session to the next hook of its own
         done = auto(world)
         line = log_lines(world)[-1]
         assert done.code == 0 and line["windows"] >= 1 and line["offset"] > 0, line
         line = {key: value for key, value in line.items() if key not in {"t", "ms"}}
-        sessions = {k: v for k, v in shown(world)["capture"].items() if k.startswith("sessions")}
+        now = shown(world)
+        sessions = {k: v for k, v in now["capture"].items() if k.startswith("sessions")}
         saved_sessions = {k: v for k, v in saved.items() if k.startswith("sessions")}
-        return {"line": line, "sessions": sessions, "saved": saved_sessions}
+        memories = sorted(now["project"].values())
+        day = now["capture"].get("sweep-day.json")
+        return {
+            "line": line,
+            "sessions": sessions,
+            "saved": saved_sessions,
+            "memories": memories,
+            "day": day,
+        }
 
-    mixed = killed_then_resumed("mixed", *order)
-    python = killed_then_resumed("python", "py", "py")
+    mixed = killed_then_resumed("a", *order)
+    python = killed_then_resumed("b", "py", "py")
     assert mixed["saved"] and mixed == python
+
+
+@pytest.mark.parametrize("order", [("py", "rs"), ("rs", "py")], ids=["py-then-rs", "rs-then-py"])
+def test_each_version_reads_the_offsets_exclusions_and_day_count_of_the_other(
+    tmp_path: Path, tools: dw.Install, order: tuple[str, str]
+) -> None:
+    def written_then_read(name: str, first: str, second: str) -> dict:
+        world = build(tmp_path / name, first, tools)
+        private = world.transcript.with_name("private.jsonl")
+        write(private, lines_for(SPEC), age_hours=8)
+        write(world.transcript, transcript_of(world, world.project), age_hours=7)
+        world.fake.plan(candidates(CLAIMS[0]), candidates(CLAIMS[1]))
+        assert run(world, "exclude", "--transcript", str(private)).code == 0
+        assert sweep(world).code == 0
+        world.impl = second
+        later = world.transcript.with_name("later.jsonl")
+        write(later, transcript_of(world, world.project), age_hours=7)
+        for done in (auto(world), auto(world, stdin=payload(world, private)), sweep(world)):
+            assert done.code == 0, done.err
+        assert capture_file(world, "sweep-day.json")["count"] == 2
+        skipped = [line.get("skipped") for line in log_lines(world)]
+        assert "transcript excluded" in skipped, skipped
+        now = shown(world)
+        kept = ("sessions", "excluded.json", "sweep-day.json")
+        return {
+            "state": {k: v for k, v in now["capture"].items() if k.startswith(kept)},
+            "memories": sorted(now["project"].values()),
+            "calls": len(world.fake.calls),
+        }
+
+    mixed = written_then_read("a", *order)
+    python = written_then_read("b", "py", "py")
+    assert mixed == python and mixed["calls"] == 2
 
 
 def test_the_binary_is_the_one_that_answered(tmp_path: Path, tools: dw.Install) -> None:
     world = build(tmp_path, "rs", tools)
     assert run(world, "ack").code == 0
     assert world.command == [str(tools.binary(ENTRY))] and not world.python_drivers
+
+
+@pytest.mark.parametrize("trigger", ["session-end", "pre-compact"])
+def test_a_hooks_start_reaches_rust_and_its_killed_tree_frees_the_lock(
+    tmp_path: Path, tools: dw.Install, trigger: str
+) -> None:
+    """A hook starts `python -m memory_cli --bin mem-capture` until task Z: the binary beside that interpreter
+    answers, and on Windows, where the interpreter waits for it, killing the tree leaves no holder of the lock."""
+    world = build(tmp_path, "rs", tools)
+    root = world.root / "install"
+    log = world.root / "python-starts.log"
+    scripts = driver_install.create(root, log)
+    if not WINDOWS:
+        write_launcher(scripts / "mem-py", f"#!{scripts / 'python'}\n")
+    for name in ("mem", ENTRY):
+        shutil.copy2(tools.binary(name), scripts / tools.binary(name).name)
+    args = ["-P", "-m", "memory_cli", "--bin", ENTRY, "auto", "--trigger", trigger]
+    env = {k: v for k, v in world.env.items() if k not in {"PYTHONPATH", "MEM_TEST_START_LOG"}}
+    pid_file = world.root / "session.pid"
+    world.fake.plan({"py": BLOCK})
+    hook = subprocess.Popen(
+        [str(driver_install.python_in(scripts)), *args],
+        env=env,
+        cwd=world.root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=not WINDOWS,
+    )
+    try:
+        assert hook.stdin is not None
+        hook.stdin.write(payload(world).encode())
+        hook.stdin.close()
+        dw.wait_for(lambda: pid_file.exists() and pid_file.read_text(), "the session to start")
+    finally:
+        process_mode._kill_tree(hook)  # pyright: ignore[reportPrivateUsage]
+        hook.wait(timeout=dw.BOUND)
+        # POSIX: a session in a group of its own outlives the tree
+        if not WINDOWS and pid_file.exists() and dw.alive(int(pid_file.read_text())):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+    drivers = [start for start in driver_install.starts(log) if ENTRY in start[1]]
+    assert drivers == [("", args)], "a Python driver ran"
+    lock = jobs.take_run_lock(world.state / "capture")
+    assert lock is not None, "the killed tree still holds the capture lock"
+    locks.release(lock)
 
 
 def git(folder: Path, *args: str) -> None:
