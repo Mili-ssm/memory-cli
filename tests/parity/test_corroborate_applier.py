@@ -1,24 +1,28 @@
 """The Applier of the corroboration pass, Python's side of `corroborate_applier.golden.json`: the same initial files and
 groups give these files, curation logs, journal rows and counts, and the undo of the run puts the initial files back.
+`corroborate_applier_failing.golden.json` is the same for a `mem` that does its work and then exits 1 (POSIX).
 `rust/mem/tests/corroborate_applier.rs` holds the Rust Applier to the same file, with the real `mem` of each side.
 
-`UPDATE_GOLDEN=1` writes the file."""
+`UPDATE_GOLDEN=1` writes the files."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 import pytest
-from memory_cli.corroborate import decide, state
+from memory_cli.corroborate import decide, run, state
 from memory_cli.corroborate.run import Applier
 from memory_cli.memories import records
+from support.executables import WINDOWS
 
 pytestmark = pytest.mark.slow
 
 GOLDEN = Path(__file__).with_name("corroborate_applier.golden.json")
+FAILING_GOLDEN = Path(__file__).with_name("corroborate_applier_failing.golden.json")
 TODAY = "2026-12-18"
 # written in two halves so that no scanner of this repository reads it as a key
 SECRET = "AKIA" + "Q7ZKD2MLPWXR5TNB"
@@ -112,6 +116,19 @@ GROUPS = [
         {"kind": "link", "member": "p2:one", "project": "p2", "target": "brief"},
     ]},
 ]  # fmt: skip
+# one action of each step, for a `mem` that changes its files and then exits 1
+FAILING = [
+    GROUPS[0],
+    {"ids": ["p2:one"], "actions": [write_global("A retry may hide the cause.", [ENTRY_1], [])]},
+    {"ids": ["g:flaky"], "actions": [
+        {"kind": "sighting", "target": "brief", "entry": ENTRY_7,
+         "cases": ["2026-11-08 session s7 worked"]}]},
+    {"ids": ["g:flaky-again"], "actions": [
+        {"kind": "cases", "target": "flaky", "entry": f"session g1 project {KEY_A}",
+         "cases": ["2026-11-10 session g1 worked"]}]},
+    {"ids": ["p1:member"], "actions": [
+        {"kind": "link", "member": "p1:member", "project": "p1", "target": "brief"}]},
+]  # fmt: skip
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -158,12 +175,12 @@ def lessons(root: Path) -> dict:
     return out
 
 
-def apply(root: Path) -> dict:
-    run = root / "data" / "corroborate" / "runs" / "one"
-    run.mkdir(parents=True, mode=0o700)
-    applier = Applier(state.Journal(run), lessons(root), root / "gmem", root, lambda _line: None)
+def apply(root: Path, groups: list[dict]) -> dict:
+    folder = root / "data" / "corroborate" / "runs" / "one"
+    folder.mkdir(parents=True, mode=0o700)
+    applier = Applier(state.Journal(folder), lessons(root), root / "gmem", root, lambda _line: None)
     applied = []
-    for row in GROUPS:
+    for row in groups:
         applier.current = decide.Group(row["ids"], "", "")
         actions = [
             decide.Action(**a | ({"project": root / a["project"]} if "project" in a else {}))
@@ -175,15 +192,38 @@ def apply(root: Path) -> dict:
         "counts": applier.counts,
         "refused_ids": sorted(applier.refused_ids),
         "files": files(root),
-        "journal": rows(root, run / "journal.jsonl"),
+        "journal": rows(root, folder / "journal.jsonl"),
     }
-    done, message = state.undo_run(run)
+    done, message = state.undo_run(folder)
     assert done, message
     result["after_undo"] = files(root)
     return result
 
 
-def test_the_applier_and_the_undo_of_its_run_give_the_golden(tmp_path, monkeypatch):
+def failing_mem(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Applier's `mem` runs the real one and then exits 1."""
+    wrapper = root / "mem-fails"
+    wrapper.write_text(f'#!/bin/sh\n{shlex.join(run.MEM)} "$@"\nexit 1\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+    monkeypatch.setattr(run, "MEM", [str(wrapper)])
+
+
+@pytest.mark.parametrize(
+    ("groups", "golden", "fails"),
+    [
+        (GROUPS, GOLDEN, False),
+        pytest.param(
+            FAILING,
+            FAILING_GOLDEN,
+            True,
+            marks=pytest.mark.skipif(WINDOWS, reason="the failing `mem` is a shell script"),
+        ),
+    ],
+    ids=["whole", "fails-after-writing"],
+)
+def test_the_applier_and_the_undo_of_its_run_give_the_golden(
+    tmp_path, monkeypatch, groups, golden, fails
+):
     root = tmp_path.resolve()
     for name, value in environment(root).items():
         monkeypatch.setenv(name, value)
@@ -193,8 +233,10 @@ def test_the_applier_and_the_undo_of_its_run_give_the_golden(tmp_path, monkeypat
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-    got = {"initial": INITIAL, "lessons": LESSONS, "groups": GROUPS, **apply(root)}
+    if fails:
+        failing_mem(root, monkeypatch)
+    got = {"initial": INITIAL, "lessons": LESSONS, "groups": groups, **apply(root, groups)}
     text = json.dumps(got, indent=1, sort_keys=True).replace(SECRET, "<SECRET>") + "\n"
     if os.environ.get("UPDATE_GOLDEN"):
-        GOLDEN.write_text(text, encoding="utf-8", newline="\n")
-    assert json.loads(text) == json.loads(GOLDEN.read_text(encoding="utf-8"))
+        golden.write_text(text, encoding="utf-8", newline="\n")
+    assert json.loads(text) == json.loads(golden.read_text(encoding="utf-8"))
