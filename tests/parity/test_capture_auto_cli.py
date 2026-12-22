@@ -530,6 +530,7 @@ def test_a_hooks_start_reaches_rust_and_its_killed_tree_frees_the_lock(
     root = world.root / "install"
     log = world.root / "python-starts.log"
     scripts = driver_install.create(root, log)
+    driver_install.forbid_python_entry(root, "capture")
     if not WINDOWS:
         write_launcher(scripts / "mem-py", f"#!{scripts / 'python'}\n")
     for name in ("mem", ENTRY):

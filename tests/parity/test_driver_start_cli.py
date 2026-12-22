@@ -181,6 +181,7 @@ CAPTURE_COMMANDS = {
 @pytest.mark.parametrize("command", CAPTURE_COMMANDS)
 def test_each_capture_command_starts_rust_and_no_python_driver(tmp_path, binaries, command):
     install = make_install(tmp_path / "install", binaries[CAPTURE])
+    driver_install.forbid_python_entry(install.root, "capture")
     args = CAPTURE_COMMANDS[command]
     option = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true", "MEM_CAPTURE_DELAY": "0"}
     routed = run(install, entry(install, CAPTURE, *args), **option)
@@ -189,4 +190,4 @@ def test_each_capture_command_starts_rust_and_no_python_driver(tmp_path, binarie
     python = run(install, entry(install, CAPTURE, *args), MEM_IMPL="python", **option)
     assert install.starts(CAPTURE) == [("python", [*entry_args(CAPTURE), *args])]
     assert routed[0] == python[0] and bool(routed[1]) == bool(python[1])
-    assert bool(routed[2]) == bool(python[2])
+    assert bool(routed[2]) == bool(python[2]) and "Traceback" not in routed[2]
