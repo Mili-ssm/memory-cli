@@ -17,6 +17,7 @@
 
 pub mod apply;
 pub mod claude;
+pub mod context;
 pub mod codex;
 mod digits;
 pub mod event_lines;
@@ -24,6 +25,7 @@ pub mod extract;
 pub mod lines;
 pub mod parts;
 pub mod prompt;
+pub mod state;
 pub mod validate;
 mod value;
 

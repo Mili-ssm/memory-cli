@@ -16,7 +16,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 pub const EXTRACT_LIMIT: usize = 80_000;
-const MARKER: &str = "[...] earlier lines left out";
+pub const MARKER: &str = "[...] earlier lines left out";
 const CLAUDE_MARKS: [&str; 2] = ["tool_use", "tool_result"];
 
 /// What one pass over a transcript reports.

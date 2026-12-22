@@ -58,6 +58,7 @@ pub use curation::{
 };
 pub use distinct::{distinct, distinct_deferral, distinct_pair};
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
+pub(crate) use lifetimes::lapsed_days;
 pub use lifetimes_report::{LifetimesCall, lifetimes_report};
 pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, StatsCall, UnreadCall, Which, memories,
