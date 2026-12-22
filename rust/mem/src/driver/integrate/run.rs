@@ -13,12 +13,14 @@
 use super::reconcile::{Job, reconcile};
 use super::{Child, NAME, Places, cli};
 use crate::driver::env::{self, Package};
-use crate::driver::jobs::{self, truncate_failure};
+use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::{Mem, history_commit, history_commit_finishing};
-use crate::driver::session::{self, answer_line, python_bool};
+use crate::driver::session::{
+    self, EPSILON, MAX_INPUT_BYTES, SESSION_TIMEOUT, answer_line, python_bool, session_spec,
+};
 use crate::driver::{Step, os};
 use mem_core::config::Env;
-use mem_core::headless::{self, NO_COST, Session};
+use mem_core::headless::{self, NO_COST};
 use mem_core::integrate::answers::answer_lines;
 use mem_core::integrate::plan::{
     Candidate, agreed, candidates_of, ignored_lines, offered_of, place_input, placement_rows,
@@ -37,12 +39,8 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-const SESSION_TIMEOUT: Duration = Duration::from_secs(600);
-/// Operational bound on a session's input file, not a token limit.
-pub(super) const MAX_INPUT_BYTES: usize = 128 * 1024;
-const EPSILON: f64 = 1e-9;
 const COLUMNS: [&str; 7] = [
     "synthesis",
     "notes",
@@ -534,14 +532,6 @@ impl Run<'_> {
     }
 }
 
-/// `uuid.uuid4().hex`: 32 lowercase hexadecimal digits from the system's randomness.
-fn new_group() -> Step<String> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|_| PyError::new("OSError", "no randomness for a group id"))?;
-    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
-}
-
 #[derive(Default)]
 struct Counts {
     placed: usize,
@@ -637,31 +627,6 @@ pub(super) fn check_input(cand: &Candidate, rows: &[Row]) -> Step<PyValue> {
         pair("parts", PyValue::Dict(part_texts)),
         pair("rows", PyValue::List(items)),
     ]))
-}
-
-/// `session_spec`: one Haiku session. Only `Read` exists and only inside `work`; no shell, no web, no write.
-pub(super) fn session_spec(
-    claude: &str,
-    work: &Path,
-    brief: &str,
-    settings: &Path,
-    max_budget: f64,
-) -> Session {
-    Session {
-        claude: claude.to_owned(),
-        prompt: brief.to_owned(),
-        model: "haiku".to_owned(),
-        settings: settings.to_owned(),
-        effort: Some("medium".to_owned()),
-        plugin_dir: None,
-        tools: Some(vec!["Read".to_owned()]),
-        allowed: vec![format!("Read({}/**)", headless::permission_path(work))],
-        disallowed: ["Bash", "WebSearch", "WebFetch"]
-            .map(str::to_owned)
-            .to_vec(),
-        max_budget: Some(max_budget),
-        agent: None,
-    }
 }
 
 /// `table`: the summary, columns left-aligned, no trailing blanks.

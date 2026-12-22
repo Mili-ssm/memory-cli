@@ -9,10 +9,11 @@
 
 use super::dry_run::budget_of;
 use super::reconcile::{Job, reconcile};
-use super::run::{brief_text, check_input, session_spec};
+use super::run::{brief_text, check_input};
 use crate::driver::env::{self, Package};
 use crate::driver::jobs;
 use crate::driver::mem_child::Done;
+use crate::driver::session::session_spec;
 use mem_core::config::Env;
 use mem_core::headless;
 use mem_core::integrate::answers::answer_lines;

@@ -4,13 +4,44 @@
 use super::Step;
 use super::os;
 use mem_core::files::spawn_error;
-use mem_core::headless::{self, Errors, ParseError, Parsed, RunError};
+use mem_core::headless::{self, Errors, ParseError, Parsed, RunError, Session};
 use mem_core::py::{self, PyError};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+pub(crate) const SESSION_TIMEOUT: Duration = Duration::from_secs(600);
+/// Operational bound on a session's input, not a token limit.
+pub(crate) const MAX_INPUT_BYTES: usize = 128 * 1024;
+/// The rounding slack of a budget comparison.
+pub(crate) const EPSILON: f64 = 1e-9;
+
+/// `session_spec`: one Haiku session. Only `Read` exists and only inside `work`; no shell, no web, no write.
+pub(crate) fn session_spec(
+    claude: &str,
+    work: &Path,
+    brief: &str,
+    settings: &Path,
+    max_budget: f64,
+) -> Session {
+    Session {
+        claude: claude.to_owned(),
+        prompt: brief.to_owned(),
+        model: "haiku".to_owned(),
+        settings: settings.to_owned(),
+        effort: Some("medium".to_owned()),
+        plugin_dir: None,
+        tools: Some(vec!["Read".to_owned()]),
+        allowed: vec![format!("Read({}/**)", headless::permission_path(work))],
+        disallowed: ["Bash", "WebSearch", "WebFetch"]
+            .map(str::to_owned)
+            .to_vec(),
+        max_budget: Some(max_budget),
+        agent: None,
+    }
+}
 
 /// `session`: the raw stream goes to `log` once the session ended, then it is read.
 pub(crate) fn run(
