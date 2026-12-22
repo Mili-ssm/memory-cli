@@ -278,7 +278,7 @@ impl<'a> Applier<'a> {
         }
         args.extend([keep.as_str(), gone.as_str()]);
         let paths = [self.path(a.keep.as_deref())?, self.path(a.drop.as_deref())?];
-        let before = journal::watch(&paths);
+        let before = journal::watch(&paths)?;
         let done = self.mem(
             &args,
             a.project.as_ref().map(|p| p.path.as_path()),
@@ -303,7 +303,7 @@ impl<'a> Applier<'a> {
         let before = self
             .setup
             .global
-            .map_or_else(|| journal::watch(&[]), journal::watch_folder);
+            .map_or_else(|| journal::watch(&[]), journal::watch_folder)?;
         let args = remember_args(a);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         // no counts in the body: the record is not rewritten when a sighting arrives, so a figure would go stale
@@ -348,7 +348,7 @@ impl<'a> Applier<'a> {
             return Ok(self.refuse(group));
         };
         let handle = target.get(2..).unwrap_or_default();
-        let before = journal::watch(&[Self::record_of(folder, handle)]);
+        let before = journal::watch(&[Self::record_of(folder, handle)])?;
         let entry = a.entry.as_deref().unwrap_or_default();
         let (done, cases_ok) = self.sight(&target, entry, &a.cases);
         self.commit("sighting", before)?;
@@ -366,7 +366,7 @@ impl<'a> Applier<'a> {
         ) else {
             return Ok(self.refuse(group));
         };
-        let before = journal::watch(&[Self::record_of(folder, target)]);
+        let before = journal::watch(&[Self::record_of(folder, target)])?;
         let entries = [a.entry.clone().unwrap_or_default()];
         let ok = self.add_cases(&format!("m:{target}"), &entries, &a.cases);
         self.commit("cases", before)?;
@@ -378,7 +378,7 @@ impl<'a> Applier<'a> {
             return Ok(self.refuse(group));
         };
         let member = a.member.as_deref();
-        let before = journal::watch(&[self.path(member)?]);
+        let before = journal::watch(&[self.path(member)?])?;
         let handle = self.handle(member)?;
         let done = self.mem(
             &["promote", "--done", &handle, "--to", &target],

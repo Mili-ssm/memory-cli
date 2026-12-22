@@ -111,7 +111,7 @@ fn tools(tmp: &Path) -> Check {
 fn journaled(run: &Path, paths: &[PathBuf], change: impl FnOnce() -> std::io::Result<()>) -> Check {
     files::private_dir(run).map_err(said)?;
     let mut journal = Journal::new(run);
-    let watched = watch(paths);
+    let watched = watch(paths).map_err(|error| error.message)?;
     change().map_err(said)?;
     journal
         .commit("check", watched)

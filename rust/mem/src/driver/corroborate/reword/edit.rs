@@ -86,7 +86,7 @@ impl<'a> Editor<'a> {
         if project.is_none() {
             watched.extend(path.parent().map(|folder| folder.join(SETTLE_STATE)));
         }
-        let before = journal::watch(&watched);
+        let before = journal::watch(&watched)?;
         let handle = format!("m:{}", m.handle);
         let mut args = vec!["memory", "edit", &handle];
         if project.is_none() {
