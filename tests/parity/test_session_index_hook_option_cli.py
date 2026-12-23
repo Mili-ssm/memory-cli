@@ -9,7 +9,7 @@ compares exit code, stdout, stderr and every file of the data folder, the hook l
 A binary with no `mem-py` beside it (`lone`) runs every case that must be native: a deferral there fails. The inputs
 the binary reads another way than Python (`HANDED_OVER`) run against the binary with `mem-py` beside it, which must
 print Python's text and write Python's files, and against the lone one, which must refuse and leave the data folder
-as it was. Skipped when the Rust binary or the `mem-py` launcher is missing; Windows hands every call to Python.
+as it was. Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity import matching_store, memory_search_store, search_store
-from parity.write_cli_world import place_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher
 
 if TYPE_CHECKING:
     from parity.memory_search_store import Machine
@@ -38,7 +38,7 @@ NOW = 1_800_000_000.0
 Result = tuple[int, str, str, dict[str, bytes], dict[str, bytes]]
 MASKS = ((re.compile(rb'"t": "[^"]*"'), b'"t": "T"'), (re.compile(rb'"ms": \d+'), b'"ms": 0'))
 ON_POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="the binary hands every Windows hook call over"
+    os.name == "nt", reason="Windows reads the input as UTF-8, not as Python does"
 )
 
 
@@ -48,14 +48,14 @@ def commands(mem_binary, tmp_path_factory):
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, bin_dir / "mem")
+    shutil.copy2(mem_binary, bin_dir / MEM_NAME)
     place_launcher(bin_dir)
     lone_dir = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, lone_dir / "mem")
+    shutil.copy2(mem_binary, lone_dir / MEM_NAME)
     return {
         "python": [str(LAUNCHER)],
-        "rust": [str(bin_dir / "mem")],
-        "lone": [str(lone_dir / "mem")],
+        "rust": [str(bin_dir / MEM_NAME)],
+        "lone": [str(lone_dir / MEM_NAME)],
     }
 
 
@@ -149,6 +149,15 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
     return done.returncode, out, done.stderr.decode("utf-8", "replace"), files_of(where), before
 
 
+def path_without_mem() -> str:
+    names = ("mem.exe", "mem.cmd", "mem.bat") if os.name == "nt" else ("mem",)
+    return os.pathsep.join(
+        entry
+        for entry in os.environ["PATH"].split(os.pathsep)
+        if not any((Path(entry) / name).exists() for name in names)
+    )
+
+
 def payload(machine: Machine, **fields: Any) -> bytes:
     return json.dumps({"cwd": str(machine.project), "source": "startup", **fields}).encode()
 
@@ -184,7 +193,6 @@ def handed_over(commands, machine, tmp_path, stdin: bytes | None, *args: str, **
 # --- the native call ---------------------------------------------------------------------------------------------
 
 
-@ON_POSIX
 def test_a_hook_start_is_native_and_logged(commands, shared, tmp_path):
     out = native(commands, shared, tmp_path, payload(shared), "--hook")
     (entry,) = log_lines(out)
@@ -203,7 +211,6 @@ def test_a_hook_start_is_native_and_logged(commands, shared, tmp_path):
     assert entry["chars"] == len(out[1]) - 1  # the text, without the newline `print` adds
 
 
-@ON_POSIX
 def test_the_payload_cwd_locates_the_project(commands, shared, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -237,14 +244,12 @@ INPUTS = {
 }
 
 
-@ON_POSIX
 @pytest.mark.parametrize("name", INPUTS)
 def test_what_the_host_sends_on_standard_input(name, commands, shared, tmp_path):
     out = native(commands, shared, tmp_path, INPUTS[name], "--hook")
     assert len(log_lines(out)) == 1
 
 
-@ON_POSIX
 @pytest.mark.parametrize(
     ("args", "lists"),
     [
@@ -260,14 +265,12 @@ def test_the_options_combine_in_any_order(args, lists, commands, shared, tmp_pat
     assert ("\n  m:" in out[1]) == lists
 
 
-@ON_POSIX
 def test_a_cold_start_writes_the_due_count_and_the_log(commands, shared, tmp_path):
     out = native(commands, shared, tmp_path, payload(shared), "--hook", warm=False)
     assert {"projects.json", "due-counts.json", "hooks/log.jsonl"} <= out[3].keys()
     assert "due-counts.json" not in out[4]
 
 
-@ON_POSIX
 def test_a_sandboxed_hook_start_is_native_and_writes_what_python_writes(commands, shared, tmp_path):
     """`MEM_SANDBOX=1` narrows the scope and skips the registry write: the files compared include the registry."""
     sandboxed = native(
@@ -281,7 +284,6 @@ def test_a_sandboxed_hook_start_is_native_and_writes_what_python_writes(commands
     assert log_lines(sandboxed)[0]["hook"] == "session-index"
 
 
-@ON_POSIX
 def test_the_codex_host_is_logged_as_codex(commands, shared, tmp_path):
     path = os.pathsep.join([str(Path(commands["lone"][0]).parent), os.environ["PATH"]])
     out = native(
@@ -295,7 +297,6 @@ def test_the_codex_host_is_logged_as_codex(commands, shared, tmp_path):
     assert log_lines(out)[0]["host"] == "codex"
 
 
-@ON_POSIX
 def test_the_hook_log_appends_and_keeps_earlier_lines(commands, shared, tmp_path):
     earlier = b'{"t": "T", "hook": "x"}\n'
     out = native(
@@ -310,13 +311,11 @@ def test_the_hook_log_appends_and_keeps_earlier_lines(commands, shared, tmp_path
     assert len(log_lines(out)) == 2
 
 
-@ON_POSIX
 def test_a_log_folder_that_is_a_file_costs_the_hook_nothing(commands, shared, tmp_path):
     out = native(commands, shared, tmp_path, payload(shared), "--hook", data_files={"hooks": b"x"})
     assert out[3]["hooks"] == b"x"
 
 
-@ON_POSIX
 def test_the_plugin_root_record_is_kept_when_current(commands, shared, tmp_path):
     plugin = tmp_path / "plugin"
     (plugin / "hooks").mkdir(parents=True)
@@ -361,7 +360,6 @@ def test_input_that_is_not_utf8_is_read_as_python_reads_it(name, commands, share
     assert [line["source"] for line in log_lines(out)] == [source]
 
 
-@ON_POSIX
 @pytest.mark.parametrize("suffix", ["/", "/.", "//./"], ids=["trailing-slash", "dot", "doubled"])
 def test_a_folder_python_spells_another_way_is_the_same_project(suffix, commands, shared, tmp_path):
     stdin = json.dumps({"cwd": f"{shared.project}{suffix}", "source": "x"}).encode()
@@ -380,11 +378,10 @@ def test_an_input_python_reads_another_way_goes_to_python_with_its_bytes(
     assert len(log_lines(out)) == 1
 
 
-@ON_POSIX
-def test_a_missing_plugin_record_is_written_by_python(commands, shared, tmp_path):
+def test_a_missing_plugin_record_is_written_natively(commands, shared, tmp_path):
     plugin = tmp_path / "plugin"
     (plugin / "hooks").mkdir(parents=True)
-    out = handed_over(
+    out = native(
         commands,
         shared,
         tmp_path / "run",
@@ -395,29 +392,25 @@ def test_a_missing_plugin_record_is_written_by_python(commands, shared, tmp_path
     assert out[3]["plugin-root"] == str(plugin).encode()
 
 
-@ON_POSIX
-def test_the_codex_host_without_a_launcher_goes_to_python(commands, shared, tmp_path):
-    bare = os.pathsep.join(
-        p for p in os.environ["PATH"].split(os.pathsep) if not (Path(p) / "mem").exists()
-    )
-    out = handed_over(
-        commands,
+def test_the_codex_host_without_a_launcher_is_told_the_bare_name(commands, shared, tmp_path):
+    """The lone binary knows no plugin folder and no interpreter."""
+    env: dict[str, str | None] = {"MEM_HOST": "codex", "PATH": path_without_mem()}
+    code, out, err, _, _ = side(
+        commands["lone"],
         shared,
-        tmp_path,
-        payload(shared),
-        "--hook",
-        env={"MEM_HOST": "codex", "PATH": bare},
+        tmp_path / "run",
+        ["--hook"],
+        stdin=payload(shared),
+        env=env,
     )
-    assert "memory: mem is not installed as a command" in out[1]
+    assert (code, err) == (0, "")
+    assert "memory: mem is not installed as a command; run it as mem, or install" in out
 
 
-@ON_POSIX
 def test_the_codex_host_is_told_the_plugins_mem_natively(commands, shared, tmp_path):
     plugin = tmp_path / "plugin"
     (plugin / "hooks").mkdir(parents=True)
-    bare = os.pathsep.join(
-        p for p in os.environ["PATH"].split(os.pathsep) if not (Path(p) / "mem").exists()
-    )
+    bare = path_without_mem()
     out = native(
         commands,
         shared,
@@ -427,9 +420,4 @@ def test_the_codex_host_is_told_the_plugins_mem_natively(commands, shared, tmp_p
         env={"MEM_HOST": "codex", "PATH": bare},
         data_files={"plugin-root": str(plugin).encode()},
     )
-    assert f"run it as {plugin}/bin/mem, or install" in out[1]
-
-
-@pytest.mark.skipif(os.name != "nt", reason="Windows only: every hook call goes to Python")
-def test_windows_hands_the_hook_call_over(commands, shared, tmp_path):
-    handed_over(commands, shared, tmp_path, payload(shared), "--hook")
+    assert str(plugin / "bin" / "mem") in out[1]

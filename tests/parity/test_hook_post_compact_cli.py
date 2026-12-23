@@ -5,8 +5,7 @@ input on standard input, and compares exit code, stdout bytes, stderr and every 
 and duration blanked). Python runs the case; the lone binary (no `mem-py` beside it) must give the same answer by
 itself, so an unexpected hand-over fails. The cases the binary cannot match (a character class only Python knows, JSON
 only Python reads, a plan name with a NUL) are forwarded after standard input is read: with `mem-py` beside the
-binary they equal Python; alone they fail on the missing launcher and write nothing. On Windows only the test that
-names it runs: there every hook call goes to Python before standard input is read.
+binary they equal Python; alone they fail on the missing launcher and write nothing.
 """
 
 from __future__ import annotations
@@ -39,10 +38,7 @@ if TYPE_CHECKING:
     from parity.post_compact_world import Result
 
 pytestmark = pytest.mark.slow
-POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="the binary hands every Windows hook call to Python"
-)
-WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of every call is Windows-only")
+POSIX = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell removes the current folder")
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 
@@ -131,7 +127,6 @@ def native(commands, tmp_path: Path, data: object = None, **kw) -> Result:
     return expected
 
 
-@POSIX
 @pytest.mark.parametrize("case", NATIVE, ids=list(NATIVE))
 def test_post_compact_is_native_and_byte_equal(case, post_commands, tmp_path):
     data = NATIVE[case]
@@ -145,7 +140,6 @@ def test_post_compact_is_native_and_byte_equal(case, post_commands, tmp_path):
         assert out == b"" and b'"hook": "post-compact"' in files["data/hooks/log.jsonl"]
 
 
-@POSIX
 @pytest.mark.parametrize("case", ["complete-block", "missing-plan"])
 def test_a_sandboxed_session_runs_it_natively(case, post_commands, tmp_path):
     """The sandbox does not defer any more (it was a `DEFERRED` case): the log file the handler writes is compared too,
@@ -156,7 +150,6 @@ def test_a_sandboxed_session_runs_it_natively(case, post_commands, tmp_path):
         assert out.startswith(b"The handoff names a plan file that does not exist")
 
 
-@POSIX
 @pytest.mark.parametrize(
     "raw",
     [
@@ -175,34 +168,29 @@ def test_input_that_is_no_object_is_silent(raw, post_commands, tmp_path):
     assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
-@POSIX
 def test_a_bom_before_the_object_is_dropped(post_commands, tmp_path):
     raw = b"\xef\xbb\xbf" + json.dumps(summary("no block")).encode()
     _, out, _, files = native(post_commands, tmp_path, raw=raw)
     assert out.startswith(b"The summary has no handoff block") and "data/hooks/log.jsonl" in files
 
 
-@POSIX
 @pytest.mark.parametrize("host", [[], ["--host", "claude"], ["--host=codex"]])
 def test_either_host_runs_it(host, post_commands, tmp_path):
     out = native(post_commands, tmp_path, summary("x"), args=("post-compact", *host))[1]
     assert out.startswith(b"The summary has no handoff block")
 
 
-@POSIX
 @pytest.mark.parametrize("value", ["", "1", "2", " 2", "+2", "02", "0_2", "2\t"])
 def test_a_protocol_python_serves_runs_native(value, post_commands, tmp_path):
     native(post_commands, tmp_path, summary("x"), env={"MEM_REQUIRE_PROTOCOL": value})
 
 
-@POSIX
 def test_the_hook_log_falls_back_to_the_home_state_folder(post_commands, tmp_path):
     env: dict[str, str | None] = {"MEM_DATA": None}
     files = native(post_commands, tmp_path, summary("x"), env=env)[3]
     assert any(name.endswith("agent-memory/hooks/log.jsonl") for name in files)
 
 
-@POSIX
 def test_a_data_folder_that_cannot_be_written_changes_nothing(post_commands, tmp_path):
     def blocked(root: Path, command: list[str]) -> Result:
         project(root)
@@ -225,7 +213,6 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(post_commands, tmp
     )
 
 
-@POSIX
 def test_a_lone_surrogate_payload_is_python_s_with_nothing_written(post_commands, tmp_path):
     expected = side(post_commands["python"], tmp_path / "python", LONE_SURROGATE)
     assert side(post_commands["rust"], tmp_path / "rust", LONE_SURROGATE) == expected
@@ -258,7 +245,6 @@ def test_a_gone_current_folder_and_no_project_in_the_payload_is_a_hook_line_and_
     assert lone[3] == python[3] == untouched(tmp_path / "fresh")
 
 
-@POSIX
 @pytest.mark.parametrize("case", BAD_HOST, ids=list(BAD_HOST))
 def test_a_bad_host_is_refused_natively_before_stdin_with_nothing_written(
     case, post_commands, tmp_path
@@ -276,7 +262,6 @@ def test_a_bad_host_is_refused_natively_before_stdin_with_nothing_written(
     assert expected[3] == untouched(tmp_path / "fresh")
 
 
-@POSIX
 @pytest.mark.parametrize("case", PREFLIGHT, ids=list(PREFLIGHT))
 def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_read(
     case, post_commands, tmp_path
@@ -288,13 +273,3 @@ def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_re
     held = side(post_commands["lone"], tmp_path / "held", data, hold=True, **kw)
     assert held[:3] == expected[:3]
     assert not any(name.endswith("log.jsonl") for name in expected[3])
-
-
-@WINDOWS
-def test_every_call_goes_to_python_before_stdin_is_read_and_writes_nothing(post_commands, tmp_path):
-    data = summary(block("exists.md"))
-    expected = side(post_commands["python"], tmp_path / "python", data)
-    assert side(post_commands["rust"], tmp_path / "rust", data) == expected
-    code, out, err, files = side(post_commands["lone"], tmp_path / "lone", data, hold=True)
-    assert code != 0 and out == b"" and "mem-py" in err
-    assert files == untouched(tmp_path / "fresh")

@@ -5,7 +5,7 @@
 //! that is set and not empty wins. After this step the handlers run as for Claude, except where Python branches on
 //! the host. Also here: the line the session text gets where Codex has no `mem` command (`commands/hooks.py`).
 
-use super::session_env::prints_as_written;
+use super::paths;
 use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::platform::{WINDOWS, executables};
@@ -39,7 +39,8 @@ pub(super) fn option(env: &Env, name: &str) -> Option<String> {
     }
     let line = config::config_line(env, name);
     let value = line.as_deref().map_or("", py::strip);
-    (!value.is_empty()).then(|| value.to_owned())
+    // a NUL fits no environment variable: the option counts as unset
+    (!value.is_empty() && !value.contains('\0')).then(|| value.to_owned())
 }
 
 /// `env` with the options the config files add.
@@ -53,45 +54,44 @@ fn options(env: &Env) -> Env {
     out
 }
 
-/// `apply_host_options("codex")`: [`options`] with the host marked for the engine and the children. `None` when a
-/// file's value holds a NUL, which no environment takes: Python raises there and answers it.
-pub(super) fn applied(env: &Env) -> Option<Env> {
+/// `apply_host_options("codex")`: [`options`] with the host marked for the engine and the children.
+pub(super) fn applied(env: &Env) -> Env {
     let mut out = options(env);
     out.set("MEM_HOST", "codex");
-    let nul = out.vars().values().any(|value| value.contains('\0'));
-    (!nul).then_some(out)
+    out
 }
 
 /// What follows the session text when `MEM_HOST` is `codex` and no `mem` command resolves on `PATH`: how to run it
 /// by its absolute path (`shell_mem`: the plugin's `bin/mem`, else the `mem` beside the interpreter, else the bare
-/// name). Empty otherwise; `None` when this port cannot tell the path.
-pub(in crate::hooks) fn mem_note(env: &Env) -> Option<String> {
+/// name). Empty otherwise.
+pub(in crate::hooks) fn mem_note(env: &Env) -> String {
     let path = env.get_exact("PATH").unwrap_or_default();
     if env.get_exact("MEM_HOST") != Some("codex")
         || executables::resolve("mem", Some(path), true).is_some()
     {
-        return Some(String::new());
+        return String::new();
     }
-    if WINDOWS {
-        return None;
-    }
-    let command = if let Some(root) = config::plugin_root(env) {
-        if !prints_as_written(&root) {
-            return None;
-        }
-        root.join("bin").join("mem").to_str()?.to_owned()
-    } else {
-        let beside = installation::interpreter(env)?.parent()?.join("mem");
-        if beside.is_file() {
-            beside.to_str()?.to_owned()
-        } else {
-            "mem".to_owned()
-        }
-    };
-    Some(format!(
+    let command = config::plugin_root(env).map_or_else(
+        || beside_interpreter(env).unwrap_or_else(|| "mem".to_owned()),
+        |root| paths::spelled(&root.join("bin").join("mem")),
+    );
+    format!(
         "\nmemory: mem is not installed as a command; run it as {}, or install the CLI once: uv tool install memory-cli",
         py::shlex_quote(&command)
-    ))
+    )
+}
+
+/// The `mem` next to the interpreter of this installation (on Windows also in its `Scripts`).
+fn beside_interpreter(env: &Env) -> Option<String> {
+    let python = installation::interpreter(env)?;
+    let folder = python.parent()?;
+    let found = if WINDOWS {
+        executables::find_in(folder, "mem", false)
+            .or_else(|| executables::find_in(&folder.join("Scripts"), "mem", false))
+    } else {
+        Some(folder.join("mem")).filter(|file| file.is_file())
+    };
+    found.map(|file| paths::spelled(&file))
 }
 
 #[cfg(all(test, unix))]
@@ -138,14 +138,15 @@ mod tests {
             assert_eq!(out.get_exact(&variable), value, "{name}");
         }
         assert_eq!(out.get_exact("MEM_HOST"), None);
-        let marked = applied(&env).expect("no NUL");
+        let marked = applied(&env);
         assert_eq!(marked.get_exact("MEM_HOST"), Some("codex"));
     }
 
     #[test]
-    fn a_value_no_environment_takes_is_pythons() {
+    fn a_value_no_environment_takes_is_unset() {
         let (_dir, base) = machine(&[("memories", b"a\0b\n")]);
-        assert!(applied(&Env::from_pairs([("XDG_CONFIG_HOME", base.as_str())])).is_none());
+        let out = applied(&Env::from_pairs([("XDG_CONFIG_HOME", base.as_str())]));
+        assert_eq!(out.get_exact("CLAUDE_PLUGIN_OPTION_MEMORIES"), None);
     }
 
     #[test]
@@ -155,9 +156,9 @@ mod tests {
         std::fs::create_dir_all(plugin.join("hooks")).expect("hooks folder");
         let plugin = plugin.to_str().expect("utf-8");
         let mut env = Env::from_pairs([("PATH", ""), ("MEM_PLUGIN_ROOT", plugin)]);
-        assert_eq!(mem_note(&env).as_deref(), Some(""));
+        assert_eq!(mem_note(&env), "");
         env.set("MEM_HOST", "codex");
-        let note = mem_note(&env).expect("a plugin folder");
+        let note = mem_note(&env);
         assert!(
             note.contains(&format!("run it as '{plugin}/bin/mem', or install")),
             "{note}"

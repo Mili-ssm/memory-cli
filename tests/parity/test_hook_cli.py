@@ -406,37 +406,21 @@ def _slow_run(command: list[str], root: Path, files: Files) -> Result:
     return child.returncode, out, err.decode("utf-8", "replace"), snapshot(root)
 
 
-# --- what goes to Python ------------------------------------------------------------------------------------------
+# --- the other events and what goes to Python ---------------------------------------------------------------------
 
 # `session-start-sync`, `pre-compact`, `session-end` (the `--tail` too) and `session-index` are compared with Python in
 # `test_hook_start_cli.py` and `test_hook_session_index_cli.py`, on both hosts.
-# `post-compact` is native on both hosts: `test_hook_post_compact_cli.py`.
-DEFERRED = {
-    "session-env": ["session-env"],
-}
+# `post-compact` is native on both hosts: `test_hook_post_compact_cli.py`; `session-env`: `test_hook_session_env_cli.py`.
 CODEX_NATIVE = {
     "session-start-sync-codex": ["session-start-sync", "--host", "codex"],
     "pre-compact-codex": ["pre-compact", "--host", "codex"],
+    "subagent-start-codex": ["subagent-start", "--host", "codex"],
 }
-if os.name != "nt":  # Windows hands every `subagent-start` to Python
-    CODEX_NATIVE["subagent-start-codex"] = ["subagent-start", "--host", "codex"]
 
 
 @pytest.mark.parametrize("case", CODEX_NATIVE, ids=list(CODEX_NATIVE))
 def test_a_codex_call_with_nothing_to_start_is_native(case, commands, tmp_path):
     native(commands, tmp_path, CODEX_NATIVE[case], stdin=b"{}")
-
-
-@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
-def test_a_call_that_is_not_native_goes_whole_to_python(case, commands, tmp_path):
-    expected = compare(
-        commands, tmp_path / "py", DEFERRED[case], names=("python", "rust"), stdin=b"{}"
-    )
-    assert expected[0] == 0  # a hook never exits non-zero
-    lone = side(commands["lone"], tmp_path / "lone", DEFERRED[case], stdin=b"{}")
-    assert lone[0] != 0
-    assert "mem-py" in lone[2]
-    assert lone[1] == b""
 
 
 # `dispatch.run`'s two usage refusals: `memory: hook: <text>` on stderr and exit 0, decided before any stdin is read

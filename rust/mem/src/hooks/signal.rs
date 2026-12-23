@@ -274,8 +274,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(0);
     }
     let current = std::env::current_dir().unwrap_or_default();
-    let cwd = payload::folder_named(named, &current)
-        .or_unported("a hook folder Python spells differently")?;
+    let cwd = payload::folder_named(named, &current);
     let (strong, possible) = signal::related(
         &Request {
             cwd: &cwd,

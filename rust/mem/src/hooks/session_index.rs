@@ -7,24 +7,22 @@
 //! The project's entry in the registry and the day's due-count cache (when it is missing or stale) are written here,
 //! after every line is gathered, as Python writes them first and prints after.
 //!
-//! With `--hook` the hook's JSON is read from standard input to its end (as `compact_log` reads it; its `cwd` locates the
-//! project) and the hook log line is appended after the registry and the due-count cache. Handed over before standard
-//! input is read: a non-text environment, Windows, a current folder that is gone, a terminal on standard input. After
-//! the read, with the bytes forwarded to `mem-py` as a child and before anything is written: bytes Python decodes
-//! another way, JSON only Python reads, a `cwd` Python's `Path` spells another way, and a plugin-root record that
-//! Python would write (`record::is_current`).
+//! With `--hook` the hook's JSON is read from standard input to its end (as `compact_log` reads it; its `cwd` locates
+//! the project), then the plugin-root record and the hook log line follow the registry and the due-count cache. On
+//! Windows the input is UTF-8 whatever the console code page. A terminal on standard input goes to Python. After the
+//! read, with the bytes forwarded to `mem-py` as a child and before anything is written: bytes Python decodes another
+//! way (not on Windows) and JSON only Python reads.
 //!
-//! Left to Python, by design: `MEM_HOST=codex` with no `mem` launcher on PATH where the absolute command Python names
-//! cannot be told (`hook/codex.rs`), a parse error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for, which names its own reason in the
-//! hand-over (Python would print what the port does not reproduce, or rewrite a due-count cache holding floats or
-//! numbers serde cannot read). Every line is gathered before any is written, so a call that
-//! turns out to need Python has printed nothing.
+//! Left to Python, by design: a parse error, an abbreviated option, a `--list` that is not a plain integer, and
+//! whatever `mem-core` returns `Unsupported` for, which names its own reason in the hand-over (Python would print what
+//! the port does not reproduce, or rewrite a due-count cache holding floats or numbers serde cannot read). Every line
+//! is gathered before any is written, so a call that turns out to need Python has printed nothing.
 //!
 //! `--help` comes from clap.
 
 use super::hook::codex;
+use super::hook::payload;
 use super::hook::session_index::{log, record};
-use super::hook::{payload, post_compact};
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin::{self, Held};
@@ -32,6 +30,7 @@ use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
 use mem_core::memories::{Deferral, Kind};
+use mem_core::platform::WINDOWS;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::session::{Index, Started, session_start};
 use serde_json::{Map, Value};
@@ -118,11 +117,13 @@ struct Payload {
 /// The hook's JSON object from standard input, read as `_hook_input` reads it (nothing for what it takes as `{}`).
 /// Whatever this port cannot read as Python does goes to `mem-py` with the bytes read, before anything is written.
 fn hook_payload(env: &Env) -> Result<Payload, Deferral> {
-    if !cli::environment_is_text() || post_compact::needs_python_here() {
-        return cli::unported("an environment or platform this port does not read"); // before standard input is read
-    }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    let Some(text) = stdin::python_text(bytes, env) else {
+    // Windows Python reads the pipe in the console code page, which only mangles the UTF-8 the hosts send
+    let text = if WINDOWS {
+        String::from_utf8_lossy(bytes).into_owned()
+    } else if let Some(text) = stdin::python_text(bytes, env) {
+        text
+    } else {
         return not_utf8_payload(bytes, env);
     };
     if bytes.starts_with(BOM) {
@@ -193,8 +194,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     } else {
         Payload::default()
     };
-    let cwd = payload::project_folder(input.map.as_ref(), &current)
-        .or_unported("a project folder Python spells another way")?;
+    let cwd = payload::project_folder(input.map.as_ref(), &current);
     let began = Instant::now();
     let Started {
         mut text,
@@ -209,13 +209,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         writes_registry: true,
     })
     .map_err(|why| Deferral::new(Kind::Unported, why.0))?;
-    if hook && !record::is_current(&env) {
-        return cli::unported("the plugin-root record is due a write"); // Python writes it: before any write here
-    }
-    text.push_str(
-        &codex::mem_note(&env)
-            .or_unported("the Codex host's `mem` command this port cannot name")?,
-    );
+    text.push_str(&codex::mem_note(&env));
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
         let _ = register::write(&planned);
@@ -224,6 +218,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         cache.write();
     }
     if hook {
+        record::write(&env);
         log::append(
             &env,
             &log::Entry {

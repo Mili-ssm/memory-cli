@@ -1,7 +1,7 @@
 //! The hook's input as `hooks/input.py` reads it: the decoded text, the JSON object in it and the folder it names.
 
 pub(super) use super::input::decode;
-use mem_core::platform::WINDOWS;
+use super::paths;
 use mem_core::py::json::{OnlyPython, has_lone_surrogate, parse_wide};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -29,12 +29,12 @@ pub(in crate::hooks) fn source(payload: Option<&Map<String, Value>>) -> Option<&
     payload?.get("source")?.as_str()
 }
 
-/// `cwd_of`: the payload's `cwd` when it is an existing folder (spelled as Python's `Path` does), else the current
-/// folder. `None` for a relative folder, or a path this port cannot spell: Python answers then.
+/// `cwd_of`: the payload's `cwd` when it is an existing local folder (spelled as Python's `Path` does), else the
+/// current folder.
 pub(in crate::hooks) fn project_folder(
     payload: Option<&Map<String, Value>>,
     current: &Path,
-) -> Option<PathBuf> {
+) -> PathBuf {
     let named = payload
         .and_then(|map| map.get("cwd"))
         .and_then(Value::as_str);
@@ -60,49 +60,25 @@ pub(in crate::hooks) fn folder_is_gone(text: &str) -> bool {
 
 /// [`folder_is_gone`] for the `cwd` text already taken from the payload.
 pub(in crate::hooks) fn named_folder_is_gone(named: Option<&str>) -> bool {
-    std::env::current_dir().is_err()
-        && !named.is_some_and(|value| !value.is_empty() && Path::new(value).is_dir())
+    std::env::current_dir().is_err() && existing(named).is_none()
 }
 
-/// [`project_folder`] for the `cwd` text already taken from the payload.
-pub(in crate::hooks) fn folder_named(named: Option<&str>, current: &Path) -> Option<PathBuf> {
-    let named = named
-        .filter(|value| !value.is_empty())
-        .map(Path::new)
-        .filter(|folder| folder.is_dir());
-    match named {
-        None => Some(current.to_owned()),
-        Some(folder) => folder
-            .is_absolute()
-            .then(|| pathlib_spelling(folder.to_str()?))
-            .flatten(),
-    }
+/// The `cwd` text when it names an existing folder; a UNC or device path is never touched.
+fn existing(named: Option<&str>) -> Option<&str> {
+    named.filter(|value| !value.is_empty() && !paths::is_remote(value) && Path::new(value).is_dir())
 }
 
-/// `str(Path(text))` of an absolute POSIX path: empty and `.` components and a trailing slash dropped, and a root of
-/// exactly two slashes kept (`None` on Windows, whose separators and drive rules this port does not model).
-fn pathlib_spelling(text: &str) -> Option<PathBuf> {
-    if WINDOWS {
-        return None;
-    }
-    let root = if text.starts_with("//") && !text.starts_with("///") {
-        "//"
-    } else {
-        "/"
-    };
-    let parts: Vec<&str> = text
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect();
-    Some(PathBuf::from(format!("{root}{}", parts.join("/"))))
+/// [`project_folder`] for the `cwd` text already taken from the payload. A relative folder is read from `current`.
+pub(in crate::hooks) fn folder_named(named: Option<&str>, current: &Path) -> PathBuf {
+    existing(named).map_or_else(
+        || current.to_owned(),
+        |folder| current.join(paths::spelled(Path::new(folder))),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, object, source};
-    #[cfg(unix)]
-    use super::{pathlib_spelling, project_folder};
-    #[cfg(unix)]
+    use super::{decode, object, project_folder, source};
     use std::path::Path;
 
     #[test]
@@ -133,44 +109,25 @@ mod tests {
         assert_eq!(source(None), None);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn the_folder_is_the_payload_one_only_when_it_exists_and_python_spells_it_alike() {
+    fn the_folder_is_the_payload_one_only_when_it_exists() {
         let here = tempfile::tempdir().expect("temp dir");
-        let current = Path::new("/current");
+        let current = here.path().join("current");
         let with = |cwd: &str| {
             let json = serde_json::json!({ "cwd": cwd }).to_string();
-            project_folder(object(&json).expect("json").as_ref(), current)
+            project_folder(object(&json).expect("json").as_ref(), &current)
         };
         let folder = here.path().to_str().expect("utf-8");
-        assert_eq!(with(folder).as_deref(), Some(here.path()));
-        assert_eq!(with("/no/such/folder").as_deref(), Some(current));
-        assert_eq!(with("").as_deref(), Some(current));
-        assert_eq!(with(&format!("{folder}/")).as_deref(), Some(here.path()));
-        assert_eq!(with(&format!("{folder}/.")).as_deref(), Some(here.path()));
-        assert_eq!(with(&format!("{folder}//./")).as_deref(), Some(here.path()));
-        assert_eq!(project_folder(None, current).as_deref(), Some(current));
-    }
-
-    /// Expected values are `str(PurePosixPath(text))` of Python 3.12.
-    #[cfg(unix)]
-    #[test]
-    fn the_spelling_is_pathlibs_for_roots_and_dot_dot() {
-        for (text, spelled) in [
-            ("//a", "//a"),
-            ("//", "//"),
-            ("///a", "/a"),
-            ("////a/b", "/a/b"),
-            ("//a/./b/", "//a/b"),
-            ("/a//b/.", "/a/b"),
-            ("/a/../b", "/a/../b"),
-            ("/..", "/.."),
+        assert_eq!(with(folder), here.path());
+        assert_eq!(with("/no/such/folder"), current);
+        assert_eq!(with(""), current);
+        for spelled in [
+            format!("{folder}/"),
+            format!("{folder}/."),
+            format!("{folder}//./"),
         ] {
-            assert_eq!(
-                pathlib_spelling(text).as_deref(),
-                Some(Path::new(spelled)),
-                "{text}"
-            );
+            assert_eq!(with(&spelled), here.path(), "{spelled}");
         }
+        assert_eq!(project_folder(None, Path::new("x")), Path::new("x"));
     }
 }

@@ -250,6 +250,11 @@ fn accepts(root: &Path, candidate: &str, token: &str) -> bool {
     if candidate.contains('\0') {
         return true;
     }
+    // on Windows a UNC or device name is outside the project, and looking at it would reach the network
+    let slashed = candidate.replace('/', "\\");
+    if cfg!(windows) && (slashed.starts_with("\\\\") || slashed.starts_with("\\??\\")) {
+        return candidate == token;
+    }
     let target = resolve(&root.join(candidate)); // an absolute candidate replaces the root
     if target != root && !target.starts_with(root) {
         return candidate == token;
@@ -258,7 +263,6 @@ fn accepts(root: &Path, candidate: &str, token: &str) -> bool {
 }
 
 /// `mismatches`: the lines to print for the fields found; the plan file is looked for from the project root of `cwd`.
-/// Reads the file system on Unix paths only (the caller hands a Windows call to Python).
 #[must_use]
 pub fn mismatches(found: &Found, cwd: &Path) -> Vec<String> {
     if found.is_empty() {
