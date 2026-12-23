@@ -27,8 +27,8 @@ use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{
-    CurateAttach, CurateCall, CurateOnly, Outcome, apply_safe, curate, curate_done,
-    memory_files, parse_actions,
+    CurateAttach, CurateCall, CurateOnly, Outcome, apply_safe, curate, curate_done, memory_files,
+    parse_actions,
 };
 use mem_core::notes::{
     AttachRequest, BadLog, Stamps, attach_note, check, curate_notes, discover_notes,

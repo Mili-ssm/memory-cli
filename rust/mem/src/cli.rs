@@ -28,8 +28,8 @@ pub(crate) use canonical::canonical;
 pub(crate) use unparsed::unparsed;
 pub(crate) use usage::{answer as usage_answer, error as usage_error, refusal as usage_refusal};
 
-use clap::{ArgMatches, Command, error::ErrorKind};
 use crate::stdin;
+use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{Deferral, Kind, Outcome};
@@ -353,7 +353,11 @@ pub(crate) fn refuse_unreadable(env: &Env, more: &[&str]) -> Option<i32> {
         .iter()
         .chain(more)
         .find(|name| env.is_unreadable(name))
-        .map(|name| refuse(&format!("the environment variable {name} is not UTF-8 text.")))
+        .map(|name| {
+            refuse(&format!(
+                "the environment variable {name} is not UTF-8 text."
+            ))
+        })
 }
 
 const STORE_NOT_TEXT: &str = "a store path that is not text";
@@ -362,7 +366,9 @@ const STORE_NOT_TEXT: &str = "a store path that is not text";
 /// input that is not UTF-8. Nothing was written: both are read before the first write.
 pub(crate) fn refused_input(why: &Deferral, env: &Env) -> Option<i32> {
     if why.why == STORE_NOT_TEXT && env.is_unreadable("MEM_STORE") {
-        return Some(refuse("the environment variable MEM_STORE is not UTF-8 text."));
+        return Some(refuse(
+            "the environment variable MEM_STORE is not UTF-8 text.",
+        ));
     }
     stdin::refused_body().then(|| refuse("standard input is not UTF-8 text."))
 }
