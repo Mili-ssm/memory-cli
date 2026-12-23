@@ -202,8 +202,12 @@ CODEX = {
 }
 
 
+# Windows file names hold no `"` and no `\\`
+QUOTED = "a quoted café" if os.name == "nt" else 'a "quoted" \\ café'
+
+
 @pytest.mark.parametrize("case", CODEX, ids=list(CODEX))
-@pytest.mark.parametrize("folder", ["plugin", 'a "quoted" \\ café', None])
+@pytest.mark.parametrize("folder", ["plugin", QUOTED, None], ids=["plugin", "quoted", "none"])
 def test_codex_without_a_mem_command_names_the_plugin_launcher(case, folder, commands, tmp_path):
     """Nothing on `PATH`: the plugin's `bin/mem`, through a link as Python resolves it; silent with no plugin folder."""
     env = dict(CODEX[case].get("env", {}))

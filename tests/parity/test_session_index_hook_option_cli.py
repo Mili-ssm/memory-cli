@@ -208,7 +208,8 @@ def test_a_hook_start_is_native_and_logged(commands, shared, tmp_path):
         "rules_chars",
     ]
     assert (entry["hook"], entry["host"], entry["source"]) == ("session-index", "claude", "startup")
-    assert entry["chars"] == len(out[1]) - 1  # the text, without the newline `print` adds
+    text = out[1].replace("\r\n", "\n")
+    assert entry["chars"] == len(text) - 1  # the text, without the newline `print` adds
 
 
 def test_the_payload_cwd_locates_the_project(commands, shared, tmp_path):

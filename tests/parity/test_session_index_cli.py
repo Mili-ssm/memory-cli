@@ -874,7 +874,7 @@ def told_the_bare_command(lone_commands, machine, tmp_path, path: str) -> None:
 
 
 def test_the_codex_text_with_no_mem_on_path_says_how_to_run_it(lone_commands, shared, tmp_path):
-    told_the_bare_command(lone_commands, shared, tmp_path, path_without_mem())
+    told_the_bare_command(lone_commands, shared, tmp_path / "case", path_without_mem())
 
 
 def test_a_clock_pin_that_is_not_a_day_is_refused_natively(lone_commands, shared, tmp_path):

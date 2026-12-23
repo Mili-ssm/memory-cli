@@ -245,10 +245,10 @@ fn project_root(cwd: &Path) -> PathBuf {
 
 /// `_accepts`: whether this candidate ends the search with no mismatch to report.
 fn accepts(root: &Path, candidate: &str, token: &str) -> bool {
-    // a NUL makes `os.path.realpath` raise `ValueError`, which Python 3.12 reads as "accepted" (3.14 and later read it
-    // as a missing file); no name with a NUL can exist, so the plan is not reported either way
+    // no name with a NUL can exist. On POSIX it makes `os.path.realpath` raise `ValueError`, which Python 3.12 reads as
+    // "accepted" (3.14 and later read it as a missing file); on Windows Python reads it as a missing file
     if candidate.contains('\0') {
-        return true;
+        return !cfg!(windows);
     }
     // on Windows a UNC or device name is outside the project, and looking at it would reach the network
     let slashed = candidate.replace('/', "\\");

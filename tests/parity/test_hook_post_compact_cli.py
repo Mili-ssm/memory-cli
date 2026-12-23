@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sysconfig
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -86,13 +87,15 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
         script = '/bin/mkdir "$0/home/gone" && cd "$0/home/gone" && /bin/rmdir ../gone && exec "$@"'
         full = ["/bin/sh", "-c", script, str(root), *full]
     if hold:
+        # a refusal can outgrow a pipe's buffer (4 KiB on Windows) while nobody reads it: stderr goes to a file
+        said = tempfile.TemporaryFile()  # ruff: ignore[open-file-with-context-handler]
         child = subprocess.Popen(
             full,
             env=environment(root, env or {}),
             cwd=root / "home",
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=said,
         )
         try:
             child.wait(timeout=HELD_LIMIT)
@@ -101,11 +104,13 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
             child.wait()
             pytest.fail("the call waited for standard input")
         finally:
-            assert child.stdin and child.stdout and child.stderr
+            assert child.stdin and child.stdout
             child.stdin.close()
-        out, err = child.stdout.read(), child.stderr.read()
-        for pipe in (child.stdout, child.stderr):
-            pipe.close()
+        out = child.stdout.read()
+        child.stdout.close()
+        with said:
+            said.seek(0)
+            err = said.read()
         return child.returncode, out, err.decode("utf-8", "replace"), snapshot(root)
     done = subprocess.run(
         full,
