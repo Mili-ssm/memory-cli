@@ -149,18 +149,22 @@ fn date_or<'a>(date: Option<&'a String>, default: &'a str) -> &'a str {
 /// [`Unsupported`] for a write time outside the years 1 to 9999: Python's `date.fromtimestamp` raises there (or
 /// fails with an `OSError` it catches, at the far end), and the folder's count is dropped.
 fn written_day(memory: &Memory) -> Result<Option<i64>, Unsupported> {
-    const OUT_OF_RANGE: Unsupported =
-        Unsupported::fixed("a file write time outside the years 1 to 9999");
     let Some(path) = memory.path.as_ref() else {
         return Ok(None);
     };
     let Some(modified) = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()) else {
         return Ok(None);
     };
-    let moment = Timestamp::try_from(modified).map_err(|_| OUT_OF_RANGE)?;
+    let out_of_range = || {
+        Unsupported::new(format!(
+            "{}: its write time is outside the years 1 to 9999; touch the file",
+            path.display()
+        ))
+    };
+    let moment = Timestamp::try_from(modified).map_err(|_| out_of_range())?;
     let day = TimeZone::system().to_datetime(moment).date();
     if day.year() < 1 {
-        return Err(OUT_OF_RANGE);
+        return Err(out_of_range());
     }
     Ok(epoch_days(&day.to_string()))
 }
@@ -310,7 +314,7 @@ pub fn decisions<'a>(
 ) -> Result<Decisions<'a>, Unsupported> {
     if !arithmetic_holds(today) {
         return Err(Unsupported::new(
-            "a day Python's date arithmetic overflows on",
+            format!("the day {today} is too close to the years 1 or 9999 to count from"),
         ));
     }
     let Options {

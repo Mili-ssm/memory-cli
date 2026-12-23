@@ -8,7 +8,9 @@ use super::Call;
 use crate::files::{is_dir, resolve};
 use crate::memories::curation::Passes;
 use crate::memories::search::Folders;
-use crate::memories::{Outcome, Scope, defer_unported, load_memories};
+use crate::memories::command::refuse_unreachable;
+use crate::memories::search::unresolved;
+use crate::memories::{Outcome, Scope, load_memories};
 use jiff::tz::TimeZone;
 use std::path::PathBuf;
 
@@ -25,7 +27,8 @@ pub struct MemoryFiles {
 fn local_midnight(day: &str, zone: &TimeZone) -> Option<f64> {
     let date: jiff::civil::Date = day.parse().ok()?;
     let start = date.at(0, 0, 0, 0);
-    let zoned = zone.to_ambiguous_zoned(start).unambiguous().ok()?;
+    // as Python's `fold=0`: the earlier of two, and past a gap
+    let zoned = zone.to_ambiguous_zoned(start).compatible().ok()?;
     #[allow(
         clippy::cast_precision_loss,
         reason = "the seconds of any date fit a double exactly"
@@ -46,34 +49,28 @@ fn day_after(day: &str) -> Option<String> {
 /// An [`Outcome`] deferral for a location, state file or local time only Python resolves.
 pub fn memory_files(call: &Call<'_>, zone: &TimeZone) -> Result<MemoryFiles, Outcome> {
     // Python resolves the global folder only: a project that cannot be reached is not looked at
-    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
-    let Ok(global) = folders.memories_root(call.store) else {
-        return defer_unported("a global folder Python resolves differently");
-    };
+    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
+    let global = folders
+        .memories_root(call.store)
+        .map_err(|why| unresolved(&why))?;
     let Some(folder) = global.filter(|folder| is_dir(folder)) else {
         return Ok(MemoryFiles {
             paths: Vec::new(),
             after_pass: None,
         });
     };
-    let Ok(passes) = Passes::read(call.env) else {
-        return defer_unported("a state file only Python's json reads");
-    };
+    let passes = Passes::read(call.env).unwrap_or_default();
     let Some(key) = resolve(&folder).to_str().map(str::to_owned) else {
-        return defer_unported("a folder path that is not UTF-8");
+        return Err(refuse_unreachable(&format!(
+            "the global memory folder {} is not UTF-8: rename it",
+            folder.display()
+        )));
     };
-    let after_pass = match passes.get(&key) {
-        Some(last) => {
-            let next = day_after(last).and_then(|next| local_midnight(&next, zone));
-            match next {
-                Some(at) => Some(at),
-                None => return defer_unported("a pass day whose local midnight Python picks"),
-            }
-        }
-        None => None,
-    };
+    // no midnight follows the last day there is: the pass counts as none
+    let after_pass = passes
+        .get(&key)
+        .and_then(day_after)
+        .and_then(|next| local_midnight(&next, zone));
     let paths = load_memories(&folder, Scope::Global)
         .into_iter()
         .filter(|m| m.error.is_none() && m.is_live(call.today) && m.origin.is_none())

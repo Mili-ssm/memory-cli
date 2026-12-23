@@ -11,6 +11,7 @@
 //! (`marked_tracked`) only changes how a hit prints, so it is not read here.
 
 mod folders;
+pub(in crate::memories) use folders::unresolved;
 mod hits;
 mod lifetimes;
 mod line;
