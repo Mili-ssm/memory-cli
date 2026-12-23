@@ -592,7 +592,7 @@ def test_a_write_that_fails_midway_puts_every_file_back(lone, machine, tmp_path)
         before = snapshot(work)
         [(code, out, err)] = execute(lone, machine, work, [Call(unify("alpha-note", "beta-note"))])
         assert (code, out) == (1, "")
-        assert "linking.md" in err and err.endswith("; nothing was written\n"), err
+        assert "docs" in err and err.endswith("; nothing was written\n"), err
         assert snapshot(work) == before
     finally:
         folder.chmod(stat.S_IRWXU)
