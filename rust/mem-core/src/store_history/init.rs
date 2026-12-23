@@ -10,6 +10,7 @@ use super::commit::{LOCAL_DIRS, Report, Request, commit_if_changed};
 use super::git_run::{self, GitError, Runner};
 use crate::files::io_error;
 use crate::platform::safe_io;
+use crate::platform::store_write::{CURATION_LOG, SETTLE_STATE};
 use crate::py::splitlines;
 use std::path::Path;
 use std::time::Duration;
@@ -21,9 +22,9 @@ const IGNORED_FILES: [&str; 7] = [
     "research/*/data/",
     ".*.tmp",
     ".merge_file_*",
-    ".curation-log",
+    CURATION_LOG,
     ".settle-log",
-    ".settle-state.json",
+    SETTLE_STATE,
     ".settle-lock",
 ];
 

@@ -506,6 +506,24 @@ def test_a_read_only_target_refuses_before_any_write(setup, message, lone, machi
                 folder.chmod(folder.stat().st_mode | 0o700)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no read-only folders")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes everywhere")
+@pytest.mark.usefixtures("unlocked_on_reset")
+def test_a_write_that_fails_midway_puts_every_file_back(lone, machine, tmp_path):
+    """The folder of a late linking file refuses the write, after earlier files were rewritten."""
+    work = reset(machine, tmp_path / "m")
+    folder = store_of(work) / "research" / "2026-12-cache-study"
+    try:
+        folder.chmod(stat.S_IREAD | stat.S_IEXEC)
+        before = snapshot(work)
+        [(code, out, err)] = execute(lone, machine, work, [Call(rename())])
+        assert (code, out) == (1, "")
+        assert "research" in err and err.endswith("; nothing was written\n"), err
+        assert snapshot(work) == before
+    finally:
+        folder.chmod(stat.S_IRWXU)
+
+
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 

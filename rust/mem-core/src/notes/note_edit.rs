@@ -3,26 +3,29 @@
 //! log.
 //!
 //! The decisions come first. The write follows Python's order (the undo entry, the note, the index, the entries of
-//! the listings the index changed); a failure puts the note, the listings and the log back as they were and hands
-//! the call to Python, which words the error.
+//! the listings the index changed); a failure puts the note, the listings and the log back as they were.
 
 use super::Note;
-use super::discover::{note_files, read_note};
+use super::Stop;
+use super::discover::{note_files, read_note, unlisted_folder};
 use super::index::render_pending;
-use super::rename::{Held, listings_of, log_entries};
+use super::new::reason;
+use super::rename::{Held, keep_listings, listings_of, log_entries};
 use super::resolve::{Resolved, ambiguous_text, resolve_note};
 use super::synthesis::headings;
 use super::synthesis::log_is_usable;
+use crate::files;
 use crate::frontmatter::{self, SetFieldError};
 use crate::memories::{Outcome, defer_unported, done, group_line};
 use crate::platform::file_journal::sha256_hex;
+use crate::platform::store_write::{Written, read_before};
 use crate::platform::{files as platform_files, safe_io};
 use crate::py;
 use crate::usage;
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
 
-pub(super) const CURATION_LOG: &str = ".curation-log";
+pub(super) use crate::platform::store_write::CURATION_LOG;
 pub(super) const ACTION: &str = "note-edit";
 
 /// The refusal of a note command: `mem: <message>` on stderr, exit 2.
@@ -42,6 +45,9 @@ pub(super) struct Snapshot {
 /// `_note_locate`: the note `name` names; the listing of the candidates when it is ambiguous (exit 2) and
 /// `no note` when it is none.
 pub(super) fn locate(root: &Path, name: &str) -> Result<(PathBuf, String), Outcome> {
+    if let Some(problem) = unlisted_folder(root) {
+        return Err(refusal(&problem));
+    }
     match resolve_note(root, name, true) {
         Resolved::Many(rels) => Err(done(String::new(), ambiguous_text(name, &rels), 2)),
         Resolved::One(path, rel) if note_files(root).iter().any(|(_, _, other)| *other == rel) => {
@@ -152,57 +158,43 @@ pub(super) fn prepare(
     Ok(Prepared { listings, group })
 }
 
-fn put_back_log(log: &Path, kept: Option<&[u8]>) {
-    match kept {
-        Some(bytes) => {
-            let _ = safe_io::replace_file(log, bytes, None);
-        }
-        None => {
-            let _ = std::fs::remove_file(log);
-        }
+/// The note and the index swapped, as Python's `try` block does, each file recorded in `written` as it changes.
+fn swap(
+    root: &Path,
+    snap: &Snapshot,
+    new: &str,
+    listings: &Held,
+    written: &mut Written,
+) -> Result<(), String> {
+    let failed = |error: &std::io::Error| files::io_error(&snap.path, error).message;
+    if std::fs::read(&snap.path).map_err(|e| failed(&e))? != snap.original {
+        return Err(format!(
+            "{} changed since it was read: run the command again",
+            snap.rel
+        ));
+    }
+    safe_io::replace_file(&snap.path, new.as_bytes(), None).map_err(|e| failed(&e))?;
+    written.file(&snap.path, Some(snap.original.clone()));
+    keep_listings(written, root, listings);
+    match render_pending(root) {
+        Ok(rendered) => rendered.write().map(drop),
+        Err(Stop::Message(why)) => Err(format!("the index was not updated ({why})")),
+        Err(Stop::Unsupported) => Err("the index was not updated".to_owned()),
     }
 }
 
-/// `_note_edit_rollback`: the note, the listings that changed and the log as they were.
-fn roll_back(snap: &Snapshot, listings: &Held, log: &Path, kept: Option<&[u8]>, swapped: bool) {
-    if swapped {
-        let _ = safe_io::replace_file(&snap.path, &snap.original, None);
-        for (path, bytes) in listings {
-            if std::fs::read(path).ok().as_deref() != Some(bytes.as_slice()) {
-                let _ = safe_io::replace_file(path, bytes, None);
-            }
-        }
-    }
-    put_back_log(log, kept);
-}
-
-/// The note and the index swapped, as Python's `try` block does.
-fn swap(root: &Path, snap: &Snapshot, new: &str, swapped: &mut bool) -> Result<(), ()> {
-    if std::fs::read(&snap.path).ok().as_deref() != Some(snap.original.as_slice()) {
-        return Err(());
-    }
-    safe_io::replace_file(&snap.path, new.as_bytes(), None).map_err(|_| ())?;
-    *swapped = true;
-    render_pending(root)
-        .map_err(|_| ())?
-        .write()
-        .map(|_| ())
-        .map_err(|_| ())
-}
-
-/// `_commit_note_edit`: `new` written over the note through the undo log. A failure puts everything back and
-/// hands the call to Python.
-pub(super) fn commit(
+/// The log entry, the note, the index and the entries of the listings the index changed, in that order.
+fn write_all(
     root: &Path,
     snap: &Snapshot,
     new: &str,
     prepared: &Prepared,
-) -> Result<(), Outcome> {
+    written: &mut Written,
+) -> Result<(), String> {
     let log = root.join(CURATION_LOG);
-    let kept = match std::fs::read(&log) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return defer_unported("a curation log Python cannot read"),
+    let kept = read_before(&log).map_err(|e| files::io_error(&log, &e).message)?;
+    let append = |text: &str| {
+        safe_io::append_text(&log, text).map_err(|e| files::io_error(&log, &e).message)
     };
     let entry = group_line(
         &usage::utc_now(),
@@ -210,29 +202,35 @@ pub(super) fn commit(
         (&snap.rel, &prepared.group),
         (&snap.text, &sha256_hex(new.as_bytes())),
     );
-    let mut swapped = false;
-    let written = safe_io::append_text(&log, &entry)
-        .map_err(|_| ())
-        .and_then(|()| swap(root, snap, new, &mut swapped));
-    if written.is_err() {
-        roll_back(snap, &prepared.listings, &log, kept.as_deref(), swapped);
-        return defer_unported("a write Python words the error of");
-    }
+    written.file(&log, kept);
+    append(&entry)?;
+    swap(root, snap, new, &prepared.listings, written)?;
     let entries = log_entries(
         root,
         (&prepared.listings, &Held::new()),
         &prepared.group,
         ACTION,
         None,
-    )?;
-    if !entries.is_empty()
-        && let Err(error) = safe_io::append_text(&log, &entries)
-    {
-        return Err(done(
-            String::new(),
-            format!("mem: {}\n", crate::files::io_error(&log, &error).message),
-            2,
-        ));
+    )
+    .map_err(|outcome| reason(&outcome))?;
+    if entries.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    append(&entries)
 }
+
+/// `_commit_note_edit`: `new` written over the note through the undo log. A failure puts everything back and is
+/// the answer (exit 2): Python never runs on a store that may be half written.
+pub(super) fn commit(
+    root: &Path,
+    snap: &Snapshot,
+    new: &str,
+    prepared: &Prepared,
+) -> Result<(), Outcome> {
+    let mut written = Written::default();
+    write_all(root, snap, new, prepared, &mut written)
+        .map_err(|why| refusal(&written.report(&why, "; nothing was written")))
+}
+
+#[cfg(test)]
+mod tests;

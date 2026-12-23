@@ -7,8 +7,8 @@
 //! new text of every file the unify edits, the problems the store has now, the files the log will hold. A
 //! refusal Python words before it writes is answered here, with exit code 1 (the forbidden-terms list is made
 //! first, as Python's scan makes it). The writes follow in Python's order, one by one: the edited files, the index,
-//! then the check of the store: a problem the unify introduced puts every file back (the undo) and refuses. The
-//! log and the usage line come last. A store whose index Python refuses is answered as Python answers it (the
+//! then the check of the store: a problem the unify introduced, or a write that fails, puts every file back (the
+//! undo) and refuses. The log and the usage line come last. A store whose index Python refuses is answered as Python answers it (the
 //! problem the index raises after the edits, with the undo); only an index Python alone can word goes to Python.
 //! Python takes no write lock for this command.
 //!
@@ -17,12 +17,15 @@
 use super::Note;
 use super::Stop;
 use super::check::{Problem, check, markdown_files, text_is_judged};
-use super::discover::{discover_notes, note_files, read_note, read_text, stat_raises};
-use super::index::{apply_index, render_pending};
+use super::discover::{
+    discover_notes, note_files, read_note, read_text, stat_raises, unlisted_folder,
+};
+use super::index::render_pending;
 use super::meta::get;
+use super::new::reason;
 use super::rename::links::link_edits_to;
 use super::rename::{
-    Held, below, failed_at, listings_of, locked_refusal, log_entries, put, read_held, refused,
+    Held, below, keep_listings, listings_of, locked_refusal, log_entries, put, read_held, refused,
     unjudged,
 };
 use super::resolve::{Resolved, handle, resolve_note};
@@ -36,12 +39,13 @@ use crate::memories::{
     Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
 };
 use crate::platform::safe_io;
+use crate::platform::store_write::{Written, read_before};
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 const LISTED: usize = 10;
 /// `_CONFIDENCE_ORDER`.
 const CONFIDENCE: [&str; 3] = ["low", "medium", "high"];
@@ -344,6 +348,9 @@ fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
     if stat_raises(&root) {
         return defer_byte_exact("a stat Python raises on");
     }
+    if let Some(problem) = unlisted_folder(&root) {
+        return Err(refused(&problem));
+    }
     let args: Vec<&str> = std::iter::once(call.keep)
         .chain(call.others.iter().copied())
         .collect();
@@ -401,76 +408,71 @@ fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
     })
 }
 
-/// `_unify_undo_on_problems`: every file put back, the index rebuilt, and the problems raised.
-fn undone(plan: &Plan, problems: &[Problem]) -> Outcome {
-    for (path, bytes) in &plan.originals {
-        if let Err(error) = safe_io::replace_file(path, bytes, None) {
-            return failed_at(path, &error);
-        }
-    }
-    let _ = apply_index(&plan.root);
+/// `_unify_undo_on_problems`: every file put back, and the problems raised.
+fn undone(written: &Written, problems: &[Problem]) -> Outcome {
+    let after = match written.put_back() {
+        Ok(()) => "so nothing was written".to_owned(),
+        Err(left) => format!("and could not put back: {left}"),
+    };
     let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
     refused(&format!(
-        "the unified notes have {} problems, so nothing was written:\n{}",
+        "the unified notes have {} problems, {after}:\n{}",
         problems.len(),
         listed.join("\n")
     ))
 }
 
 /// `_unify_new_problems`: the `check` problems the edits introduced; an index that cannot be updated is one.
-/// `Err` is the answer when the store cannot be judged or the index cannot be written.
-fn introduced(plan: &Plan) -> Result<Vec<Problem>, Outcome> {
+/// `Err` is why the store cannot be judged or the index cannot be written.
+fn introduced(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String> {
+    let unjudged = "the unified notes cannot be checked";
     match render_pending(&plan.root) {
         Err(Stop::Message(message)) => Ok(vec![Problem {
             path: plan.keep_rel.clone(),
             line: 1,
             message: format!("the index was not updated ({message})"),
         }]),
-        Err(Stop::Unsupported) => Err(undone_unjudged(plan)),
+        Err(Stop::Unsupported) => Err(unjudged.to_owned()),
         Ok(rendered) => {
-            if let Err(message) = rendered.write() {
-                return Err(refused(&message));
-            }
+            keep_listings(written, &plan.root, &plan.listings);
+            rendered.write()?;
             check(&plan.root)
                 .map(|after| new_problems(&plan.before, after))
-                .map_err(|_| undone_unjudged(plan))
+                .map_err(|_| unjudged.to_owned())
         }
     }
 }
 
-/// A store this port cannot judge once the notes are edited: the notes and the index listings are put back byte for
-/// byte (not rebuilt: a listing stale before the call must stay stale), so Python's run sees the store as it was.
-fn undone_unjudged(plan: &Plan) -> Outcome {
-    for (path, bytes) in plan.originals.iter().chain(&plan.listings) {
-        if let Err(error) = safe_io::replace_file(path, bytes, None) {
-            return failed_at(path, &error);
-        }
-    }
-    Outcome::unported("a store this port does not judge once the notes are unified")
-}
-
-/// The side effects in Python's order and what the command then says.
-fn write_and_report(call: &Request, plan: &Plan) -> Outcome {
+/// The side effects in Python's order, each recorded in `written` as it is done. `Ok` holds the problems the edits
+/// introduced; the log is written only when there are none.
+fn write_all(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String> {
+    let at = |path: &Path, error: &std::io::Error| files::io_error(path, error).message;
+    let log = plan.root.join(CURATION_LOG);
+    let log_before = read_before(&log).map_err(|e| at(&log, &e))?;
     for (path, text) in &plan.edits {
-        if let Err(error) = safe_io::replace_file(path, text.as_bytes(), None) {
-            return failed_at(path, &error);
-        }
+        let before = plan.originals.iter().find(|(key, _)| key == path);
+        safe_io::replace_file(path, text.as_bytes(), None).map_err(|e| at(path, &e))?;
+        written.file(path, before.map(|(_, bytes)| bytes.clone()));
     }
-    let problems = match introduced(plan) {
-        Ok(problems) => problems,
-        Err(outcome) => return outcome,
-    };
+    let problems = introduced(plan, written)?;
     if !problems.is_empty() {
-        return undone(plan, &problems);
+        return Ok(problems);
     }
     let held = (&plan.listings, &plan.originals);
-    let entries = match log_entries(&plan.root, held, &plan.group, "unify", None) {
-        Ok(entries) => entries,
-        Err(outcome) => return outcome,
-    };
-    let log = plan.root.join(CURATION_LOG);
-    if let Err(error) = safe_io::append_text(&log, &entries) {
-        return failed_at(&log, &error);
+    let entries = log_entries(&plan.root, held, &plan.group, "unify", None)
+        .map_err(|outcome| reason(&outcome))?;
+    written.file(&log, log_before);
+    safe_io::append_text(&log, &entries).map_err(|e| at(&log, &e))?;
+    Ok(problems)
+}
+
+/// Writes, puts everything back when a write fails or a problem appears, and says what the command did.
+fn write_and_report(call: &Request, plan: &Plan) -> Outcome {
+    let mut written = Written::default();
+    match write_all(plan, &mut written) {
+        Ok(problems) if problems.is_empty() => {}
+        Ok(problems) => return undone(&written, &problems),
+        Err(why) => return refused(&written.report(&why, "; nothing was written")),
     }
     let int = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
     usage::log_usage(
@@ -528,3 +530,6 @@ pub fn unify_notes(call: &Request) -> Outcome {
         Err(outcome) => outcome,
     }
 }
+
+#[cfg(test)]
+mod tests;

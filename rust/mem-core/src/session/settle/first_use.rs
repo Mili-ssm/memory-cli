@@ -17,18 +17,14 @@ use super::state::{State, refusal};
 use crate::files::{decode_utf8, io_error, oserror_text};
 use crate::memories::{Memory, Outcome, defer_byte_exact};
 use crate::platform::safe_io;
+use crate::platform::store_write::SETTLE_STATE;
 use crate::py::{splitlines, universal_newlines};
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// `commit.SETTLE_FILES` and the merge scratch files: what `ensure_ignored` adds to a store's `.gitignore`.
-const IGNORED: [&str; 4] = [
-    ".settle-log",
-    ".settle-state.json",
-    ".settle-lock",
-    ".merge_file_*",
-];
+const IGNORED: [&str; 4] = [".settle-log", SETTLE_STATE, ".settle-lock", ".merge_file_*"];
 
 /// What the first use writes: the lines to append to a `.gitignore`, and the state.
 #[derive(Debug, Clone)]

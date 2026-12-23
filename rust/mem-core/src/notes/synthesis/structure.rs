@@ -34,7 +34,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub(super) const FOLDER: &str = "syntheses";
-pub(super) const CURATION_LOG: &str = ".curation-log";
+pub(super) use crate::platform::store_write::CURATION_LOG;
 
 /// The two commands, with what `rename` also takes.
 #[derive(Debug, Clone, Copy)]

@@ -7,7 +7,7 @@ use crate::py::PyError;
 use crate::py::json::{Mode, write_string};
 use std::path::Path;
 
-pub(in crate::memories) const CURATION_LOG: &str = ".curation-log";
+pub(in crate::memories) use crate::platform::store_write::CURATION_LOG;
 
 /// `json.dumps` of an object whose values are all strings: `{"k": "v", ...}` and a newline.
 fn object(pairs: &[(&str, &str)]) -> String {

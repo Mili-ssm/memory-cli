@@ -24,7 +24,7 @@ use crate::yaml::{Layout, Value, dump};
 use std::path::Path;
 
 const FOLDER: &str = "syntheses";
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 
 /// What the call asks.
 pub struct TopicsRequest<'a> {

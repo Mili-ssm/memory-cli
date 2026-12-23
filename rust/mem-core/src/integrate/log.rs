@@ -6,7 +6,7 @@ use crate::py::json::{has_lone_surrogate, parse_wide};
 use serde_json::Value;
 use std::path::Path;
 
-pub const CURATION_LOG: &str = ".curation-log";
+pub use crate::platform::store_write::CURATION_LOG;
 
 /// One log entry that is a JSON object with a text `handle`, with the fields the undo reads.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -80,7 +80,7 @@ pub fn load_memories_within(
     if !loadable(folder, scope) {
         return Some(Vec::new());
     }
-    let names = files::glob_suffix(folder, ".md");
+    let names = files::glob_suffix(folder, ".md").unwrap_or_default();
     if names.len() > max_files {
         return None;
     }

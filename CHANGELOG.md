@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A write that fails partway through `mem rename`, `mem unify`, `mem note confirm|dispute|edit` or a `mem synthesis` edit puts back every file the command had changed and says what it could not put back, instead of leaving the store half written or handing the call to Python. A note folder that cannot be listed now stops these commands before they write, where it read as empty.
 - `mem-capture --write` records a lesson from a transcript dated later than today (clock skew, a synced file): the day passed to `mem` is at most today, where `mem` refused every lesson before.
 
 ### Changed

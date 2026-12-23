@@ -16,7 +16,7 @@ use std::path::Path;
 /// The journal folder of `mem synthesis integrate`.
 pub const INTEGRATE_FOLDER: &str = ".integrate-recovery";
 /// The journal folder of `mem synthesis split`.
-pub const SPLIT_FOLDER: &str = ".split-recovery";
+pub use crate::platform::store_write::SPLIT_FOLDER;
 
 const BUSY: &str = "another file operation or recovery is running";
 

@@ -3,6 +3,7 @@
 //! `rename`, `remove` and `detach`.
 
 use crate::files;
+use crate::platform::store_write::{Written, read_before};
 use crate::platform::{files as platform_files, safe_io};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -36,64 +37,48 @@ pub(super) fn require_writable(changes: &[Change]) -> Result<(), String> {
     }
 }
 
-/// `_logged_changes_unchanged`: the refusal for a file that is not as it was read.
-fn unchanged(changes: &[Change]) -> Result<(), String> {
+/// `_logged_changes_unchanged`: the name of the first file that is not as it was read.
+fn changed_file(changes: &[Change]) -> Result<Option<String>, String> {
     for change in changes {
         let now = std::fs::read(&change.path)
             .map_err(|error| files::io_error(&change.path, &error).message)?;
         if now != change.old {
-            return Err(format!(
-                "{} changed since it was read, so nothing was written: run the command again",
-                name_of(&change.path)
-            ));
+            return Ok(Some(name_of(&change.path)));
         }
     }
-    Ok(())
-}
-
-fn put_back_log(log: &Path, kept: Option<&[u8]>) {
-    match kept {
-        Some(bytes) => {
-            let _ = safe_io::replace_file(log, bytes, None);
-        }
-        None => {
-            let _ = std::fs::remove_file(log);
-        }
-    }
+    Ok(None)
 }
 
 /// `_write_logged_changes`: log the undo with `write_log` (which appends to `log`), check every file is as it was
 /// read, then swap each file from its old bytes to its new ones. A file that is not as it was read, or any failure,
-/// puts every swapped file and `log` back as they were. The refusal is Python's message.
+/// puts every swapped file and `log` back as they were. The refusal is Python's message, or names what could not be
+/// put back.
 pub(super) fn write_logged(
     changes: &[Change],
     log: &Path,
     write_log: &dyn Fn() -> io::Result<()>,
 ) -> Result<(), String> {
-    // `log.read_bytes() if log.exists() else None`: a log that exists but cannot be read stops the call before any
-    // write, as Python's `OSError` does (a rollback must never delete a log it could not keep)
-    let kept = match std::fs::read(log) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(files::io_error(log, &error).message),
-    };
-    write_log().map_err(|error| files::io_error(log, &error).message)?;
-    let mut swapped = 0;
-    let outcome = unchanged(changes).and_then(|()| {
-        for change in changes {
-            safe_io::replace_file(&change.path, &change.new, None)
-                .map_err(|error| files::io_error(&change.path, &error).message)?;
-            swapped += 1;
+    // a log that exists but cannot be read stops the call before any write, as Python's `OSError` does (a rollback
+    // must never delete a log it could not keep)
+    let kept = read_before(log).map_err(|error| files::io_error(log, &error).message)?;
+    let mut written = Written::default();
+    written.file(log, kept);
+    write_log().map_err(|error| written.report(&files::io_error(log, &error).message, ""))?;
+    match changed_file(changes) {
+        Err(why) => return Err(written.report(&why, "")),
+        Ok(Some(name)) => {
+            let why = format!("{name} changed since it was read");
+            return Err(written.report(&why, ", so nothing was written: run the command again"));
         }
-        Ok(())
-    });
-    if outcome.is_err() {
-        for change in &changes[..swapped] {
-            let _ = safe_io::replace_file(&change.path, &change.old, None);
-        }
-        put_back_log(log, kept.as_deref());
+        Ok(None) => {}
     }
-    outcome
+    for change in changes {
+        if let Err(error) = safe_io::replace_file(&change.path, &change.new, None) {
+            return Err(written.report(&files::io_error(&change.path, &error).message, ""));
+        }
+        written.file(&change.path, Some(change.old.clone()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

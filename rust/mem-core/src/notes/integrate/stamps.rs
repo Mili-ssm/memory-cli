@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 
 /// `{hub-relative path: digest}`.
 #[derive(Debug, Default, PartialEq, Eq)]
