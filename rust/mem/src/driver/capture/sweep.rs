@@ -64,7 +64,12 @@ pub(super) fn hook(host: &Host, input: &[u8]) -> i32 {
     match sweep(host, &transcript, &hook) {
         Err(Halt::Stopped(signal)) => return interrupt::exit_code(signal),
         Err(Halt::Failed(error)) if error.name == EXCLUSIONS => record_failure(host, &error),
-        _ => {}
+        // quiet for the session that starts, not for the log
+        Err(Halt::Failed(error)) => {
+            let why = rules::without_paths(&error.text());
+            log_unusable(&host.data, "sweep", &format!("the sweep failed: {why}"));
+        }
+        Ok(()) => {}
     }
     0
 }
@@ -271,7 +276,7 @@ fn stem(item: &Path) -> String {
 /// remembered; another project's is not (that project's own start must still take it).
 fn to_examine(host: &Host, file: &Found, setup: &Setup) -> Step<bool> {
     let session = stem(&file.item);
-    if state::swept_size(&host.data, &session) == Some(file.size) {
+    if state::swept_size(&host.data, &session).map_err(unread)? == Some(file.size) {
         return Ok(false);
     }
     if !setup.codex {
@@ -300,7 +305,8 @@ enum Candidate {
 }
 
 fn candidate(host: &Host, item: &Path) -> Step<Candidate> {
-    if count_lines(item)? <= state::read_session(&host.data, &stem(item)).offset {
+    let saved = state::read_session(&host.data, &stem(item)).map_err(unread)?;
+    if count_lines(item)? <= saved.offset {
         return Ok(Candidate::Done);
     }
     let Some(cwd) = first_cwd(host, item)? else {
@@ -313,10 +319,14 @@ fn candidate(host: &Host, item: &Path) -> Step<Candidate> {
     })
 }
 
+fn unread(why: String) -> PyError {
+    PyError::new("OSError", why)
+}
+
 /// One log line for a session the sweep cannot read, with the reason and no path.
 fn log_left(data: &Path, session: &str, why: &str) {
     let text = |t: String| PyValue::Str(t);
-    let reason = format!("cannot read the project: {}", rules::without_paths(why));
+    let reason = rules::without_paths(why);
     let line = PyValue::Dict(vec![
         ("t".to_owned(), text(state::utc_stamp(jobs::now()))),
         ("trigger".to_owned(), text("sweep".to_owned())),
@@ -355,7 +365,14 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
             let Some(_lock) = lock(host)? else {
                 return Ok(());
             };
-            if excluded(host, &file.item)? || !to_examine(host, file, setup)? {
+            if excluded(host, &file.item)? {
+                continue;
+            }
+            if let Err(why) = state::read_session(&host.data, &stem(&file.item)) {
+                log_left(&host.data, &stem(&file.item), &why);
+                continue;
+            }
+            if !to_examine(host, file, setup)? {
                 continue;
             }
             let next = candidate(host, &file.item)?;
@@ -366,7 +383,8 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
         };
         if let Candidate::Leave(why) = &next {
             // not an examination: it must not keep the older sessions out of reach
-            log_left(&host.data, &stem(&file.item), why);
+            let why = format!("cannot read the project: {why}");
+            log_left(&host.data, &stem(&file.item), &why);
             continue;
         }
         examined += 1;
@@ -382,4 +400,40 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, hook};
+    use mem_core::config::Env;
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_sweep_that_fails_is_logged() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        // a folder where the lock file is: the sweep cannot start
+        std::fs::create_dir_all(data.join("capture/run.lock")).unwrap();
+        let env = Env::from_pairs([("HOME", "/nowhere")]);
+        let host = Host {
+            env: &env,
+            vars: HashMap::new(),
+            data: data.clone(),
+            claude: None,
+        };
+        let transcript = temp.path().join("s.jsonl");
+        let input = format!(
+            r#"{{"transcript_path": {}}}"#,
+            json_text(&transcript.to_string_lossy())
+        );
+        assert_eq!(hook(&host, input.as_bytes()), 0);
+        let log = std::fs::read_to_string(data.join("capture/log.jsonl")).unwrap();
+        assert!(log.contains("the sweep failed: "), "{log}");
+    }
+
+    /// `text` as a JSON string.
+    fn json_text(text: &str) -> String {
+        mem_core::py::json::value::PyValue::Str(text.to_owned())
+            .dumps(mem_core::py::json::Mode::Utf8)
+    }
 }

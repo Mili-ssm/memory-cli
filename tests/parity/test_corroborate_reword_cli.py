@@ -334,7 +334,6 @@ def test_a_failed_checker_session(tmp_path, tools, check):
     "content",
     [
         "[1, 2]",
-        "not json",
         '"text"',
         '{"lessons": [], "failures": 5}',
         '{"lessons": {"k": 5, "j": []}, "failures": {"count": "x", "fingerprint": 3}}',
@@ -449,11 +448,15 @@ def test_an_edit_that_cannot_write_is_a_failed_edit(tmp_path, tools):
     assert (got["failed_edits"], got["written"]) in {(1, 2), (0, 3)}, got  # root writes anyway
 
 
-def test_a_state_this_port_cannot_read_refuses_the_pass(tmp_path, tools):
+@pytest.mark.parametrize("content", [None, "not json"], ids=["folder", "broken"])
+def test_a_state_this_port_cannot_read_refuses_the_pass(tmp_path, tools, content):
     """Stricter than Python, which would replace the file."""
     w = world(tmp_path / "rs", "rs", tools)
     lessons(w)
-    (w.state / "reword-attempts.json").mkdir(parents=True)
+    if content is None:
+        (w.state / "reword-attempts.json").mkdir(parents=True)
+    else:
+        write(w.state / "reword-attempts.json", content)
     w.fake.plan(*answers())
     before = dw.tree(w, w.root / "projects")
     done = w.run(*REWORD)

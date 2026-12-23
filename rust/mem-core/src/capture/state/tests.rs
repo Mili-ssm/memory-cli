@@ -52,13 +52,13 @@ fn what_python_wrote_reads_back() {
     let dir = data();
     put(&session_path(dir.path(), "s1"), AFTER_SWEEP.as_bytes());
     assert_eq!(
-        read_session(dir.path(), "s1"),
+        read_session(dir.path(), "s1").expect("read"),
         Session {
             offset: 20,
             attempts: 0
         }
     );
-    assert_eq!(swept_size(dir.path(), "s1"), Some(345));
+    assert_eq!(swept_size(dir.path(), "s1"), Ok(Some(345)));
     put(
         &capture_dir(dir.path()).join(SWEEP_DAY_NAME),
         SWEEP_DAY.as_bytes(),
@@ -84,11 +84,9 @@ fn a_transcript_python_excluded_is_excluded() {
 }
 
 #[test]
-fn a_corrupt_session_file_reads_as_a_new_session() {
+fn an_odd_session_file_reads_as_a_new_session() {
     for body in [
-        &b"{"[..],
-        b"[1]",
-        b"\xff\xfe",
+        &b"[1]"[..],
         br#"{"offset": -3, "attempts": true, "swept_size": "x"}"#,
         br#"{"offset": 1.5, "attempts": null}"#,
     ] {
@@ -96,12 +94,29 @@ fn a_corrupt_session_file_reads_as_a_new_session() {
         put(&session_path(dir.path(), "s"), body);
         assert_eq!(
             read_session(dir.path(), "s"),
-            Session::default(),
+            Ok(Session::default()),
             "{body:?}"
         );
-        assert!(matches!(swept_size(dir.path(), "s"), None | Some(0)));
+        assert!(matches!(swept_size(dir.path(), "s"), Ok(None | Some(0))));
         put(&capture_dir(dir.path()).join(SWEEP_DAY_NAME), body);
         assert_eq!(sweeps_today(dir.path(), NOW), 0);
+    }
+}
+
+#[test]
+fn a_session_file_that_cannot_be_read_is_not_offset_zero() {
+    let dir = data();
+    let path = session_path(dir.path(), "s");
+    fs::create_dir_all(&path).expect("a folder where the file is");
+    assert!(read_session(dir.path(), "s").is_err());
+    assert!(swept_size(dir.path(), "s").is_err());
+    fs::remove_dir(&path).expect("removed");
+    for body in [&b"{"[..], b"\xff\xfe"] {
+        put(&path, body);
+        assert!(read_session(dir.path(), "s").is_err(), "{body:?}");
+        assert!(save_session(dir.path(), "s", Session::default(), NOW).is_err());
+        assert!(save_swept_size(dir.path(), "s", 1, NOW).is_err());
+        assert_eq!(fs::read(&path).expect("kept"), body);
     }
 }
 

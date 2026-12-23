@@ -21,7 +21,8 @@ use mem_core::platform::files;
 use mem_core::platform::interrupt;
 use mem_core::platform::safe_io;
 use mem_core::platform::sandbox;
-use mem_core::platform::text_mode::write_stdout;
+use mem_core::platform::state_file::{self, StateFile};
+use mem_core::platform::text_mode::{write_stderr, write_stdout};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
@@ -261,31 +262,39 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// `seen.json`: empty when it is missing or no JSON object. One that cannot be read stops the pass: written anew
+    /// `seen.json`: empty when it is missing or no JSON object. One that cannot be used stops the pass: written anew
     /// it would lose the refusal marks.
     fn seen(&self) -> Result<Pairs, Fail> {
-        let text = match fs::read_to_string(self.cdir.join("seen.json")) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(StopError {
-                    short: "seen.json unreadable",
-                    detail: format!("seen.json: {error}"),
-                }
-                .into());
+        let path = self.cdir.join("seen.json");
+        match state_file::read(&path, parse_value_wide) {
+            StateFile::Value(PyValue::Dict(pairs)) => Ok(pairs),
+            StateFile::Missing | StateFile::Value(_) => Ok(Vec::new()),
+            StateFile::Unusable(why) => Err(StopError {
+                short: "seen.json unreadable",
+                detail: state_file::refusal(path.display(), &why),
             }
-        };
-        match parse_value_wide(&text) {
-            Ok(Some(PyValue::Dict(pairs))) => Ok(pairs),
-            Ok(_) => Ok(Vec::new()),
-            Err(beyond) => {
-                Err(PyError::new("ValueError", format!("seen.json: {}", beyond.0)).into())
-            }
+            .into()),
         }
+    }
+
+    /// A run that could not record its end would leave its spend unrecorded: it does not start.
+    fn check_status(&self) -> Result<(), Fail> {
+        if self.dry_run() {
+            return Ok(());
+        }
+        jobs::read_status(&self.cdir).map(drop).map_err(|why| {
+            write_stderr(&format!("{NAME}: {why}\n"));
+            StopError {
+                short: "status.json unreadable",
+                detail: why,
+            }
+            .into()
+        })
     }
 
     fn pass(&mut self) -> Result<(), Fail> {
         self.resolve_runner()?;
+        self.check_status()?;
         let seen = self.seen()?;
         let marks = refused_marks(&seen);
         let env = self.env;
@@ -427,11 +436,11 @@ impl<'a> Run<'a> {
                 self.make_folder()?;
             }
             self.log(&format!("failed: {reason}"));
-            self.save_done(Some(&short))?;
+            let saved = self.save_done(Some(&short));
             if !self.logged {
                 self.finish_log()?;
             }
-            Ok::<(), Fail>(())
+            saved
         })();
     }
 
@@ -596,4 +605,26 @@ pub(super) fn command(cdir: PathBuf, options: &Options, env: &Env) -> i32 {
     };
     write_stdout(&format!("{text}\n"));
     i32::from(run.line.failed.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Run;
+    use mem_core::config::Env;
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_seen_file_that_cannot_be_used_stops_the_pass() {
+        let temp = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([("HOME", "/nowhere")]);
+        let path = temp.path().join("seen.json");
+        let run = Run::new(temp.path().into(), &env, HashMap::new(), String::new(), 1.0);
+        std::fs::create_dir(&path).unwrap();
+        assert!(run.seen().is_err());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        assert!(run.seen().is_err());
+        std::fs::write(temp.path().join("status.json"), "{").unwrap();
+        assert!(run.check_status().is_err());
+    }
 }

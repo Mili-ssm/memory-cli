@@ -73,9 +73,17 @@ fn lines(data: &[(String, PyValue)], now: f64) -> Option<Vec<String>> {
     Some(out)
 }
 
+fn unreadable(why: &str) -> i32 {
+    text_mode::write_stderr(&format!("mem-settle: {why}\n"));
+    1
+}
+
 /// `cmd_status`.
 pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
-    let data = jobs::read_status(&state_of(store, env)?).ok()?;
+    let data = match jobs::read_status(&state_of(store, env)?) {
+        Ok(data) => data,
+        Err(why) => return Some(unreadable(&why)),
+    };
     let out = lines(&data, jobs::now())?;
     for line in out {
         text_mode::write_stdout(&format!("{line}\n"));
@@ -87,8 +95,10 @@ pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
 pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
     let dir = state_of(store, env)?;
     // An unwritable folder is a traceback in Python (`OSError` escapes `cmd_ack`): left to it, before any write.
-    if !jobs::read_status(&dir).ok()?.is_empty() && !files::can_write(&dir) {
-        return None;
+    match jobs::read_status(&dir) {
+        Ok(data) if !data.is_empty() && !files::can_write(&dir) => return None,
+        Ok(_) => {}
+        Err(why) => return Some(unreadable(&why)),
     }
     if let Err(error) = jobs::ack_state(&dir, jobs::now()) {
         // Only a failure the check above cannot see (a full disk, a race): Python's traceback is not reproduced.

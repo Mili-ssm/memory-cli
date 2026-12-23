@@ -364,7 +364,8 @@ def test_a_busy_lock(worlds: list[World]) -> None:
 
 
 def test_an_invalid_runner_setting_fails_the_step(worlds: list[World]) -> None:
-    assert same(worlds, env={"MEM_RUNNER": "other"})["stopped"] == "the step failed"
+    stopped = same(worlds, env={"MEM_RUNNER": "other"})["stopped"]
+    assert stopped.startswith("the step failed") and "other" in stopped
 
 
 def test_no_claude_binary(worlds: list[World]) -> None:

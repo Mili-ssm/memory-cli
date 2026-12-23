@@ -13,7 +13,7 @@ use mem_core::config::{Env, expand_user, local_time};
 use mem_core::platform::{files, interrupt};
 use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value_state};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -256,6 +256,9 @@ impl Job<'_> {
         if excluded {
             return self.skip("transcript excluded");
         }
+        if jobs::read_status(&self.cdir).is_err() {
+            return self.skip("status.json cannot be read: delete it from the capture folder");
+        }
         self.capture(&project)
     }
 
@@ -320,7 +323,14 @@ impl Job<'_> {
     /// Read the session from its saved offset, in up to `MAX_WINDOWS` windows. `line.failed` holds the raw reason.
     fn read_windows(&mut self, project: &Path, run: &Path) -> Result<(), Halt> {
         let budget = rules::session_budget(self.host.env.get(BUDGET_OPTION));
-        self.saved = state::read_session(&self.host.data, &self.session);
+        self.saved = match state::read_session(&self.host.data, &self.session) {
+            Ok(saved) => saved,
+            // offset 0 would send the whole session to the model again
+            Err(why) => {
+                self.line.failed = Some(why);
+                return Ok(());
+            }
+        };
         if count_lines(self.request.transcript)? < self.saved.offset {
             self.saved = Session::default();
         }
@@ -435,12 +445,10 @@ impl Job<'_> {
     fn report_crash(&mut self, error: &PyError) {
         let reason = error.name.to_string();
         self.line.failed = Some(reason.clone());
-        let log = fs::read(self.cdir.join(jobs::STATUS_NAME))
+        let log = jobs::read_status(&self.cdir)
             .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| parse_value_state(&text).ok().flatten())
-            .and_then(|status| status.get("log").cloned())
-            .unwrap_or_else(|| PyValue::Str(String::new()));
+            .and_then(|status| status.into_iter().find(|(key, _)| key == "log"))
+            .map_or_else(|| PyValue::Str(String::new()), |(_, log)| log);
         let done = jobs::now();
         let failure = vec![
             ("at".to_owned(), PyValue::Float(done)),

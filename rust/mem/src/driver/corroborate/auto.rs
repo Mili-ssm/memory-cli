@@ -131,20 +131,25 @@ fn loaded_rules_passes(start: &Start<'_>) {
 
 /// The result of a pass that cannot edit records: a broken installation shows in the log.
 fn no_mem() -> PyValue {
-    let why = "cannot find the mem binary beside this one".to_owned();
+    stopped("cannot find the mem binary beside this one".to_owned())
+}
+
+/// The result of a pass that did not run to its end.
+fn stopped(why: String) -> PyValue {
     PyValue::Dict(vec![("stopped".to_owned(), PyValue::Str(why))])
 }
 
-/// `_logged_pass`: runs a pass and appends its result and duration to the log. A pass that fails writes no line;
-/// none starts once an interrupt is pending.
+/// `_logged_pass`: runs a pass and appends its result, or why it failed, and its duration to the log. None starts once an interrupt is pending.
 fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Result<PyValue, PyError>) {
     if interrupt::requested().is_some() {
         return;
     }
     let began = Instant::now();
     let stamp = usage::utc_now().replace('Z', "+00:00");
-    let Ok(result) = pass() else {
-        return;
+    let result = match pass() {
+        Ok(result) => result,
+        Err(_) if interrupt::requested().is_some() => return,
+        Err(error) => stopped(format!("the pass failed: {}", error.text())),
     };
     let ms = i128::try_from(began.elapsed().as_millis()).unwrap_or(i128::MAX);
     let line = [
@@ -154,4 +159,21 @@ fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Result<PyValue, PyError
     ];
     // a log that cannot be written is no reason to speak or to stop the next pass
     let _ = append_log(cdir, &line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logged;
+    use mem_core::py::PyError;
+
+    #[test]
+    fn a_pass_that_fails_leaves_a_line_with_the_reason() {
+        let temp = tempfile::tempdir().unwrap();
+        logged(temp.path(), "fill", || Err(PyError::value("no room left")));
+        let log = std::fs::read_to_string(temp.path().join("log.jsonl")).unwrap();
+        assert!(
+            log.contains("the pass failed: ValueError: no room left"),
+            "{log}"
+        );
+    }
 }

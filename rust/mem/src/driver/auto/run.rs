@@ -6,6 +6,7 @@ use super::state::{State, Status, get, held, marked, names, window_start};
 use crate::driver::Step;
 use crate::driver::jobs::{self, truncate_failure};
 use mem_core::config::Env;
+use mem_core::platform::text_mode::write_stderr;
 use mem_core::platform::{executables, interrupt, text_mode};
 use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
@@ -77,8 +78,10 @@ fn locked(store: &Path, env: &Env, claude: Option<&str>, given: &Args) -> Step<(
             "{}: {}",
             error.name, error.message
         )));
-        // the failure has nowhere else to go when the status cannot be written
-        let _ = finish(&state, &account);
+        // a status that cannot be written leaves stderr as the only place for the reason
+        if let Err(unsaved) = finish(&state, &account) {
+            write_stderr(&format!("mem-auto: {}\n", unsaved.message));
+        }
     }
     drop(lock);
     Ok(())

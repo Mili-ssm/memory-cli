@@ -1138,9 +1138,8 @@ def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, d
         {"state": "failed", "finished": "5"},
         {"state": "failed", "finished": [1]},
         {"state": "ok", "started": 10**400},
-        {"state": "ok", "started": float("nan")},
     ],
-    ids=["text-time", "list-time", "huge-int", "nan"],
+    ids=["text-time", "list-time", "huge-int"],
 )
 def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
     tmp_path, tools, defers, status
@@ -1150,6 +1149,17 @@ def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
         (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
 
     handed_to_python(tmp_path, tools, defers, setup=written)
+
+
+@pytest.mark.parametrize("content", ['{"started": NaN}', "{"], ids=["nan", "broken"])
+def test_a_status_that_cannot_be_read_starts_no_run_and_is_kept(tmp_path, tools, content):
+    each = rw.seeded(tmp_path / "w", tools)[1]
+    each.state.mkdir(parents=True)
+    (each.state / "status.json").write_text(content, encoding="utf-8", newline="\n")
+    each.fake.plan(default={"never": True})
+    out = each.start()
+    assert "status.json cannot be read" in out.err and not each.fake.calls
+    assert (each.state / "status.json").read_text(encoding="utf-8") == content
 
 
 @posix_permissions

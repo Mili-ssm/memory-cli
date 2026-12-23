@@ -20,12 +20,12 @@ use mem_core::corroborate::{
 };
 use mem_core::memories::{claim_digest, fill_key};
 use mem_core::platform::safe_io;
+use mem_core::platform::state_file::{self, StateFile};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
-use mem_core::py::json::value::PyValue;
+use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::runner::Runner;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 const ATTEMPTS_NAME: &str = "fill-attempts.json";
@@ -247,10 +247,14 @@ impl Auto<'_, '_> {
         let unreadable = |_| "the registry is unreadable".to_owned();
         let world =
             World::read(self.host.env, self.host.sandboxed(), &today).map_err(unreadable)?;
-        let text = fs::read_to_string(self.host.cdir.join(ATTEMPTS_NAME)).ok();
+        let path = self.host.cdir.join(ATTEMPTS_NAME);
+        let state = match state_file::read(&path, parse_value_state) {
+            StateFile::Missing => FillState::from_value(&PyValue::Null),
+            StateFile::Value(value) => FillState::from_value(&value),
+            StateFile::Unusable(why) => return Err(state_file::refusal(path.display(), &why)),
+        };
         let attempts_unread =
             |e: mem_core::memories::Unsupported| format!("the attempts cannot be read: {}", e.0);
-        let state = FillState::read(text.as_deref()).map_err(attempts_unread)?;
         let (found, global) = (world.project_memories(), world.global_memories());
         let candidates: Vec<Item<'_>> =
             fill_candidates(&found, &global, &today, FILL_CAP, Some(&state.attempts()))
@@ -307,6 +311,11 @@ impl Auto<'_, '_> {
     }
 
     fn locked(&mut self, has_claude: bool) -> Result<Report, PyError> {
+        // before any session: the run could not record what it spent
+        if let Err(why) = jobs::read_status(self.host.cdir) {
+            self.report.stopped = Some(why);
+            return Ok(self.report.clone());
+        }
         let mut plan = match self.plan() {
             Ok(plan) => plan,
             Err(why) => return self.finish(Some(why)),
