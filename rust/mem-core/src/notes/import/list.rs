@@ -9,7 +9,6 @@ const FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
 /// What an investigation's documents are made of: the text and the figures it embeds.
 const DOCUMENTS: [&str; 7] = [".md", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"];
 const SOURCES: &str = ".sources";
-const NOT_UTF8: &str = "a source name that is not UTF-8";
 
 /// Which files to list.
 pub(super) struct Options {
@@ -65,14 +64,19 @@ fn walk(
     (src, top, options): (&Path, &str, &Options),
     here: &str,
     out: &mut (Vec<String>, &mut Vec<String>),
-) -> Result<(), &'static str> {
+) -> Result<(), String> {
     // `os.walk` ignores a folder it cannot read
     let Ok(entries) = fs::read_dir(src.join(here)) else {
         return Ok(());
     };
     let (mut dirs, mut names) = (Vec::new(), Vec::new());
     for entry in entries.flatten() {
-        let name = entry.file_name().into_string().map_err(|_| NOT_UTF8)?;
+        let name = entry.file_name().into_string().map_err(|name| {
+            format!(
+                "a source name that is not UTF-8 in {here}: {}; rename it",
+                name.to_string_lossy()
+            )
+        })?;
         if fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir()) {
             dirs.push(name);
         } else {
@@ -91,7 +95,9 @@ fn walk(
             continue;
         }
         if !fs::symlink_metadata(src.join(&rel)).is_ok_and(|meta| meta.is_file()) {
-            return Err("a source entry that is not a regular file");
+            return Err(format!(
+                "{rel} in the source is not a regular file; remove it"
+            ));
         }
         out.0.push(rel);
     }
@@ -104,12 +110,12 @@ fn walk(
 /// The source-relative paths to import, sorted; a link, or anything under one, goes to `skipped` instead.
 ///
 /// # Errors
-/// The reason for handing the call over: a name that is not UTF-8, an entry that is no regular file.
+/// The reason to refuse: a name that is not UTF-8, an entry that is no regular file.
 pub(super) fn listed(
     src: &Path,
     options: &Options,
     skipped: &mut Vec<String>,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     let tops = FOLDERS
         .iter()
