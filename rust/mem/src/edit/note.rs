@@ -221,7 +221,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 approved: edit.approved,
                 today: &today,
                 new_group: &cli::new_group,
-                stdin: &|| stdin::python_text(stdin::read_all()?, &env),
+                stdin: &stdin::body,
             }));
         }
     };

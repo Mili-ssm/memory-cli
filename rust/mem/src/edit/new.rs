@@ -125,7 +125,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         fields: &words.fields,
         body_file: words.body_file,
         part_of: words.part_of,
-        stdin: &|| stdin::python_text(stdin::read_all()?, &env),
+        stdin: &stdin::body,
         approved: words.approved,
         today: &today,
     };

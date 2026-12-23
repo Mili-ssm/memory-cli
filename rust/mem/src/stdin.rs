@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 const BOM: char = '\u{feff}';
 static KEPT: OnceLock<Vec<u8>> = OnceLock::new();
+static NOT_TEXT: OnceLock<()> = OnceLock::new();
 
 /// All of standard input, read once; `None` for a terminal (Python refuses it) or an input that cannot be read.
 pub(crate) fn read_all() -> Option<&'static [u8]> {
@@ -36,6 +37,32 @@ pub(crate) fn read_all() -> Option<&'static [u8]> {
 pub(crate) fn keep(bytes: Vec<u8>) {
     let fresh = KEPT.set(bytes).is_ok();
     debug_assert!(fresh, "standard input was already kept");
+}
+
+/// The text of a body on standard input: UTF-8, without a byte order mark, with LF line ends; `None` when it cannot
+/// be read or is not UTF-8, which [`refused_body`] then reports. The locale does not change the reading: a store is
+/// UTF-8.
+pub(crate) fn body() -> Option<String> {
+    let text = std::str::from_utf8(read_all()?).ok();
+    if text.is_none() {
+        let _ = NOT_TEXT.set(());
+    }
+    let text = text?;
+    Some(native_lines(text.strip_prefix(BOM).unwrap_or(text)).replace("\r\n", "\n"))
+}
+
+/// What Python's text mode does to the line ends: on Windows every CR LF and lone CR reads as LF.
+pub(crate) fn native_lines(text: &str) -> String {
+    if WINDOWS {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Whether [`body`] found bytes that are not UTF-8.
+pub(crate) fn refused_body() -> bool {
+    NOT_TEXT.get().is_some()
 }
 
 /// The input `read_all` took, for the process that takes over from this one.

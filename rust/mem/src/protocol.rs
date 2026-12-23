@@ -2,8 +2,7 @@
 //! every entry point of Python runs first, `protocol.require` ([`preflight`]): a clock pin that is not a day (exit 2,
 //! `core/today.py`), then a `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision (exit 78).
 //! Both are judged by Rust ports of Python's readers (`py::dates::iso_date` for `date.fromisoformat`, `py::int::int`
-//! for `int`), so the answer is Python's without a hand-over; [`Preflight::Defer`] is only for a variable that is not
-//! text (Python decodes it with its own file-system encoding).
+//! for `int`), so the answer is Python's without a hand-over.
 
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
@@ -52,10 +51,6 @@ fn wanted(text: &str) -> Wanted {
     }
 }
 
-/// `MEM_REQUIRE_PROTOCOL` and a pin of the clock are read by `protocol.require` as Python's text: a value that is not
-/// UTF-8 is Python's to judge.
-const GUARDED: [&str; 3] = ["MEM_TEST_CLOCK", "MEM_TODAY", "MEM_REQUIRE_PROTOCOL"];
-
 /// A refusal Python prints on stderr before it runs anything.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -78,7 +73,7 @@ pub enum Preflight {
     /// Nothing is refused: the command runs.
     Go,
     Refused(Refusal),
-    /// Python must answer the call, for the reason given (always `Unported`).
+    /// Never returned now; the drivers still match it.
     Defer(&'static str),
 }
 
@@ -86,8 +81,17 @@ pub enum Preflight {
 /// reads the command line.
 #[must_use]
 pub fn preflight(env: &Env) -> Preflight {
-    if GUARDED.iter().any(|name| env.is_unreadable(name)) {
-        return Preflight::Defer("an environment variable that is not text");
+    let not_text = |name: &str, code| {
+        Preflight::Refused(Refusal {
+            code,
+            text: format!("memory: the environment variable {name} is not UTF-8 text\n"),
+        })
+    };
+    if env.get_exact("MEM_TEST_CLOCK") == Some("1") && env.is_unreadable("MEM_TODAY") {
+        return not_text("MEM_TODAY", 2);
+    }
+    if env.is_unreadable(VARIABLE) {
+        return not_text(VARIABLE, EXIT_UNSUPPORTED);
     }
     if env.get_exact("MEM_TEST_CLOCK") == Some("1")
         && let Some(day) = env.get("MEM_TODAY")
@@ -327,14 +331,24 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_guarded_value_that_is_not_text_is_left_to_python() {
+    fn a_needed_value_that_is_not_text_is_refused_by_name_and_another_is_ignored() {
         use std::os::unix::ffi::OsStringExt;
-        for name in ["MEM_TEST_CLOCK", "MEM_TODAY", "MEM_REQUIRE_PROTOCOL"] {
-            let env = Env::from_vars(
+        let junk = || std::ffi::OsString::from_vec(vec![0xff]);
+        let with = |name: &str, pinned: bool| {
+            let pin = pinned.then(|| ("MEM_TEST_CLOCK".into(), "1".into()));
+            preflight(&Env::from_vars(
                 false,
-                [(name.into(), std::ffi::OsString::from_vec(vec![0xff]))],
-            );
-            assert!(matches!(preflight(&env), Preflight::Defer(_)), "{name}");
+                pin.into_iter().chain([(name.into(), junk())]),
+            ))
+        };
+        for (name, pinned, code) in [("MEM_TODAY", true, 2), ("MEM_REQUIRE_PROTOCOL", false, 78)] {
+            let Preflight::Refused(refusal) = with(name, pinned) else {
+                panic!("{name} is not refused");
+            };
+            assert_eq!(refusal.code, code);
+            assert!(refusal.text.contains(name), "{}", refusal.text);
         }
+        assert_eq!(with("MEM_TODAY", false), Preflight::Go);
+        assert_eq!(with("MEM_TEST_CLOCK", false), Preflight::Go);
     }
 }
