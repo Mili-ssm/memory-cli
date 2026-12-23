@@ -37,7 +37,7 @@ use super::command::{
     refuse_unreachable, run_locked, strict_date,
 };
 use super::locations::Resolved;
-use super::model::{ascii_short_problems, short_refusal};
+use super::model::{short_problems, short_refusal};
 use super::{
     Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, quarantined, valid_short, valid_topic,
 };
@@ -323,9 +323,6 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
     if claim.is_empty() {
         return Err(refused("mem: the claim is empty.", 2));
     }
-    if uncertain(&claim) {
-        return defer_unported("a claim with characters whose Unicode tables may differ");
-    }
     let context = call.context.map(squash).filter(|text| !text.is_empty());
     if call.short.is_some_and(|short| line_count(short) > 1) {
         return Err(refused(
@@ -361,12 +358,9 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
     if let Some(short) = &short
         && !call.user_read
     {
-        match ascii_short_problems(&claim, short) {
-            None => return defer_unported("a short form with characters outside ASCII"),
-            Some(reasons) if !reasons.is_empty() => {
-                return Err(refused(&format!("mem: {}", short_refusal(&reasons)), 2));
-            }
-            Some(_) => {}
+        let reasons = short_problems(&claim, short);
+        if !reasons.is_empty() {
+            return Err(refused(&format!("mem: {}", short_refusal(&reasons)), 2));
         }
     }
     Ok(Stored {
@@ -535,9 +529,7 @@ fn plan_after_locating(
     check_options(call)?;
     let checked = check_files(call, &target)?;
     let on = call.seen_on.unwrap_or(call.today);
-    let Some((sources, log)) = stored_sources(call.sources, call.outcome, on) else {
-        return defer_unported("a session source with characters whose lower case may differ");
-    };
+    let (sources, log) = stored_sources(call.sources, call.outcome, on);
     let mut fields = Fields {
         end: checked.end,
         sources,
@@ -659,9 +651,7 @@ fn apply(call: &Call, plan: &Plan, settle_check: &mut bool) -> Result<Outcome, O
             return Ok(shown_again(call, plan, &same));
         }
     }
-    let Some(found) = related(&readable(&live), &plan.claim) else {
-        return defer_unported("a count this port cannot order");
-    };
+    let found = related(&readable(&live), &plan.claim);
     // the last reason to hand the call over is behind us: Python makes the list before it reads it
     plan.screened.make_list()?;
     let exclude = match project {
@@ -869,29 +859,18 @@ fn shown_again(call: &Call, plan: &Plan, same: &[&Memory]) -> Outcome {
     }
 }
 
-/// A live memory with characters whose Unicode tables may differ, or, when no duplicate answers the call first,
-/// a set of related memories this port cannot order.
+/// The deferral the duplicate answer of a claim held already would make.
 fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<Outcome> {
+    if call.force {
+        return None;
+    }
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
-    let candidates = candidates_of(call, existing, &live);
-    if candidates.iter().any(|m| {
-        uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
-    }) {
-        return Some(Outcome::unported(
-            "a memory with characters whose Unicode tables may differ",
-        ));
+    let same = same_claims(&candidates_of(call, existing, &live), &plan.claim);
+    if same.is_empty() {
+        return None;
     }
-    if !call.force {
-        let same = same_claims(&candidates, &plan.claim);
-        if !same.is_empty() {
-            // the answer is the duplicate refusal or the sighting; only a deferral is wanted here
-            return again_plan(call, plan, &same).err();
-        }
-    }
-    if related(&readable(&live), &plan.claim).is_none() {
-        return Some(Outcome::unported("a count this port cannot order"));
-    }
-    None
+    // the answer is the duplicate refusal or the sighting; only a deferral is wanted here
+    again_plan(call, plan, &same).err()
 }
 
 /// The values the parser of Python refuses before anything else runs (the binary answers the refusal from its option

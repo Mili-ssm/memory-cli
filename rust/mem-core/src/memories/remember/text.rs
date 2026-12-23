@@ -173,13 +173,13 @@ pub fn may_hold_secret(texts: &[&str]) -> bool {
 /// non-stop-word terms of `claim`, best first, three at most. `None` when a record's order cannot be decided here
 /// (an observed count that is not plain digits).
 #[must_use]
-pub(super) fn related<'a>(memories: &[&'a Memory], claim: &str) -> Option<Vec<&'a Memory>> {
+pub(super) fn related<'a>(memories: &[&'a Memory], claim: &str) -> Vec<&'a Memory> {
     let terms: HashSet<String> = tokenize(claim)
         .into_iter()
         .filter(|t| !is_stopword(t))
         .collect();
     if terms.is_empty() {
-        return Some(Vec::new());
+        return Vec::new();
     }
     let need = terms.len().div_ceil(2);
     let mut scored = Vec::new();
@@ -201,9 +201,6 @@ pub(super) fn related<'a>(memories: &[&'a Memory], claim: &str) -> Option<Vec<&'
             .collect::<HashSet<_>>()
             .len();
         if overall >= need {
-            if !memory.observed.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
             scored.push((memory, in_claim, overall));
         }
     }
@@ -215,7 +212,7 @@ pub(super) fn related<'a>(memories: &[&'a Memory], claim: &str) -> Option<Vec<&'
             .then_with(|| b.created.cmp(&a.created))
             .then_with(|| a.handle.cmp(&b.handle))
     });
-    Some(scored.into_iter().take(3).map(|(m, _, _)| m).collect())
+    scored.into_iter().take(3).map(|(m, _, _)| m).collect()
 }
 
 /// The order of two counts written as decimal digits.
