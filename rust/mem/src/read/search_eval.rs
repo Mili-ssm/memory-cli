@@ -26,18 +26,12 @@ fn plan(rest: &[OsString]) -> Option<Request> {
     match cli::plain_words(rest)?.as_slice() {
         [] => Some(Request { min: None }),
         ["--min", value] => {
-            // a whole negative number is a value to argparse in every version, and `float()` reads it
+            // `canonical` writes what `float()` reads in the spelling `parse` takes; a dash-led word argparse reads
+            // as an option is no value
             if value.starts_with('-') && !cli::is_dash_value(&["search-eval"], value) {
                 return None;
             }
-            let digits = value.strip_prefix('-').unwrap_or(value);
-            let plain = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                && digits.bytes().filter(u8::is_ascii_digit).count() > 0
-                && digits.bytes().filter(|b| *b == b'.').count() <= 1;
-            plain
-                .then(|| value.parse().ok())
-                .flatten()
-                .map(|min| Request { min: Some(min) })
+            value.parse().ok().map(|min| Request { min: Some(min) })
         }
         _ => None,
     }
@@ -48,8 +42,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["search-eval"]).or_not_mine()?;
     let env = Env::from_process();
     let request = plan(rest).or_unparsed(&["search-eval"], rest)?;
-    if !cli::environment_is_text() {
-        return cli::unported("an environment that is not text");
+    if let Some(code) = cli::refuse_unreadable(&env, &[]) {
+        return Ok(code);
     }
     let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,

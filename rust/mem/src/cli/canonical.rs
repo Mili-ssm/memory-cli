@@ -10,10 +10,9 @@
 //! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
 //! line. `mem-settle` (`rust/mem/src/bin/mem-settle.rs`) does not normalize: it defers such forms.
 
-#[cfg(test)]
-use super::options::Value;
-use super::options::{NODES, Node, Opt, Repeat, Takes};
+use super::options::{NODES, Node, Opt, Repeat, Takes, Value};
 use super::unparsed::{Resolved, find, is_negative_number, is_option_like, resolve, split_equals};
+use mem_core::py;
 use std::ffi::OsString;
 
 /// `args` (without the program name) with the spellings above rewritten; equal to `args` when nothing applies.
@@ -133,7 +132,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                         || value == "-"
                         || (opt.takes == Takes::One && is_negative_number(value))) =>
             {
-                vec![long.into(), value.into()]
+                vec![long.into(), number(opt, value).into()]
             }
             // `--for=` is `--for ''`: an empty word is a plain word for argparse (an option that takes one value reads it);
             // an optional value keeps its `=` form: argparse reads both alike (3.12 and 3.15), but no command's own
@@ -142,8 +141,10 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             (Takes::One, None) => {
                 let value = words.next().map(|(_, value)| value);
                 match value.and_then(|value| value.to_str()) {
-                    // a word that starts with no dash is a value whatever it holds
-                    Some(text) if !is_option_like(text) => vec![long.into(), text.into()],
+                    // a word that starts with no dash is a value whatever it holds, and so is a negative number
+                    Some(text) if !is_option_like(text) || is_negative_number(text) => {
+                        vec![long.into(), number(opt, text).into()]
+                    }
                     _ => return stop(args, at, out),
                 }
             }
@@ -191,6 +192,21 @@ fn separator<'a>(
         && total >= node.min_positionals
         && node.max_positionals.is_none_or(|most| total <= most))
     .then_some(after)
+}
+
+/// A number `int()` or `float()` reads in another spelling (`" 5 "`, `+5`, `1_000`, other digits, `5e-1`) written the
+/// way every parser reads it; any other value, and one the option refuses, stays as written so a refusal names it.
+fn number(opt: &Opt, text: &str) -> String {
+    let whole = || py::int::int(text).map(|n| n.clamp(i64::MIN.into(), i64::MAX.into()));
+    let plain = match opt.value {
+        Value::Int => whole().map(|n| n.to_string()),
+        Value::IntFrom(least, ..) => whole()
+            .filter(|n| *n >= i128::from(least))
+            .map(|n| n.to_string()),
+        Value::Float => py::float(text).map(|n| n.to_string()),
+        _ => None,
+    };
+    plain.unwrap_or_else(|| text.to_owned())
 }
 
 /// argparse keeps the last occurrence of an option that stores one value or a flag (`Repeat::Last`): removes the
@@ -300,6 +316,21 @@ mod tests {
             canon(&["remember", "--cla=x"]),
             ["remember", "--claim", "x"]
         );
+    }
+
+    #[test]
+    fn a_number_python_reads_is_written_plainly_and_a_refused_one_stays() {
+        for (value, plain) in [
+            (" 5 ", "5"),
+            ("+1_0", "10"),
+            ("\u{0663}", "3"),
+            ("0", "0"),
+            ("x", "x"),
+        ] {
+            assert_eq!(canon(&["find", "--limit", value])[2], plain, "{value:?}");
+        }
+        assert_eq!(canon(&["search-eval", "--min", " 0_5 "])[2], "5");
+        assert_eq!(canon(&["search-eval", "--min", "-1"])[2], "-1");
     }
 
     #[test]
