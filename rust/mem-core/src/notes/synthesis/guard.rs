@@ -2,35 +2,24 @@
 //! rewrite is refused when it was written from the reader's form of the part, drops a reference of a sentence it
 //! keeps, or drops too much.
 //!
-//! A part with a `[` in it is read by the parser of `references.rs`, which judges ASCII text with no code (any other
-//! is [`Refused::Unjudged`]); a part without one has no reference, so no guard can find one lost.
+//! A part with a `[` in it is read by the parser of `references.rs`; a part without one has no reference, so no
+//! guard can find one lost.
 
 use super::references::{self, Found, RefSpan};
 use super::section::{Refused, sources_line};
 use super::sources::links;
 use super::units::{note_key, without_all_references, without_references};
-use super::verdict::judged;
 use crate::py;
 use crate::py::repr::repr_str;
 
 const MIN_SENTENCE_WORDS: usize = 6;
 const SHRINK_RATIO: f64 = 0.8;
-const UNJUDGED: &str = "a part with references this port does not judge";
-
-fn unjudged<T>() -> Result<T, Refused> {
-    Err(Refused::Unjudged(UNJUDGED))
-}
+const UNJUDGED: &str = "a reference of the part cannot be read; fix its link";
 
 /// The parse of a part with a `[` in it.
+#[expect(clippy::unnecessary_wraps, reason = "one shape with the other guards")]
 fn parsed(text: &str) -> Result<Found, Refused> {
-    if !judged(text) {
-        return unjudged();
-    }
-    let found = references::parse(text);
-    if found.unjudged {
-        return unjudged();
-    }
-    Ok(found)
+    Ok(references::parse(text))
 }
 
 /// The references that belong to the unit `span`, by position (`Unit.refs`).
@@ -49,7 +38,7 @@ fn bare(text: &str) -> Result<String, Refused> {
     if !text.contains('[') {
         return Ok(text.to_owned());
     }
-    without_all_references(text).map_or_else(unjudged, Ok)
+    without_all_references(text).ok_or(Refused::Unjudged(UNJUDGED))
 }
 
 /// `document.source_numbers`: the place (from 1) of each note on the part's `Sources:` line, by its key.
@@ -259,9 +248,6 @@ fn shrink_verdict(old: &str, new: &str, gone: usize, lost: &[&str]) -> Result<()
 fn guard_shrink(old: &str, new: &str, drop_references: bool) -> Result<(), Refused> {
     let mut lost = lost_links(old, new);
     if drop_references {
-        if lost.iter().any(|t| t.contains('%')) {
-            return Err(Refused::Unjudged("a link with a % escape"));
-        }
         lost.retain(|t| !references::is_ref(t));
     }
     let (old_plain, new_plain) = (bare(old)?, bare(new)?);

@@ -16,6 +16,7 @@
 
 use super::covered::broken_reason;
 use super::logged::{Change, require_writable, write_logged};
+use super::part::unusable_log;
 use super::part::{log_is_usable, split_ref};
 use super::plan::is_handle;
 use super::section::{self, Refused};
@@ -122,9 +123,9 @@ pub(super) fn members_of_each(
             continue;
         };
         if lone_cr {
-            return Err(Outcome::unported(
-                "a note with a lone carriage return in its frontmatter",
-            ));
+            return Err(refused(&format!(
+                "{rel} has CRLF line ends: convert it to LF first"
+            )));
         }
         let stamp = meta::get(&data, "part_of_hash").cloned();
         found[slot].push(Member {
@@ -172,7 +173,7 @@ pub(super) fn ready(planned: &Planned, root: &Path) -> Result<(), Stop> {
     if log_is_usable(&root.join(CURATION_LOG)) {
         Ok(())
     } else {
-        Err(Outcome::unported("a curation log Python cannot append to").into())
+        Err(Stop::Refused(unusable_log(&root.join(CURATION_LOG))))
     }
 }
 
@@ -206,12 +207,16 @@ pub(super) fn synthesis_text(path: &Path, handle: &str) -> Result<String, Stop> 
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
-        return Err(Outcome::unported("a synthesis that cannot be read").into());
+        return Err(Stop::Refused(format!(
+            "{handle}.md cannot be read as UTF-8 text"
+        )));
     };
     match broken_reason(&text) {
         Ok(None) => Ok(text),
         Ok(Some(reason)) => Err(Stop::Refused(format!("{handle}.md: {reason}"))),
-        Err(_) => Err(Outcome::unported("a synthesis Python reads differently").into()),
+        Err(_) => Err(Stop::Refused(format!(
+            "{handle}.md: its frontmatter is not valid YAML"
+        ))),
     }
 }
 
@@ -225,13 +230,18 @@ pub(super) fn lf(text: &str, rel: &str) -> Result<(), Stop> {
     Ok(())
 }
 
+/// What to say of a note whose frontmatter cannot be edited.
+pub(super) fn unwritable(rel: &str) -> String {
+    format!("{rel}: its frontmatter cannot be edited; fix it, then retry")
+}
+
 /// The new text of each member: `part_of` set to `new` (a rename) or `part_of` and `part_of_hash` removed.
 fn members_after(members: &[Member], new_part_of: Option<&str>) -> Result<Vec<String>, Stop> {
-    let unwritten = |_| Stop::from(Outcome::unported("a note Python words differently"));
     members
         .iter()
         .map(|member| {
             lf(&member.text, &member.rel)?;
+            let unwritten = |_| Stop::Refused(unwritable(&member.rel));
             match new_part_of {
                 Some(part_of) => set_field(
                     &member.text,
@@ -311,7 +321,7 @@ impl From<Refused> for Stop {
     fn from(refusal: Refused) -> Self {
         match refusal {
             Refused::Message(message) => Stop::Refused(message),
-            Refused::Unjudged(why) | Refused::Crash(why) => Stop::Outcome(Outcome::unported(why)),
+            Refused::Unjudged(why) | Refused::Crash(why) => Stop::Refused(why.to_owned()),
         }
     }
 }
@@ -373,7 +383,7 @@ fn plan(call: &SectionRequest, root: &Path) -> Result<(Planned, String), Stop> {
         rels.push(member.rel);
     }
     let group =
-        (call.new_group)().ok_or_else(|| Outcome::unported("no random id for the log group"))?;
+        (call.new_group)().ok_or_else(|| Stop::Refused("no source of randomness".to_owned()))?;
     Ok((
         Planned {
             changes,

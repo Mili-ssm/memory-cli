@@ -5,7 +5,6 @@
 //! call to Python.
 
 use super::references::{self, RefSpan};
-use super::verdict::judged;
 use crate::py;
 use crate::py::quote::unquote;
 use crate::yaml::Value;
@@ -55,15 +54,9 @@ pub(crate) fn without_references(
 }
 
 /// `units.without_references(text)`: the body without its references, the `Sources:` line as it is; `None` for a
-/// part not judged. Stricter than [`read`]: the edit guards that ask for it judge ASCII text with no code.
+/// part not judged.
 pub(super) fn without_all_references(text: &str) -> Option<String> {
-    if !judged(text) {
-        return None;
-    }
     let found = references::parse(text);
-    if found.unjudged {
-        return None;
-    }
     let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
     Some(body + &text[found.body_end..])
 }
@@ -86,9 +79,9 @@ fn hash(body: &str) -> String {
     short_digest(py::strip(body).as_bytes())
 }
 
-/// `units._note_key` for a target with no `%` escape: the normalized path of its file part.
+/// `units._note_key`: the normalized path of the file part of a target, unquoted as the references of a unit are.
 pub(super) fn note_key(target: &str) -> String {
-    normalized(target.split('#').next().unwrap_or(""))
+    normalized(&unquote(&unquote(target.split('#').next().unwrap_or(""))))
 }
 
 /// `posixpath.normpath` of a relative path.

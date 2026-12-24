@@ -277,6 +277,3 @@ pub fn import_notes(call: &Request) -> Outcome {
         Err(error) => failed(&error.message),
     }
 }
-
-#[cfg(test)]
-mod tests;

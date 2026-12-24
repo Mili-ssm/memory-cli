@@ -19,7 +19,7 @@ use super::section::{self, SUMMARY, bumped};
 use super::sources;
 use super::structure::{
     CURATION_LOG, FOLDER, Planned, Stop, finish, group_entries, lf, members_of_each, ready,
-    refused, synthesis_text,
+    refused, synthesis_text, unwritable,
 };
 use super::units::{is_current, note_fingerprint, without_all_references};
 use crate::config::Env;
@@ -69,65 +69,50 @@ fn stop(code: i32, message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), code)
 }
 
-fn unported(why: &'static str) -> Stop {
-    Stop::Outcome(Outcome::unported(why))
+fn unreadable(why: &str) -> Stop {
+    Stop::Refused(why.to_owned())
 }
 
 /// `_refs_read_file`: the proposal file as `Path.read_text` gives it, or the answer.
 fn read_proposals(file: &str) -> Result<String, Outcome> {
-    // Python names the path as `pathlib` spells it, which this port does not rewrite
-    let plain = !file.is_empty()
-        && !file.starts_with("./")
-        && !file.ends_with('/')
-        && !file.contains("//")
-        && !file.contains("/./");
-    let bytes = match std::fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(error) if plain => {
-            let why = files::io_error(Path::new(file), &error).message;
-            return Err(stop(1, &format!("cannot read the file: {why}")));
-        }
-        Err(_) => {
-            return Err(Outcome::unported(
-                "a proposals file Python names differently",
-            ));
-        }
-    };
+    let bytes = std::fs::read(file).map_err(|error| {
+        let why = files::io_error(Path::new(file), &error).message;
+        stop(1, &format!("cannot read the file: {why}"))
+    })?;
     String::from_utf8(bytes)
         .map(|text| py::universal_newlines(&text))
-        .map_err(|_| Outcome::unported("a proposals file that is not UTF-8"))
+        .map_err(|_| {
+            stop(
+                1,
+                &format!("cannot read the file: {file} is not valid UTF-8"),
+            )
+        })
 }
 
-/// `_refs_parse_line`: the section, unit, action and target of a proposal line; `Ok(None)` when it is not one.
-fn parse_line(line: &str) -> Result<Option<(String, Item)>, Stop> {
+/// `_refs_parse_line`: the section, unit, action and target of a proposal line; `None` when it is not one (a unit
+/// that is not a number in ASCII digits, or one no part can have).
+fn parse_line(line: &str) -> Option<(String, Item)> {
     let cells: Vec<&str> = line.splitn(3, '|').map(py::strip).collect();
     let [section, unit, action] = cells.as_slice() else {
-        return Ok(None);
+        return None;
     };
     let (word, rest) = match action.find(py::is_space) {
         Some(at) => (&action[..at], action[at..].trim_start_matches(py::is_space)),
         None => (*action, ""),
     };
     if rest.is_empty() || !matches!(word, "add" | "remove") {
-        return Ok(None);
+        return None;
     }
-    if !unit.chars().all(|c| c.is_ascii_digit()) {
-        // `str.isdigit` is true for digits of other scripts, which `int` then reads or refuses
-        return if unit.is_ascii() || unit.is_empty() {
-            Ok(None)
-        } else {
-            Err(unported("a unit number Python reads differently"))
-        };
-    }
-    if unit.is_empty() {
-        return Ok(None);
+    if unit.is_empty() || !unit.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
     let digits = unit.trim_start_matches('0');
-    if digits.len() > 18 {
-        return Err(unported("a unit number out of range"));
-    }
-    let number = digits.parse().unwrap_or(0);
-    Ok(Some((
+    let number = if digits.is_empty() {
+        0
+    } else {
+        digits.parse().ok()?
+    };
+    Some((
         (*section).to_owned(),
         Item {
             line: py::strip(line).to_owned(),
@@ -135,20 +120,20 @@ fn parse_line(line: &str) -> Result<Option<(String, Item)>, Stop> {
             add: word == "add",
             target: py::strip(rest).to_owned(),
         },
-    )))
+    ))
 }
 
 type Proposals = Vec<(String, Vec<Item>)>;
 
 /// `_refs_proposals`: the proposals by section handle, in order, and a refused line for each malformed one.
-fn proposals(raw: &str) -> Result<(Proposals, Vec<String>), Stop> {
+fn proposals(raw: &str) -> (Proposals, Vec<String>) {
     let mut refusals = Vec::new();
     let mut by_part: Proposals = Vec::new();
     for line in py::splitlines(raw) {
         if py::strip(line).is_empty() || line.trim_start_matches(py::is_space).starts_with('#') {
             continue;
         }
-        let Some((name, item)) = parse_line(line)? else {
+        let Some((name, item)) = parse_line(line) else {
             refusals.push(format!(
                 "refused: {}: not `<section> | <unit> | add|remove <target>`",
                 py::strip(line)
@@ -160,7 +145,7 @@ fn proposals(raw: &str) -> Result<(Proposals, Vec<String>), Stop> {
             None => by_part.push((name, vec![item])),
         }
     }
-    Ok((by_part, refusals))
+    (by_part, refusals)
 }
 
 /// What `attempt` gives: the text, the reason per proposal, and a problem with the whole.
@@ -188,13 +173,13 @@ impl Where<'_> {
             })
             .collect();
         let (text, why_not) = change_references(&self.folder(), part, &wanted)
-            .ok_or_else(|| unported("a part or a link this port does not judge"))?;
+            .ok_or_else(|| unreadable("a link of the part cannot be read; fix it"))?;
         if text == part {
             return Ok((text, why_not, None));
         }
         let (bare_new, bare_old) = (without_all_references(&text), without_all_references(part));
         if bare_new.is_none() || bare_old.is_none() {
-            return Err(unported("a part this port does not judge"));
+            return Err(unreadable("a link of the part cannot be read; fix it"));
         }
         if bare_new != bare_old {
             let why =
@@ -202,7 +187,7 @@ impl Where<'_> {
             return Ok((text, why_not, Some(why.to_owned())));
         }
         let found = sources::problems(&text, &|target| target_of(self.root, target))
-            .map_err(|_| unported("a part this port does not judge"))?;
+            .map_err(|_| unreadable("a link of the part cannot be read; fix it"))?;
         let problem = (!found.is_empty())
             .then(|| format!("the part would fail its checks: {}", found.join("; ")));
         Ok((text, why_not, problem))
@@ -314,7 +299,7 @@ fn note_edits(
     for ((_, (old, new)), members) in changed.iter().zip(members) {
         for member in members {
             let target = format!("../{}", member.rel);
-            let unread = || unported("a part this port does not judge");
+            let unread = || unreadable("a link of the part cannot be read; fix it");
             let new_stamp = note_fingerprint(new, &target).ok_or_else(unread)?;
             let current = is_current(member.stamp.as_ref(), old, &target).ok_or_else(unread)?;
             let same = matches!(&member.stamp, Some(Value::Str(stored)) if *stored == new_stamp);
@@ -325,7 +310,7 @@ fn note_edits(
                     "part_of_hash",
                     Some(&Value::Str(new_stamp)),
                 )
-                .map_err(|_| unported("a note Python words differently"))?;
+                .map_err(|_| Stop::Refused(unwritable(&member.rel)))?;
                 edits.push((member.path, member.rel, member.text, text));
             }
         }
@@ -333,7 +318,7 @@ fn note_edits(
     Ok(edits)
 }
 
-/// Runs `mem synthesis refs`: the answer, or `Defer` before anything was written.
+/// Runs `mem synthesis refs`: the answer, or a refusal.
 #[must_use]
 pub fn change_refs(call: &RefsRequest) -> Outcome {
     let root = match writable_store(call.store) {
@@ -361,8 +346,9 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
     };
     let text = synthesis_text(&path, handle)?;
     lf(&text, &format!("{handle}.md"))?;
-    let doc = section::parse(&text).map_err(|_| unported("a file Python reads differently"))?;
-    let (by_part, malformed) = proposals(&raw)?;
+    let doc = section::parse(&text)
+        .map_err(|_| unreadable("the synthesis does not load; run mem check"))?;
+    let (by_part, malformed) = proposals(&raw);
     if by_part.is_empty() && malformed.is_empty() {
         return Ok(stop(1, "the file holds no proposal"));
     }
@@ -375,7 +361,7 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
         let outcome = part_outcome((&doc, handle), &at, entry)?;
         if let Some(change) = &outcome.change {
             new_file = apply_part_text(&new_file, &entry.0, &change.1)
-                .ok_or_else(|| unported("a file Python reads differently"))?;
+                .ok_or_else(|| unreadable("the synthesis does not load; run mem check"))?;
             changed.push((format!("{handle}#{}", entry.0), change.clone()));
         }
         counts.extend(outcome.count_line);
@@ -404,7 +390,7 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
         lines,
     );
     ready(&planned, root)?;
-    let group = (call.new_group)().ok_or_else(|| unported("no random id for the log group"))?;
+    let group = (call.new_group)().ok_or_else(|| unreadable("no source of randomness"))?;
     let entries = group_entries(&planned, "refs", &group, &usage::utc_now());
     let log = root.join(CURATION_LOG);
     Ok(finish(

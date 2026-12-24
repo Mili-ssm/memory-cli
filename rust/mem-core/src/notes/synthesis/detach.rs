@@ -3,13 +3,13 @@
 //!
 //! The decisions come first, in Python's order: the note (a path, a handle or a prefix; one of the typed notes), its
 //! `part_of`, whether the file can be written; every refusal of Python's is answered with exit code 2 and its
-//! words (a note with a carriage return is one: `edit._lf`). A note whose frontmatter this port does not read as
-//! Python does (a lone carriage return inside it), and a curation log Python cannot append to go to Python before any write. The writes are those of
+//! words (a note with a carriage return is one: `edit._lf`), as are a frontmatter that cannot be read and a curation
+//! log that cannot be appended to. The writes are those of
 //! `structure::finish`: the log line holding the note as it was, then the note, then the usage line.
 
 use super::link::ambiguous;
 use super::logged::Change;
-use super::structure::{CURATION_LOG, Planned, Stop, finish, lf, ready, refused};
+use super::structure::{CURATION_LOG, Planned, Stop, finish, lf, ready, refused, unwritable};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
@@ -51,10 +51,10 @@ pub fn detach_note(call: &DetachRequest) -> Outcome {
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
-        return Outcome::unported("a note Python reads or words differently");
+        return refused(&format!("{rel} cannot be read as UTF-8 text"));
     };
     let Some(Ok((data, _, _))) = split_stored(&text) else {
-        return Outcome::unported("a note Python reads or words differently");
+        return refused(&unwritable(&rel));
     };
     let Some(Value::Str(part)) = meta::get(&data, "part_of") else {
         return refused(&format!("{} is not part of a synthesis", handle(&rel)));
@@ -65,7 +65,7 @@ pub fn detach_note(call: &DetachRequest) -> Outcome {
     let Ok(after) =
         set_field(&text, "part_of", None).and_then(|t| set_field(&t, "part_of_hash", None))
     else {
-        return Outcome::unported("a note Python words differently");
+        return refused(&unwritable(&rel));
     };
     let planned = Planned {
         lines: vec![format!("{}\tdetached from s:{part}", handle(&rel))],

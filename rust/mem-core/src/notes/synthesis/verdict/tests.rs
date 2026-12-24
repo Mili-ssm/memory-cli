@@ -1,5 +1,4 @@
 use super::{has_invalid, is_summary, load};
-use crate::notes::Stop;
 
 const HEAD: &str =
     "---\ntitle: One\ntopics: [a]\ncreated: 2026-11-07\nupdated: 2026-11-07\n---\n\n";
@@ -32,9 +31,9 @@ fn a_clean_synthesis_gives_its_handle_topics_and_section_lines() {
 }
 
 #[test]
-fn a_file_that_does_not_load_cleanly_is_left_to_python() {
+fn a_file_that_does_not_load_cleanly_is_skipped() {
     let root = store_with("one.md", "---\ntopics: [a]\n---\n## Summary\n");
-    assert!(matches!(load(root.path()), Err(Stop::Unsupported)));
+    assert!(load(root.path()).expect("loads").is_empty());
     let none = tempfile::tempdir().expect("temp dir");
     assert!(load(none.path()).expect("no folder").is_empty());
 }

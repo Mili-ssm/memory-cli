@@ -6,8 +6,8 @@
 //! disagree on) goes to Python, before anything is printed. Nothing is written.
 
 use super::verdict::{Entry, Loaded, entries, is_summary};
-use crate::memories::{Outcome, defer_unported, done};
-use crate::notes::topics::{Topics, TopicsError};
+use crate::memories::{Outcome, done};
+use crate::notes::topics::Topics;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -26,34 +26,29 @@ fn line(synthesis: &Loaded) -> String {
 }
 
 /// `--topic` and its descendants (`note_files.descendants` over the topic tree, empty when `topics.yaml` is
-/// refused with a message); `None` for no filter, `Err` for a tree this port reads differently.
-fn wanted(root: &Path, topic: Option<&str>) -> Result<Option<HashSet<String>>, Outcome> {
+/// refused); `None` for no filter.
+fn wanted(root: &Path, topic: Option<&str>) -> Option<HashSet<String>> {
     let Some(topic) = topic.filter(|topic| !topic.is_empty()) else {
-        return Ok(None);
+        return None;
     };
     match Topics::load(root) {
-        Ok(known) => Ok(Some(
+        Ok(known) => Some(
             known
                 .descendants(topic)
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-        )),
-        Err(TopicsError::Message(_)) => Ok(Some(HashSet::from([topic.to_owned()]))),
-        Err(TopicsError::Unsupported) => defer_unported("topics Python words itself"),
+        ),
+        Err(_) => Some(HashSet::from([topic.to_owned()])),
     }
 }
 
-/// Runs `mem synthesis list`: the lines, or the hand-over for a store this port reads differently.
+/// Runs `mem synthesis list`.
 #[must_use]
 pub fn list_syntheses(root: &Path, topic: Option<&str>) -> Outcome {
-    let wanted = match wanted(root, topic) {
-        Ok(wanted) => wanted,
-        Err(outcome) => return outcome,
-    };
-    let Ok(listed) = entries(root) else {
-        return Outcome::unported("a synthesis Python reads differently");
-    };
+    let wanted = wanted(root, topic);
+    // Python lists nothing for a folder it cannot read
+    let listed = entries(root).unwrap_or_default();
     let (mut out, mut err) = (String::new(), String::new());
     for entry in &listed {
         match entry {
