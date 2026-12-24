@@ -50,8 +50,7 @@ pub(super) fn check_sessions(call: &Call) -> Result<(), Outcome> {
             repr_str(&mut shown, source);
             return Err(refused(
                 &format!(
-                    "mem: --source {} is not a session entry: write 'session <id>' or 'session <id> project <12 hex characters>'.",
-                    shown
+                    "mem: --source {shown} is not a session entry: write 'session <id>' or 'session <id> project <12 hex characters>'.",
                 ),
                 2,
             ));

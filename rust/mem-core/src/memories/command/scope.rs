@@ -321,6 +321,7 @@ pub(in crate::memories) fn moved(memory: &Memory) -> Option<Outcome> {
 
 /// The registry write after a command, as `_act` does for a project memory: `Ok(None)` when none is made (a
 /// sandboxed session writes no registry: `shared.register_project`).
+#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 pub(in crate::memories) fn registry(
     env: &Env,
     root: Option<&Path>,

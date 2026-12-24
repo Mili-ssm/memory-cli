@@ -101,6 +101,7 @@ pub(super) fn git_remotes_all(project: &Path, env: &Env) -> Result<Option<Vec<St
     remotes_of(project, env, true)
 }
 
+#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 fn remotes_of(
     project: &Path,
     env: &Env,

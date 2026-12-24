@@ -72,6 +72,7 @@ impl Lifetimes {
 /// The effective lifetimes of a memory of `scope` with the problems Python prints about them, or `None` when a
 /// problem is one only Python can word.
 /// `folder` is the memory folder of the current project (read only for a project memory).
+#[expect(clippy::unnecessary_wraps, reason = "`merge` reads the option")]
 pub(in crate::memories) fn load_for(
     env: &Env,
     store: Option<&Path>,

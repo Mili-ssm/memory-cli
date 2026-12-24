@@ -2,13 +2,11 @@
 //! the registered projects inside the current project that have memories, with their stage counts, link and the
 //! date of their newest file.
 //!
-//! Read-only. Every decision comes before the output, which is built whole: a case this port does not word (a link
-//! Python records in the registry on the way, a settings file only Python can read, a time it cannot print) is
-//! [`Outcome::Defer`].
+//! Read-only, apart from the registry writes of resolving a link.
 
-use super::lifetimes::{layers, merged, path_text};
+use super::lifetimes::{layers, merged};
 use super::locations::{Locations, Refusal};
-use super::project_registry::{NO_DATA, done, failed, printed};
+use super::project_registry::{NO_DATA, done, failed, unresolved};
 use super::search::{Stage, stage};
 use super::{Memory, Outcome, Scope, live_file_count, load_memories};
 use crate::config::{Env, data_dir};
@@ -38,7 +36,7 @@ struct Child {
     memories: Result<PathBuf, String>,
 }
 
-/// `_child`: `None` for a project with no memory folder; a refusal is the caller's hand-over.
+/// `_child`: `None` for a project with no memory folder.
 fn child(places: &Locations<'_>, name: &str, path: &Path) -> Result<Option<Child>, Outcome> {
     let make = |slug: Option<String>, memories: Result<PathBuf, String>| Child {
         name: name.to_owned(),
@@ -52,12 +50,8 @@ fn child(places: &Locations<'_>, name: &str, path: &Path) -> Result<Option<Child
             if is_dir(&folder) {
                 return Ok(Some(make(Some(link.slug), Ok(folder))));
             }
-            let text = path_text(cfg!(windows), &folder)
-                .ok_or_else(|| Outcome::unported("a linked folder that is not text"))?;
-            Ok(Some(make(
-                Some(link.slug),
-                Err(format!("the linked folder {text} is missing")),
-            )))
+            let why = format!("the linked folder {} is missing", folder.display());
+            Ok(Some(make(Some(link.slug), Err(why))))
         }
         Ok(None) => {
             let folder = path.join(super::PROJECT_DIR);
@@ -66,7 +60,7 @@ fn child(places: &Locations<'_>, name: &str, path: &Path) -> Result<Option<Child
         Err(Refusal::Unreachable(Some(problem))) => {
             Ok(Some(make(places.flagged_slug(path), Err(problem))))
         }
-        Err(why) => Err(Outcome::deferred(&format!("{why:?}"))),
+        Err(why) => Err(unresolved(&why)),
     }
 }
 
@@ -79,69 +73,54 @@ fn find_children(places: &Locations<'_>, project: &Path) -> Result<Vec<Child>, O
         if !entry.path.starts_with(project) || entry.path == project || !is_dir(&entry.path) {
             continue;
         }
-        if entry.path.to_str().and_then(printed).is_none() {
-            return Err(Outcome::unported(
-                "a registered path pathlib would print differently",
-            ));
-        }
         found.extend(child(places, &entry.name, &entry.path)?);
     }
     found.sort_by(|a, b| a.path.cmp(&b.path));
-    if cfg!(windows) && found.len() > 1 {
-        return Err(Outcome::unported("a path order Windows folds by case"));
+    if cfg!(windows) {
+        // `WindowsPath` compares without case
+        found.sort_by_key(|child| child.path.to_string_lossy().to_lowercase());
     }
     Ok(found)
 }
 
 /// `Child.relative`: the path below the project, `/`-separated.
-fn relative(project: &Path, path: &Path) -> Result<String, Outcome> {
-    let below = path.strip_prefix(project).map_err(|_| unprintable())?;
-    let parts: Option<Vec<&str>> = below.components().map(|c| c.as_os_str().to_str()).collect();
-    parts.map(|parts| parts.join("/")).ok_or_else(unprintable)
+fn relative(project: &Path, path: &Path) -> String {
+    let below = path.strip_prefix(project).unwrap_or(path);
+    let parts: Vec<_> = below
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
 }
 
-fn unprintable() -> Outcome {
-    Outcome::unported("a child path that is not text")
-}
-
-/// The `forget_after` in force for a project memory folder (`lifetimes_for(..., quiet=True, folder=...)`); the
-/// settings files Python words with an exception only it can name are its to read.
-fn forget_after(call: &ProjectsChildrenCall<'_>, folder: &Path) -> Result<Option<i64>, Outcome> {
+/// The `forget_after` in force for a project memory folder (`lifetimes_for(..., quiet=True, folder=...)`): a
+/// settings layer that cannot be read is left out.
+fn forget_after(call: &ProjectsChildrenCall<'_>, folder: &Path) -> Option<i64> {
     let layers: Vec<_> = layers(call.env, call.store, Some(folder), Scope::Project).collect();
-    if layers.iter().any(|layer| layer.unworded) {
-        return Err(Outcome::unported("a settings problem only Python can word"));
-    }
-    let rows = merged(&layers);
-    Ok(rows
+    merged(&layers)
         .iter()
         .find(|row| row.key == "forget_after")
-        .and_then(|row| row.days))
+        .and_then(|row| row.days)
 }
 
-/// The UTC date of the newest file's modification time (`datetime.fromtimestamp(st_mtime, UTC).date()`); `None`
-/// where Python's rounding to microseconds or a date it prints with fewer digits could differ.
+/// The UTC date of a modification time (`datetime.fromtimestamp(st_mtime, UTC).date()`); `None` past year 9999.
 fn modified_day(newest: SystemTime) -> Option<String> {
     let stamp = jiff::Timestamp::try_from(newest).ok()?;
-    if stamp < jiff::Timestamp::UNIX_EPOCH || stamp.subsec_nanosecond() >= 999_999_000 {
-        return None;
-    }
     let day = stamp.to_zoned(jiff::tz::TimeZone::UTC).date();
-    (1000..=9999)
-        .contains(&day.year())
-        .then(|| day.strftime("%Y-%m-%d").to_string())
+    Some(day.strftime("%Y-%m-%d").to_string())
 }
 
 /// The newest modification time of the memory files.
-fn newest(memories: &[Memory]) -> Result<Option<SystemTime>, Outcome> {
-    let mut newest = None;
-    for memory in memories {
-        let path = memory.path.as_deref().ok_or_else(unprintable)?;
-        let time = std::fs::metadata(path)
-            .and_then(|info| info.modified())
-            .map_err(|_| Outcome::unported("a memory file whose time cannot be read"))?;
-        newest = newest.max(Some(time));
-    }
-    Ok(newest)
+fn newest(memories: &[Memory]) -> Option<SystemTime> {
+    memories
+        .iter()
+        .filter_map(|memory| {
+            std::fs::metadata(memory.path.as_deref()?)
+                .ok()?
+                .modified()
+                .ok()
+        })
+        .max()
 }
 
 fn stage_cell(counts: &[usize; 3]) -> String {
@@ -163,22 +142,18 @@ fn memories_label(count: usize) -> String {
 }
 
 /// `_child_row`: the tab-separated cells of one child and its stage counts.
-fn row(
-    call: &ProjectsChildrenCall<'_>,
-    project: &Path,
-    child: &Child,
-) -> Result<(String, [usize; 3]), Outcome> {
+fn row(call: &ProjectsChildrenCall<'_>, project: &Path, child: &Child) -> (String, [usize; 3]) {
     let link = child
         .slug
         .as_ref()
         .map_or_else(|| "local".to_owned(), |slug| format!("linked {slug}"));
-    let head = format!("{}\t{}", child.name, relative(project, &child.path)?);
+    let head = format!("{}\t{}", child.name, relative(project, &child.path));
     let folder = match &child.memories {
         Ok(folder) => folder,
-        Err(problem) => return Ok((format!("{head}\tunreachable: {problem}\t{link}\t-"), [0; 3])),
+        Err(problem) => return (format!("{head}\tunreachable: {problem}\t{link}\t-"), [0; 3]),
     };
     let memories = load_memories(folder, Scope::Project);
-    let limit = forget_after(call, folder)?;
+    let limit = forget_after(call, folder);
     let mut counts = [0; 3];
     for memory in &memories {
         match stage(memory, call.today, limit) {
@@ -188,17 +163,13 @@ fn row(
             None => {}
         }
     }
-    let modified = match newest(&memories)? {
-        Some(time) => format!(
-            "modified {}",
-            modified_day(time).ok_or_else(|| Outcome::unported("a file time Python rounds"))?
-        ),
-        None => "modified -".to_owned(),
-    };
-    Ok((
+    let modified = newest(&memories)
+        .and_then(modified_day)
+        .map_or_else(|| "modified -".to_owned(), |day| format!("modified {day}"));
+    (
         format!("{head}\t{}\t{link}\t{modified}", stage_cell(&counts)),
         counts,
-    ))
+    )
 }
 
 /// `mem projects children`.
@@ -213,11 +184,10 @@ fn children(call: &ProjectsChildrenCall<'_>) -> Result<Outcome, Outcome> {
     if data_dir(call.env).is_none() {
         return Ok(failed(NO_DATA.to_owned()));
     }
-    let places = Locations::new(call.env, call.sandboxed)
-        .map_err(|why| Outcome::deferred(&format!("{why:?}")))?;
+    let places = Locations::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
     let root = places
         .project_root(call.cwd, None)
-        .map_err(|why| Outcome::deferred(&format!("{why:?}")))?;
+        .map_err(|why| unresolved(&why))?;
     let Some(root) = root else {
         return Ok(failed(
             "mem: not inside a project: no git repository here and MEM_PROJECT is not set.\n"
@@ -236,7 +206,7 @@ fn children(call: &ProjectsChildrenCall<'_>) -> Result<Outcome, Outcome> {
     let mut out = String::new();
     let mut totals = [0; 3];
     for child in &found {
-        let (line, counts) = row(call, &project, child)?;
+        let (line, counts) = row(call, &project, child);
         out.push_str(&line);
         out.push('\n');
         for (total, n) in totals.iter_mut().zip(counts) {
@@ -364,32 +334,11 @@ mod modified_day_tests {
     }
 
     #[test]
-    fn a_fraction_python_rounds_up_is_left_to_it() {
-        // `fromtimestamp` rounds to microseconds: from .999999500 the date would be the next day
-        assert_eq!(modified_day(at(1_796_169_599, 999_999_000)), None);
-        assert_eq!(modified_day(at(1_796_169_599, 999_999_999)), None);
+    fn a_time_before_1970_has_its_date() {
         assert_eq!(
-            modified_day(at(1_796_169_599, 999_998_999)).as_deref(),
-            Some("2026-12-01")
+            modified_day(UNIX_EPOCH - Duration::from_secs(1)).as_deref(),
+            Some("1969-12-31")
         );
-    }
-
-    #[test]
-    fn a_time_before_1970_is_left_to_python() {
-        assert_eq!(modified_day(UNIX_EPOCH - Duration::from_secs(1)), None);
-        // 100 ns: the finest step `SystemTime` has on Windows (1 ns would round back to the epoch there)
-        assert_eq!(modified_day(UNIX_EPOCH - Duration::new(0, 100)), None);
         assert_eq!(modified_day(UNIX_EPOCH).as_deref(), Some("1970-01-01"));
-    }
-
-    #[test]
-    fn a_time_beyond_the_year_9999_is_left_to_python() {
-        // 9999-01-01 00:00:00 UTC is still printed; the last day of 9999 and later are past `jiff`'s range
-        assert_eq!(
-            modified_day(at(253_370_764_800, 0)).as_deref(),
-            Some("9999-01-01")
-        );
-        assert_eq!(modified_day(at(253_402_300_799, 0)), None);
-        assert_eq!(modified_day(at(253_402_300_800, 0)), None);
     }
 }

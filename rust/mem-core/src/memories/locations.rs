@@ -111,7 +111,7 @@ impl<'a> Locations<'a> {
     }
 
     /// `_store_links`: `None` when the store is not a folder.
-    fn links(&self) -> Result<Option<&[Link]>, Refusal> {
+    pub(crate) fn links(&self) -> Result<Option<&[Link]>, Refusal> {
         let found = self.links.get_or_init(|| {
             let store = self.store.as_deref().filter(|s| s.is_dir())?;
             Some(read_links_checked(store))
@@ -288,7 +288,7 @@ impl<'a> Locations<'a> {
         }
         if let (Some(wanted), Some(remotes)) = (wanted, &remotes) {
             let link = if remotes.is_empty() {
-                Some(self.named(wanted, found, "MEM_PROJECT_ID")?)
+                Some(Self::named(wanted, found, "MEM_PROJECT_ID")?)
             } else {
                 found.and_then(|links| links.iter().find(|l| l.slug == wanted))
             };
@@ -299,7 +299,7 @@ impl<'a> Locations<'a> {
             }
         }
         if let Some(slug) = flagged {
-            let link = self.named(slug, found, "the registry")?;
+            let link = Self::named(slug, found, "the registry")?;
             if !shares_remote(link, remotes.as_deref().unwrap_or_default()) {
                 // the path was reused by another repository: the flag goes and does not decide
                 self.drop_flag(
@@ -367,12 +367,7 @@ impl<'a> Locations<'a> {
 impl Locations<'_> {
     /// `_named`: the link whose slug is `slug`; `why` says what named it. The refusal carries Python's text unless
     /// the store's links have a problem Python adds to it.
-    fn named<'l>(
-        &self,
-        slug: &str,
-        found: Option<&'l [Link]>,
-        why: &str,
-    ) -> Result<&'l Link, Refusal> {
+    fn named<'l>(slug: &str, found: Option<&'l [Link]>, why: &str) -> Result<&'l Link, Refusal> {
         let Some(links) = found else {
             return Err(unreachable(format!(
                 "this project is linked to {slug} ({why}) but the store cannot be found"

@@ -20,6 +20,8 @@ pub struct Link {
     pub remotes: Vec<String>,
     /// Carries an `unlinked` mark (a tombstone, whatever its value): the link no longer resolves.
     pub unlinked: bool,
+    /// The mark's value as `mem projects list` prints it; empty for a live link.
+    pub since: String,
 }
 
 fn get<'a>(map: &'a [(Value, Value)], key: &str) -> Option<&'a Value> {
@@ -43,6 +45,11 @@ fn link_of(slug: &str, folder: &Path, mapping: &[(Value, Value)]) -> Link {
         folder: folder.to_owned(),
         remotes,
         unlinked: get(mapping, "unlinked").is_some_and(|v| *v != Value::Null),
+        since: match get(mapping, "unlinked") {
+            Some(Value::Date(day)) => day.clone(),
+            Some(Value::Str(text)) => text.clone(),
+            _ => String::new(),
+        },
     }
 }
 
@@ -88,6 +95,7 @@ fn unlinked_is_valid(value: Option<&Value>) -> Option<bool> {
 /// `_read_folder`: the link of one project folder, if its file holds one. A missing file holds none. A file that
 /// is oversized, symlinked, undecodable or not a mapping holds none and is a problem. YAML this port cannot read
 /// is [`Refusal::Python`]: another parser may read it.
+#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 fn read_folder(slug: &str, folder: &Path) -> Result<Folder, Refusal> {
     let file = folder.join(PROJECT_FILE);
     match std::fs::symlink_metadata(&file) {
