@@ -154,7 +154,7 @@ fn found_clean(root: &Path, rel: &str) -> Result<(), Outcome> {
 }
 
 /// `_synthesis_note_discard`: the note, its folder when the add made it and nothing else is in it (a file another
-/// process put there survives), and the listings made right again. `Err` names what could not be removed.
+/// process put there survives), and the listings made right again. `Err` names what could not be removed or written.
 fn discard(root: &Path, prepared: &Prepared) -> Result<(), String> {
     let target = root.join(&prepared.decided.plan.rel);
     let mut left = Vec::new();
@@ -177,8 +177,10 @@ fn discard(root: &Path, prepared: &Prepared) -> Result<(), String> {
         });
         remove(emptied, folder);
     }
-    if let Ok(rendered) = render_pending(root) {
-        let _ = rendered.write();
+    if let Ok(rendered) = render_pending(root)
+        && let Err(message) = rendered.write()
+    {
+        left.push(message);
     }
     if left.is_empty() {
         Ok(())

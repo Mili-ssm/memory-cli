@@ -25,8 +25,8 @@ use super::meta::get;
 use super::new::reason;
 use super::rename::links::link_edits_to;
 use super::rename::{
-    Held, below, keep_listings, listings_of, locked_refusal, log_entries, put, read_held, refused,
-    unjudged,
+    Held, below, keep_listings, listings_of, locked_refusal, log_entries, no_original, put,
+    read_held, refused, unjudged,
 };
 use super::resolve::{Resolved, handle, resolve_note};
 use super::search::exact_link_targets;
@@ -39,7 +39,7 @@ use crate::memories::{
     Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
 };
 use crate::platform::safe_io;
-use crate::platform::store_write::{Written, read_before};
+use crate::platform::store_write::Written;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -410,16 +410,18 @@ fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
 
 /// `_unify_undo_on_problems`: every file put back, and the problems raised.
 fn undone(written: &Written, problems: &[Problem]) -> Outcome {
-    let after = match written.put_back() {
-        Ok(()) => "so nothing was written".to_owned(),
-        Err(left) => format!("and could not put back: {left}"),
-    };
     let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
-    refused(&format!(
-        "the unified notes have {} problems, {after}:\n{}",
-        problems.len(),
-        listed.join("\n")
-    ))
+    let (count, listed) = (problems.len(), listed.join("\n"));
+    refused(&match written.put_back() {
+        Ok(()) => {
+            format!("the unified notes have {count} problems, so nothing was written:\n{listed}")
+        }
+        Err(left) => {
+            format!(
+                "the unified notes have {count} problems:\n{listed}\ncould not put back: {left}"
+            )
+        }
+    })
 }
 
 /// `_unify_new_problems`: the `check` problems the edits introduced; an index that cannot be updated is one.
@@ -448,11 +450,12 @@ fn introduced(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String
 fn write_all(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String> {
     let at = |path: &Path, error: &std::io::Error| files::io_error(path, error).message;
     let log = plan.root.join(CURATION_LOG);
-    let log_before = read_before(&log).map_err(|e| at(&log, &e))?;
     for (path, text) in &plan.edits {
-        let before = plan.originals.iter().find(|(key, _)| key == path);
+        let Some((_, before)) = plan.originals.iter().find(|(key, _)| key == path) else {
+            return Err(no_original(path));
+        };
         safe_io::replace_file(path, text.as_bytes(), None).map_err(|e| at(path, &e))?;
-        written.file(path, before.map(|(_, bytes)| bytes.clone()));
+        written.file(path, Some(before.clone()));
     }
     let problems = introduced(plan, written)?;
     if !problems.is_empty() {
@@ -461,8 +464,7 @@ fn write_all(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String>
     let held = (&plan.listings, &plan.originals);
     let entries = log_entries(&plan.root, held, &plan.group, "unify", None)
         .map_err(|outcome| reason(&outcome))?;
-    written.file(&log, log_before);
-    safe_io::append_text(&log, &entries).map_err(|e| at(&log, &e))?;
+    written.append(&log, &entries).map_err(|e| at(&log, &e))?;
     Ok(problems)
 }
 

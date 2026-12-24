@@ -18,7 +18,7 @@ use crate::files;
 use crate::frontmatter::{self, SetFieldError};
 use crate::memories::{Outcome, defer_unported, done, group_line};
 use crate::platform::file_journal::sha256_hex;
-use crate::platform::store_write::{Written, read_before};
+use crate::platform::store_write::Written;
 use crate::platform::{files as platform_files, safe_io};
 use crate::py;
 use crate::usage;
@@ -192,9 +192,10 @@ fn write_all(
     written: &mut Written,
 ) -> Result<(), String> {
     let log = root.join(CURATION_LOG);
-    let kept = read_before(&log).map_err(|e| files::io_error(&log, &e).message)?;
-    let append = |text: &str| {
-        safe_io::append_text(&log, text).map_err(|e| files::io_error(&log, &e).message)
+    let append = |written: &mut Written, text: &str| {
+        written
+            .append(&log, text)
+            .map_err(|e| files::io_error(&log, &e).message)
     };
     let entry = group_line(
         &usage::utc_now(),
@@ -202,8 +203,7 @@ fn write_all(
         (&snap.rel, &prepared.group),
         (&snap.text, &sha256_hex(new.as_bytes())),
     );
-    written.file(&log, kept);
-    append(&entry)?;
+    append(written, &entry)?;
     swap(root, snap, new, &prepared.listings, written)?;
     let entries = log_entries(
         root,
@@ -216,7 +216,7 @@ fn write_all(
     if entries.is_empty() {
         return Ok(());
     }
-    append(&entries)
+    append(written, &entries)
 }
 
 /// `_commit_note_edit`: `new` written over the note through the undo log. A failure puts everything back and is
