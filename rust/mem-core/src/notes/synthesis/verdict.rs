@@ -3,7 +3,7 @@
 //!
 //! Only a file Python loads without error and this port reads as Python does is given back; any other (a parse
 //! error Python words itself, a name or text that is not UTF-8) is
-//! [`Stop::Unsupported`], and the command that asked goes to Python.
+//! A file that does not load is [`Stop::Message`].
 
 use super::covered::{broken_reason, front_of, is_markdown, updated_of};
 use super::section::{self, SUMMARY};
@@ -35,15 +35,21 @@ pub(in crate::notes) struct Loaded {
 }
 
 fn read_text(path: &Path) -> Result<String, Stop> {
-    let bytes = std::fs::read(path).map_err(|_| Stop::Unsupported)?;
-    String::from_utf8(bytes).map_err(|_| Stop::Unsupported)
+    let unread = |why: &str| Stop::Message(format!("{} {why}", path.display()));
+    let bytes = std::fs::read(path).map_err(|error| unread(&format!("cannot be read: {error}")))?;
+    String::from_utf8(bytes).map_err(|_| unread("is not valid UTF-8"))
 }
 
 /// The synthesis of a file that loads.
 fn parse_text(name: &str, text: &str) -> Result<Loaded, Stop> {
-    let (title, topics) = front_of(text).map_err(|_| Stop::Unsupported)?;
-    let updated = updated_of(text).ok_or(Stop::Unsupported)?;
-    let doc = section::parse(text).map_err(|_| Stop::Unsupported)?;
+    let broken = || {
+        Stop::Message(format!(
+            "syntheses/{name} does not load as a synthesis: run mem check"
+        ))
+    };
+    let (title, topics) = front_of(text).map_err(|_| broken())?;
+    let updated = updated_of(text).ok_or_else(broken)?;
+    let doc = section::parse(text).map_err(|_| broken())?;
     let sections = doc
         .sections
         .into_iter()
@@ -68,7 +74,7 @@ fn parse_text(name: &str, text: &str) -> Result<Loaded, Stop> {
 /// `document.load_one(path_of(root / "syntheses", handle))` and the text it read: `None` for a handle with no file.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a file that does not load cleanly or that this port reads differently.
+/// [`Stop::Message`] naming a file that does not load.
 pub(in crate::notes) fn load_one(
     root: &Path,
     handle: &str,
