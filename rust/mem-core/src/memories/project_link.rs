@@ -274,7 +274,7 @@ fn resolve_link(
     local: &Path,
     early: &mut Early,
 ) -> Result<Option<super::locations::Link>, Outcome> {
-    match locations.linked(project) {
+    match locations.unrecorded(project) {
         Ok(current) => Ok(current),
         // Python records the link it found in the registry while its tracked-files guard asks where the memories
         // are (`memory_folder`), so the guard then finds them in the store.

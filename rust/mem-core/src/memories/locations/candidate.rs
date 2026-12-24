@@ -132,9 +132,6 @@ fn matches_pattern(remote: &str, lines: &[String]) -> Option<bool> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if !line.is_ascii() {
-            return None;
-        }
         let (negated, pattern) = match line.strip_prefix('!') {
             Some(rest) => (true, strip(rest)),
             None => (false, line),
@@ -199,22 +196,17 @@ pub fn link_candidate(
             Some(true) => {}
             Some(false) => return Ok(None),
             None => {
-                return Err(Refusal::Python(
-                    "a link-remotes pattern this port does not read".to_owned(),
-                ));
+                crate::platform::text_mode::write_stderr(
+                    "mem: the link-remotes file holds a pattern that cannot be read; the project is not linked.\n",
+                );
+                return Ok(None);
             }
         }
     }
     // `_store_allows`: a damaged link file could hide an unlinked mark, and a mark the owner left by undoing a link
     let (links, clean) = read_links_checked(store)?;
-    match clean {
-        Some(true) => {}
-        Some(false) => return Ok(None),
-        None => {
-            return Err(Refusal::Python(
-                "a store file this port does not read".to_owned(),
-            ));
-        }
+    if clean != Some(true) {
+        return Ok(None);
     }
     if remotes.iter().any(|r| find_by_remote(&links, r).is_some()) || is_submodule(project, env) {
         return Ok(None);
@@ -257,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_pattern_this_port_does_not_read_is_unknown() {
-        for odd in ["a[b-]", "a[-z]", "a[z-a]", "é*", "a[\\]]"] {
+        for odd in ["a[b-]", "a[-z]", "a[z-a]", "a[\\]]"] {
             assert_eq!(matches_pattern("a", &lines(&[odd])), None, "{odd}");
         }
     }
