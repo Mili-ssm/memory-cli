@@ -1,0 +1,59 @@
+name: Quick
+on: {push: {branches: ["quick/**"]}}
+permissions: {contents: read}
+concurrency: {group: "quick-${{ github.ref }}", cancel-in-progress: true}
+env:
+  GIT_AUTHOR_NAME: CI
+  GIT_AUTHOR_EMAIL: ci@example.invalid
+  GIT_COMMITTER_NAME: CI
+  GIT_COMMITTER_EMAIL: ci@example.invalid
+  QUICK_TESTS: "tests/parity/test_confirm_cli.py tests/parity/test_forget_cli.py tests/parity/test_linked_project_cli.py tests/parity/test_memory_edit_cli.py tests/parity/test_note_mark_cli.py tests/parity/test_projects_children_cli.py tests/parity/test_projects_cli.py tests/parity/test_projects_link_cli.py tests/parity/test_projects_unlink_cli.py tests/parity/test_remember_auto_link_cli.py tests/parity/test_remember_cli.py tests/parity/test_remember_text.py tests/parity/test_scan.py tests/parity/test_supersede_cli.py tests/parity/test_terms_cli.py tests/commands/test_confirm_owner.py tests/commands/test_linked_project.py tests/commands/test_linked_project_features.py tests/commands/test_memory_edit.py tests/commands/test_note_marks.py tests/commands/test_projects.py tests/commands/test_projects_auto_link.py tests/commands/test_projects_children.py tests/commands/test_projects_link.py tests/commands/test_remember.py tests/commands/test_terms.py"
+  QUICK_FILTER: ""
+jobs:
+  rust:
+    if: true
+    strategy: {fail-fast: false, matrix: {os: ["ubuntu-latest", "windows-latest"]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: {run: {working-directory: rust, shell: bash}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/rust-toolchain
+        with: {components: rustfmt clippy}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with: {workspaces: rust, shared-key: quick-rust}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -- $QUICK_FILTER
+      - if: ${{ !cancelled() }}
+        run: python ../scripts/check_rust_orphans.py || python3 ../scripts/check_rust_orphans.py
+  lint:
+    if: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with: {python-version: "3.12", enable-cache: true}
+      - run: uv sync --group dev --python 3.12
+      - run: uv run --group dev ruff check --no-fix .
+      - run: uv run --group dev ruff format --check .
+      - run: uv run --group dev basedpyright --warnings
+  tests:
+    if: true
+    strategy: {fail-fast: false, matrix: {os: ["ubuntu-latest", "windows-latest"]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: {MEM_IMPL: rust}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/windows-no-defender
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with: {workspaces: rust, shared-key: quick-tests}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with: {python-version: "3.12", enable-cache: true}
+      - run: uv sync --group dev --python 3.12
+      - shell: bash
+        run: eval "uv run --group dev pytest $QUICK_TESTS -q -rf -n auto -p no:cacheprovider"
