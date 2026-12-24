@@ -85,19 +85,19 @@ pub(super) fn end_refusal(
     scope: Scope,
     sources: &[String],
     lifetimes: &Lifetimes,
-) -> Result<Option<Outcome>, Outcome> {
+) -> Option<Outcome> {
     if standing_of(&draft(call, scope, sources)) == Some("established") {
-        return Ok(None);
+        return None;
     }
     let days = lifetimes
         .of("unconfirmed")
         .map_or_else(|| "unlimited".to_owned(), |days| days.to_string());
-    Ok(Some(refused(
+    Some(refused(
         &format!(
             "mem: an end date (--until, --valid-until, --for) is refused: the life of a record from a transcript is {days} days from the last session that showed it."
         ),
         2,
-    )))
+    ))
 }
 
 /// `write._standing_fields` for a record written by `remember`: its end date follows its standing, unless the call

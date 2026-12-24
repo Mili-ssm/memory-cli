@@ -539,7 +539,7 @@ fn plan_after_locating(
         let chosen = fields.end.chosen;
         if chosen && end_refusal.is_none() {
             end_refusal =
-                transcript::end_refusal(call, target.scope, &fields.sources, &checked.lifetimes)?;
+                transcript::end_refusal(call, target.scope, &fields.sources, &checked.lifetimes);
         }
         let edges = edge_entries(&place, folders, &fields.sources)?;
         fields.sources.extend(edges);
