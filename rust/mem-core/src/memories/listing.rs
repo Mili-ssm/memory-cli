@@ -1,9 +1,7 @@
 //! `mem memories` and `mem rules`, the read-only listings (`commands/memory/listing.py`).
 //!
-//! Read, decide, print: the memories of the asked scope, then the pure text of the listing. Everything Python words
-//! in another way or reads further than this port does is the [`Outcome::Defer`] of the call, settled before
-//! anything is printed: a memory file that cannot be read (Python names it on stderr), a location Python resolves
-//! with side effects, the quarantine view, a project that is not registered. Nothing is written.
+//! Read, decide, print: the memories of the asked scope, then the pure text of the listing. A memory file that cannot
+//! be read is left out with a warning on stderr. Only `--read` writes.
 
 mod memories;
 mod rules;
@@ -15,12 +13,24 @@ pub use rules::{Call as RulesCall, More, rules};
 pub use stats::{Call as StatsCall, memory_line};
 pub use unread::{Call as UnreadCall, rules_unread};
 
-use super::{Memory, Outcome, defer_byte_exact};
+use super::{Memory, Outcome};
+use std::fmt::Write as _;
 
-/// `Defer` when a loaded memory carries a read error: Python prints `mem: skipped <path>: <error>` for it.
-fn no_read_errors(loaded: &[Memory]) -> Result<(), Outcome> {
-    if loaded.iter().any(|m| m.error.is_some()) {
-        return defer_byte_exact("a memory file that cannot be read: Python names it");
+/// One line on stderr per memory file that cannot be read: a listing leaves it out.
+pub(in crate::memories) fn skipped<'a>(loaded: impl IntoIterator<Item = &'a Memory>) -> String {
+    let mut out = String::new();
+    for memory in loaded {
+        if let (Some(error), Some(path)) = (&memory.error, &memory.path) {
+            let _ = writeln!(out, "mem: skipped {}: {error}", path.display());
+        }
     }
-    Ok(())
+    out
+}
+
+/// `outcome` with `warnings` ahead of what it prints on stderr.
+fn warned(mut outcome: Outcome, warnings: &str) -> Outcome {
+    if let Outcome::Done { stderr, .. } = &mut outcome {
+        stderr.insert_str(0, warnings);
+    }
+    outcome
 }

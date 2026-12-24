@@ -6,9 +6,9 @@
 
 use super::Call;
 use crate::files::{is_dir, resolve};
+use crate::memories::command::refuse_unreachable;
 use crate::memories::curation::Passes;
 use crate::memories::search::Folders;
-use crate::memories::command::refuse_unreachable;
 use crate::memories::search::unresolved;
 use crate::memories::{Outcome, Scope, load_memories};
 use jiff::tz::TimeZone;

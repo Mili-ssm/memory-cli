@@ -3,11 +3,11 @@
 use super::super::command::scope;
 use super::super::project_link::stored_folder;
 use super::super::search::{Folders, forget_after_of, status_label, unconfirmed};
-use super::super::{
-    Memory, Outcome, Scope, defer_byte_exact, defer_unported, done, load_memories, quarantined,
-};
-use super::no_read_errors;
+use super::super::{Memory, Outcome, Scope, done, load_memories, quarantined};
+use super::skipped;
 use crate::config::{Env, resolve_store};
+use crate::memories::command::refuse;
+use crate::memories::search::unresolved;
 use crate::py::textwrap::fill;
 use crate::py::{shlex_quote as quoted, squash};
 use std::cmp::Reverse;
@@ -64,12 +64,14 @@ pub struct Call<'a> {
 /// `_stored_link` for a name the registry lacks: the folder of the live link of the store with that slug or alias,
 /// else the refusal `_other_projects` prints.
 fn linked_folder(env: &Env, name: &str) -> Result<PathBuf, Outcome> {
-    let Ok(store) = resolve_store(None, env) else {
-        return defer_unported("a store path Python expands differently");
-    };
+    let store = resolve_store(None, env)
+        .map_err(|_| refuse("the store path cannot be expanded: check MEM_STORE and HOME"))?;
     let found = match store.filter(|folder| folder.is_dir()) {
-        Some(store) => stored_folder(&store, name).or_else(|()| {
-            defer_unported("a link or a name this port does not read as Python does")
+        Some(store) => stored_folder(&store, name).map_err(|()| {
+            refuse(&format!(
+                "cannot read the project links of {}: check them by hand",
+                store.display()
+            ))
         })?,
         None => None,
     };
@@ -86,21 +88,14 @@ fn linked_folder(env: &Env, name: &str) -> Result<PathBuf, Outcome> {
 fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
     let loaded = match &call.options.which {
         Which::Named(name) => {
-            let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-                return defer_unported("a location Python resolves with side effects");
-            };
-            let Ok(registered) = folders.registered_folder(name) else {
-                return defer_unported("a registry of projects Python words itself");
-            };
+            let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
+            let registered = folders
+                .registered_folder(name)
+                .map_err(|why| unresolved(&why))?;
             let folder = match registered {
                 Some(folder) => folder,
                 None => linked_folder(call.env, name)?,
             };
-            if !folder.is_dir() {
-                return defer_byte_exact(
-                    "a project folder that is missing: Python words the error",
-                );
-            }
             load_memories(&folder, Scope::Project)
         }
         which => {
@@ -113,7 +108,6 @@ fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
             }
         }
     };
-    no_read_errors(&loaded)?;
     Ok(loaded)
 }
 
@@ -122,7 +116,8 @@ fn listed<'a>(loaded: &'a [Memory], options: &Options, today: &str) -> Vec<&'a M
     let mut shown: Vec<&Memory> = loaded
         .iter()
         .filter(|m| {
-            options.kind.as_deref().is_none_or(|kind| m.kind == kind)
+            m.error.is_none()
+                && options.kind.as_deref().is_none_or(|kind| m.kind == kind)
                 && (options.dead
                     || m.is_live(today)
                     || (options.quarantine && m.status == "active"))
@@ -152,18 +147,15 @@ fn forget_after(call: &Call<'_>, m: &Memory) -> Option<i64> {
 }
 
 /// The claim of a `--full` entry: wrapped to the terminal under `--pretty` (`textwrap.fill`).
-fn claim_text(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
+fn claim_text(call: &Call<'_>, m: &Memory) -> String {
     let claim = squash(&m.claim);
     if !call.options.shape.pretty {
-        return Ok(claim);
+        return claim;
     }
-    let Some(width) = call.columns else {
-        return defer_unported("a terminal width Python reads from the terminal");
-    };
-    fill(&claim, width).map_or_else(
-        || defer_unported("a claim wider than the terminal that textwrap breaks at a hyphen or cuts at a full line"),
-        Ok,
-    )
+    // the width Python takes when there is no terminal to ask
+    let width = call.columns.unwrap_or(100);
+    // a claim `textwrap` would break at a hyphen or cut at a full line stays on one line
+    fill(&claim, width).unwrap_or(claim)
 }
 
 fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
@@ -186,7 +178,7 @@ fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
         m.kind,
         m.observed,
         unconfirmed(m, false).replace(", ", " \u{b7} "),
-        claim_text(call, m)?,
+        claim_text(call, m),
     ))
 }
 
@@ -361,7 +353,7 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
 pub fn memories(call: &Call<'_>) -> Outcome {
     match load(call) {
         Ok(loaded) => match text(call, &listed(&loaded, call.options, call.today)) {
-            Ok(listing) => done(listing, String::new(), 0),
+            Ok(listing) => done(listing, skipped(&loaded), 0),
             Err(outcome) => outcome,
         },
         Err(outcome) => outcome,

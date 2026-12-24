@@ -19,6 +19,7 @@ mod queue;
 
 use super::command::{read_only_refusal, refuse_unreachable};
 use super::curation::{Marks, Options, Passes, decisions, project_key};
+use super::listing::skipped;
 use super::locations::Resolved;
 use super::search::{Folders, forget_after_of, marks_at_start, unresolved};
 use super::{
@@ -184,17 +185,6 @@ fn scope_words(only: Only) -> &'static str {
     }
 }
 
-/// One line on stderr per memory file that cannot be read: it is left out of the queue.
-fn skipped(loaded: &[Loaded]) -> String {
-    let mut out = String::new();
-    for memory in loaded.iter().flat_map(|l| &l.memories) {
-        if let (Some(error), Some(path)) = (&memory.error, &memory.path) {
-            let _ = writeln!(out, "mem: skipped {}: {error}", path.display());
-        }
-    }
-    out
-}
-
 /// The memories of the scope not asked for, loaded quietly: they still count toward the cap of the rules block
 /// (`_curate_worse_lines`).
 fn unasked_memories(call: &Call<'_>, places: &Places) -> Vec<Memory> {
@@ -301,7 +291,11 @@ fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Ou
         format!("{}\n", out.join("\n"))
     };
     places.record(call);
-    Ok(done(stdout, skipped(&loaded) + &unlisted, 0))
+    Ok(done(
+        stdout,
+        skipped(loaded.iter().flat_map(|l| &l.memories)) + &unlisted,
+        0,
+    ))
 }
 
 /// A folder a pass covers: its scope, its resolved path and the decision keys of its queue.
@@ -440,7 +434,8 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
             counted(c.keys.len(), "item")
         );
     }
-    let stderr = skipped(&loaded) + &commit_pass(git.as_ref(), call, commit, sync);
+    let stderr = skipped(loaded.iter().flat_map(|l| &l.memories))
+        + &commit_pass(git.as_ref(), call, commit, sync);
     Ok(done(stdout, stderr, 0))
 }
 

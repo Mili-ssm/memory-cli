@@ -313,9 +313,9 @@ pub fn decisions<'a>(
     options: Options<'_>,
 ) -> Result<Decisions<'a>, Unsupported> {
     if !arithmetic_holds(today) {
-        return Err(Unsupported::new(
-            format!("the day {today} is too close to the years 1 or 9999 to count from"),
-        ));
+        return Err(Unsupported::new(format!(
+            "the day {today} is too close to the years 1 or 9999 to count from"
+        )));
     }
     let Options {
         since,
