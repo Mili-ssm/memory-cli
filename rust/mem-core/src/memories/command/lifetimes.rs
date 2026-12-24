@@ -23,7 +23,8 @@ pub(in crate::memories) struct Lifetimes {
 
 impl Lifetimes {
     /// Whether Python prints nothing about these settings.
-    pub(in crate::memories) fn is_clean(&self) -> bool {
+    #[cfg(test)]
+    fn is_clean(&self) -> bool {
         self.problems.is_empty()
     }
 

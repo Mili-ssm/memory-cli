@@ -13,8 +13,7 @@
 use super::command::act::Call;
 use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::pair::{
-    Pair, PairFailure, finish, locate, of_py, of_update, unwritable,
-    writable_records,
+    Pair, PairFailure, finish, locate, of_py, of_update, unwritable, writable_records,
 };
 use super::{Memory, log_before, update, writable};
 use crate::usage;

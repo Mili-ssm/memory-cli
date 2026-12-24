@@ -158,7 +158,7 @@ fn claim_text(call: &Call<'_>, m: &Memory) -> String {
     fill(&claim, width).unwrap_or(claim)
 }
 
-fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
+fn entry(call: &Call<'_>, m: &Memory) -> String {
     let dead = status_label(m, call.today, forget_after(call, m))
         .map_or_else(String::new, |label| format!(" \u{b7} {label}"));
     let topic = m
@@ -172,39 +172,39 @@ fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
     } else {
         ""
     };
-    Ok(format!(
+    format!(
         "### m:{}\n{}{topic} \u{b7} observed {} \u{b7} {created}{}{quarantine}{dead}\n\n{}",
         m.handle,
         m.kind,
         m.observed,
         unconfirmed(m, false).replace(", ", " \u{b7} "),
         claim_text(call, m),
-    ))
+    )
 }
 
-fn body(call: &Call<'_>, items: &[&Memory]) -> Result<String, Outcome> {
+fn body(call: &Call<'_>, items: &[&Memory]) -> String {
     let options = call.options;
     let lines = items
         .iter()
         .map(|m| {
-            Ok(if options.shape.names {
+            if options.shape.names {
                 format!(
                     "{}m:{}",
                     if options.shape.pretty { "- " } else { "" },
                     m.handle
                 )
             } else if options.shape.full {
-                entry(call, m)?
+                entry(call, m)
             } else {
                 super::super::search::memory_line(m, call.today, forget_after(call, m), false)
-            })
+            }
         })
-        .collect::<Result<Vec<String>, Outcome>>()?;
-    Ok(lines.join(if options.shape.full && !options.shape.names {
+        .collect::<Vec<String>>();
+    lines.join(if options.shape.full && !options.shape.names {
         "\n\n"
     } else {
         "\n"
-    }))
+    })
 }
 
 /// `_memories_groups`: topic groups by count descending then name; the no-topic group last.
@@ -317,7 +317,7 @@ fn page_size(options: &Options) -> Option<usize> {
 }
 
 /// `_print_memories`: the listing text of the matched memories.
-fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
+fn text(call: &Call<'_>, matched: &[&Memory]) -> String {
     let options = call.options;
     let end = page_size(options).map_or(matched.len(), |size| options.offset.saturating_add(size));
     let shown = &matched[options.offset.min(matched.len())..end.min(matched.len())];
@@ -329,12 +329,12 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
                 sections.push(format!(
                     "## {topic} ({})\n\n{}",
                     items.len(),
-                    body(call, &items)?
+                    body(call, &items)
                 ));
             }
             sections.join("\n\n")
         } else {
-            body(call, shown)?
+            body(call, shown)
         };
         out.push_str(&listing);
         out.push_str("\n\n");
@@ -345,17 +345,18 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
     }
     out.push_str(&footer(shown));
     out.push('\n');
-    Ok(out)
+    out
 }
 
 /// Runs `mem memories`: the listing, or the reason Python must answer.
 #[must_use]
 pub fn memories(call: &Call<'_>) -> Outcome {
     match load(call) {
-        Ok(loaded) => match text(call, &listed(&loaded, call.options, call.today)) {
-            Ok(listing) => done(listing, skipped(&loaded), 0),
-            Err(outcome) => outcome,
-        },
+        Ok(loaded) => done(
+            text(call, &listed(&loaded, call.options, call.today)),
+            skipped(&loaded),
+            0,
+        ),
         Err(outcome) => outcome,
     }
 }

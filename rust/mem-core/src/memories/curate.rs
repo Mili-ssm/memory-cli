@@ -144,7 +144,7 @@ struct Loaded {
     folder: Option<PathBuf>,
 }
 
-fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
+fn load(call: &Call<'_>, places: &Places) -> Vec<Loaded> {
     let mut loaded = Vec::new();
     if call.only != Only::Global {
         let (root, folder, memories) = match &places.project {
@@ -174,7 +174,7 @@ fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
             folder: None,
         });
     }
-    Ok(loaded)
+    loaded
 }
 
 fn scope_words(only: Only) -> &'static str {
@@ -261,7 +261,7 @@ pub fn curate(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Outcome {
 
 fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
-    let loaded = load(call, &places)?;
+    let loaded = load(call, &places);
     let attempts = Attempts::read(data_dir(call.env).as_deref()).unwrap_or_default();
     // every refusal is settled before the synthesis reader runs git (`git status` may refresh `.git/index`)
     let scopes = found(&loaded, &attempts, call.today)?;
@@ -376,7 +376,7 @@ pub fn curate_done(call: &Call<'_>, commit: &Commit<'_>) -> Outcome {
 
 fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
-    let loaded = load(call, &places)?;
+    let loaded = load(call, &places);
     let attempts = Attempts::read(data_dir(call.env).as_deref()).unwrap_or_default();
     let scopes = found(&loaded, &attempts, call.today)?;
     let covered = covered(&places, &loaded, &scopes)?;

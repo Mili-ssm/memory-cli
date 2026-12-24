@@ -25,7 +25,6 @@ use super::sightings::{
     standing_changes,
 };
 use super::{Memory, Scope, log_before, update, writable};
-use crate::config::Env;
 use crate::py::strip;
 use crate::usage;
 use crate::yaml::Value;
@@ -136,26 +135,21 @@ pub fn pair_deferral(store: Option<&Path>, keep: &Memory, drop: &Memory) -> Resu
     rewritable(keep, drop)
 }
 
-/// Whether the global lifetimes (`lifetimes_for(args, "global")`) load without a problem Python would print.
-#[must_use]
-pub fn global_lifetimes_native(env: &Env, store: Option<&Path>) -> bool {
-    load_for(env, store, None, Scope::Global).is_some_and(|lifetimes| lifetimes.is_clean())
-}
-
 /// `lifetimes_for(args, keep.scope)`: the settings of the kept record's scope (a project's folder for a project
 /// record).
 fn lifetimes_of(call: &Call, located: &Located) -> Result<Lifetimes, Outcome> {
     let keep = &located.first;
     let folder = match (keep.scope, located.root()) {
         (Scope::Project, Some(root)) => {
-            let folders =
-                Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
+            let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
             folders.memory_folder(root).ok()
         }
         _ => None,
     };
     load_for(call.env, call.store, folder.as_deref(), keep.scope).ok_or_else(|| {
-        refuse("a lifetimes setting cannot be read: check the lifetimes table of the mem.toml files")
+        refuse(
+            "a lifetimes setting cannot be read: check the lifetimes table of the mem.toml files",
+        )
     })
 }
 
