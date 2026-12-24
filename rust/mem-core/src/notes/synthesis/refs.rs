@@ -178,9 +178,6 @@ impl Where<'_> {
             return Ok((text, why_not, None));
         }
         let (bare_new, bare_old) = (without_all_references(&text), without_all_references(part));
-        if bare_new.is_none() || bare_old.is_none() {
-            return Err(unreadable("a link of the part cannot be read; fix it"));
-        }
         if bare_new != bare_old {
             let why =
                 "the command would change a word of the part (a bug: nothing of it was written)";

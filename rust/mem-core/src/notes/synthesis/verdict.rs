@@ -115,6 +115,7 @@ pub(in crate::notes) enum Entry {
 ///
 /// # Errors
 /// None at present.
+#[expect(clippy::unnecessary_wraps, reason = "one signature with `load_one`")]
 pub(in crate::notes) fn entries(root: &Path) -> Result<Vec<Entry>, Stop> {
     let folder = root.join("syntheses");
     // Python lists nothing for a folder it cannot read

@@ -53,12 +53,11 @@ pub(crate) fn without_references(
     out
 }
 
-/// `units.without_references(text)`: the body without its references, the `Sources:` line as it is; `None` for a
-/// part not judged.
-pub(super) fn without_all_references(text: &str) -> Option<String> {
+/// `units.without_references(text)`: the body without its references, the `Sources:` line as it is.
+pub(super) fn without_all_references(text: &str) -> String {
     let found = references::parse(text);
     let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
-    Some(body + &text[found.body_end..])
+    body + &text[found.body_end..]
 }
 
 /// The first ten hex digits of the SHA-256 of `bytes` (`_hash`, and the digest of a note's file).

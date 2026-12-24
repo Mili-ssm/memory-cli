@@ -28,9 +28,7 @@ fn line(synthesis: &Loaded) -> String {
 /// `--topic` and its descendants (`note_files.descendants` over the topic tree, empty when `topics.yaml` is
 /// refused); `None` for no filter.
 fn wanted(root: &Path, topic: Option<&str>) -> Option<HashSet<String>> {
-    let Some(topic) = topic.filter(|topic| !topic.is_empty()) else {
-        return None;
-    };
+    let topic = topic.filter(|topic| !topic.is_empty())?;
     match Topics::load(root) {
         Ok(known) => Some(
             known

@@ -9,7 +9,7 @@ use super::{no_links, refusal};
 use crate::config::{self, Env};
 use crate::memories::Outcome;
 use crate::memories::scan::{read_terms, secret_in, term_hits};
-use crate::notes::integrate::{member_edits, plain_notes};
+use crate::notes::integrate::member_edits;
 use crate::notes::synthesis::set_part_of;
 use crate::notes::synthesis::{
     apply_part_text, bumped, conserves, handle_of, headings, is_accepted, is_summary,
@@ -156,12 +156,9 @@ fn note_changes(
     destination: &str,
     changes: &mut Vec<Change>,
 ) -> Result<(), Outcome> {
-    if plain_notes(root).is_err() {
-        return refusal("a note of the store cannot be read; run mem check");
-    }
     let old = &resolved.section.text;
     let edits = member_edits(root, &resolved.candidate.part, (old, texts.parent))
-        .or_else(|_| refusal("a note of the part cannot be read; run mem check"))?;
+        .or_else(|why| refusal(&why.0))?;
     for edit in edits {
         let (rel, old, new) = (edit.rel, Some(edit.old), edit.new);
         upsert(changes, Change { rel, old, new });

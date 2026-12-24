@@ -439,7 +439,7 @@ fn after_failed_note(snapshot: &Snapshot, outcome: Outcome) -> Outcome {
     match snapshot.0.put_back() {
         Ok(()) => match outcome {
             Outcome::Defer(_) => failed(&format!("{why}; nothing was written")),
-            done => done,
+            done @ Outcome::Done { .. } => done,
         },
         Err(left) => failed(&format!("{why}; could not put back: {left}")),
     }

@@ -124,7 +124,7 @@ fn without_urls(line: &str) -> String {
 }
 
 /// `_figures`: how often each figure appears in the body, links reduced to their labels, URLs dropped.
-fn figures(text: &str) -> Option<HashMap<String, usize>> {
+fn figures(text: &str) -> HashMap<String, usize> {
     let found = references::parse(text);
     let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
     let lines: Vec<String> = body
@@ -145,7 +145,7 @@ fn figures(text: &str) -> Option<HashMap<String, usize>> {
     for figure in find_figures(&lines.join("\n")) {
         *count.entry(figure.to_owned()).or_insert(0) += 1;
     }
-    Some(count)
+    count
 }
 
 /// `check_conservation` finds no problem: every note the original names is named by a part still, and no figure
@@ -159,8 +159,8 @@ pub(in crate::notes) fn conserves(
     let mut kept = references_of(&base, retained)?;
     kept.extend(references_of(&base, moved)?);
     let refs_hold = references_of(&base, original)?.is_subset(&kept);
-    let (kept_figures, moved_figures) = (figures(retained)?, figures(moved)?);
-    let figures_hold = figures(original)?.iter().all(|(figure, n)| {
+    let (kept_figures, moved_figures) = (figures(retained), figures(moved));
+    let figures_hold = figures(original).iter().all(|(figure, n)| {
         *n <= kept_figures.get(figure).unwrap_or(&0) + moved_figures.get(figure).unwrap_or(&0)
     });
     Some(refs_hold && figures_hold)
