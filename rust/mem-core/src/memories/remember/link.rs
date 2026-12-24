@@ -3,9 +3,8 @@
 //! project links it to the store first, and the memory goes to the linked folder.
 //!
 //! Decided before the first write ([`decide`]); carried out by [`carry_out`], which is the native `mem projects
-//! link`. A call this port cannot answer the way Python does is [`Outcome::Defer`] from `decide`, before the link
-//! or the memory is written. The lines a link prints (`announced` and the linker's notices) are returned to the
-//! caller of `remember::run`, which prints them before anything else (see `Remembered`).
+//! link`. The lines a link prints (`announced` and the linker's notices) are returned to the caller of
+//! `remember::run`, which prints them before anything else (see `Remembered`).
 
 use super::{Call, Target};
 use crate::config::{is_store, resolve_store};
@@ -63,7 +62,7 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
 /// `None` when the linker refuses (Python keeps the local `.memory/`).
 ///
 /// # Errors
-/// [`Outcome::Defer`] when the linker leaves the call to Python before it writes.
+/// The answer of a linker that stops on a busy store.
 pub(super) fn carry_out(call: &Call, cwd: &Path) -> Result<Option<String>, Outcome> {
     // `--root` may name a store the environment does not
     let root = call

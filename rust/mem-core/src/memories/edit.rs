@@ -402,8 +402,7 @@ fn reword_failed(call: &Call, options: &Options) -> Outcome {
     )
 }
 
-/// The body `--body-file` names: `None` when it names none, the refusal Python words when it cannot be a body, and a
-/// deferral when only Python can say (a standard input this port cannot read as Python does).
+/// The body `--body-file` names: `None` when it names none, the refusal when it cannot be a body.
 fn read_body(
     call: &Call,
     options: &Options,

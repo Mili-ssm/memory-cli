@@ -39,7 +39,7 @@ pub(super) struct Again {
 /// transcript among `same`, a call that is not from a transcript, no session entry in its sources).
 ///
 /// # Errors
-/// The deferral of a call this port does not answer.
+/// The refusal of what the first session entry cannot do.
 pub(super) fn plan(
     call: &Call,
     lifetimes: &Lifetimes,

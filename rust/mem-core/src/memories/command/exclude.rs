@@ -17,7 +17,7 @@ pub(in crate::memories) enum Exclude {
     Write(PathBuf, String),
 }
 
-/// `ensure_excluded(project)` up to the write. `Err` is a deferral (a file that is not UTF-8).
+/// `ensure_excluded(project)` up to the write. `Err` is the refusal of a file that is not UTF-8.
 pub(in crate::memories) fn plan(project: &Path) -> Result<Exclude, Outcome> {
     if project.join(PROJECT_DIR).exists() {
         return Ok(Exclude::Nothing);

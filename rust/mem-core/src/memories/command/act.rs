@@ -2,9 +2,8 @@
 //! (`commands/memory/shared.py::_act`): the memory of the chosen scope, the refusals, the scan of the reason, the
 //! effects in Python's order, the registry refresh of the project and the usage line.
 //!
-//! Everything the port cannot answer the way Python does is decided before the lock is taken and returns
-//! [`Outcome::Defer`], so no lock file or state folder exists; the decision is made again under the lock, as the
-//! record may have changed meanwhile, and a refusal is answered there, as Python does.
+//! Every refusal comes before the first write; one made before the lock leaves no lock file or state folder. The
+//! decision is made again under the lock, as the record may have changed meanwhile.
 
 use super::scope::{self, Naming, Scopes};
 use super::screen::{Screened, screen_refusing};

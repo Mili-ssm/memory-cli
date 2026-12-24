@@ -5,10 +5,8 @@
 //!
 //! The command runs in Python's order: the write lock, the memories of the project and of the global scope, the
 //! refusals, the scan of the note, the option checks, the log line, the writes, the registry refresh of the
-//! project, the usage line. Everything the port cannot answer the way Python does (a handle that is not in the
-//! chosen scope, so parents and children must be read, an unreadable record, settings with a problem only Python can word, a registry it cannot write back, a note a scan refuses or cannot vouch for) is decided before the lock is taken and returns [`Outcome::Defer`], so the caller hands the whole
-//! command to Python and no lock file or state folder exists. The decision is made again under the lock: what
-//! another writer changed meanwhile is read, and a refusal is answered there, as Python does.
+//! project, the usage line. Every refusal comes before the first write; one made before the lock leaves no lock
+//! file or state folder. The decision is made again under the lock: what another writer changed meanwhile is read.
 
 mod options;
 mod plan;
@@ -114,10 +112,7 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
         };
         edge_entries(&place, &folders, sources)
     };
-    let verdict = match plan(memory, &call.options, &lifetimes, &edges, call.today) {
-        Err(Outcome::Defer(why)) => return Err(Outcome::Defer(why)),
-        other => other,
-    };
+    let verdict = plan(memory, &call.options, &lifetimes, &edges, call.today);
     let registry = if verdict.is_ok() {
         scope::registry(
             call.env,
@@ -200,7 +195,7 @@ fn write(call: &Call, decision: &Decision, plan: &Plan) -> Outcome {
     done(stdout, String::new(), if plan.repeated { 3 } else { 0 })
 }
 
-/// Runs the command. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
+/// Runs the command.
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
     decided_then_locked(call.env, || decide(call), |decision| apply(call, decision))

@@ -71,8 +71,7 @@ pub(in crate::memories) struct EndFlags<'a> {
     pub(in crate::memories) span: Option<&'a str>,
 }
 
-/// `_end_choice`: the end the flags ask for. `Err` is the refusal of Python (two flags) or the deferral for a date
-/// Python words with its own repr.
+/// `_end_choice`: the end the flags ask for. `Err` is the refusal (two flags, a value that is no date).
 pub(in crate::memories) fn end_choice(
     flags: EndFlags,
     kind: &str,

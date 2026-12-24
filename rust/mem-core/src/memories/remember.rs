@@ -4,21 +4,14 @@
 //!
 //! The command runs in Python's order under the write lock: the refusals that print, the load, the identical-claim
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
-//! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
-//! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a settings file whose problem only Python can word) is decided before the
-//! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
-//! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
-//! could not read it again.
+//! file, the registry refresh (project), the usage line. Every refusal comes before the first write.
 //!
 //! A project the store links by its remote is written in its linked folder; the registry write Python makes while it
-//! finds the link (`Resolved::record`) is made once the call is past its last reason to hand over, and a refusal that
-//! follows the resolution is handed over, so the registry is written by one side only.
+//! finds the link (`Resolved::record`) is made when the call goes on or refuses.
 //!
 //! A typed project call (no origin) that the owner's `link-remotes` file consents to link runs the native `mem
-//! projects link` first (`link.rs`), decided before any write. The link is the one write a deferral may follow:
-//! the lines it prints go back to the caller in [`Remembered::announced`], to be printed before the answer or the
-//! hand-over (the contract is on that type). One situation defers more than it looks: one live memory in the folder with text outside
-//! the `STABLE` allowlist of `text.rs` defers every write in that folder.
+//! projects link` first (`link.rs`), decided before any write. The lines it prints go back to the caller in
+//! [`Remembered::announced`], to be printed before the answer.
 
 mod again;
 mod fields;
@@ -631,7 +624,7 @@ fn apply(call: &Call, plan: &Plan, settle_check: &mut bool) -> Result<Outcome, O
         ..
     } = &plan.target;
     let existing = load_memories(folder, *scope);
-    if let Some(outcome) = deferral_by_records(call, plan, &existing) {
+    if let Some(outcome) = refusal_by_records(call, plan, &existing) {
         return Ok(outcome);
     }
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
@@ -698,11 +691,7 @@ fn apply(call: &Call, plan: &Plan, settle_check: &mut bool) -> Result<Outcome, O
 /// What `mem remember` answers: the outcome, and the lines Python printed before it reached that outcome.
 ///
 /// `announced` is the notice of an automatic link and the linker's own notices. They are NOT part of the outcome:
-/// the caller prints them on standard error first, whatever the outcome is. For a [`Outcome::Done`] they come
-/// before its own standard error, where Python prints them. For an [`Outcome::Defer`] after the project was
-/// linked they must still be printed before the hand-over, because Python then finds the project linked and prints
-/// nothing about it. A deferral before the link, or after a notice that the store holds the folder already, has
-/// `announced` empty: Python prints those lines itself.
+/// the caller prints them on standard error first, whatever the outcome is.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Remembered {
     pub outcome: Outcome,
@@ -721,32 +710,31 @@ impl Remembered {
     }
 }
 
-/// The lines of the link step and whether the link was written.
+/// The lines of the link step.
+#[derive(Default)]
 struct Linking {
     lines: String,
-    written: bool,
 }
 
-/// Runs the command: every refusal and every reason to defer that reads no record is settled first, as Python
-/// does before it takes the write lock, so such an answer never creates the lock file or its state folder; the
-/// load, the duplicate check and the write run under the lock. Nothing is written when the answer is
-/// [`Outcome::Defer`] before the link; a link already written stays (Python continues in the linked folder), and
-/// its lines are in [`Remembered::announced`].
+/// Runs the command: every refusal that reads no record is settled first, as Python does before it takes the write
+/// lock, so such an answer never creates the lock file or its state folder; the load, the duplicate check and the
+/// write run under the lock. A link already written stays when a later step refuses, and its lines are in
+/// [`Remembered::announced`].
 #[must_use]
 pub fn run(call: &Call) -> Remembered {
     let first = match settle(call) {
         Ok(plan) => plan,
         Err(outcome) => return Remembered::plain(outcome),
     };
-    // the records of the folder are what the linked folder will hold: any hand-over for them comes before the link
-    if let Some(outcome) = deferral_before_lock(call, &first) {
+    // the records of the folder are what the linked folder will hold: any refusal for them comes before the link
+    if let Some(outcome) = refusal_before_lock(call, &first) {
         return Remembered::plain(outcome);
     }
     let mut settle_check = false;
     let (mut plan, linking) = match link::decide(call, &first.target) {
         Err(outcome) => return Remembered::plain(outcome),
-        Ok(link::Decision::Stay) => (first, no_link(String::new())),
-        Ok(link::Decision::Notice(notice)) => (first, no_link(notice)),
+        Ok(link::Decision::Stay) => (first, Linking::default()),
+        Ok(link::Decision::Notice(notice)) => (first, Linking { lines: notice }),
         Ok(link::Decision::Link(slug)) => match linked(call, first, &slug) {
             Ok(done) => done,
             Err(answer) => return answer,
@@ -761,7 +749,7 @@ pub fn run(call: &Call) -> Remembered {
                 .make_list()
                 .map_or_else(|failed| failed, |()| plan.lifetimes.announced(refusal))
         }
-        None => deferral_before_lock(call, &plan).unwrap_or_else(|| {
+        None => refusal_before_lock(call, &plan).unwrap_or_else(|| {
             // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
             // leaves the registry written
             plan.target.record(call);
@@ -770,23 +758,10 @@ pub fn run(call: &Call) -> Remembered {
             }))
         }),
     };
-    // a notice that the store holds the folder is Python's to print again when it takes the call over
-    let announced = if matches!(outcome, Outcome::Defer(_)) && !linking.written {
-        String::new()
-    } else {
-        linking.lines
-    };
     Remembered {
         outcome,
-        announced,
+        announced: linking.lines,
         settle_check,
-    }
-}
-
-fn no_link(lines: String) -> Linking {
-    Linking {
-        lines,
-        written: false,
     }
 }
 
@@ -796,18 +771,12 @@ fn no_link(lines: String) -> Linking {
 fn linked(call: &Call, first: Plan, slug: &str) -> Result<(Plan, Linking), Remembered> {
     let notices = match link::carry_out(call, call.cwd) {
         Ok(Some(notices)) => notices,
-        Ok(None) => return Ok((first, no_link(String::new()))),
+        Ok(None) => return Ok((first, Linking::default())),
         Err(outcome) => return Err(Remembered::plain(outcome)),
     };
     let lines = link::announced(slug) + &notices;
     match settle(call) {
-        Ok(plan) => Ok((
-            plan,
-            Linking {
-                lines,
-                written: true,
-            },
-        )),
+        Ok(plan) => Ok((plan, Linking { lines })),
         Err(outcome) => Err(Remembered {
             outcome,
             announced: lines,
@@ -818,9 +787,9 @@ fn linked(call: &Call, first: Plan, slug: &str) -> Result<(Plan, Linking), Remem
 
 /// The reasons to defer that read the records, asked once before the lock so such a deferral leaves no lock file
 /// or state folder behind; `apply` asks again under the lock, where another writer may have changed the folder.
-fn deferral_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
+fn refusal_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
     let existing = load_memories(&plan.target.folder, plan.target.scope);
-    deferral_by_records(call, plan, &existing)
+    refusal_by_records(call, plan, &existing)
 }
 
 /// The memories a claim is compared with: the live ones and, for a call from a session, the lapsed ones from a
@@ -852,8 +821,8 @@ fn shown_again(call: &Call, plan: &Plan, same: &[&Memory]) -> Outcome {
     }
 }
 
-/// The deferral the duplicate answer of a claim held already would make.
-fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<Outcome> {
+/// The refusal the duplicate answer of a claim held already would make.
+fn refusal_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<Outcome> {
     if call.force {
         return None;
     }
@@ -862,7 +831,7 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
     if same.is_empty() {
         return None;
     }
-    // the answer is the duplicate refusal or the sighting; only a deferral is wanted here
+    // the answer is the duplicate refusal or the sighting; only a refusal is wanted here
     again_plan(call, plan, &same).err()
 }
 
