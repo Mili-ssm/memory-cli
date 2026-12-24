@@ -106,7 +106,13 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         }
         // argparse matches the name of an option word before it looks at spaces or numbers in it
         if !word.starts_with("--") {
-            return stop(args, at, out);
+            // a short option with its value, glued or in the next word, stays as written and the walk goes on
+            let Some(width) = short_with_value(current, word, args.get(at + 1)) else {
+                return stop(args, at, out);
+            };
+            out.extend_from_slice(&args[at..at + width]);
+            words.by_ref().take(width - 1).for_each(drop);
+            continue;
         }
         let (name, explicit) = split_equals(current, word);
         let Resolved::One(opt, _) = resolve(current, name, word) else {
@@ -192,6 +198,19 @@ fn separator<'a>(
         && total >= node.min_positionals
         && node.max_positionals.is_none_or(|most| total <= most))
     .then_some(after)
+}
+
+/// The number of words `word`, a short option of one value, takes with that value (glued to it, or `next`).
+fn short_with_value(node: &Node, word: &str, next: Option<&OsString>) -> Option<usize> {
+    let name = word.get(..2)?;
+    node.options
+        .iter()
+        .find(|opt| opt.takes == Takes::One && opt.names.contains(&name))?;
+    if word.len() > 2 {
+        return Some(1);
+    }
+    let value = next?.to_str()?;
+    (!is_option_like(value)).then_some(2)
 }
 
 /// A number `int()` or `float()` reads in another spelling (`" 5 "`, `+5`, `1_000`, other digits, `5e-1`) written the

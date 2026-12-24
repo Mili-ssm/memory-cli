@@ -100,7 +100,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     }
     let (root_arg, rest) = cli::split_args(args, &["import-recover"]).or_not_mine()?;
     if !rest.is_empty() {
-        return cli::unported("an option form this command does not parse");
+        return Err(cli::unparsed(&["import-recover"], rest));
     }
     recover(root_arg)
 }

@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Rust port: the binary reads more command lines by itself: numbers as Python's `int()` and `float()` read them, short options with a glued value, `mem history init ~/folder`, `--root` before `init` and `terms`, and `mem memories --pretty` in a terminal (claims wrap to `COLUMNS`, else 100 columns, without measuring the terminal). A body or action list on standard input is read as UTF-8 whatever the locale. It now refuses, naming the cause, a variable it needs or standard input that is not UTF-8, `mem projects add --name ""`, and `mem install-command --remove` without `HOME`.
 - Rust port: `mem check` (and with it `mem history commit`) no longer runs in Python for a store with a literature note whose first author has accents or a synthesis whose summary holds code or non-ASCII text; `mem new` and `mem rename` answer such an author too. On a store of 1,200 notes `mem check` went from about 2.0 s to 0.4 s.
 - `mem-corroborate undo` no longer can delete a record the run did not create: an action whose files are there but cannot be read is not run (that record waits for the next run), where before the unreadable file was journaled as created by the run.
 - Rust port: commands that load the whole store read memory and note files on up to four threads, so they answer sooner on a large store; output is unchanged.
