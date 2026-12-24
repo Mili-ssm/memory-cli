@@ -1,12 +1,11 @@
 //! `split._proposal`: the JSON file of a proposal, read as Python reads it.
 //!
 //! A file that cannot be opened, one that is not UTF-8 and the three shapes Python refuses in its own words are
-//! printed with exit 2; text that is not JSON as this port parses it (Python accepts more: `NaN`, deeper nesting,
-//! and words its syntax errors itself) is [`Outcome::Defer`].
+//! printed with exit 2, as is text that is not strict JSON (Python also accepts `NaN` and deeper nesting).
 
 use super::refusal;
 use crate::files;
-use crate::memories::{Outcome, defer_byte_exact, defer_unported};
+use crate::memories::Outcome;
 use crate::py;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -35,7 +34,7 @@ pub(super) struct Proposal {
 /// The proposal in the text of the file, or the answer when it is not one.
 pub(super) fn parse(text: &str) -> Result<Proposal, Outcome> {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return defer_unported("a file Python reads differently");
+        return refusal("the proposal file is not valid JSON");
     };
     let Value::Object(mut data) = value else {
         return refusal("proposal must contain exactly the candidate proposal fields");
@@ -84,27 +83,12 @@ pub(super) fn parse(text: &str) -> Result<Proposal, Outcome> {
     })
 }
 
-/// Whether `Path(file)` prints as `file` does in Python's error texts (no doubled, trailing or `.` separators). On
-/// Windows a refusal shows the path as it was given, where Python prints `\` for `/`.
-fn prints_as_given(file: &str) -> bool {
-    let odd = ["//", "/./", "\0"];
-    let normalized = !(file.starts_with("./") || file.ends_with('/') || file.ends_with("/."));
-    let named = !file.is_empty() && file != ".";
-    named && normalized && !odd.iter().any(|piece| file.contains(piece))
-}
-
 /// `_proposal(path)`: reads the file and parses it. A file that cannot be opened or is not UTF-8 is refused with
-/// Python's text; JSON Python words differently is left to it.
+/// Python's text.
 pub(super) fn read(file: &str) -> Result<Proposal, Outcome> {
-    if !prints_as_given(file) {
-        return defer_byte_exact("a file name Python prints differently");
-    }
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
-        Err(error) if error.raw_os_error().is_some() => {
-            return refusal(&files::io_error(Path::new(file), &error).message);
-        }
-        Err(_) => return defer_unported("a proposal file Python words itself"),
+        Err(error) => return refusal(&files::io_error(Path::new(file), &error).message),
     };
     match files::decode_utf8(bytes) {
         Ok(text) => parse(&py::universal_newlines(&text)),
@@ -170,7 +154,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_file_that_is_not_utf8_is_refused_and_an_odd_spelling_is_left_to_python() {
+    fn a_file_that_is_not_utf8_is_refused() {
         let dir = tempfile::tempdir().expect("temp dir");
         let binary = dir.path().join("b.json");
         std::fs::write(&binary, b"{\"a\": \"\xff\"}").expect("file");
@@ -179,13 +163,12 @@ mod tests {
             text,
             "mem: 'utf-8' codec can't decode byte 0xff in position 7: invalid start byte\n"
         );
-        let doubled = format!("{}//b.json", dir.path().display());
-        assert!(matches!(read(&doubled), Err(Outcome::Defer(_))));
     }
 
     #[test]
-    fn json_python_reads_differently_is_left_to_python() {
-        assert!(matches!(parse("{\"a\": NaN}"), Err(Outcome::Defer(_))));
-        assert!(matches!(parse("{"), Err(Outcome::Defer(_))));
+    fn text_that_is_not_strict_json_is_refused() {
+        for text in ["{\"a\": NaN}", "{"] {
+            assert_eq!(said(text), "mem: the proposal file is not valid JSON\n");
+        }
     }
 }

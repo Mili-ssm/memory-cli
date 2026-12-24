@@ -3,17 +3,21 @@
 use super::find::{self, Candidate, Part};
 use super::{no_links, refusal, reply};
 use crate::files;
-use crate::memories::{Outcome, defer_unported};
+use crate::memories::Outcome;
 use crate::notes::discover::note_files;
 use crate::notes::meta::get;
 use crate::notes::synthesis::{
     Loaded, Section, Unlinked, has_invalid, is_handle, is_summary, load, load_one, section_ref,
 };
-use crate::notes::{Note, Topics, discover_notes};
+use crate::notes::{Note, Topics, TopicsError, discover_notes};
 use crate::yaml::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::Path;
+
+const UNLOADED: &str = "a file in syntheses/ does not load; run mem check";
+const LINKED: &str =
+    "a file the split reads is a link or under one: replace it with a regular file";
 
 /// What the words of the call resolved to.
 pub(super) struct Resolved<'a> {
@@ -42,12 +46,12 @@ fn named_part(root: &Path, reference: &str) -> Result<(), Outcome> {
     match section_ref(root, reference) {
         Ok(_) => {}
         Err(Unlinked::Refused(message)) => return refusal(&message),
-        Err(Unlinked::Defer(why)) => return defer_unported(why),
+        Err(Unlinked::Defer(why)) => return refusal(why),
     }
     let name = reference.strip_prefix("s:").unwrap_or(reference);
     let (handle, section) = name.split_once('#').unwrap_or((name, ""));
     let Ok(Some((syn, _))) = load_one(root, handle) else {
-        return defer_unported("a synthesis Python reads differently");
+        return refusal(UNLOADED);
     };
     let twins = syn.sections.iter().filter(|s| s.handle == section).count();
     if is_summary(section) || twins != 1 {
@@ -69,25 +73,23 @@ fn section_of<'a>(
             .find(|s| s.handle == section)
             .map(|s| (syn, s))
     });
-    found.map_or_else(|| defer_unported("a part this port does not find"), Ok)
+    found.map_or_else(
+        || refusal("part must name a unique non-summary section"),
+        Ok,
+    )
 }
 
-/// `path.exists()` for the destination of a new synthesis: a dangling link (a failure Python words itself when
-/// it checks the links) and a path that cannot be read are Python's.
+/// `path.exists()` for the destination of a new synthesis: a dangling link and a path that cannot be read are
+/// refused too.
 fn occupied(path: &Path) -> Result<bool, Outcome> {
-    match std::fs::metadata(path) {
+    match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if std::fs::symlink_metadata(path).is_ok() {
-                return defer_unported("a dangling link at the destination");
-            }
-            Ok(false)
-        }
-        Err(_) => defer_unported("a destination Python cannot stat"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => refusal(&files::io_error(path, &error).message),
     }
 }
 
-/// `_resolve`: the refusals of Python's after the part, in its order; a link on a path it reads is Python's.
+/// `_resolve`: the refusals of Python's after the part, in its order; a link on a path it reads is refused.
 pub(super) fn resolve<'a>(
     root: &Path,
     library: &'a [Loaded],
@@ -139,7 +141,7 @@ pub(super) fn resolve<'a>(
         .into_iter()
         .any(linked)
     {
-        return defer_unported("a link on a path the split reads");
+        return refusal(LINKED);
     }
     Ok(Resolved {
         syn,
@@ -181,13 +183,13 @@ pub(super) fn snapshot_entries(
     let mut entries = Vec::new();
     for parts in rels {
         if !no_links(root, &parts) {
-            return defer_unported("a link on a path the split reads");
+            return refusal(LINKED);
         }
         let rel = parts.join("/");
         let digest = match std::fs::read(root.join(&rel)) {
             Ok(bytes) => Some(format!("{:x}", Sha256::digest(bytes))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return defer_unported("a file Python cannot read"),
+            Err(error) => return refusal(&format!("cannot read {rel}: {error}")),
         };
         entries.push((rel, digest));
     }
@@ -215,7 +217,7 @@ pub fn candidate(store: &Path, part: &str, topic: &str) -> Outcome {
 }
 
 /// Python reads a note for `_part_of_notes` with CRLF as the only newline it converts, `discover_notes` with
-/// universal newlines: a lone CR makes the two disagree on what a note holds, so such a store is Python's.
+/// universal newlines: a lone CR makes the two disagree on what a note holds, so such a store is refused.
 fn lone_cr_free(root: &Path) -> Result<(), Outcome> {
     let lone = |path: &Path| {
         std::fs::read(path).is_ok_and(|bytes| {
@@ -225,8 +227,10 @@ fn lone_cr_free(root: &Path) -> Result<(), Outcome> {
                 .any(|(i, &b)| b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
         })
     };
-    if note_files(root).iter().any(|(_, path, _)| lone(path)) {
-        return defer_unported("a note with a lone carriage return");
+    if let Some((_, _, rel)) = note_files(root).iter().find(|(_, path, _)| lone(path)) {
+        return refusal(&format!(
+            "{rel} has a carriage return that ends no line: convert it to LF first"
+        ));
     }
     Ok(())
 }
@@ -238,16 +242,23 @@ pub(super) struct Context {
     pub(super) found: Vec<Candidate>,
 }
 
-/// The reads `_resolve` starts from; every store this port reads differently is [`Outcome::Defer`].
+/// The reads `_resolve` starts from.
 pub(super) fn context(root: &Path, reference: &str) -> Result<Context, Outcome> {
     named_part(root, reference)?;
-    let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
+    let known = Topics::load(root).or_else(|error| {
+        refusal(&match error {
+            TopicsError::Message(message) => message,
+            TopicsError::Unsupported => {
+                "topics.yaml is not valid YAML or holds a topic id that is not text".to_owned()
+            }
+        })
+    })?;
     let library = match load(root) {
         Ok(library) => library,
         Err(_) if has_invalid(root) => {
             return refusal("cannot resolve destinations with an invalid synthesis");
         }
-        Err(_) => return defer_unported("a synthesis Python reads differently"),
+        Err(_) => return refusal(UNLOADED),
     };
     lone_cr_free(root)?;
     let notes = discover_notes(root);

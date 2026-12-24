@@ -29,7 +29,7 @@ fn changes(root: &Path, receipt: &receipt::Receipt) -> Vec<Change> {
 
 fn locked(root: &Path, journal: &FileJournal, group: &str) -> Step {
     match journal.pending() {
-        Err(_) => return Step::Defer("a journal path Python refuses"),
+        Err(error) => return Step::stop(&error.message),
         Ok(true) => return Step::stop("split recovery is pending"),
         Ok(false) => {}
     }
