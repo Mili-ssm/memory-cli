@@ -5,8 +5,8 @@
 
 use super::command::act::{Call, Command, Effect, Plan, read_each, run_each};
 use super::command::scope::Naming;
-use super::command::{Outcome, defer_unported, done, refuse};
-use super::search::Folders;
+use super::command::{Outcome, done, refuse};
+use super::search::{Folders, unresolved};
 use super::{Memory, Scope, load_memories};
 use crate::py::squash;
 use crate::yaml::Value;
@@ -17,7 +17,7 @@ pub struct Options<'a> {
     pub done: bool,
     /// `--to`: the global memory the lessons were promoted to.
     pub to: Option<&'a str>,
-    /// The handles as typed, with or without `m:`; none may be named twice.
+    /// The handles as typed, with or without `m:`.
     pub handles: &'a [&'a str],
 }
 
@@ -34,25 +34,26 @@ fn bare(handle: &str) -> &str {
     handle.strip_prefix("m:").unwrap_or(handle)
 }
 
-/// A handle named twice (with or without `m:`) is a second pass over a record the first changed: Python's.
-fn names_twice(handles: &[&str]) -> bool {
-    handles
-        .iter()
-        .enumerate()
-        .any(|(at, handle)| handles[..at].iter().any(|seen| bare(seen) == bare(handle)))
+/// The handles with a name given twice (with or without `m:`) kept once, so its record is marked once.
+fn once<'a>(handles: &[&'a str]) -> Vec<&'a str> {
+    let mut kept: Vec<&str> = Vec::new();
+    for handle in handles {
+        if !kept.iter().any(|seen| bare(seen) == bare(handle)) {
+            kept.push(handle);
+        }
+    }
+    kept
 }
 
 /// `_global_memory_exists`: a readable global memory has this handle.
 fn global_holds(call: &Call, name: &str) -> Result<bool, Outcome> {
-    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
+    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
     match folders.memories_root(call.store) {
         Ok(Some(folder)) => Ok(load_memories(&folder, Scope::Global)
             .iter()
             .any(|m| m.handle == name && m.error.is_none())),
         Ok(None) => Ok(false),
-        Err(_) => defer_unported("a global folder Python resolves differently"),
+        Err(why) => Err(unresolved(&why)),
     }
 }
 
@@ -113,12 +114,10 @@ fn draft(memories: &[Memory]) -> Outcome {
 /// is not read.
 #[must_use]
 pub fn promote(call: &Call, options: &Options) -> Outcome {
-    if names_twice(options.handles) {
-        return Outcome::unported("a handle named twice");
-    }
     let first = || options_refused(call, options);
     if options.no || options.done {
-        run_each(call, &COMMAND, options.handles, &first, |memory| {
+        let handles = once(options.handles);
+        run_each(call, &COMMAND, &handles, &first, |memory| {
             Ok(mark(memory, options))
         })
     } else {
@@ -130,14 +129,14 @@ pub fn promote(call: &Call, options: &Options) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{draft, names_twice};
+    use super::{draft, once};
     use crate::memories::command::Outcome;
     use crate::memories::{Scope, parse_text};
 
     #[test]
-    fn a_handle_with_and_without_its_prefix_is_named_twice() {
-        assert!(names_twice(&["a", "b", "m:a"]));
-        assert!(!names_twice(&["a", "b", "m:c"]));
+    fn a_handle_with_and_without_its_prefix_is_kept_once() {
+        assert_eq!(once(&["a", "b", "m:a"]), ["a", "b"]);
+        assert_eq!(once(&["a", "b", "m:c"]), ["a", "b", "m:c"]);
     }
 
     #[test]
