@@ -1,18 +1,14 @@
 //! `mem projects link` (`commands/projects.py::_projects_link`, `link_current`): move the project's `.memory/` into
 //! the store and link it there by its remotes.
 //!
-//! Native for the plain shapes, in Python's order of writes: the store folder, the files one by one under the write
+//! The order is Python's: the store folder, the files one by one under the write
 //! lock, the `link:` of the folder's `mem-project.yaml`, then the registry (the project when it is new, then its
 //! `link`). A link Python resolves by remote is recorded in the registry first (the project when it is new, then its
 //! `link`), before any refusal that follows; a flag naming a store folder that is missing is Python's own refusal.
-//! A git store whose clone does not route `projects/*/*.md` to the merge driver gets it registered first, as
-//! Python does. Everything else is [`Outcome::Defer`] before the first write: tracked
-//! files, a `mem-project.yaml` of the project whose settings are more than whole-number `lifetimes` (text this port
-//! cannot parse, any other value), a store file with more than the link, a name that is not printable ASCII, an
-//! unreadable store project, and every other refusal of Python's. The project's `mem-project.yaml` is merged as
-//! `settings` says: its `lifetimes` join the store's file, any other key is dropped with a notice, and a file too
-//! large, not UTF-8 or not a mapping is left behind (one that cannot be read at all goes to Python). A capture or
-//! curation run of the store is refused in Python's words.
+//! A git store whose clone does not route `projects/*/*.md` to the merge driver gets it registered first. Every
+//! other refusal comes before the first write. The project's `mem-project.yaml` is merged as `settings` says: its
+//! `lifetimes` join the store's file, any other key is dropped with a notice, and a file too large, not UTF-8 or
+//! not a mapping is left behind. A capture or curation run of the store is refused.
 
 mod mover;
 mod settings;
@@ -22,7 +18,7 @@ mod unlink;
 pub(in crate::memories) use store::stored_folder;
 pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 
-use super::command::{Outcome, defer_unported, done, refuse_unreachable};
+use super::command::{Outcome, done, refuse_unreachable};
 use super::lifetimes::PROJECT_FILE;
 use super::locations::{Locations, Refusal, git_remotes, register};
 use crate::config::{self, Env, data_dir, resolve_store};
@@ -66,23 +62,21 @@ struct Plan {
     project_file: Local,
 }
 
-/// Printable ASCII: the text of a name or an alias this port compares and writes as Python does.
-fn plain(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| (0x20..0x7f).contains(&b))
-}
-
 /// `_runs_idle`: whether a curation or capture run holds its lock.
 pub(super) fn run_is_busy(data: &Path, store: &Path) -> bool {
     run_lock_held(Some(data), store) || locks::is_held(&data.join("capture").join("run.lock"))
 }
 
-/// A hand-over that leaves the machine as it was.
-fn deferral(why: &'static str) -> Outcome {
-    defer_unported::<()>(why).unwrap_err()
+/// `_repository_remotes`: the remotes of the repository, or the refusal when git cannot report them.
+pub(super) fn repository_remotes(project: &Path, env: &Env) -> Result<Vec<String>, Outcome> {
+    git_remotes(project, env)
+        .ok()
+        .flatten()
+        .ok_or_else(|| refuse("git could not report this repository's remotes; try again."))
 }
 
 /// The files of the project's folder, as `refuse_unsafe(local)` and `_files` see them. A symlink or special file
-/// is Python's refusal; [`Outcome::Defer`] for a folder this port does not move (a file where a folder is).
+/// is refused, as is a file where the folder should be.
 fn local_files(local: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
     let Ok(meta) = std::fs::symlink_metadata(local) else {
         return Ok((Vec::new(), false));
@@ -91,16 +85,18 @@ fn local_files(local: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
         return Err(refuse(&format!("{} is a symlink", local.display())));
     }
     if !local.is_dir() {
-        return Err(deferral("a project folder this port does not move"));
+        return Err(refuse(&format!(
+            "{} is not a folder; nothing was moved.",
+            local.display()
+        )));
     }
     tree_of(local)
 }
 
-/// [`mover::tree`] as an outcome: Python's refusal, or a deferral for what this port does not read.
+/// [`mover::tree`] as an outcome.
 pub(super) fn tree_of(folder: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
     mover::tree(folder).map_err(|unsafe_| match unsafe_ {
-        Unsafe::Refuse(line) => refuse(&line),
-        Unsafe::Defer => deferral("a project folder this port does not move"),
+        Unsafe::Refuse(line) | Unsafe::Unreadable(line) => refuse(&line),
     })
 }
 
@@ -115,7 +111,9 @@ fn fresh_link(
         .file_name()
         .and_then(|n| n.to_str().map(str::to_owned))
     else {
-        return defer_unported("a folder name that is not text");
+        return Err(refuse(
+            "the project folder name is not UTF-8; link with --name <slug>.",
+        ));
     };
     let taken = |slug: &str| {
         store
@@ -140,7 +138,9 @@ fn fresh_link(
 /// `_store_for_projects` after the sandbox: the writable store of the call, or Python's refusal.
 pub(super) fn writable_store(root: Option<&str>, env: &Env) -> Result<PathBuf, Outcome> {
     let Ok(store) = resolve_store(root, env) else {
-        return defer_unported("a store path this port does not resolve");
+        return Err(refuse(
+            "the store path cannot be resolved (~user or no home).",
+        ));
     };
     let Some(store) = store else {
         return Err(refuse(NO_STORE));
@@ -203,7 +203,10 @@ fn store_folder_files(folder: &Path) -> Result<(), Outcome> {
         return Err(refuse(&format!("{} is a symlink", folder.display())));
     }
     if !folder.is_dir() {
-        return Err(deferral("a store folder this port does not move into"));
+        return Err(refuse(&format!(
+            "{} is not a folder; nothing was moved.",
+            folder.display()
+        )));
     }
     tree_of(folder).map(|_| ())
 }
@@ -239,16 +242,18 @@ fn preflight(link: &Link, files: &[Rel], settings: &Settings) -> Result<String, 
             rel.join("/")
         )));
     }
-    text.ok_or_else(|| deferral("a link text this port does not write"))
+    text.ok_or_else(|| refuse("the settings of the project cannot be written; nothing was moved."))
 }
 
 /// The last decisions, which read what the first write needs: the registry and the write lock.
 fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
     if register::plan(req.env, project, req.today).is_err() {
-        return defer_unported("a registry or store this port cannot write");
+        return Err(refuse(
+            "this machine\'s registry of projects cannot be written; nothing was moved.",
+        ));
     }
     if !lock_can_be_taken(req.env) {
-        return defer_unported("the write lock cannot be taken");
+        return Err(refuse("the write lock cannot be taken; nothing was moved."));
     }
     Ok(())
 }
@@ -281,7 +286,9 @@ fn resolve_link(
         Err(Refusal::Records(link)) => {
             // known now, so a registry this port cannot write is handed over before the merge driver is set
             if register::plan(req.env, project, req.today).is_err() {
-                return defer_unported("a registry or store this port cannot write");
+                return Err(refuse(
+                    "this machine\'s registry of projects cannot be written; nothing was moved.",
+                ));
             }
             early.records = Some((project.to_path_buf(), link.slug.clone()));
             Ok(Some(link))
@@ -294,12 +301,13 @@ fn resolve_link(
             }
             Err(refuse_unreachable(&message))
         }
-        Err(_) => defer_unported("a link Python resolves by writing a stale flag or a line"),
+        Err(Refusal::Python(why)) => Err(refuse(&why)),
+        Err(_) => Err(refuse("the link of this project cannot be resolved.")),
     }
 }
 
 /// The writes Python makes before some of its refusals; `decide` notes them and the caller makes them however it
-/// ends, unless it defers.
+/// ends.
 struct Early {
     /// The project and slug of a link Python resolved by remote and records in the registry.
     records: Option<(PathBuf, String)>,
@@ -316,10 +324,12 @@ impl Early {
         let store = &self.store;
         match sync::projects_routing(store) {
             Routing::NotARepo | Routing::Covered => Ok(()),
-            Routing::Unreadable => defer_unported("an attributes file that is not UTF-8"),
-            Routing::Missing if !sync::can_route(store) => {
-                defer_unported("a git store this port cannot register its merge driver in")
-            }
+            Routing::Unreadable => Err(refuse(
+                "an attributes file of the store is not UTF-8; repair it.",
+            )),
+            Routing::Missing if !sync::can_route(store) => Err(refuse(
+                "the merge driver cannot be registered in this store; run mem history sync, then try again.",
+            )),
             Routing::Missing => {
                 self.driver = true;
                 Ok(())
@@ -331,15 +341,17 @@ impl Early {
 fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
     let env = req.env;
     let Some(cwd) = req.cwd else {
-        return defer_unported("no working folder");
+        return Err(refuse("the working folder cannot be read."));
     };
     if env.get("MEM_SANDBOX") == Some("1") {
-        return defer_unported("a sandboxed session");
+        return Err(refuse("a sandboxed session links no project."));
     }
     let store = writable_store(req.root, env)?;
     early.store.clone_from(&store);
     let Some(data) = data_dir(env) else {
-        return defer_unported("no data folder");
+        return Err(refuse(
+            "no data folder is set (MEM_DATA, XDG_STATE_HOME or HOME).",
+        ));
     };
     // The read of the link uses the `--root` store the writes go to, as Python's `linked(project, env, store)`.
     let locations = Locations::with_store(env, sandbox::active(env), Some(store.clone()));
@@ -348,7 +360,7 @@ fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
         Ok(None) => {
             return Err(refuse(NOT_IN_A_PROJECT));
         }
-        Err(_) => return defer_unported("a project this port does not resolve"),
+        Err(_) => return Err(refuse("the project of this folder cannot be resolved.")),
     };
     if run_is_busy(&data, &store) {
         return Err(refuse(
@@ -362,20 +374,17 @@ fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
     if current.is_none() {
         tracked_guard(&project, &local)?;
     } else if local.join(".git").exists() {
-        return defer_unported("a project folder this port does not move");
+        return Err(refuse(
+            ".memory/ holds its own git repository; nothing was moved.",
+        ));
     }
     early.driver_for()?;
-    let remotes = match git_remotes(&project, req.env) {
-        Ok(Some(remotes)) => remotes,
-        Ok(None) => {
-            return Err(refuse(
-                "git could not report this repository's remotes; try again.",
-            ));
-        }
-        Err(_) => return defer_unported("remotes git did not report"),
-    };
+    let remotes = repository_remotes(&project, env)?;
     let Some(links) = store::read_links(&store) else {
-        return defer_unported("store projects Python cannot read");
+        return Err(refuse(&format!(
+            "a mem-project.yaml under {} cannot be read; repair it.",
+            store.join("projects").display()
+        )));
     };
     let aliases: Vec<String> = req.aliases.iter().map(|a| (*a).to_owned()).collect();
     let Some(extra) = store::normalized(req.add_remotes) else {
@@ -383,13 +392,14 @@ fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
             "--add-remote needs a git remote URL such as https://host/owner/repo.",
         ));
     };
-    if !req.name.iter().chain(req.aliases).all(|text| plain(text)) {
-        return defer_unported("a name that is not printable ASCII");
-    }
     let base = match &current {
         Some(found) => match links.iter().find(|link| link.slug == found.slug) {
             Some(link) => Some(link),
-            None => return defer_unported("a link the store does not list"),
+            None => {
+                return Err(refuse(
+                    "the store does not list the link of this project; repair its mem-project.yaml.",
+                ));
+            }
         },
         None => store::named_by_remotes(&links, &remotes),
     };
@@ -406,11 +416,15 @@ fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
     };
     store_folder_files(&link.folder)?;
     if !link.others.iter().all(settings::plain_setting) {
-        return defer_unported("a store settings file this port does not write back");
+        return Err(refuse(
+            "the store\'s mem-project.yaml holds settings that cannot be rewritten; repair it.",
+        ));
     }
     let present = files.iter().any(|rel| rel.as_slice() == [PROJECT_FILE]);
     let Some(project_file) = settings::read_local(&local, present) else {
-        return defer_unported("a project settings file this port does not read");
+        return Err(refuse(
+            "the mem-project.yaml of .memory/ cannot be read; repair it.",
+        ));
     };
     let settings = merged_settings(&link, &project_file)?;
     let text = preflight(&link, &files, &settings)?;
@@ -437,7 +451,9 @@ fn merged_settings(link: &Link, project_file: &Local) -> Result<Settings, Outcom
             entries,
             place: link.place,
         }),
-        None => defer_unported("settings values this port does not compare"),
+        None => Err(refuse(
+            "the lifetimes of the two mem-project.yaml files cannot be merged; repair them.",
+        )),
     }
 }
 
@@ -564,7 +580,7 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
     )
 }
 
-/// Runs `mem projects link` for the current project. [`Outcome::Defer`] leaves everything as it was.
+/// Runs `mem projects link` for the current project.
 #[must_use]
 pub fn link_project(req: &Request<'_>) -> Outcome {
     let mut early = Early {
@@ -574,9 +590,6 @@ pub fn link_project(req: &Request<'_>) -> Outcome {
         local_first: false,
     };
     let answer = decide(req, &mut early);
-    if matches!(answer, Err(Outcome::Defer(_))) {
-        return answer.map_or_else(|outcome| outcome, |plan| carry_out(req, &plan));
-    }
     if let Err(stopped) = make_early_writes(req, &early) {
         return stopped;
     }
@@ -608,10 +621,12 @@ fn make_early_writes(req: &Request<'_>, early: &Early) -> Result<(), Outcome> {
 }
 
 /// `set_registry_link(project, slug)` for the link `mem projects link` found by remote: the project is registered,
-/// then flagged. The registry is checked first, so a registry this port cannot write is a deferral that wrote nothing.
+/// then flagged. The registry is checked first, so a registry that cannot be written is refused with nothing written.
 fn record_found_link(req: &Request<'_>, project: &Path, slug: &str) -> Result<(), Outcome> {
     if register::plan(req.env, project, req.today).is_err() {
-        return defer_unported("a registry or store this port cannot write");
+        return Err(refuse(
+            "this machine\'s registry of projects cannot be written; nothing was moved.",
+        ));
     }
     register::set_link(req.env, project, req.today, slug);
     Ok(())

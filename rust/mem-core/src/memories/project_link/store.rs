@@ -124,12 +124,9 @@ pub(super) fn read_links(store: &Path) -> Option<Vec<Link>> {
 }
 
 /// `find_by_name`: the link whose slug is `text`, else the first (by slug) whose alias is, ignoring case. `None`
-/// for a name this port does not fold the case of as Python does (not ASCII).
+/// for no such link.
 fn find_by_name<'a>(links: &'a [Link], text: &str) -> Option<&'a Link> {
     let wanted = crate::py::strip(text).to_lowercase();
-    if !wanted.is_ascii() {
-        return None;
-    }
     let mut ordered: Vec<&Link> = links.iter().collect();
     ordered.sort_by(|a, b| a.slug.cmp(&b.slug));
     ordered
@@ -144,11 +141,8 @@ fn find_by_name<'a>(links: &'a [Link], text: &str) -> Option<&'a Link> {
 }
 
 /// `_stored_link`: the memory folder of the live link of `store` named `name` by its slug or alias. `Err` when
-/// this port cannot read the links as Python does, or cannot fold the case of the name; `Ok(None)` for no such link.
+/// the links cannot be read; `Ok(None)` for no such link.
 pub(in crate::memories) fn stored_folder(store: &Path, name: &str) -> Result<Option<PathBuf>, ()> {
-    if !name.is_ascii() {
-        return Err(());
-    }
     let links = read_links(store).ok_or(())?;
     let live: Vec<Link> = links.into_iter().filter(|link| !link.unlinked).collect();
     Ok(find_by_name(&live, name).map(|link| link.folder.clone()))
@@ -172,7 +166,7 @@ fn dashed(name: &str) -> String {
     let mut out = String::new();
     let mut run = false;
     for c in name.trim().chars() {
-        if c == ' ' || c == '_' {
+        if c.is_whitespace() || c == '_' {
             if !run {
                 out.push('-');
             }
