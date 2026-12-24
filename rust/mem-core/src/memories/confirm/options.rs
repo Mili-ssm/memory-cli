@@ -2,7 +2,8 @@
 //! they ask for (`command::end`).
 
 use crate::memories::command::end::{EndFlags, span_parses};
-use crate::memories::command::{Outcome, defer_byte_exact, strict_date};
+use crate::memories::command::refuse;
+use crate::memories::command::{Outcome, strict_date};
 
 const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
 
@@ -29,7 +30,9 @@ impl Options<'_> {
         if span_ok && outcome_ok && seen_ok {
             Ok(())
         } else {
-            defer_byte_exact("a value the parser refuses")
+            Err(refuse(
+                "a value of --for, --outcome or --seen-on is not valid.",
+            ))
         }
     }
 }

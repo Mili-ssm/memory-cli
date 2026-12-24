@@ -8,9 +8,10 @@
 
 use super::scope::{self, Naming, Scopes};
 use super::screen::{Screened, screen_refusing};
+use super::unwritable;
 use super::{
-    Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
-    read_only_refusal, refresh_registry,
+    Outcome, decided_then_locked, done, in_read_only_store, log_usage_line, read_only_refusal,
+    refresh_registry,
 };
 use crate::config::Env;
 use crate::files::{io_error, oserror_text};
@@ -196,8 +197,8 @@ where
             .effects
             .iter()
             .any(|effect| matches!(effect, Effect::Update(_) | Effect::Worded { .. }));
-        if rewrites_yaml && writable(memory).is_err() {
-            return defer_unported("a record whose YAML this port does not write back");
+        if rewrites_yaml {
+            writable(memory).map_err(|why| unwritable(memory, &why))?;
         }
         registry = scope::registry(
             call.env,

@@ -17,13 +17,14 @@ use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::{self, Naming, Scopes};
 use super::command::screen::{Screened, screen_refusing};
 use super::command::{
-    Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
-    read_only_refusal, refresh_registry, refuse,
+    Outcome, decided_then_locked, done, in_read_only_store, log_usage_line, read_only_refusal,
+    refresh_registry, refuse,
 };
 use super::search::Folders;
 use super::sightings::{Place, edge_entries};
 use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
+use crate::memories::command::unwritable;
 use crate::memories::locations::register;
 use crate::usage::{self, Json};
 use plan::{Plan, Report, manual_end_note, plan};
@@ -94,19 +95,17 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     }
     let screened = scanned(call, memory)?;
     let kind_scope = memory.scope;
-    if writable(memory).is_err() {
-        return defer_unported("a record whose YAML this port does not write back");
-    }
+    writable(memory).map_err(|why| unwritable(memory, &why))?;
     let folder = match &root {
         Some(root) => scopes.folders.memory_folder(root).ok(),
         None => None,
     };
     let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), kind_scope) else {
-        return defer_unported("a settings problem only Python can word");
+        return Err(refuse("the lifetimes settings cannot be read"));
     };
     let edges = |sources: &[String]| {
         let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-            return defer_unported("a location Python resolves with side effects");
+            return Err(refuse("cannot resolve the project location"));
         };
         let place = Place {
             env: call.env,

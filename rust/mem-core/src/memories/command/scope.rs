@@ -2,16 +2,15 @@
 //! `_memory_pick`, `_moved_refused`): the project's and the global scope loaded, the memory of the chosen scope,
 //! the refusal of the dead source of a move and the registry change that follows a project write.
 //!
-//! What Python words differently (a handle in no scope, so parents and children must be read; a global one a
-//! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
-use super::{Outcome, defer_shape, defer_unported, plan_registry, refuse, refuse_unreachable};
+use super::{Outcome, cannot_resolve, plan_registry, refuse, refuse_unreachable};
 use crate::config::{self, Env};
 use crate::memories::locations::register;
 use crate::memories::move_memory::target::relative_path;
 use crate::memories::search::MAX_PARENT_FILES;
 use crate::memories::search::{Bases, Folders, shown_path};
 use crate::memories::{Memory, Scope, load_memories, load_memories_within};
+use crate::platform::text_mode::write_stderr;
 use std::path::{Path, PathBuf};
 
 /// The two scopes of a call.
@@ -35,12 +34,10 @@ pub(in crate::memories) fn load<'a>(
     store: Option<&Path>,
     sandboxed: bool,
 ) -> Result<Scopes<'a>, Outcome> {
-    let Ok(folders) = Folders::new(env, sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
-    let Ok(root) = folders.project_root(cwd, None) else {
-        return defer_unported("a project root Python resolves with side effects");
-    };
+    let folders = Folders::new(env, sandboxed).map_err(|why| cannot_resolve(&why))?;
+    let root = folders
+        .project_root(cwd, None)
+        .map_err(|why| cannot_resolve(&why))?;
     let (project_folder, project) = match &root {
         Some(root) => match folders.memory_folder_or_stop(root) {
             Ok(Ok(folder)) => {
@@ -48,14 +45,14 @@ pub(in crate::memories) fn load<'a>(
                 (Some(folder), memories)
             }
             Ok(Err(message)) => return Err(refuse_unreachable(&message)),
-            Err(shape) => return defer_shape(shape),
+            Err(why) => return Err(cannot_resolve(&why)),
         },
         None => (None, Vec::new()),
     };
     let global = match folders.memories_root(store) {
         Ok(Some(folder)) => load_memories(&folder, Scope::Global),
         Ok(None) => Vec::new(),
-        Err(_) => return defer_unported("a global folder Python resolves differently"),
+        Err(why) => return Err(cannot_resolve(&why)),
     };
     Ok(Scopes {
         folders,
@@ -95,8 +92,7 @@ fn bare(handle: &str) -> &str {
 
 impl Scopes<'_> {
     /// `_memory_refused`, its first half: a record that could not be read is refused as Python words it, `mem:
-    /// <shown path>: <error>`. A YAML error whose text this port cannot give as PyYAML does, and a location
-    /// `shown_path` resolves differently, are deferred.
+    /// <shown path>: <error>`.
     pub(in crate::memories) fn refuse_unreadable(
         &self,
         env: &Env,
@@ -105,22 +101,15 @@ impl Scopes<'_> {
         let Some(error) = &memory.error else {
             return Ok(());
         };
-        if error.starts_with("YAMLError:") {
-            return defer_unported("a YAML error Python words itself");
-        }
         let Some(path) = memory.path.as_deref() else {
-            return defer_unported("a record without a path");
+            return Err(refuse(&format!("m:{}: {error}", memory.handle)));
         };
-        let (Ok(store), Ok(home)) = (
-            config::resolve_store(None, env),
-            config::expand_user("~", env),
-        ) else {
-            return defer_unported("a store or home Python resolves differently");
-        };
+        let store = config::resolve_store(None, env).ok().flatten();
+        let home = config::expand_user("~", env).ok();
         let bases = Bases {
             project: self.root.as_deref(),
             store: store.as_deref(),
-            home: Some(&home),
+            home: home.as_deref(),
         };
         Err(refuse(&format!("{}: {error}", shown_path(path, &bases))))
     }
@@ -207,7 +196,7 @@ impl Scopes<'_> {
             if !named_in_global && let Some((child, path)) = self.child_holder(name)? {
                 let holder = Holder {
                     relation: "child",
-                    owner: format!("{child} ({})", self.relative_to_here(&path)?),
+                    owner: format!("{child} ({})", self.relative_to_here(&path)),
                     to: "parent".to_owned(),
                 };
                 return Ok(Some(refuse(&holder.message(name))));
@@ -223,18 +212,14 @@ impl Scopes<'_> {
             return Ok(None);
         };
         let project = self.root.as_deref().unwrap_or(&self.cwd);
-        let Some(to) = relative_path(project, &parent) else {
-            return defer_unported("a project path that is not plain");
-        };
-        let Some(folder_name) = parent.file_name() else {
-            return defer_unported("a project folder with no name");
-        };
+        let to = relative_path(project, &parent).unwrap_or_else(|| parent.display().to_string());
+        let folder_name = parent.file_name().unwrap_or(parent.as_os_str());
         Ok(Some(Holder {
             relation: "parent",
             owner: format!(
                 "{} ({})",
                 folder_name.to_string_lossy(),
-                self.relative_to_here(&parent)?
+                self.relative_to_here(&parent)
             ),
             to,
         }))
@@ -252,19 +237,20 @@ impl Scopes<'_> {
     }
 
     /// `_relative_to_here`: the path of a project folder from the working folder.
-    fn relative_to_here(&self, folder: &Path) -> Result<String, Outcome> {
-        relative_path(folder, &self.cwd)
-            .map_or_else(|| defer_unported("a project path that is not plain"), Ok)
+    fn relative_to_here(&self, folder: &Path) -> String {
+        relative_path(folder, &self.cwd).unwrap_or_else(|| folder.display().to_string())
     }
 
-    /// `visible.parent_holders`: the nearest parent project whose memories hold the handle.
+    /// `visible.parent_holders`: the nearest parent project whose memories hold the handle; a parent whose linked
+    /// folder cannot be reached holds nothing.
     fn parent_holder(&self, name: &str) -> Result<Option<PathBuf>, Outcome> {
-        let Ok(parents) = self.folders.parents(&self.cwd) else {
-            return defer_unported("parents Python resolves with side effects");
-        };
+        let parents = self
+            .folders
+            .parents(&self.cwd)
+            .map_err(|why| cannot_resolve(&why))?;
         for parent in parents {
             let Ok(folder) = self.folders.memory_folder(&parent) else {
-                return defer_unported("a linked parent folder");
+                continue;
             };
             if load_memories(&folder, Scope::Project)
                 .iter()
@@ -277,23 +263,28 @@ impl Scopes<'_> {
     }
 
     /// `visible.child_holders`: the registry name and folder of the first child project whose memories hold the
-    /// handle. Python skips a child it cannot read with a line on stderr, which this port does not print: `Defer`.
+    /// handle. A child that cannot be read is named on stderr and left out.
     fn child_holder(&self, name: &str) -> Result<Option<(String, PathBuf)>, Outcome> {
         let Some(root) = &self.root else {
             return Ok(None);
         };
-        let Ok((children, skipped)) = self.folders.children_and_skipped(root) else {
-            return defer_unported("children Python resolves with side effects");
-        };
+        let (children, skipped) = self
+            .folders
+            .children_and_skipped(root)
+            .map_err(|why| cannot_resolve(&why))?;
         if skipped {
-            return defer_unported("a child project whose linked folder is missing");
+            write_stderr("mem: skipping a child project whose linked folder is missing.\n");
         }
         let mut holder = None;
         for child in children {
             let Some(found) =
                 load_memories_within(&child.folder, Scope::Project, MAX_PARENT_FILES, || false)
             else {
-                return defer_unported("a child project over the file limit");
+                write_stderr(&format!(
+                    "mem: skipping the child project {}: it holds too many files.\n",
+                    child.name
+                ));
+                continue;
             };
             if holder.is_none() && found.iter().any(|m| m.handle == name) {
                 holder = Some((child.name, child.path));
@@ -340,5 +331,5 @@ pub(in crate::memories) fn registry(
     let Some(root) = root.filter(|_| scope == Scope::Project && !sandboxed) else {
         return Ok(None);
     };
-    plan_registry(env, root, today)
+    Ok(plan_registry(env, root, today))
 }

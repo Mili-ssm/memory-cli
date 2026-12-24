@@ -32,9 +32,9 @@ use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
-    Outcome, READ_ONLY_MEMORIES, asks_settle_check, defer_byte_exact, defer_shape, defer_unported,
-    done, in_read_only_store, log_usage_line, plan_registry, read_only_refusal, refresh_registry,
-    refuse_unreachable, run_locked, strict_date,
+    Outcome, READ_ONLY_MEMORIES, asks_settle_check, cannot_resolve, done, in_read_only_store,
+    log_usage_line, plan_registry, read_only_refusal, refresh_registry, refuse, refuse_unreachable,
+    run_locked, strict_date,
 };
 use super::locations::Resolved;
 use super::model::{short_problems, short_refusal};
@@ -121,40 +121,31 @@ fn refused(message: &str, code: i32) -> Outcome {
     done(String::new(), format!("{message}\n"), code)
 }
 
-/// The body file as a path to read later (`-` stays: standard input, kept by the caller for Python after a
-/// deferral). Only a regular file can be read again by Python after a deferral: a FIFO, a device or `/dev/fd/*`
-/// would reach it empty, so they defer before any read.
-fn body_path_of(path: Option<&str>) -> Result<Option<&str>, Outcome> {
-    let Some(path) = path.filter(|path| !path.is_empty()) else {
-        return Ok(None);
-    };
-    if path == "-" {
-        return Ok(Some(path));
-    }
-    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return defer_unported("a body file that is not a regular file");
-    }
-    Ok(Some(path))
-}
-
-/// The text of `--body-file` as `common._memory_body` reads it: universal newlines. A file this port cannot read
-/// as Python does goes to Python.
+/// The text of `--body-file` as `common._memory_body` reads it: universal newlines. `-` is standard input.
 fn read_body(path: Option<&str>, stdin: &dyn Fn() -> Option<String>) -> Result<String, Outcome> {
-    let Some(path) = path else {
+    let Some(path) = path.filter(|path| !path.is_empty()) else {
         return Ok(String::new());
     };
     if path == "-" {
-        return stdin().map_or_else(
-            || defer_unported("a standard input Python reads differently or this port cannot read"),
-            Ok,
-        );
+        return stdin().ok_or_else(|| {
+            refused(
+                "mem: standard input cannot be read as UTF-8 text; nothing was written.",
+                2,
+            )
+        });
     }
-    let Ok(bytes) = std::fs::read(path) else {
-        return defer_unported("a body that cannot be read");
-    };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return defer_unported("a body that is not UTF-8");
-    };
+    let bytes = std::fs::read(path).map_err(|error| {
+        refused(
+            &format!("mem: {}", files::io_error(Path::new(path), &error).text()),
+            2,
+        )
+    })?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        refused(
+            &format!("mem: {path} is not UTF-8; nothing was written."),
+            2,
+        )
+    })?;
     Ok(universal_newlines(&text))
 }
 
@@ -266,10 +257,6 @@ struct Target {
 }
 
 impl Target {
-    fn records(&self) -> bool {
-        self.resolved.as_ref().is_some_and(Resolved::records)
-    }
-
     fn record(&self, call: &Call) {
         if let Some(resolved) = &self.resolved {
             resolved.record(call.env, call.today);
@@ -372,13 +359,16 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
 
 /// The project and its memory folder, unless Python resolves them with side effects or the store is read-only.
 fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
-    let Ok(Some(project)) = folders.project_root(call.cwd, None) else {
-        return defer_unported("no project Python resolves without side effects");
+    let Some(project) = folders
+        .project_root(call.cwd, None)
+        .map_err(|why| cannot_resolve(&why))?
+    else {
+        return Err(refused("mem: not inside a project", 2));
     };
     let resolved = match folders.resolved_or_stop(&project) {
         Ok(Ok(resolved)) => resolved,
         Ok(Err(message)) => return Err(refuse_unreachable(&message)),
-        Err(shape) => return defer_shape(shape),
+        Err(why) => return Err(cannot_resolve(&why)),
     };
     let folder = resolved.folder.clone();
     if in_read_only_store(call.store, &[&project, &folder]) {
@@ -394,9 +384,9 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
 
 /// The global folder, refused as Python refuses when there is none or it lies in a read-only store.
 fn locate_global(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
-    let Ok(root) = folders.memories_root(call.store) else {
-        return defer_unported("a global folder Python resolves differently");
-    };
+    let root = folders
+        .memories_root(call.store)
+        .map_err(|why| cannot_resolve(&why))?;
     let Some(folder) = root else {
         return Err(refused(
             "mem: no folder for global memories: set the plugin's \"memories\" option, or MEM_MEMORIES, or use a store made with \"mem init\".",
@@ -433,20 +423,18 @@ fn check_options(call: &Call) -> Result<(), Outcome> {
 }
 
 /// What the checks that read the filesystem and the settings settle.
-struct Checked<'a> {
-    body_path: Option<&'a str>,
+struct Checked {
     end: End,
     /// Python's refusal of two end flags, answered after the link (`_remember_check_end` follows `auto_link`).
     end_refusal: Option<Outcome>,
     lifetimes: Lifetimes,
 }
 
-/// The reasons to hand the call over that need a read: the body file, the settings, the folder.
-fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outcome> {
-    let body_path = body_path_of(call.body_file)?;
+/// The refusals that need a read: the settings, the folder.
+fn check_files(call: &Call, target: &Target) -> Result<Checked, Outcome> {
     let project_folder = target.project.is_some().then_some(target.folder.as_path());
     let Some(lifetimes) = load_for(call.env, call.store, project_folder, target.scope) else {
-        return defer_unported("a settings problem only Python can word");
+        return Err(refuse("the lifetimes settings cannot be read"));
     };
     let (end, end_refusal) = match end_choice(call.end_flags(), call.kind, call.today, &lifetimes) {
         Ok(end) => (end, None),
@@ -463,10 +451,12 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
         }
     };
     if files::is_link(&target.folder) || (target.folder.exists() && !target.folder.is_dir()) {
-        return defer_unported("a memory folder Python refuses or cannot create");
+        return Err(refuse(&format!(
+            "{} is a link or not a folder; nothing was written.",
+            target.folder.display()
+        )));
     }
     Ok(Checked {
-        body_path,
         end,
         end_refusal,
         lifetimes,
@@ -481,8 +471,12 @@ fn render_head(
     fields: &Fields,
 ) -> Result<String, Outcome> {
     let meta = record(call, claim, context, fields);
-    yaml::dump(&Value::Map(meta), Layout::Block)
-        .or_else(|_| defer_unported("a record whose YAML this port does not write"))
+    yaml::dump(&Value::Map(meta), Layout::Block).map_err(|why| {
+        refused(
+            &format!("mem: the record cannot be written ({why}); nothing was written."),
+            2,
+        )
+    })
 }
 
 /// The whole new file, once the scans have cleared its texts.
@@ -503,14 +497,11 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         Scope::Global => locate_global(call, folders)?,
         Scope::Project => locate_project(call, folders)?,
     };
-    let recording = target.records();
-    // Python records a link it found by remote before it goes on, and its refusals after that point stand beside the
-    // write: this port hands them over, so the registry is written by one side only
-    plan_after_locating(call, folders, stored, target).map_err(|answer| {
-        if recording && !matches!(answer, Outcome::Defer(_)) {
-            Outcome::unported("a refusal after a link found by remote, which Python records")
-        } else {
-            answer
+    // Python records a link it found by remote before it goes on: a refusal after that point stands beside the write
+    let resolved = target.resolved.clone();
+    plan_after_locating(call, folders, stored, target).inspect_err(|_| {
+        if let Some(resolved) = &resolved {
+            resolved.record(call.env, call.today);
         }
     })
 }
@@ -567,10 +558,10 @@ fn plan_after_locating(
     let head = render_head(call, &claim, context.as_deref(), &fields)?;
     // a sandboxed session writes no registry (`shared.register_project`)
     let registry = match &target.project {
-        Some(project) if !call.sandboxed => plan_registry(call.env, project, call.today)?,
+        Some(project) if !call.sandboxed => plan_registry(call.env, project, call.today),
         _ => None,
     };
-    let body = read_body(checked.body_path, call.stdin)?;
+    let body = read_body(call.body_file, call.stdin)?;
     let slug = slug_of(&claim);
     let texts = Texts {
         claim: &claim,
@@ -764,13 +755,12 @@ pub fn run(call: &Call) -> Remembered {
     // Python refuses two end flags after the link and before the lock, once its term check made the global list
     // what Python prints about the settings (`lifetimes_for`) comes right after that term check
     let outcome = match plan.end_refusal.take() {
-        Some(_) if plan.target.records() => {
-            Outcome::unported("a refusal after a link found by remote, which Python records")
+        Some(refusal) => {
+            plan.target.record(call);
+            plan.screened
+                .make_list()
+                .map_or_else(|failed| failed, |()| plan.lifetimes.announced(refusal))
         }
-        Some(refusal) => plan
-            .screened
-            .make_list()
-            .map_or_else(|deferral| deferral, |()| plan.lifetimes.announced(refusal)),
         None => deferral_before_lock(call, &plan).unwrap_or_else(|| {
             // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
             // leaves the registry written
@@ -844,16 +834,19 @@ fn candidates_of<'a>(call: &Call, existing: &'a [Memory], live: &[&'a Memory]) -
 }
 
 /// What a claim held already is answered with: the session onto the record, or the duplicate refusal.
-fn again_plan(call: &Call, plan: &Plan, same: &[&Memory]) -> Result<Option<again::Again>, Outcome> {
-    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
-    again::plan(call, &plan.lifetimes, &folders, same)
+fn again_plan<'a>(
+    call: &'a Call,
+    plan: &Plan,
+    same: &[&Memory],
+) -> Result<Option<(again::Again, Folders<'a>)>, Outcome> {
+    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| cannot_resolve(&why))?;
+    let found = again::plan(call, &plan.lifetimes, &folders, same)?;
+    Ok(found.map(|again| (again, folders)))
 }
 
 fn shown_again(call: &Call, plan: &Plan, same: &[&Memory]) -> Outcome {
     match again_plan(call, plan, same) {
-        Ok(Some(again)) => again.carry_out(call),
+        Ok(Some((again, folders))) => again.carry_out(call, &plan.lifetimes, &folders),
         Ok(None) => duplicates(same),
         Err(deferral) => deferral,
     }
@@ -891,16 +884,14 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
             .flatten()
             .any(|date| strict_date(date).is_none())
     {
-        return defer_byte_exact("a value the parser refuses");
+        return Err(refused("mem: a value of an option is not valid.", 2));
     }
     Ok(())
 }
 
 fn settle(call: &Call) -> Result<Plan, Outcome> {
     parsed(call)?;
-    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
+    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| cannot_resolve(&why))?;
     prepare(call, &folders)
 }
 
