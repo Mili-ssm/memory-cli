@@ -63,8 +63,8 @@ fn what_python_wrote_reads_back() {
         &capture_dir(dir.path()).join(SWEEP_DAY_NAME),
         SWEEP_DAY.as_bytes(),
     );
-    assert_eq!(sweeps_today(dir.path(), NOW), 2);
-    assert_eq!(sweeps_today(dir.path(), NOW + 86_400.0), 0);
+    assert_eq!(sweeps_today(dir.path(), NOW), Ok(2));
+    assert_eq!(sweeps_today(dir.path(), NOW + 86_400.0), Ok(0));
 }
 
 /// The key is a hash of the resolved path, so the golden value is a POSIX one.
@@ -99,7 +99,7 @@ fn an_odd_session_file_reads_as_a_new_session() {
         );
         assert!(matches!(swept_size(dir.path(), "s"), Ok(None | Some(0))));
         put(&capture_dir(dir.path()).join(SWEEP_DAY_NAME), body);
-        assert_eq!(sweeps_today(dir.path(), NOW), 0);
+        assert_eq!(sweeps_today(dir.path(), NOW), Ok(0));
     }
 }
 
@@ -118,6 +118,16 @@ fn a_session_file_that_cannot_be_read_is_not_offset_zero() {
         assert!(save_swept_size(dir.path(), "s", 1, NOW).is_err());
         assert_eq!(fs::read(&path).expect("kept"), body);
     }
+}
+
+#[test]
+fn a_sweep_count_that_cannot_be_read_is_neither_zero_nor_overwritten() {
+    let dir = data();
+    let path = capture_dir(dir.path()).join(SWEEP_DAY_NAME);
+    put(&path, b"{");
+    assert!(sweeps_today(dir.path(), NOW).is_err());
+    assert!(note_sweep(dir.path(), NOW).is_err());
+    assert_eq!(fs::read(&path).expect("kept"), b"{");
 }
 
 #[test]

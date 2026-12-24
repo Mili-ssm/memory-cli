@@ -29,7 +29,7 @@ const WRITER_OUT: &str = "digest-write.json";
 const CHECK_OUT: &str = "digest-check.json";
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const UNWRITTEN: &str = "the digest or its state could not be written";
-const UNREADABLE: &str = "the digest file holds JSON this build cannot read: remove it";
+const DIGEST_NAME: &str = "rules-digest.json";
 
 /// What the caller decides. `runner` is the `--runner` flag.
 #[derive(Debug, Clone)]
@@ -151,6 +151,21 @@ fn read_state(path: &Path) -> Result<DigestState, String> {
     }
 }
 
+/// The digest the pass writes over, or why it may not: `read_digest` takes a file it cannot read, or a broken one,
+/// for an empty digest.
+fn stored_digest(data: &Path) -> Result<Digest, String> {
+    let path = data.join(DIGEST_NAME);
+    if let StateFile::Unusable(why) = state_file::read(&path, parse_value_wide) {
+        return Err(state_file::refusal(path.display(), &why));
+    }
+    read_digest(Some(data)).map_err(|_| {
+        format!(
+            "{} holds JSON this build cannot read: remove it",
+            path.display()
+        )
+    })
+}
+
 fn write_state(folder: &Path, state: &DigestState) -> Step<()> {
     let path = folder.join(STATE_NAME);
     let text = state.to_value().dumps(Mode::AsciiSurrogateEscape);
@@ -168,11 +183,16 @@ fn lessons(env: &Env) -> Vec<Memory> {
 
 fn locked(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> Step<()> {
     let lessons = lessons(env);
-    let data = config::state_dir(env);
-    let stored = read_digest(data.as_deref()).ok();
-    let (Some(data), Some(stored)) = (data, stored) else {
-        result.stopped = Some(UNREADABLE.to_owned());
+    let Some(data) = config::state_dir(env) else {
+        result.stopped = Some("no state folder".to_owned());
         return Ok(());
+    };
+    let stored = match stored_digest(&data) {
+        Ok(stored) => stored,
+        Err(why) => {
+            result.stopped = Some(why);
+            return Ok(());
+        }
     };
     let state = match read_state(&folder.join(STATE_NAME)) {
         Ok(state) => state,

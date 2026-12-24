@@ -103,3 +103,20 @@ fn the_status_file() {
     stops("status.json", reword);
     stops("status.json", digest);
 }
+
+#[test]
+fn the_digest_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let path = data.join("rules-digest.json");
+    fs::create_dir_all(&path).unwrap();
+    let env = Env::from_pairs([("MEM_DATA", data.to_str().unwrap())]);
+    let process = HashMap::new();
+    let host = Host {
+        env: &env,
+        process: &process,
+        cdir: &temp.path().join("state"),
+    };
+    let why = digest(&host).expect("the pass stops");
+    assert!(why.contains("rules-digest.json cannot be read"), "{why}");
+}

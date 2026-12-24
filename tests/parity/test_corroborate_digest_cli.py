@@ -330,11 +330,12 @@ def test_three_failures_wait_for_the_lessons_to_change(worlds: list[World]) -> N
     assert len(worlds[1].fake.calls) == asked + 2
 
 
-def test_a_digest_file_that_cannot_be_written(worlds: list[World]) -> None:
-    for world in worlds:
-        world.digest_file.mkdir(parents=True)
-    plan(worlds, writer, checker)
-    assert "could not be written" in same(worlds)["stopped"]
+def test_a_digest_file_that_cannot_be_read_starts_no_session(worlds: list[World]) -> None:
+    rust = worlds[1]
+    rust.digest_file.mkdir(parents=True)
+    outcome = rust.run()
+    assert outcome.code == 1 and "rules-digest.json" in json.loads(outcome.out)["stopped"]
+    assert not rust.fake.calls and not rust.tries_file.exists()
 
 
 def test_a_tries_file_that_cannot_be_read_starts_no_session(worlds: list[World]) -> None:

@@ -482,3 +482,60 @@ pub(super) fn count_lines(path: &Path) -> Step<u64> {
         lines += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, Project, Request, run};
+    use mem_core::capture::state::{capture_dir, session_path};
+    use mem_core::config::Env;
+    use std::collections::HashMap;
+    use std::fs;
+    use std::path::Path;
+
+    /// One run over a transcript of one session, with `unusable` of the data folder broken. No session may start,
+    /// and the file stays as it is.
+    fn refused(
+        unusable: impl Fn(&Path) -> std::path::PathBuf,
+    ) -> mem_core::capture::background::LogLine {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let path = unusable(&data);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{").unwrap();
+        let transcript = temp.path().join("s.jsonl");
+        fs::write(&transcript, "{}\n").unwrap();
+        let env = Env::from_pairs([("HOME", "/nowhere")]);
+        let host = Host {
+            env: &env,
+            vars: HashMap::new(),
+            data,
+            claude: Some("no-claude".to_owned()),
+        };
+        let request = Request {
+            trigger: "stop",
+            transcript: &transcript,
+            project: Project::Ready(temp.path().to_owned()),
+            lock_wait: 0.0,
+        };
+        let Ok(line) = run(&host, &request) else {
+            panic!("no signal was sent");
+        };
+        assert_eq!((line.windows, line.modeled), (0, false));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+        line
+    }
+
+    #[test]
+    fn an_unusable_session_file_starts_no_session() {
+        let line = refused(|data| session_path(data, "s"));
+        let why = line.failed.expect("a failure");
+        assert!(why.contains(".json cannot be read"), "{why}");
+    }
+
+    #[test]
+    fn an_unusable_status_file_starts_no_session() {
+        let line = refused(|data| capture_dir(data).join("status.json"));
+        let why = line.skipped.expect("a skip");
+        assert!(why.contains("status.json cannot be read"), "{why}");
+    }
+}

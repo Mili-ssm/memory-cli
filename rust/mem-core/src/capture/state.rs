@@ -3,7 +3,7 @@
 //! read and write the same files. The clock is a parameter.
 //!
 //! The exclusion registry and the session files fail closed: one that cannot be read is an error, never an empty
-//! state. The sweep count of the day reads as zero when it cannot be read.
+//! state.
 //!
 //! `failure_line` is in `session::status`, beside its only caller.
 
@@ -237,25 +237,26 @@ pub fn utc_stamp(now: f64) -> String {
     format!("{}T{hour:02}:{minute:02}:{second:02}+00:00", utc_day(now))
 }
 
-#[must_use]
-pub fn sweeps_today(data: &Path, now: f64) -> u64 {
-    let Ok(found) = read_json(&capture_dir(data).join(SWEEP_DAY_NAME)) else {
-        return 0;
-    };
-    match found.get("day") {
+/// The sessions swept today.
+///
+/// # Errors
+/// The count cannot be read, with why: the day's cap on paid sweeps is then unknown.
+pub fn sweeps_today(data: &Path, now: f64) -> Result<u64, String> {
+    let found = read_json(&capture_dir(data).join(SWEEP_DAY_NAME))?;
+    Ok(match found.get("day") {
         Some(PyValue::Str(day)) if *day == utc_day(now) => count(found.get("count")),
         _ => 0,
-    }
+    })
 }
 
 /// Count one swept session against today's cap.
 ///
 /// # Errors
-/// The folder or the file cannot be written.
+/// The folder or the file cannot be written, or the file there cannot be read (it is left as it is).
 pub fn note_sweep(data: &Path, now: f64) -> Result<(), PyError> {
     let folder = capture_dir(data);
     private_dir(&folder)?;
-    let today = sweeps_today(data, now).saturating_add(1);
+    let today = sweeps_today(data, now).map_err(refused)?.saturating_add(1);
     write_json(
         &folder.join(SWEEP_DAY_NAME),
         &[

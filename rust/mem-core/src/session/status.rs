@@ -8,6 +8,8 @@
 use super::Unsupported;
 use crate::files::is_file;
 use crate::files::{resolve, store_hash};
+use crate::platform::state_file::{self, StateFile};
+use crate::py::json::value::parse_value_state;
 use crate::py::{squash, universal_newlines};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -252,7 +254,12 @@ pub(super) fn capture_line(data: Option<&Path>, now: f64) -> Result<Option<Strin
     let Some(data) = data else {
         return Ok(None);
     };
-    let status = read_object(&data.join("capture").join(STATUS_NAME))?;
+    let path = data.join("capture").join(STATUS_NAME);
+    if let StateFile::Unusable(why) = state_file::read(&path, parse_value_state) {
+        let refusal = state_file::refusal(path.display(), &why);
+        return Ok(Some(format!("Automatic capture is stopped: {refusal}.")));
+    }
+    let status = read_object(&path)?;
     let Some(found) = failure(&status, now) else {
         return Ok(None);
     };

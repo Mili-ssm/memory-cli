@@ -355,7 +355,15 @@ fn note_run(host: &Host, now: f64, file: &Found, run: &LogLine) -> Step<bool> {
 fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
     let (mut examined, mut used) = (0, 0);
     for file in &setup.found {
-        if rules::sweep_limit_reached(used, examined, state::sweeps_today(&host.data, now)) {
+        let today = match state::sweeps_today(&host.data, now) {
+            Ok(today) => today,
+            // the day's cap on paid sweeps is unknown: none today
+            Err(why) => {
+                log_unusable(&host.data, "sweep", &format!("no sweep: {why}"));
+                break;
+            }
+        };
+        if rules::sweep_limit_reached(used, examined, today) {
             break;
         }
         if let Some(signal) = interrupt::requested() {
@@ -404,9 +412,38 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, hook};
+    use super::{Found, Host, Setup, examine, hook};
     use mem_core::config::Env;
     use std::collections::HashMap;
+
+    #[test]
+    fn an_unusable_sweep_count_stops_the_sweep_and_is_named_in_the_log() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        std::fs::create_dir_all(data.join("capture/sweep-day.json")).unwrap();
+        let env = Env::from_pairs([("HOME", "/nowhere")]);
+        let host = Host {
+            env: &env,
+            vars: HashMap::new(),
+            data: data.clone(),
+            claude: None,
+        };
+        let setup = Setup {
+            codex: false,
+            project: None,
+            found: vec![Found {
+                modified: 0.0,
+                size: 1,
+                item: temp.path().join("s.jsonl"),
+            }],
+        };
+        assert!(examine(&host, 0.0, &setup).is_ok());
+        let log = std::fs::read_to_string(data.join("capture/log.jsonl")).unwrap();
+        assert!(
+            log.contains("no sweep: sweep-day.json cannot be read"),
+            "{log}"
+        );
+    }
 
     #[test]
     fn a_sweep_that_fails_is_logged() {

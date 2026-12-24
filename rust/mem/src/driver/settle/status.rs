@@ -111,7 +111,8 @@ pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::lines;
+    use super::{ack, lines, show, state_of};
+    use mem_core::config::Env;
     use mem_core::py::json::value::{PyValue, parse_value_wide as parse};
 
     fn read(text: &str) -> Vec<(String, PyValue)> {
@@ -161,5 +162,19 @@ mod tests {
     fn a_list_or_a_text_where_a_number_is_read_is_left_to_python() {
         assert!(lines(&read(r#"{"state": ["x"]}"#), 0.0).is_none());
         assert!(lines(&read(r#"{"started": "soon"}"#), 0.0).is_none());
+    }
+
+    #[test]
+    fn status_and_ack_say_that_the_status_file_cannot_be_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let env = Env::from_pairs([("MEM_DATA", data.to_str().unwrap())]);
+        let dir = state_of(temp.path(), &env).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("status.json"), "{").unwrap();
+        assert_eq!(show(temp.path(), &env), Some(1));
+        assert_eq!(ack(temp.path(), &env), Some(1));
+        let kept = std::fs::read_to_string(dir.join("status.json")).unwrap();
+        assert_eq!(kept, "{");
     }
 }
