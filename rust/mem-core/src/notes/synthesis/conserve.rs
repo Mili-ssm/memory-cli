@@ -1,7 +1,7 @@
 //! What `mem synthesis split` asks of the two parts a part is cut into (`syntheses/split_conservation.py`
 //! `check_conservation`, `commands/split_plan.py` `_link` and the check that the child's sources support every
 //! moved note), for parts this port judges as Python does (`verdict::judged`, no control character but `\n` and
-//! `\t`). Any other part gives `None` and the command hands the call to Python, which words the problem.
+//! `\t`). Any other part gives `None`, which the command refuses.
 
 use super::change::resolved;
 use super::references::{self, is_ref};
@@ -10,7 +10,7 @@ use super::sources::{is_relative, links};
 use super::units::without_references;
 use crate::files;
 use crate::py;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const FOLDER: &str = "syntheses";
@@ -148,22 +148,30 @@ fn figures(text: &str) -> HashMap<String, usize> {
     count
 }
 
-/// `check_conservation` finds no problem: every note the original names is named by a part still, and no figure
-/// of it is missing. `None` for parts this port does not judge.
-pub(in crate::notes) fn conserves(
+/// `check_conservation`: one line per note the original names and neither part does, then one per figure of it that
+/// is missing, as often as it is. `None` for a link this port cannot resolve.
+pub(in crate::notes) fn missing(
     root: &Path,
     original: &str,
     (retained, moved): (&str, &str),
-) -> Option<bool> {
+) -> Option<Vec<String>> {
     let base = root.join(FOLDER);
     let mut kept = references_of(&base, retained)?;
     kept.extend(references_of(&base, moved)?);
-    let refs_hold = references_of(&base, original)?.is_subset(&kept);
+    let named = references_of(&base, original)?;
+    let lost: BTreeSet<&PathBuf> = named.difference(&kept).collect();
+    let mut problems: Vec<String> = lost
+        .iter()
+        .map(|path| format!("missing reference: {}", path.display()))
+        .collect();
     let (kept_figures, moved_figures) = (figures(retained), figures(moved));
-    let figures_hold = figures(original).iter().all(|(figure, n)| {
-        *n <= kept_figures.get(figure).unwrap_or(&0) + moved_figures.get(figure).unwrap_or(&0)
-    });
-    Some(refs_hold && figures_hold)
+    for (figure, n) in figures(original).into_iter().collect::<BTreeMap<_, _>>() {
+        let left =
+            kept_figures.get(&figure).unwrap_or(&0) + moved_figures.get(&figure).unwrap_or(&0);
+        let lines = (left..n).map(|_| format!("missing figure: {figure}"));
+        problems.extend(lines);
+    }
+    Some(problems)
 }
 
 /// Every note in `notes` (paths from the store) is on the `Sources:` line of `child`. `None` for a link this port

@@ -630,14 +630,14 @@ def parent_with(parent: str, child: str) -> dict[str, str]:
 FIGURES = {
     "kept": ({}, "answered"),
     "a-figure-twice": (child_with("in turn", "in turn 3"), "answered"),
-    "a-figure-lost": (child_with("across 4 nodes", "across all nodes"), "deferred"),
+    "a-figure-lost": (child_with("across 4 nodes", "across all nodes"), "answered"),
     "a-figure-turned-into-a-percentage": (
         child_with("across 4 nodes", "across 4% nodes"),
-        "deferred",
+        "answered",
     ),
     "a-figure-moved-to-a-url": (
         child_with("across 4 nodes", "across https://example.org/4 nodes"),
-        "deferred",
+        "answered",
     ),
     "a-figure-in-a-label": (
         child_with(f"nodes {LINKS[2]}", f"nodes [4]({LINKS[2].split('(')[1]}"),
@@ -657,8 +657,8 @@ FIGURES = {
         ),
         "answered",
     ),
-    "a-reference-lost": (child_with(f" {LINKS[1]}", ""), "deferred"),
-    "a-source-lost": (child_with(f", {LINKS[3]}", ""), "deferred"),
+    "a-reference-lost": (child_with(f" {LINKS[1]}", ""), "answered"),
+    "a-source-lost": (child_with(f", {LINKS[3]}", ""), "answered"),
     "a-signed-figure": (child_with("3 attempts", "3 attempts and -2 errors"), "answered"),
 }
 

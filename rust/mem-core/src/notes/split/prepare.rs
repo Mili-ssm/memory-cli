@@ -12,7 +12,7 @@ use crate::memories::scan::{read_terms, secret_in, term_hits};
 use crate::notes::integrate::member_edits;
 use crate::notes::synthesis::set_part_of;
 use crate::notes::synthesis::{
-    apply_part_text, bumped, conserves, handle_of, headings, is_accepted, is_summary,
+    apply_part_text, bumped, handle_of, headings, is_accepted, is_summary, missing,
     note_fingerprint, render, supports, with_section, with_see_also,
 };
 use crate::py;
@@ -220,8 +220,10 @@ pub(super) fn prepare(
     );
     check_texts(root, env, &section.text, (&heading, parent, child))?;
     let moves = &resolved.candidate.notes;
-    if conserves(root, &section.text, (parent, child)) != Some(true) {
-        return refusal("the two parts do not keep the text, figures and sources of the original");
+    match missing(root, &section.text, (parent, child)) {
+        Some(problems) if problems.is_empty() => {}
+        Some(problems) => return refusal(&problems.join("; ")),
+        None => return refusal("a source link of the two parts cannot be resolved; fix it"),
     }
     match supports(root, child, moves) {
         Some(true) => {}

@@ -45,7 +45,7 @@ mod units;
 mod verdict;
 
 pub(in crate::notes) use self::change::Added;
-pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
+pub(in crate::notes) use self::conserve::{missing, supports, with_see_also};
 pub use self::covered::Unjudged;
 pub(crate) use self::covered::{broken_reason, frontmatter_refused};
 pub use self::detach::{DetachRequest, detach_note};
