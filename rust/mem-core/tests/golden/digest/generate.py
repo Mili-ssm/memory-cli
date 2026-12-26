@@ -387,7 +387,7 @@ def work_row(w) -> dict:
     }
 
 
-def world(  # noqa: PLR0913, PLR0914, PLR0917 -- one golden row, its inputs spelled out
+def world(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-positional-arguments] -- one golden row, its inputs spelled out
     lessons: list[Memory],
     spec: dict | None = None,
     headings: dict | None = None,
