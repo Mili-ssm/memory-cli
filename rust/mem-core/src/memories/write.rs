@@ -14,7 +14,7 @@ mod journal;
 
 pub(super) use copy::publish_copy;
 pub(super) use journal::{CURATION_LOG, log_undone, replace_text, restore, restore_in};
-pub use journal::{group_line, log_before, moved_group_line, text_line};
+pub use journal::{group_line, log_before, log_text_before, moved_group_line, text_line};
 
 use super::load::{read, stem};
 use super::sightings::version_list;

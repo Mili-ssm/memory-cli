@@ -116,5 +116,6 @@ pub use terms::{Class as TermsClass, Request as TermsRequest, terms_command};
 pub use triage::{Verb as TriageVerb, triage};
 pub use unsupported::Unsupported;
 pub use write::{
-    Changes, UpdateError, group_line, log_before, moved_group_line, text_line, update, writable,
+    Changes, UpdateError, group_line, log_before, log_text_before, moved_group_line, text_line,
+    update, writable,
 };

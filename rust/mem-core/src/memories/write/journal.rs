@@ -91,8 +91,9 @@ fn marker(now: &str, handle: &str, key: &str) -> String {
 /// file's whole current text, to the `.curation-log` beside it, under `handle`. `now` is the stamp `usage::utc_stamp`
 /// gives.
 ///
-/// The error is the one of appending to the log, which the caller words with `files::io_error` on the log's path.
-fn log_text_before(
+/// # Errors
+/// The error of appending to the log, which the caller words with `files::io_error` on the log's path.
+pub fn log_text_before(
     path: &Path,
     (handle, action): (&str, &str),
     before: &str,
