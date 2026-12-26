@@ -61,7 +61,7 @@ pub(super) fn state_of(store: &Path, env: &Env) -> Option<PathBuf> {
 /// `runner.resolve_runner` for the sources Python reads: the flag (pinned as `MEM_RUNNER`), `MEM_RUNNER`, the
 /// `runner` config file, `MEM_RUNNER_OPTION`. A value that is no runner is Python's `ValueError`, raised after the
 /// lock and recorded as a `failed` status, so it stays an error here until the run reaches that point.
-fn runner_choice(args: &Args, env: &Env) -> Step<Runner> {
+fn runner_choice(args: &Args, env: &Env) -> Result<Runner, PyError> {
     let config_line = config::config_line(env, "runner");
     runner::resolve(&[
         ("--runner", args.runner.as_deref().unwrap_or_default()),
@@ -83,7 +83,7 @@ fn runner_choice(args: &Args, env: &Env) -> Step<Runner> {
 /// Everything a run needs, decided.
 pub(super) struct RunPlan {
     /// The runner the settings name, or the `ValueError` Python raises for one that is no runner.
-    pub runner: Step<Runner>,
+    pub runner: Result<Runner, PyError>,
     /// The process environment as Python's `os.environ` holds it (the flag pinned, the session's leftovers dropped).
     pub process: HashMap<String, String>,
     pub store: PathBuf,

@@ -5,6 +5,7 @@
 //! A row that says "created" makes undo remove the file, so before an action only a file or folder that is not there
 //! counts as absent: one that cannot be read is an error, and the action must not run.
 
+use crate::driver::Stop;
 use crate::driver::{Step, os};
 use mem_core::platform::file_journal::sha256_hex;
 use mem_core::platform::files::{self, OpenFlags};
@@ -237,7 +238,7 @@ impl Journal {
         options
             .open(&journal)
             .and_then(|mut file| file.write_all(line.as_bytes()))
-            .map_err(os(&journal))
+            .map_err(os(&journal)).map_err(Stop::from)
     }
 }
 

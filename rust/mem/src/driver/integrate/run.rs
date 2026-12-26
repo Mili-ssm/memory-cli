@@ -334,7 +334,7 @@ impl Run<'_> {
                     .fail(&truncate_failure(&format!("{synthesis}: {}", why.0)))?;
                 return Ok(None);
             }
-            Err(Err(error)) => return Err(error),
+            Err(Err(error)) => return Err(error.into()),
         }
         let found = (self.job.mem)(&[
             "synthesis",
@@ -505,7 +505,7 @@ impl Run<'_> {
         let body = started.and_then(|()| self.work_steps());
         let body = match body {
             Err(error) if interrupt::requested().is_none() => self.job.fail(&truncate_failure(
-                &format!("{}: {}", error.name, error.message),
+                &format!("{}: {}", error.error().name, error.error().message),
             )),
             other => other,
         };
@@ -577,7 +577,7 @@ fn unit_text(unit: &PyValue) -> Step<&str> {
     match unit.get("text") {
         Some(PyValue::Str(found)) => Ok(found),
         Some(_) => Err(PyError::new("TypeError", "a unit text is no string").into()),
-        None => Err(key_error("text")),
+        None => Err(key_error("text").into()),
     }
 }
 
@@ -685,7 +685,7 @@ pub(super) fn command(places: &Places, env: &Env, given: &cli::Args) -> i32 {
             text_mode::write_stdout("mem-integrate: a run holds the lock\n");
             return 0;
         }
-        Err(error) => return crashed(&error),
+        Err(error) => return crashed(&error.error()),
     };
     let budget = given.budget.unwrap_or(super::dry_run::DEFAULT_BUDGET);
     let code = locked(places, &child, &claude, budget);
@@ -745,7 +745,7 @@ fn locked(places: &Places, child: &Child, claude: &str, budget: f64) -> i32 {
             run.report();
             0
         }
-        Err(error) => crashed(&error),
+        Err(error) => crashed(&error.error()),
     }
 }
 

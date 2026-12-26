@@ -409,6 +409,7 @@ impl<'a> Run<'a> {
             let before = applier.counts.failed_actions;
             if let Err(error) = applier.apply(group, &actions(group, lessons)) {
                 uninterrupted()?;
+                let error = error.error();
                 log(&format!("group failed: {}: {}", error.name, error.message));
                 applier.fail();
             }
@@ -459,7 +460,7 @@ impl<'a> Run<'a> {
         let done = 'run: {
             if !self.dry_run() {
                 match jobs::take_lock(&self.cdir) {
-                    Err(error) => break 'run Err(Fail::Raised(error)),
+                    Err(stop) => break 'run Err(Fail::from(stop)),
                     Ok(None) => {
                         self.line.skipped = Some("another run holds the lock");
                         break 'run self.finish_log();

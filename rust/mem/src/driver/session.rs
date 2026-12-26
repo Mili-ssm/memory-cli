@@ -1,6 +1,7 @@
 //! One model session of a run (`session` of `entry/settle.py`): the command line runs, the raw event stream goes to
 //! the session's log file once it ended, then it is read: the result, its cost and its answer.
 
+use crate::driver::Stop;
 use super::Step;
 use super::os;
 use mem_core::files::spawn_error;
@@ -83,7 +84,7 @@ fn start(
             }
             RunError::Decode(error) => PyError::new("UnicodeDecodeError", error.to_string()),
         })
-}
+}.map_err(Stop::from)
 
 /// The facts of a session's stream.
 fn read(raw: &str) -> Step<Parsed> {
@@ -94,7 +95,7 @@ fn read(raw: &str) -> Step<Parsed> {
             "ValueError",
             "the session output holds JSON this build does not read",
         ),
-    })
+    }).map_err(Stop::from)
 }
 
 /// A session whose stream is not logged (a capture window): what it printed, decoded strictly.

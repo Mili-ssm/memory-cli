@@ -2,6 +2,7 @@
 //! runs and the pruning of old run folders. The status file is an ordered JSON object that a rewrite keeps as Python
 //! would: every key where it was, a new one at the end.
 
+use crate::driver::Stop;
 use super::{Step, os};
 use mem_core::config::local_time;
 use mem_core::files::io_error;
@@ -52,7 +53,7 @@ pub(crate) fn clock(format: &str) -> Step<String> {
             "timestamp out of range for platform time_t",
         )
     })
-}
+}.map_err(Stop::from)
 
 /// `f"{type}: {exc}"[:150]`: a failure text as the status keeps it, shortened to its first [`FAILURE_CAP`] characters.
 #[must_use]
@@ -296,7 +297,7 @@ pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
     options.append(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&path).map_err(os(&path))?;
+    let mut file = options.open(&path).map_err(os(&path))?;.map_err(Stop::from)
     file.write_all(format!("{} {line}\n", clock("%H:%M:%S")?).as_bytes())
         .map_err(os(&path))
 }
@@ -333,7 +334,7 @@ pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&path).map_err(os(&path))?;
     file.write_all(format!("{}\n", line.dumps(Mode::Utf8)).as_bytes())
-        .map_err(os(&path))
+        .map_err(os(&path)).map_err(Stop::from)
 }
 
 /// `jobs.ack_state`: the failure line cleared (`failure: null` stays in the file), a stale `running` closed.

@@ -302,7 +302,7 @@ impl Job<'_> {
     }
 
     fn save_session(&self) -> Step<()> {
-        state::save_session(&self.host.data, &self.session, self.saved, jobs::now())
+        state::save_session(&self.host.data, &self.session, self.saved, jobs::now()).map_err(Stop::from)
     }
 
     /// Read the session from its saved offset, in up to `MAX_WINDOWS` windows. `line.failed` holds the raw reason.

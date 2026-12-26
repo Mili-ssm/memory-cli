@@ -210,7 +210,7 @@ pub(super) fn input_json(web: &WebInput) -> String {
 }
 
 fn write(path: &Path, text: &str) -> Step<()> {
-    fs::write(path, text).map_err(os(path))
+    fs::write(path, text).map_err(os(path)).map_err(Stop::from)
 }
 
 /// The folder the web session runs in: new, private and named neutrally, in the system's temporary folder, so that no
@@ -223,7 +223,7 @@ fn scratch() -> Step<tempfile::TempDir> {
     tempfile::Builder::new()
         .prefix("session-")
         .tempdir_in(&base)
-        .map_err(os(&base))
+        .map_err(os(&base)).map_err(Stop::from)
 }
 
 /// `web_step`: the session, its events and reply kept in the step folder, and the reply as rows.

@@ -16,16 +16,16 @@ fn settled_state(run: &Run, group: &str) -> Step<Option<Receipt>> {
     let status = run.mem(&["--status"])?;
     if status.code != 0 {
         let why = truncate_failure(py::strip(&status.stderr));
-        return Err(value_error(format!("--status failed: {why}")));
+        return Err(value_error(format!("--status failed: {why}")).into());
     }
     if status_pending(&status.stdout).map_err(value_error)? {
         let recovered = run.mem(&["--recover"])?;
         if recovered.code != 0 {
             let why = truncate_failure(py::strip(&recovered.stderr));
-            return Err(value_error(format!("--recover failed: {why}")));
+            return Err(value_error(format!("--recover failed: {why}")).into());
         }
     }
-    receipt_state(run.store, group).map_err(value_error)
+    receipt_state(run.store, group).map_err(value_error).map_err(Stop::from)
 }
 
 /// `true` when the intent is resolved and the run may go on; `false` when a failure was recorded (the intent stays) or

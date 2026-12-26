@@ -54,7 +54,7 @@ fn briefs() -> Check {
         (DIGEST_CHECK_BRIEF, "pairs"),
     ] {
         let text = filled(template, &[(key, first), ("out", out)])
-            .map_err(|error| format!("a brief: {}", error.message))?;
+            .map_err(|error| format!("a brief: {}", error.error().message))?;
         require(
             text.contains("brief-input") && text.contains("brief-out"),
             "a brief does not name its files",
@@ -78,7 +78,7 @@ fn gate(tmp: &Path) -> Check {
 }
 
 fn lock(cdir: &Path) -> Check {
-    let take = || jobs::take_lock(cdir).map_err(|error| error.message);
+    let take = || jobs::take_lock(cdir).map_err(|error| error.error().message);
     let held = take()?.ok_or("the run lock cannot be taken")?;
     require(take()?.is_none(), "the run lock can be taken twice")?;
     // no POSIX modes on Windows: `has_mode` answers for that
@@ -114,11 +114,11 @@ fn tools(tmp: &Path) -> Check {
 fn journaled(run: &Path, paths: &[PathBuf], change: impl FnOnce() -> std::io::Result<()>) -> Check {
     files::private_dir(run).map_err(said)?;
     let mut journal = Journal::new(run);
-    let watched = watch(paths).map_err(|error| error.message)?;
+    let watched = watch(paths).map_err(|error| error.error().message)?;
     change().map_err(said)?;
     journal
         .commit("check", watched)
-        .map_err(|error| error.message)
+        .map_err(|error| error.error().message)
 }
 
 fn undo(cdir: &Path, tmp: &Path) -> Check {

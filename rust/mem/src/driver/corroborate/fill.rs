@@ -189,13 +189,13 @@ fn apply_file(host: &Host<'_>, items: &OsString) -> i32 {
     let lock = match jobs::take_lock(host.cdir) {
         Ok(Some(lock)) => lock,
         Ok(None) => return complain(1, "a run is going: try again later"),
-        Err(error) => return stopped("fill failed", &error),
+        Err(error) => return stopped("fill failed", &error.error()),
     };
     let Some(tool) = Tool::of(host) else {
         return complain(1, "fill failed: this installation has no usable `mem`");
     };
     let code =
-        apply_locked(host, &tool, &items).unwrap_or_else(|error| stopped("fill failed", &error));
+        apply_locked(host, &tool, &items).unwrap_or_else(|error| stopped("fill failed", &error.error()));
     drop(lock);
     code
 }

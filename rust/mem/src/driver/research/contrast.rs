@@ -49,7 +49,7 @@ impl Resolver for Unless {
 }
 
 fn write(path: &Path, text: &str) -> Step<()> {
-    fs::write(path, text).map_err(os(path))
+    fs::write(path, text).map_err(os(path)).map_err(Stop::from)
 }
 
 fn text(value: &str) -> PyValue {

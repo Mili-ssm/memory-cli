@@ -176,7 +176,7 @@ pub(super) fn file_cmd(ctx: &Context, prompt: &str, work: &Path, max_budget: f64
 }
 
 fn write(path: &Path, text: &str) -> Step<()> {
-    fs::write(path, text).map_err(os(path))
+    fs::write(path, text).map_err(os(path)).map_err(Stop::from)
 }
 
 /// `memory_step`.

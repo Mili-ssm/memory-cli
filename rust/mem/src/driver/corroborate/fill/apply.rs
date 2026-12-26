@@ -105,7 +105,7 @@ impl Filler<'_, '_> {
         let before = match journal::watch(&watched) {
             Ok(before) => before,
             Err(error) => {
-                self.log(&format!("not edited: {}", error.message))?;
+                self.log(&format!("not edited: {}", error.error().message))?;
                 return Ok(false);
             }
         };

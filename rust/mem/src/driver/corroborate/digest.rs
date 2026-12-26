@@ -102,7 +102,10 @@ pub(super) fn command_run(args: &Args, folder: &Path, env: &Env) -> i32 {
     }
     let result = match result {
         Ok(result) => result,
-        Err(error) => return refuse(NAME, &format!("{}: {}", error.name, error.message)),
+        Err(stop) => {
+            let error = stop.error();
+            return refuse(NAME, &format!("{}: {}", error.name, error.message));
+        }
     };
     write_stdout(&format!("{}\n", result.to_json()));
     i32::from(result.stopped.is_some())

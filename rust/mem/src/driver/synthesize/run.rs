@@ -136,7 +136,7 @@ pub(super) fn write_settings(ctx: &Context) -> Step<()> {
         ),
         ("disableAllHooks".to_owned(), PyValue::Bool(true)),
     ]);
-    fs::write(&ctx.settings, jobs::dumps(&settings)).map_err(os(&ctx.settings))
+    fs::write(&ctx.settings, jobs::dumps(&settings)).map_err(os(&ctx.settings)).map_err(Stop::from)
 }
 
 /// `_synthesize`: the exit code of a run. `out` takes what the run prints.
@@ -246,7 +246,7 @@ pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
                 ));
                 return 2;
             }
-            Err(error) => return crashed(&error),
+            Err(error) => return crashed(&error.error()),
         }
     }
     if topics.is_empty() {

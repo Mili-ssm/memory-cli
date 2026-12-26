@@ -62,11 +62,9 @@ struct Report {
     written: Option<Vec<apply::Row>>,
 }
 
-/// An interrupt: the signal that ends the run.
-struct Stopped(i32);
-
-fn stopped() -> Result<(), Stopped> {
-    interrupt::requested().map_or(Ok(()), |signal| Err(Stopped(signal)))
+/// `Err(signal)` once an interrupt is pending.
+fn stopped() -> Result<(), i32> {
+    interrupt::requested().map_or(Ok(()), Err)
 }
 
 fn int(n: usize) -> PyValue {
@@ -234,7 +232,7 @@ pub(super) fn window(args: &Args, env: &Env, vars: HashMap<String, String>) -> O
             let code = finish(&trial, &report, &out, code);
             End::Ran(Ran::of(code, args.since_line, report))
         }
-        Err(Stopped(signal)) => End::Stopped(signal),
+        Err(signal) => End::Stopped(signal),
     })
 }
 
@@ -257,7 +255,7 @@ fn out_refusal(out: &Path, allow_in_repo: bool) -> Option<String> {
 }
 
 /// Extract the window and run the session on it; the exit code.
-fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Result<i32, Stopped> {
+fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Result<i32, i32> {
     let failed = |report: &mut Report, why: String| {
         report.reason = Some(why);
         Ok(EXIT_FAILED)
@@ -341,10 +339,10 @@ fn session_in(
     env: &Env,
     claude: &str,
     report: &mut Report,
-) -> Result<i32, Stopped> {
+) -> Result<i32, i32> {
     let work = root.join("work");
     let written = paths::make_private_dir(&work)
-        .map_err(|error| error.message)
+        .map_err(|error| error.error().message)
         .and_then(|()| write_work(root, &work, trial, env, report).map_err(|error| words(&error)));
     let settings = match written {
         Ok(settings) => settings,
@@ -423,7 +421,7 @@ fn read_candidates(path: &Path) -> Result<PyValue, &'static str> {
 }
 
 /// Validate the candidates and, with `--write`, apply the kept ones.
-fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Result<(), Stopped> {
+fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Result<(), i32> {
     let (parents, own): (Vec<_>, Vec<_>) = trial
         .recorded
         .lines

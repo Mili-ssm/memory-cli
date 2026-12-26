@@ -98,7 +98,7 @@ pub(super) fn save_done(path: &Path, store: &Path, handle: &str, entries: &Entri
         std::process::id()
     ));
     fs::write(&tmp, text).map_err(os(&tmp))?;
-    platform_files::replace(&tmp, path).map_err(os(path))
+    platform_files::replace(&tmp, path).map_err(os(path)).map_err(Stop::from)
 }
 
 /// A row as Python's `repr` of its dict shows it in the log.

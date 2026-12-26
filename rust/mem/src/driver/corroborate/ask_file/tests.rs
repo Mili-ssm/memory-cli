@@ -30,10 +30,10 @@ fn answer() -> Answer {
     }
 }
 
-type Ended = (Result<Asked, PyError>, Option<String>);
+type Ended = (crate::driver::Step<Asked>, Option<String>);
 
 /// `ask_with` whose session writes `written` (none: no file) and ends as `end`; the brief it was given.
-fn ended(spend: &mut Spend, written: Option<&str>, end: Result<Answer, PyError>) -> Ended {
+fn ended(spend: &mut Spend, written: Option<&str>, end: crate::driver::Step<Answer>) -> Ended {
     let scratch = tempfile::tempdir().expect("a temp folder");
     let brief = RefCell::new(None);
     let got = ask_with(
@@ -61,7 +61,7 @@ fn ended(spend: &mut Spend, written: Option<&str>, end: Result<Answer, PyError>)
 fn asked(
     spend: &mut Spend,
     written: Option<&str>,
-    end: Result<Answer, PyError>,
+    end: crate::driver::Step<Answer>,
 ) -> (Asked, Option<String>) {
     let (got, brief) = ended(spend, written, end);
     (got.expect("asked"), brief)

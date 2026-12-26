@@ -64,7 +64,7 @@ impl State {
 
     /// The status file; empty when there is none. A file that cannot be used is an error: nothing is written over it.
     pub(super) fn status(&self) -> Step<Status> {
-        jobs::read_status(&self.dir).map_err(PyError::value)
+        jobs::read_status(&self.dir).map_err(PyError::value).map_err(Stop::from)
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {

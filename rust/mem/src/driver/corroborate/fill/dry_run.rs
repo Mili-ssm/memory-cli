@@ -22,7 +22,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// `resolve_runner`: the pinned flag, `MEM_RUNNER`, the `runner` config file, the plugin's option.
-pub(super) fn runner_of(host: &Host<'_>) -> Step<Runner> {
+pub(super) fn runner_of(host: &Host<'_>) -> Result<Runner, PyError> {
     let line = config::config_line(host.env, "runner");
     let var = |name: &str| host.process.get(name).map_or("", String::as_str);
     runner::resolve(&[
@@ -131,7 +131,7 @@ pub(super) fn run(host: &Host<'_>, args: &Args, out: &OsString) -> i32 {
         out,
         &mut spend,
     )
-    .unwrap_or_else(|error| stopped("fill failed", &error))
+    .unwrap_or_else(|error| stopped("fill failed", &error.error()))
 }
 
 fn asked(

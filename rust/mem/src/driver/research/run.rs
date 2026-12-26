@@ -286,7 +286,7 @@ pub(super) fn start(
 ) -> i32 {
     let (mut run, ctx) = match open(ctx_of, plan, store, env) {
         Ok(opened) => opened,
-        Err(error) => return crashed(&error),
+        Err(error) => return crashed(&error.error()),
     };
     let mut state = State::new(plan.web.is_some());
     let code = match guarded(&mut run, &ctx, plan, &mut state) {

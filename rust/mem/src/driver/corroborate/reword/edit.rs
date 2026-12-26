@@ -90,7 +90,7 @@ impl<'a> Editor<'a> {
         let before = match journal::watch(&watched) {
             Ok(before) => before,
             Err(error) => {
-                jobs::append_log(run, &format!("not edited: {}", error.message))?;
+                jobs::append_log(run, &format!("not edited: {}", error.error().message))?;
                 return Ok(Edit::Failed);
             }
         };

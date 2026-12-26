@@ -155,7 +155,7 @@ impl World {
     ///
     /// # Errors
     /// `ValueError` when the registry cannot be read.
-    pub fn read(env: &Env, sandboxed: bool, today: &str) -> Step<Self> {
+    pub fn read(env: &Env, sandboxed: bool, today: &str) -> Result<Self, PyError> {
         Registry::read(env, sandboxed)
             .and_then(|registry| registry.count(env, sandboxed, today, &|_| {}))
             .map_err(|_| PyError::new("ValueError", "the registry cannot be read"))

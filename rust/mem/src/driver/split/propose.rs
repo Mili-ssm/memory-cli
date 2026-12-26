@@ -11,12 +11,12 @@ use mem_core::split_auto::{EDITOR_KEYS, claim_of, json_object};
 fn moved_notes(run: &Run, info: &PyValue) -> Step<PyValue> {
     let type_error = || PyError::new("TypeError", "moves is no list of paths");
     let PyValue::List(moves) = field(info, "moves")? else {
-        return Err(type_error());
+        return Err(type_error().into());
     };
     let mut notes = Vec::new();
     for rel in moves {
         let PyValue::Str(rel) = rel else {
-            return Err(type_error());
+            return Err(type_error().into());
         };
         let claim =
             claim_of(&run.store.join(rel)).map_err(|why| PyError::new("ValueError", why))?;

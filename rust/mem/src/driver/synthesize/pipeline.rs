@@ -1,6 +1,7 @@
 //! What every model session of a run shares (`pipeline.py`): the briefs, the tools and folders a session may use, and
 //! the session itself.
 
+use crate::driver::Stop;
 use crate::driver::env::global_memories;
 use crate::driver::mem_child::Mem;
 use crate::driver::paths::permission_rule;
@@ -85,7 +86,7 @@ impl Context {
             .create(true)
             .open(&self.log)
             .and_then(|mut file| file.write_all(line.as_bytes()))
-            .map_err(os(&self.log))
+            .map_err(os(&self.log)).map_err(Stop::from)
     }
 }
 
@@ -369,8 +370,9 @@ mod tests {
         assert!(text.contains("/r") && !text.contains("{TOPIC}"));
         let hostile = [&given[..], &[("PARTS", "x {OTHER}"), ("UNITS_FILE", "u")]].concat();
         let error = brief("checker", None, &hostile).unwrap_err();
-        assert_eq!(error.name, "AssertionError");
-        assert!(error.message.ends_with("['{OTHER}']"), "{}", error.message);
+        assert_eq!(error.error().name, "AssertionError");
+        let message = error.error().message;
+        assert!(message.ends_with("['{OTHER}']"), "{message}");
     }
 
     #[test]
@@ -383,16 +385,17 @@ mod tests {
             [("haiku".to_owned(), 0.75), ("z".to_owned(), 0.0)]
         );
         assert_eq!(
-            cost_by_family(&json!("x")).unwrap_err().name,
+            cost_by_family(&json!("x")).unwrap_err().error().name,
             "AttributeError"
         );
         assert_eq!(
-            cost_by_family(&json!({"m": 1})).unwrap_err().name,
+            cost_by_family(&json!({"m": 1})).unwrap_err().error().name,
             "AttributeError"
         );
         assert_eq!(
             cost_by_family(&json!({"m": {"costUSD": [1]}}))
                 .unwrap_err()
+                .error()
                 .name,
             "TypeError"
         );

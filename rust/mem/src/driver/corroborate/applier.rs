@@ -5,6 +5,7 @@
 //! it stops the group, marks nothing, and the next run tries again. After an interrupt no `mem` call starts, and
 //! what the last one changed is still journalled.
 
+use crate::driver::Stop;
 use super::journal::{self, Journal, Watched};
 use crate::driver::Step;
 use crate::driver::env::without_session_vars;
@@ -158,7 +159,7 @@ impl<'a> Applier<'a> {
     }
 
     fn lesson(&self, id: Option<&str>) -> Step<&'a Lesson> {
-        let id = id.unwrap_or_default();
+        let id = id.unwrap_or_default();.map_err(Stop::from)
         self.setup
             .lessons
             .iter()
@@ -175,7 +176,7 @@ impl<'a> Applier<'a> {
         memory
             .path
             .clone()
-            .ok_or_else(|| PyError::new("AttributeError", "a lesson with no file"))
+            .ok_or_else(|| PyError::new("AttributeError", "a lesson with no file")).map_err(Stop::from)
     }
 
     /// Journals what `action` changed, then ends the run if an interrupt came meanwhile.
