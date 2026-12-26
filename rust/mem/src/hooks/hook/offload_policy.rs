@@ -28,27 +28,6 @@ const FIRST_MATCH: [(&[u8], &[u8]); 2] = [
 const CODEX_TAIL: &[u8] =
     b"\nUse a listed role when available. If it is unavailable, do that work inline with mem.\n";
 
-/// The variables the hook reads (its own and those of `config::config_line`): one whose value is not text is read by
-/// Python as its bytes, which this port does not hold.
-const READS: [&str; 11] = [
-    "MEM_PLUGIN_ROOT",
-    "CLAUDE_PLUGIN_ROOT",
-    "PLUGIN_ROOT",
-    OPTION,
-    "CODEX_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "CLAUDE_CODE_EVAL_CONFINED",
-    "EVAL_OFFLOAD_HOOK",
-    "HOME",
-    "XDG_CONFIG_HOME",
-    "LOCALAPPDATA",
-];
-
-/// Whether a variable the hook reads holds bytes that are not text: Python then answers.
-pub(crate) fn needs_python(env: &Env) -> bool {
-    READS.iter().any(|name| env.is_unreadable(name))
-}
-
 /// `haystack` with `old` replaced by `new` at its first match (`count=1`), or every match.
 fn replace(haystack: &[u8], old: &[u8], new: &[u8], all: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(haystack.len());
@@ -142,7 +121,7 @@ pub(crate) fn output(env: &Env, codex: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{READS, adapt, needs_python, output};
+    use super::{adapt, output};
     use mem_core::config::Env;
     use std::path::Path;
 
@@ -229,36 +208,5 @@ mod tests {
         want.extend_from_slice(super::CODEX_TAIL);
         assert_eq!(output(&env(None), true), want);
         assert_eq!(output(&env(Some("false")), true), b"");
-    }
-
-    #[test]
-    fn only_an_unreadable_variable_it_reads_needs_python() {
-        use std::ffi::OsString;
-        let env = |name: &str| {
-            Env::from_vars(
-                false,
-                [(OsString::from(name), OsString::from("x"))]
-                    .into_iter()
-                    .chain([(OsString::from("BAD"), unreadable())]),
-            )
-        };
-        assert!(!needs_python(&env("HOME")));
-        for name in READS {
-            let one = Env::from_vars(false, [(OsString::from(name), unreadable())]);
-            assert!(needs_python(&one), "{name}");
-        }
-        let other = Env::from_vars(false, [(OsString::from("NOT_READ"), unreadable())]);
-        assert!(!needs_python(&other));
-    }
-
-    #[cfg(unix)]
-    fn unreadable() -> std::ffi::OsString {
-        use std::os::unix::ffi::OsStringExt;
-        std::ffi::OsString::from_vec(b"a\xff".to_vec())
-    }
-    #[cfg(windows)]
-    fn unreadable() -> std::ffi::OsString {
-        use std::os::windows::ffi::OsStringExt;
-        std::ffi::OsString::from_wide(&[0x61, 0xd800])
     }
 }

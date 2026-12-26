@@ -145,7 +145,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         reach: options.reach,
         weight: options.weight,
         body_file: options.body_file,
-        stdin: &|| stdin::python_text(stdin::read_all()?, &env),
+        stdin: &stdin::body,
         force: options.force,
         owner_approved: options.owner_approved,
         scope: if options.global {

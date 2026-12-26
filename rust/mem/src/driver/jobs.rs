@@ -6,10 +6,11 @@ use super::{Step, os};
 use mem_core::config::local_time;
 use mem_core::files::io_error;
 use mem_core::platform::file_journal::take_run_lock;
+use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::{files, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
-use mem_core::py::json::value::{Beyond, PyValue, parse_value_wide};
+use mem_core::py::json::value::{PyValue, parse_value_wide};
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -59,23 +60,20 @@ pub(crate) fn truncate_failure(text: &str) -> String {
     text.chars().take(FAILURE_CAP).collect()
 }
 
-/// `jobs.read_json(dir / STATUS_NAME)`: the object in the file, empty for a missing, unreadable or other file.
+/// The object in the status file, empty for a missing file or other JSON.
 ///
 /// # Errors
-/// [`Beyond`] for a text Python reads and this model does not hold (a lone surrogate, nesting past the bound, a
-/// number that is not finite).
-pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, PyValue)>, Beyond> {
-    let Some(text) = fs::read(dir.join(STATUS_NAME))
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-    else {
-        return Ok(Vec::new());
+/// Why the file cannot be used, with its path: it cannot be read, is no JSON, or holds what this model does not (a
+/// lone surrogate, nesting past the bound, a number that is not finite).
+pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, PyValue)>, String> {
+    let path = dir.join(STATUS_NAME);
+    let why = match state_file::read(&path, parse_value_wide) {
+        StateFile::Value(found) if non_finite(&found) => "a number that is not finite".to_owned(),
+        StateFile::Value(PyValue::Dict(pairs)) => return Ok(pairs),
+        StateFile::Missing | StateFile::Value(_) => return Ok(Vec::new()),
+        StateFile::Unusable(why) => why,
     };
-    Ok(match parse_value_wide(&text)? {
-        Some(found) if non_finite(&found) => return Err(Beyond("a number that is not finite")),
-        Some(PyValue::Dict(pairs)) => pairs,
-        _ => Vec::new(),
-    })
+    Err(state_file::refusal(path.display(), &why))
 }
 
 /// Whether `value` holds `NaN` or an infinity: Python reads and compares them, this port leaves such a status to it.
@@ -108,15 +106,14 @@ pub(crate) fn dumps(value: &PyValue) -> String {
 /// capture and corroborate).
 ///
 /// # Errors
-/// The folder or the file cannot be written.
+/// The folder or the file cannot be written, or the file there cannot be used (it is left as it is).
 pub(crate) fn save_status(
     dir: &Path,
     changes: Vec<(&str, PyValue)>,
     keep_null: bool,
 ) -> Result<Vec<(String, PyValue)>, PyError> {
     files::private_dir(dir).map_err(|error| io_error(dir, &error))?;
-    // the same read as the run's first one succeeded; a text that turned unreadable since reads as no status
-    let mut data = read_status(dir).unwrap_or_default();
+    let mut data = read_status(dir).map_err(PyError::value)?;
     for (key, value) in changes {
         set(&mut data, key, value);
     }
@@ -294,9 +291,9 @@ pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
 /// `jobs.ack`: as [`ack_state`] for a job whose status drops the `failure` key.
 ///
 /// # Errors
-/// The status file cannot be written.
+/// The status file cannot be read or written.
 pub(crate) fn ack(dir: &Path, now: f64) -> Result<(), PyError> {
-    let data = read_status(dir).unwrap_or_default();
+    let data = read_status(dir).map_err(PyError::value)?;
     if data.is_empty() {
         return Ok(());
     }
@@ -329,9 +326,9 @@ pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
 /// `jobs.ack_state`: the failure line cleared (`failure: null` stays in the file), a stale `running` closed.
 ///
 /// # Errors
-/// The status file cannot be written.
+/// The status file cannot be read or written.
 pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
-    let data = read_status(dir).unwrap_or_default();
+    let data = read_status(dir).map_err(PyError::value)?;
     if data.is_empty() {
         return Ok(());
     }
@@ -399,6 +396,20 @@ mod tests {
             assert_eq!(written, expected);
             std::fs::remove_file(temp.path().join(STATUS_NAME)).unwrap();
         }
+    }
+
+    #[test]
+    fn a_status_that_cannot_be_read_is_neither_overwritten_nor_acknowledged() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(STATUS_NAME);
+        std::fs::create_dir(&path).unwrap();
+        assert!(read_status(temp.path()).unwrap_err().contains(STATUS_NAME));
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        assert!(save_status(temp.path(), vec![("state", PyValue::Null)], true).is_err());
+        assert!(super::ack(temp.path(), 0.0).is_err());
+        assert!(super::ack_state(temp.path(), 0.0).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 
     #[test]

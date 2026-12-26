@@ -137,9 +137,12 @@ fn a_term_is_refused_before_any_write_and_a_flagged_global_write_asks_for_a_sett
     let terms = config.join("agent-memory/forbidden-terms");
     std::fs::create_dir_all(terms.parent().expect("folder")).expect("folder");
     std::fs::write(&terms, "acme\n").expect("list");
+    let data = world.dir.path().join("data");
     let base = |extra: &'static [(&'static str, &'static str)]| {
         let mut pairs = vec![
             ("MEM_MEMORIES", folder.to_str().expect("utf-8")),
+            // the write lock is under it: without a home, Windows has no state folder
+            ("MEM_DATA", data.to_str().expect("utf-8")),
             ("XDG_CONFIG_HOME", config.to_str().expect("utf-8")),
             ("MEM_USAGE_LOG", "0"),
         ];
@@ -157,7 +160,11 @@ fn a_term_is_refused_before_any_write_and_a_flagged_global_write_asks_for_a_sett
     let mut global = call(&env, &cwd, "lesson", "Fine");
     global.scope = Scope::Global;
     let answer = remembered(&global);
-    assert!(matches!(answer.outcome, Outcome::Done { code: 0, .. }));
+    assert!(
+        matches!(answer.outcome, Outcome::Done { code: 0, .. }),
+        "{:?}",
+        answer.outcome
+    );
     assert!(answer.settle_check);
 }
 

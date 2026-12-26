@@ -27,9 +27,6 @@ fn command() -> Command {
 
 /// What `mem topics [ID]` asks: the subtree to print (`None`: all), `None` when Python must answer it first.
 fn plan(rest: &[OsString]) -> Option<Step<Option<String>>> {
-    if !cli::environment_is_text() {
-        return None;
-    }
     match cli::parse(command(), &cli::plain_words(rest)?) {
         Parsed::Help(error) => Some(Step::Help(error)),
         Parsed::Matches(matches) => Some(Step::Run(matches.get_one::<String>("topic").cloned())),
@@ -57,6 +54,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(topic) => topic,
     };
+    if let Some(code) = cli::refuse_unreadable(&env, &[]) {
+        return Ok(code);
+    }
     let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,

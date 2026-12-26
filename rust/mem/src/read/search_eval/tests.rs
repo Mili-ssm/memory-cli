@@ -2,7 +2,7 @@ use super::{Request, plan};
 use crate::cli::argv;
 
 #[test]
-fn the_minimum_is_a_plain_decimal() {
+fn the_minimum_is_a_number_in_the_canonical_spelling() {
     assert_eq!(plan(&argv(&[])), Some(Request { min: None }));
     assert_eq!(
         plan(&argv(&["--min", "0.5"])),
@@ -20,6 +20,9 @@ fn the_minimum_is_a_plain_decimal() {
         plan(&argv(&["--min", "1"])),
         Some(Request { min: Some(1.0) })
     );
+    for value in ["inf", "NaN", "1e-1"] {
+        assert!(plan(&argv(&["--min", value])).is_some(), "{value}");
+    }
 }
 
 #[test]
@@ -34,9 +37,6 @@ fn what_argparse_words_is_left_to_it() {
         &["--mi", "0.5"],
         &["--min", "-1e0"],
         &["--min", "-5."],
-        &["--min", "nan"],
-        &["--min", "inf"],
-        &["--min", "1e-1"],
         &["--min", "1_0"],
         &["--min", " 1"],
         &["--min", "."],

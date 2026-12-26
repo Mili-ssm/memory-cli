@@ -409,6 +409,21 @@ def test_a_native_run_needs_a_log_that_works_to_be_proved_native(tmp_path, tools
         dw.ran_natively(quiet)
 
 
+def test_a_launcher_that_names_no_python_does_not_stop_a_run(tmp_path, tools):
+    """`uv tool install` on Windows copies `mem-py.exe` to `~/.local/bin`, away from the venv that would name its
+    Python: a run handed over there never happens."""
+    copied = tmp_path / "copied"
+    copied.mkdir()
+    for name in ("mem", "mem-settle"):
+        shutil.copy2(tools.binary(name), copied)
+    (copied / dw.LAUNCHER).write_bytes(b"names no Python")
+    _, rs = rw.seeded(tmp_path, replace(tools, bin=copied))
+    rs.fake.plan(default=rw.verdicts())
+    out = rs.start()
+    assert out.code == 0, out.err
+    assert dw.ran_natively(rs) and rw.status(rs)["state"] == "ok"
+
+
 def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, tools):
     def settled(tmp: Path, tools: dw.Install):
         both = rw.seeded(tmp, tools, pair=False)
@@ -1138,9 +1153,8 @@ def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, d
         {"state": "failed", "finished": "5"},
         {"state": "failed", "finished": [1]},
         {"state": "ok", "started": 10**400},
-        {"state": "ok", "started": float("nan")},
     ],
-    ids=["text-time", "list-time", "huge-int", "nan"],
+    ids=["text-time", "list-time", "huge-int"],
 )
 def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
     tmp_path, tools, defers, status
@@ -1150,6 +1164,17 @@ def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
         (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
 
     handed_to_python(tmp_path, tools, defers, setup=written)
+
+
+@pytest.mark.parametrize("content", ['{"started": NaN}', "{"], ids=["nan", "broken"])
+def test_a_status_that_cannot_be_read_starts_no_run_and_is_kept(tmp_path, tools, content):
+    each = rw.seeded(tmp_path / "w", tools)[1]
+    each.state.mkdir(parents=True)
+    (each.state / "status.json").write_text(content, encoding="utf-8", newline="\n")
+    each.fake.plan(default={"never": True})
+    out = each.start()
+    assert "status.json cannot be read" in out.err and not each.fake.calls
+    assert (each.state / "status.json").read_text(encoding="utf-8") == content
 
 
 @posix_permissions

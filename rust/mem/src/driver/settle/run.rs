@@ -403,7 +403,7 @@ fn open_job<'a>(
 /// `_attempt`.
 fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
     let now = jobs::now();
-    let previous = jobs::read_status(&plan.dir).unwrap_or_default();
+    let previous = jobs::read_status(&plan.dir).map_err(PyError::value)?;
     let get = |key: &str| {
         previous
             .iter()
@@ -466,7 +466,10 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
             "{}: {}",
             error.name, error.message
         )));
-        let _ = finish(plan, &out);
+        // a status that cannot be written leaves stderr as the only place for the reason
+        if let Err(unsaved) = finish(plan, &out) {
+            text_mode::write_stderr(&format!("mem-settle: {}\n", unsaved.message));
+        }
     }
     drop(lock);
     interrupted.map_or(0, |signal| {

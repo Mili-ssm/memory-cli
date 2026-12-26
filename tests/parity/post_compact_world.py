@@ -135,7 +135,7 @@ PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
         True,
     ),
 }
-# JSON text Python keeps and the reader cannot: the binary hands it to Python after standard input is read
+# a lone surrogate: Python keeps it, the binary reads U+FFFD
 LONE_SURROGATE = {"compact_summary": "\ud800"}
 # a bad `--host` is Python's usage refusal, answered natively (`test_a_bad_host_is_refused_natively`)
 BAD_HOST = {

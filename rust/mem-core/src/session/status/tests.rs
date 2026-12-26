@@ -1,4 +1,4 @@
-use super::{day_of, failure, int_of, reason_of};
+use super::{capture_line, day_of, failure, int_of, reason_of};
 use serde_json::{Value, json};
 
 fn status(value: &Value) -> serde_json::Map<String, Value> {
@@ -48,4 +48,16 @@ fn only_integers_count_as_ints() {
     assert_eq!(int_of(Some(&json!(true))).expect("int"), Some(1));
     assert_eq!(int_of(Some(&json!(2.0))).expect("int"), None);
     assert!(int_of(Some(&json!(u64::MAX))).is_err());
+}
+
+#[test]
+fn a_capture_status_that_cannot_be_read_is_said() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("capture/status.json");
+    assert_eq!(capture_line(Some(temp.path()), 0.0).unwrap(), None);
+    std::fs::create_dir_all(&path).unwrap();
+    let line = capture_line(Some(temp.path()), 0.0)
+        .unwrap()
+        .expect("a line");
+    assert!(line.contains("status.json cannot be read"), "{line}");
 }

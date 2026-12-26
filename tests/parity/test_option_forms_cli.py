@@ -2,9 +2,7 @@
 
 An empty `--opt=` of an option that takes one value is `--opt ''` for argparse; the commands' own parsers read the
 second form, so the first used to be handed over. Each case compares the native binary (a lone copy: a deferral
-fails) with Python on a read command, a write command and a memory write that logs; the shapes that stay with Python
-(a dash-led `=` value, an optional value's `=`) are shown to write nothing and to be answered by `mem-py` beside the
-binary. The rewrite itself is checked against argparse by `tests/architecture/test_cli_canonical_corpus.py`.
+fails) with Python on a read command, a write command, a memory write that logs and a value Python refuses. The rewrite itself is checked against argparse by `tests/architecture/test_cli_canonical_corpus.py`.
 """
 
 from __future__ import annotations
@@ -14,11 +12,8 @@ from parity.write_cli_world import (
     Call,
     Machine,
     compare,
-    execute,
     init_project,
     pinned_env,
-    reset,
-    snapshot,
 )
 
 pytestmark = pytest.mark.slow
@@ -80,19 +75,8 @@ def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
     assert code == status
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["confirm", "live-lesson", "--for="],
-    ],
-    ids=["value-python-refuses"],
-)
-def test_what_the_rewrite_leaves_to_python_writes_nothing_first(
-    args, lone, beside, machine, tmp_path
-):
-    compare(beside, machine, tmp_path / "beside", [Call(args)])
-    work = reset(machine, tmp_path / "lone")
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, [Call(args)])
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+def test_an_empty_value_python_refuses_is_refused_natively(lone, machine, tmp_path):
+    [(code, _, err)] = compare(
+        lone, machine, tmp_path, [Call(["confirm", "live-lesson", "--for="])]
+    )
+    assert code == 2 and "--for" in err

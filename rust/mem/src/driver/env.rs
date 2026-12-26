@@ -121,7 +121,7 @@ pub(crate) fn sibling_mem() -> Option<PathBuf> {
 
 /// Where the Python package of this installation is, for `PYTHONPATH` of the `mem` calls.
 pub(crate) enum Package {
-    /// No `mem-py` launcher sits beside this binary: no installation to name (every hand-over fails anyway).
+    /// No `mem-py` launcher sits beside this binary, or a caller that needs no Python could not read its installation: no installation to name (every hand-over fails anyway).
     Absent,
     /// `PACKAGE_DIR.parent` of the installation the launcher names.
     At(PathBuf),

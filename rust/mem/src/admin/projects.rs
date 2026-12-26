@@ -41,6 +41,11 @@ fn parse<'a>(verb: &str, rest: &'a [OsString]) -> Option<Words<'a>> {
         ("list", []) => Some(Words::List),
         ("children", []) => Some(Words::Children),
         ("remove", [name]) => Some(Words::Remove(value(name)?)),
+        // `Path("")` is the working folder
+        ("add", [path]) if path.is_empty() => Some(Words::Add {
+            path: ".",
+            name: None,
+        }),
         ("add", [path]) => Some(Words::Add {
             path: value(path)?,
             name: None,
@@ -69,8 +74,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     else {
         return cli::not_mine();
     };
-    if root.is_some_and(str::is_empty) {
-        return cli::unported("an empty --root before projects");
+    // Python writes a registry entry with no name, which then makes the registry unreadable
+    if verb == "add"
+        && options
+            .windows(2)
+            .any(|pair| pair[0] == "--name" && pair[1].is_empty())
+    {
+        return Ok(cli::refuse("--name must not be empty."));
     }
     let words = parse(verb, options).or_unparsed(&["projects"], rest)?;
     let env = Env::from_process();

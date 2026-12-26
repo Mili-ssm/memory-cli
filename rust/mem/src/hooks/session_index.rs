@@ -7,24 +7,21 @@
 //! The project's entry in the registry and the day's due-count cache (when it is missing or stale) are written here,
 //! after every line is gathered, as Python writes them first and prints after.
 //!
-//! With `--hook` the hook's JSON is read from standard input to its end (as `compact_log` reads it; its `cwd` locates the
-//! project) and the hook log line is appended after the registry and the due-count cache. Handed over before standard
-//! input is read: a non-text environment, Windows, a current folder that is gone, a terminal on standard input. After
-//! the read, with the bytes forwarded to `mem-py` as a child and before anything is written: bytes Python decodes
-//! another way, JSON only Python reads, a `cwd` Python's `Path` spells another way, and a plugin-root record that
-//! Python would write (`record::is_current`).
+//! With `--hook` the hook's JSON is read from standard input to its end (as `compact_log` reads it; its `cwd` locates
+//! the project), then the plugin-root record and the hook log line follow the registry and the due-count cache. On
+//! Windows the input is UTF-8 whatever the console code page. A terminal on standard input goes to Python. A payload
+//! this port cannot read as Python does (bytes that are not UTF-8 in a key or after a backslash) reads as `{}`.
 //!
-//! Left to Python, by design: `MEM_HOST=codex` with no `mem` launcher on PATH where the absolute command Python names
-//! cannot be told (`hook/codex.rs`), a parse error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for, which names its own reason in the
-//! hand-over (Python would print what the port does not reproduce, or rewrite a due-count cache holding floats or
-//! numbers serde cannot read). Every line is gathered before any is written, so a call that
-//! turns out to need Python has printed nothing.
+//! Left to Python, by design: a parse error (a `--list` that `int()` refuses, an abbreviated option) and whatever
+//! `mem-core` returns `Unsupported` for, which names its own reason in the hand-over (Python would print what the port
+//! does not reproduce, or rewrite a due-count cache holding floats or numbers serde cannot read). Every line is
+//! gathered before any is written, so a call that turns out to need Python has printed nothing.
 //!
 //! `--help` comes from clap.
 
 use super::hook::codex;
 use super::hook::session_index::{log, record};
-use super::hook::{payload, post_compact};
+use super::hook::{input, payload};
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin::{self, Held};
@@ -32,6 +29,8 @@ use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
 use mem_core::memories::{Deferral, Kind};
+use mem_core::platform::WINDOWS;
+use mem_core::py::int::int;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::session::{Index, Started, session_start};
 use serde_json::{Map, Value};
@@ -60,14 +59,10 @@ fn command() -> Command {
         )
 }
 
-/// A `--list` value as argparse's `int()` takes it, in the plain form only (an optional sign and ASCII digits); `None`
-/// for anything else, which Python judges (spaces, underscores, other scripts' digits, a number past the machine's range).
+/// A `--list` value as argparse's `int()` takes it; `None` for what it refuses.
 fn limit_of(text: &str) -> Option<i64> {
-    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
+    let clamped = int(text)?.clamp(i64::MIN.into(), i64::MAX.into());
+    i64::try_from(clamped).ok()
 }
 
 /// What the words after `session-index` ask for.
@@ -118,12 +113,14 @@ struct Payload {
 /// The hook's JSON object from standard input, read as `_hook_input` reads it (nothing for what it takes as `{}`).
 /// Whatever this port cannot read as Python does goes to `mem-py` with the bytes read, before anything is written.
 fn hook_payload(env: &Env) -> Result<Payload, Deferral> {
-    if !cli::environment_is_text() || post_compact::needs_python_here() {
-        return cli::unported("an environment or platform this port does not read"); // before standard input is read
-    }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    let Some(text) = stdin::python_text(bytes, env) else {
-        return not_utf8_payload(bytes, env);
+    let text = if WINDOWS {
+        input::windows_text(bytes)
+    } else {
+        stdin::python_text(bytes, env)
+    };
+    let Some(text) = text else {
+        return Ok(not_utf8_payload(bytes, env));
     };
     if bytes.starts_with(BOM) {
         return Ok(Payload::default()); // `json.load` refuses the BOM that `mem hook` drops: `{}`
@@ -138,35 +135,24 @@ fn hook_payload(env: &Env) -> Result<Payload, Deferral> {
 }
 
 /// [`hook_payload`] for bytes that are not UTF-8: `sys.stdin` raises (`{}`) or reads each bad byte as a lone surrogate.
-fn not_utf8_payload(bytes: &[u8], env: &Env) -> Result<Payload, Deferral> {
-    let held = stdin::stream_held(bytes, env)
-        .or_unported("standard input this port does not decode as Python does")?;
-    let points = match held {
-        Held::Undecodable => return Ok(Payload::default()), // `json.load` raises `UnicodeDecodeError`, a `ValueError`
-        Held::Escaped(points) => points,
-        Held::Text(_) => {
-            return cli::unported("standard input this port does not decode as Python does");
-        }
+/// What this port cannot hold that way (a bad byte in a key or after a backslash) is `{}` too.
+fn not_utf8_payload(bytes: &[u8], env: &Env) -> Payload {
+    let Some(Held::Escaped(points)) = stdin::stream_held(bytes, env) else {
+        return Payload::default(); // `json.load` raises `UnicodeDecodeError`, a `ValueError`
     };
-    let text = stdin::json_text(&points).or_unported("a lone surrogate after a backslash")?;
-    let value = match parse_value_state(&text) {
-        Ok(Some(value @ PyValue::Dict(_))) => value,
-        Ok(_) => return Ok(Payload::default()),
-        Err(beyond) => return cli::unported(beyond.0),
+    let Some(Ok(Some(value @ PyValue::Dict(_)))) =
+        stdin::json_text(&points).map(|text| parse_value_state(&text))
+    else {
+        return Payload::default();
     };
     let mut payload = Payload {
         map: Some(Map::new()),
         lone_source: None,
     };
     let map = payload.map.get_or_insert_with(Map::new);
-    match value.get("cwd") {
-        Some(PyValue::Str(cwd)) => {
-            map.insert("cwd".to_owned(), Value::String(cwd.clone()));
-        }
-        Some(PyValue::LoneStr(_)) => {
-            return cli::unported("a project folder named with a lone surrogate");
-        }
-        _ => {}
+    // a folder named with a lone surrogate does not exist for this port
+    if let Some(PyValue::Str(cwd)) = value.get("cwd") {
+        map.insert("cwd".to_owned(), Value::String(cwd.clone()));
     }
     match value.get("source") {
         Some(PyValue::Str(source)) => {
@@ -175,7 +161,7 @@ fn not_utf8_payload(bytes: &[u8], env: &Env) -> Result<Payload, Deferral> {
         Some(PyValue::LoneStr(points)) => payload.lone_source = Some(points.clone()),
         _ => {}
     }
-    Ok(payload)
+    payload
 }
 
 /// Runs `mem session-index` and returns its exit code; `None` when the call is not one this binary prints by itself.
@@ -193,8 +179,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     } else {
         Payload::default()
     };
-    let cwd = payload::project_folder(input.map.as_ref(), &current)
-        .or_unported("a project folder Python spells another way")?;
+    let cwd = payload::project_folder(input.map.as_ref(), &current);
     let began = Instant::now();
     let Started {
         mut text,
@@ -209,13 +194,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         writes_registry: true,
     })
     .map_err(|why| Deferral::new(Kind::Unported, why.0))?;
-    if hook && !record::is_current(&env) {
-        return cli::unported("the plugin-root record is due a write"); // Python writes it: before any write here
-    }
-    text.push_str(
-        &codex::mem_note(&env)
-            .or_unported("the Codex host's `mem` command this port cannot name")?,
-    );
+    text.push_str(&codex::mem_note(&env));
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
         let _ = register::write(&planned);
@@ -224,6 +203,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         cache.write();
     }
     if hook {
+        record::write(&env);
         log::append(
             &env,
             &log::Entry {
@@ -296,10 +276,7 @@ mod tests {
             vec!["--hook", "-h"],
             vec!["--list"],
             vec!["--list", "x"],
-            vec!["--list", "1_0"],
-            vec!["--list", " 3"],
             vec!["--list", ""],
-            vec!["--list", "99999999999999999999"],
             vec!["--lis", "3"],
             vec!["--l", "3"],
             vec!["--"],
@@ -309,6 +286,8 @@ mod tests {
         ] {
             assert_eq!(parse(&words), None, "{words:?}");
         }
+        assert_eq!(limit_of(" 1_0 "), Some(10));
+        assert_eq!(limit_of("99999999999999999999"), Some(i64::MAX));
         assert_eq!(limit_of("+7"), Some(7));
         assert_eq!(limit_of("-"), None);
     }
