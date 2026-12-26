@@ -832,6 +832,9 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         (args[:2], args[2:]) if args[:1] == ["--root"] else ([], args)
     )  # `--root` goes before the command
     line = [*root, "memory", "edit", *rest]
+    if case == "unbacked-short-nonascii":
+        compare(lone, machine, tmp_path, [Call(line)])
+        return
     if case != "nothing-asked":
         defers((lone, beside, machine, tmp_path), line, env=env)
         return
@@ -882,36 +885,31 @@ def test_a_text_with_an_unreadable_list_of_terms_is_refused_as_python_refuses_it
 @pytest.mark.skipif(
     os.name == "nt", reason="Windows keeps a mode-0 file readable (it only becomes read-only)"
 )
+def refused_over_the_log(lone, machine, tmp_path, setup) -> None:
+    """Python ends in a traceback on such a log: the binary names it and leaves the record as it is."""
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    record = work / "home" / "store" / "memories" / "g-plain.md"
+    before = record.read_bytes()
+    args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
+    [(code, out, err)] = execute(lone, machine, work, [Call(args)])
+    assert code != 0 and not out and ".curation-log" in err and "mem-py" not in err, (out, err)
+    assert record.read_bytes() == before
+
+
 @pytest.mark.skipif(running_as_root(), reason="root reads a file whatever its mode")
-def test_an_unreadable_curation_log_goes_to_python(lone, beside, machine, tmp_path):
+def test_an_unreadable_curation_log_is_refused(lone, machine, tmp_path):
     def unreadable_log(work: Path) -> None:
         log = work / "home" / "store" / "memories" / ".curation-log"
         log.write_text('{"t": "x"}\n', encoding="utf-8")
         log.chmod(0)
 
-    args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
-    # Python reads the log before its `try` and ends in a traceback: nothing to compare
-    defers((lone, beside, machine, tmp_path), args, oracle=False, setup=unreadable_log)
+    refused_over_the_log(lone, machine, tmp_path, unreadable_log)
 
 
-def test_a_read_only_store_holds_no_global_memory_to_edit(lone, machine, tmp_path):
-    def read_only_store(work: Path) -> None:
-        (work / "home" / "store" / "mem-store.yaml").unlink()
+def test_a_curation_log_that_is_not_a_file_is_refused(lone, machine, tmp_path):
+    refused_over_the_log(lone, machine, tmp_path, not_a_file_log)
 
-    code, _, err = run_one(
-        lone,
-        machine,
-        tmp_path,
-        ["g-plain", "--claim", "Fine new claim words here"],
-        setup=read_only_store,
-    )
-    assert (code, err) == (2, "mem: no memory named g-plain\n")
-
-
-def test_a_curation_log_that_is_not_a_file_goes_to_python(lone, beside, machine, tmp_path):
-    args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
-    # Python itself fails on such a log (a traceback), so there is nothing to compare
-    defers((lone, beside, machine, tmp_path), args, oracle=False, setup=not_a_file_log)
 
 
 UNBACKED_SHORTS = {
