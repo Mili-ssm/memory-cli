@@ -580,10 +580,7 @@ def test_a_child_heading_with_an_accent_is_split_as_python_splits_it(lone, machi
 
 
 ANSWERED = {
-    "a-child-heading-the-pythons-disagree-on": (
-        2,
-        "the forbidden terms cannot be searched in the proposal",
-    ),
+    "a-child-heading-the-pythons-disagree-on": (0, '"original"'),
     "a-heading-in-the-text": (2, "holds a `## ` heading"),
     "a-json-python-reads-more-of": (2, "is not valid JSON"),
     "a-link-for-the-history": (2, ".split-history or a receipt in it is a link"),

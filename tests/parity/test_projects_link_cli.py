@@ -721,12 +721,20 @@ def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine
 
 
 ANSWERED = {
-    "empty-alias": (0, "linked acme-app"),
+    "empty-alias": (
+        0,
+        "linked acme-app",
+        {"home/store/projects/acme-app/mem-project.yaml": "github.com/acme/app"},
+    ),
     "git-store-with-attributes-that-are-not-utf8": (2, "is not UTF-8"),
     "git-store-without-git-on-the-path": (2, "the merge driver cannot be registered"),
     "store-and-project-settings-of-different-number-types": (2, "lifetimes"),
     "store-settings-with-a-list": (2, "mem-project.yaml holds settings that cannot be rewritten"),
-    "unicode-name": (0, "linked caf"),
+    "unicode-name": (
+        0,
+        "linked caf",
+        {"home/store/projects/caf/mem-project.yaml": "github.com/acme/app"},
+    ),
     "unreadable-store-project": (2, "projects/bad/mem-project.yaml"),
 }
 
