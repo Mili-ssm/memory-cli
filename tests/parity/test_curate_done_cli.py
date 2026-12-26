@@ -246,7 +246,7 @@ REFUSED = {
 
 
 @pytest.mark.parametrize("case", [*DEFERRED, "unreadable-memory"])
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(  # ruff: ignore[complex-structure]
     case, lone, beside, machines, tmp_path
 ):
     if case == "unwritable-data-dir" and (sys.platform == "win32" or os.geteuid() == 0):
