@@ -4,7 +4,7 @@
 use super::cli::Args;
 use super::pipeline::Context;
 use super::references::{Entries, backfill_one, load_done, save_done, select_at};
-use super::run::{Setup, complain, crashed, say};
+use super::run::{Setup, complain, crashed, prune_old_runs, say};
 use crate::driver::mem_child::history_commit;
 use crate::driver::paths::make_dirs;
 use crate::driver::start;
@@ -76,8 +76,9 @@ fn dry_run(due: &Due, skipped: usize, budget: f64) {
 }
 
 /// `_backfill_root`: a new private folder in the state folder (`tempfile.mkdtemp`).
-fn make_root(state: &Path) -> Step<PathBuf> {
+pub(super) fn make_root(state: &Path) -> Step<PathBuf> {
     make_dirs(state)?;
+    prune_old_runs(state, jobs::now());
     let prefix = format!("backfill-{}-", jobs::clock("%Y%m%d-%H%M%S")?);
     let root = tempfile::Builder::new()
         .prefix(&prefix)

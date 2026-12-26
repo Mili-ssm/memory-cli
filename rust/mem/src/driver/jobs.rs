@@ -190,10 +190,23 @@ pub(crate) fn stamp(seconds: f64) -> Option<String> {
 /// `jobs.prune_runs_older`: the entries of `runs` last modified more than `keep_seconds` before `now` are removed;
 /// no folder is made. `shutil.rmtree(ignore_errors=True)` leaves a file or a link where it stands.
 pub(crate) fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
+    prune_named_older(runs, now, keep_seconds, |_| true);
+}
+
+/// [`prune_runs_older`] for a folder that holds other things too: only the entries `named` accepts.
+pub(crate) fn prune_named_older(
+    runs: &Path,
+    now: f64,
+    keep_seconds: f64,
+    named: impl Fn(&str) -> bool,
+) {
     let Ok(entries) = fs::read_dir(runs) else {
         return;
     };
     for entry in entries.flatten() {
+        if !entry.file_name().to_str().is_some_and(&named) {
+            continue;
+        }
         let path = entry.path();
         let Ok(modified) = fs::metadata(&path).and_then(|info| info.modified()) else {
             continue;
