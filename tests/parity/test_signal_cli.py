@@ -311,7 +311,7 @@ def test_the_brief_on_standard_input_prints_the_signal(case, scope, commands, tm
 
 def test_the_signal_block_is_the_three_lines_python_prints(commands, tmp_path):
     out = native(commands, tmp_path, STRONG_BRIEF, args=("signal",))[1]
-    lines = out.decode().split("\n")
+    lines = out.decode().replace("\r\n", "\n").split("\n")  # text mode on Windows
     assert lines[0] == (
         "[memory] For information: memories related to this task exist (not read yet): "
         "m:retry-keys m:cache-order m:g-queue-spill"
@@ -478,6 +478,7 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     assert files == world.snapshot(tmp_path / "fresh")
 
 
+@POSIX
 @pytest.mark.parametrize(
     "raw",
     [
