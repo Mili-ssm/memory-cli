@@ -29,7 +29,8 @@ def answered(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
         setup(work)
     before = _shared(work)
     [(got, out, err)] = execute(lone, machine, work, [call])
-    assert got == code and said in (err if code else out + err), (got, out, err)
+    text = (err if code else out + err).replace("\\", "/")  # Windows prints its own separator
+    assert got == code and said in text, (got, out, err)
     if code:
         after = _shared(work)
         changed = sorted(key for key in {*before, *after} if before.get(key) != after.get(key))

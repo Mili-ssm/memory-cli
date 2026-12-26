@@ -553,6 +553,7 @@ def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine
 
 
 ANSWERED = {
+    "memory-is-a-file": (2, ".memory is not a folder"),
     "dropped-folder-is-a-symlink": (2, "projects/acme-app is a symlink"),
     "flag-the-repository-no-longer-fits": (2, "no longer the linked project acme-app"),
     "unreadable-store-project-drop": (2, "mem-project.yaml under"),
