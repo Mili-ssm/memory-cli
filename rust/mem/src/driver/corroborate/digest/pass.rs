@@ -94,7 +94,7 @@ fn unhashable(_: Unhashable) -> PyError {
 /// `digest_auto`: a failure is a result with `stopped` set.
 ///
 /// # Errors
-/// `KeyboardInterrupt`.
+/// An interrupt.
 pub(in crate::driver::corroborate) fn digest_auto(
     params: &Params,
     folder: &Path,

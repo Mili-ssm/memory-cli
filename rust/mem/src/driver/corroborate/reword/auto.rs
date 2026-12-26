@@ -94,7 +94,7 @@ impl Report {
 /// A failure is a report with `stopped` set.
 ///
 /// # Errors
-/// `KeyboardInterrupt` only.
+/// An interrupt only.
 pub fn reword_auto(
     host: &Host<'_>,
     tool: &Tool,

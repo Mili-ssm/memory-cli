@@ -7,7 +7,7 @@ use super::cli::Args;
 use crate::driver::env::{sibling_mem, without_session_vars};
 use crate::driver::run as kit;
 use crate::driver::start;
-use crate::driver::{EXIT_USAGE, paths, session};
+use crate::driver::{EXIT_USAGE, Step, Stop, paths, session, uninterrupted};
 use mem_core::capture::context::{self, Places};
 use mem_core::capture::extract::{Extract, MARKER};
 use mem_core::capture::prompt::{
@@ -61,11 +61,6 @@ struct Report {
     dropped: Vec<PyValue>,
     reason: Option<String>,
     written: Option<Vec<apply::Row>>,
-}
-
-/// `Err(signal)` once an interrupt is pending.
-fn stopped() -> Result<(), i32> {
-    interrupt::requested().map_or(Ok(()), Err)
 }
 
 fn int(n: usize) -> PyValue {
@@ -233,7 +228,12 @@ pub(super) fn window(args: &Args, env: &Env, vars: HashMap<String, String>) -> O
             let code = finish(&trial, &report, &out, code);
             End::Ran(Ran::of(code, args.since_line, report))
         }
-        Err(signal) => End::Stopped(signal),
+        Err(Stop::Interrupted(signal)) => End::Stopped(signal),
+        Err(stop) => {
+            report.reason = Some(stop.error().message);
+            let code = finish(&trial, &report, &out, EXIT_FAILED);
+            End::Ran(Ran::of(code, args.since_line, report))
+        }
     })
 }
 
@@ -256,7 +256,7 @@ fn out_refusal(out: &Path, allow_in_repo: bool) -> Option<String> {
 }
 
 /// Extract the window and run the session on it; the exit code.
-fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Result<i32, i32> {
+fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Step<i32> {
     let failed = |report: &mut Report, why: String| {
         report.reason = Some(why);
         Ok(EXIT_FAILED)
@@ -340,7 +340,7 @@ fn session_in(
     env: &Env,
     claude: &str,
     report: &mut Report,
-) -> Result<i32, i32> {
+) -> Step<i32> {
     let work = root.join("work");
     let written = paths::make_private_dir(&work)
         .map_err(|stop| stop.error().message)
@@ -361,9 +361,9 @@ fn session_in(
         &trial.args.model,
         trial.args.budget,
     );
-    stopped()?;
+    uninterrupted()?;
     report.reason = model_session(&cmd, &work, trial, claude, report);
-    stopped()?;
+    uninterrupted()?;
     if report.reason.is_some() {
         return Ok(EXIT_FAILED);
     }
@@ -422,7 +422,7 @@ fn read_candidates(path: &Path) -> Result<PyValue, &'static str> {
 }
 
 /// Validate the candidates and, with `--write`, apply the kept ones.
-fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Result<(), i32> {
+fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Step<()> {
     let (parents, own): (Vec<_>, Vec<_>) = trial
         .recorded
         .lines
@@ -482,9 +482,9 @@ fn keep(rows: &PyValue, trial: &Trial, report: &mut Report) -> Result<(), i32> {
         );
         let mut rows = Vec::new();
         for item in &kept {
-            stopped()?;
+            uninterrupted()?;
             rows.push(applier.apply(item));
-            stopped()?;
+            uninterrupted()?;
         }
         report.written = Some(rows);
     }

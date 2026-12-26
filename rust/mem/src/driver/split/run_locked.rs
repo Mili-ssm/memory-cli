@@ -29,7 +29,7 @@ const FAILURE_LINE: usize = 300;
 ///
 /// # Errors
 /// What keeps the run from starting (no state folder, no `mem` beside this binary, a run folder that cannot be made)
-/// and `KeyboardInterrupt`, which leaves the files as they are for the next run.
+/// and an interrupt, which leaves the files as they are for the next run.
 pub fn run_locked(store: &Path, env: &Env, claude: &str, budget: f64) -> Step<SplitResult> {
     let data =
         config::state_dir(env).ok_or_else(|| PyError::new("RuntimeError", "no state folder"))?;

@@ -49,7 +49,7 @@ pub struct Answer {
 /// environment. Codex writes its output file `out` in `work`, its whole sandbox: without it the session failed.
 ///
 /// # Errors
-/// `KeyboardInterrupt`; what Python raises for a binary that is missing or cannot run, or an output it cannot read.
+/// An interrupt; what Python raises for a binary that is missing or cannot run, or an output it cannot read.
 pub fn run_on(
     spend: &mut Spend,
     process: &HashMap<String, String>,

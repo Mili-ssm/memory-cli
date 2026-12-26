@@ -127,7 +127,7 @@ pub(crate) struct Ended {
 /// an error, and the log is written (empty for a start that failed) before the stream is read.
 ///
 /// # Errors
-/// `KeyboardInterrupt` when an interrupt is pending once the session ended (nothing is written then), a log that
+/// An interrupt is pending once the session ended (nothing is written then), a log that
 /// cannot be written, or a stream Python raises on.
 pub(crate) fn run_until(
     cmd: &[String],

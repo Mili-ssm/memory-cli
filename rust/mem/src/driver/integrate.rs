@@ -68,7 +68,7 @@ pub(crate) use run::Finished;
 /// One run for `mem-auto`, which holds the run lock: any failure ends it.
 ///
 /// # Errors
-/// What keeps the run from starting, and `KeyboardInterrupt`.
+/// What keeps the run from starting, and an interrupt.
 pub(crate) fn run_locked(store: &Path, env: &Env, claude: &str, budget: f64) -> Step<Finished> {
     let data = state_of(env)
         .map_err(|()| mem_core::py::PyError::new("RuntimeError", "no state folder"))?;

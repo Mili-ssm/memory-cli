@@ -260,7 +260,7 @@ impl<'a> Applier<'a> {
     /// Every action of one group, in order; false when one was refused or failed and the rest was left.
     ///
     /// # Errors
-    /// `KeyboardInterrupt`; an action that names no lesson; a journal that cannot be written.
+    /// An interrupt; an action that names no lesson; a journal that cannot be written.
     pub fn apply(&mut self, group: &Group, actions: &[Action]) -> Step<bool> {
         self.written = None;
         for a in actions {

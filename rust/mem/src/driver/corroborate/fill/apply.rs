@@ -185,7 +185,7 @@ impl Filler<'_, '_> {
 /// never sets `load`, and a short form the owner wrote meanwhile stays.
 ///
 /// # Errors
-/// `KeyboardInterrupt`; an unreadable registry; a run folder or journal that cannot be written.
+/// An interrupt; an unreadable registry; a run folder or journal that cannot be written.
 pub fn apply_fill(
     host: &Host<'_>,
     tool: &Tool,

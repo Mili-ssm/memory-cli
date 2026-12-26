@@ -201,7 +201,7 @@ impl Mem<'_> {
     /// `mem_child.mem`: `args` is the argv after `mem`.
     ///
     /// # Errors
-    /// `KeyboardInterrupt` once an interrupt is pending; `OSError` when the binary cannot start or runs past
+    /// An interrupt is pending; `OSError` when the binary cannot start or runs past
     /// [`MEM_LIMIT`].
     pub(crate) fn call(&self, args: &[&str]) -> Step<Done> {
         self.call_with(args, None)

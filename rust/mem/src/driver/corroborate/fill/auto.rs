@@ -95,7 +95,7 @@ impl Report {
 /// `fill_auto`: `claude` as `auto` was given it. The caller has pinned `--runner` in `host.process`.
 ///
 /// # Errors
-/// `KeyboardInterrupt`; a state folder, scratch folder or journal that cannot be written.
+/// An interrupt; a state folder, scratch folder or journal that cannot be written.
 pub fn fill_auto(host: &Host<'_>, tool: &Tool, claude: Option<&str>, budget: f64) -> Step<Report> {
     let claude = start::claude_of(claude, host.env);
     let binary = claude.clone().unwrap_or_default();

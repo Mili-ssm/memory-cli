@@ -40,7 +40,8 @@ use std::process::Command;
 pub enum Stop {
     /// An interrupt, with its signal.
     Interrupted(i32),
-    /// The run will not go on, with the reason it reports.
+    /// The run will not go on, with the reason it reports: a refusal, or an end by its own rules (budget spent, time
+    /// limit reached).
     Refused(String),
     /// A program a session needs is not installed: what to say of it.
     Missing(&'static str),
