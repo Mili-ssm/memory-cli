@@ -5,6 +5,7 @@ use super::super::ask_file::filled;
 use super::super::briefs::FILL_BRIEF;
 use super::super::world::World;
 use super::{Args, DEFAULT_BUDGET, Host, NAME, complain, expanded, say, stopped, write_private};
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, os};
@@ -77,7 +78,7 @@ fn propose(
         .map_err(os(Path::new("mem-corroborate-fill-")))?;
     let scratch = temp.path();
     let settings = scratch.join("settings.json");
-    write_private(&settings, br#"{"disableAllHooks": true}"#).map_err(os(&settings))?;
+    kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
     let work = scratch.join("fill");
     mkdir_private(&work, false).map_err(os(&work))?;
     let lessons = work.join("lessons.txt");

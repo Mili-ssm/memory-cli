@@ -12,6 +12,7 @@ use super::apply::{SETTLE_VARS, apply_fill};
 use super::dry_run::runner_of;
 use super::{Host, Tool, count, fill_run_folder, write_private};
 use crate::driver::Stop;
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
@@ -354,7 +355,7 @@ impl Auto<'_, '_> {
             .map_err(os(Path::new("mem-corroborate-fill-")))?;
         let scratch = temp.path();
         let settings = scratch.join("settings.json");
-        write_private(&settings, br#"{"disableAllHooks": true}"#).map_err(os(&settings))?;
+        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
         let mut proposals = self.write_session(plan, scratch)?;
         if !proposals.passed.is_empty() {
             self.check_session(plan, scratch, &mut proposals)?;

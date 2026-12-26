@@ -7,6 +7,7 @@ use super::verdicts;
 use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::{Mem, problem};
 use crate::driver::paths::{make_private_dir, permission_rule};
+use crate::driver::run as kit;
 use crate::driver::session::{self, answer_line, python_bool};
 use crate::driver::start;
 use crate::driver::{Step, codex, os};
@@ -182,15 +183,7 @@ fn ask_model(job: &Job, out: &mut Outcome, pairs: &[PyValue]) -> Step<Option<Pat
     );
     fs::write(&pairs_file, dumped.as_bytes()).map_err(os(&pairs_file))?;
     let settings = job.root.join("settings.json");
-    fs::write(
-        &settings,
-        jobs::dumps(&PyValue::Dict(vec![(
-            "disableAllHooks".to_owned(),
-            PyValue::Bool(true),
-        )]))
-        .as_bytes(),
-    )
-    .map_err(os(&settings))?;
+    kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
     let brief = job
         .plan
         .brief

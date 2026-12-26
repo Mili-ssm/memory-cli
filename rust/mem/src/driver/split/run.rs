@@ -6,6 +6,7 @@ use crate::driver::Stop;
 use crate::driver::env::Package;
 use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::Done;
+use crate::driver::run as kit;
 use crate::driver::{Step, os};
 use mem_core::headless::Parsed;
 use mem_core::platform::files;
@@ -66,8 +67,7 @@ impl<'a> Run<'a> {
         ));
         files::private_dir(&root).map_err(os(&root))?;
         let settings = root.join("settings.json");
-        let hooks = PyValue::Dict(vec![("disableAllHooks".to_owned(), PyValue::Bool(true))]);
-        std::fs::write(&settings, jobs::dumps(&hooks)).map_err(os(&settings))?;
+        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
         Ok(Self {
             store,
             folder,

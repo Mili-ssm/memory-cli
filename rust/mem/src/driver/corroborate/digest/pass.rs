@@ -6,6 +6,7 @@ use super::super::briefs::{DIGEST_BRIEF, DIGEST_CHECK_BRIEF};
 use super::super::journal::write_private;
 use super::sheet;
 use crate::driver::Stop;
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::{Step, env::global_memories, env::process_vars, jobs, os};
 use mem_core::config::{self, Env};
@@ -298,7 +299,7 @@ impl Pass<'_> {
             .tempdir()
             .map_err(os(Path::new("a scratch folder")))?;
         let settings = scratch.path().join("settings.json");
-        write_private(&settings, br#"{"disableAllHooks": true}"#).map_err(os(&settings))?;
+        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
         let text = blocks(self.works);
         let job = AskJob {
             template: DIGEST_BRIEF,

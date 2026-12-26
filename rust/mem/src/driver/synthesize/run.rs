@@ -8,6 +8,7 @@ use crate::driver::Stop;
 use crate::driver::env::{self, Package};
 use crate::driver::mem_child::{Mem, history_commit};
 use crate::driver::paths::{make_dirs, make_private_dir};
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
@@ -20,7 +21,6 @@ use mem_core::synthesize::topics::{
     TopicRow, dry_run_line, new_row, table, topics_without_synthesis,
 };
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) fn say(text: &str) {
@@ -120,23 +120,20 @@ fn make_root(env: &Env) -> Step<PathBuf> {
 
 /// `settings.json` of a run: the store, and no hook of a session may commit or start a run.
 pub(super) fn write_settings(ctx: &Context) -> Step<()> {
-    let settings = PyValue::Dict(vec![
-        (
-            "pluginConfigs".to_owned(),
+    let plugin = (
+        "pluginConfigs".to_owned(),
+        PyValue::Dict(vec![(
+            "memory".to_owned(),
             PyValue::Dict(vec![(
-                "memory".to_owned(),
+                "options".to_owned(),
                 PyValue::Dict(vec![(
-                    "options".to_owned(),
-                    PyValue::Dict(vec![(
-                        "store".to_owned(),
-                        PyValue::Str(ctx.store.to_string_lossy().into_owned()),
-                    )]),
+                    "store".to_owned(),
+                    PyValue::Str(ctx.store.to_string_lossy().into_owned()),
                 )]),
             )]),
-        ),
-        ("disableAllHooks".to_owned(), PyValue::Bool(true)),
-    ]);
-    fs::write(&ctx.settings, jobs::dumps(&settings))
+        )]),
+    );
+    kit::write_settings(&ctx.settings, vec![plugin])
         .map_err(os(&ctx.settings))
         .map_err(Stop::from)
 }

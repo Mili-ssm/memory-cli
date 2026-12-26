@@ -13,6 +13,7 @@ use super::super::world::World;
 use super::edit::{Edit, Editor};
 use super::{Host, Tool};
 use crate::driver::Stop;
+use crate::driver::run as kit;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
 use mem_core::config;
@@ -367,7 +368,7 @@ impl Run<'_, '_> {
             .map_err(os(Path::new("mem-corroborate-reword-")))?;
         let scratch = temp.path();
         let settings = scratch.join("settings.json");
-        write_private(&settings, br#"{"disableAllHooks": true}"#).map_err(os(&settings))?;
+        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
         let proposed = self.write_session(asking, scratch, spend)?;
         let (kept, _) = reword_survivors(&proposed, &asking.items);
         if kept.is_empty() {

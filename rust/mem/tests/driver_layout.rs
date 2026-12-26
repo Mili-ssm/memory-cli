@@ -19,6 +19,7 @@ const SHARED: &[&str] = &[
     "jobs",
     "mem_child",
     "paths",
+    "run",
     "session",
     "start",
 ];
@@ -29,6 +30,8 @@ const MAY_USE: &[(&str, &[&str])] = &[("auto", &["synthesize", "integrate", "spl
 /// What may start work, and the one shared module that holds it. `Command as` catches a renamed import.
 const ONLY_IN: &[(&str, &str)] = &[
     ("take_run_lock", "driver/jobs.rs"),
+    // the settings of a session, the name of a run folder and the age of a killed run are decided once
+    ("disableAllHooks", "driver/run.rs"),
     ("run_raw", "driver/session.rs"),
     ("run_codex", "driver/codex.rs"),
     ("Command::new", "driver/mem_child.rs"),

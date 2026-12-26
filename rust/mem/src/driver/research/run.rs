@@ -7,6 +7,7 @@ use super::report::{self, State};
 use super::text::{head, shown};
 use crate::driver::Stop;
 use crate::driver::mem_child::Mem;
+use crate::driver::run as kit;
 use crate::driver::session::{answer_text, python_bool, run_until};
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
@@ -273,7 +274,7 @@ fn open(
         ("cost", PyValue::Float(0.0)),
     ])?;
     let ctx = ctx_of(&folder);
-    fs::write(&ctx.settings, "{\"disableAllHooks\": true}").map_err(os(&ctx.settings))?;
+    kit::write_settings(&ctx.settings, Vec::new()).map_err(os(&ctx.settings))?;
     Ok((run, ctx))
 }
 
