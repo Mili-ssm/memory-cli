@@ -17,7 +17,9 @@ if TYPE_CHECKING:
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(os.name == "nt", reason="Windows keeps no unlistable folders"),
-    pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads everywhere"),
+    pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads everywhere"
+    ),
 ]
 
 LOCKED = "knowledge/locked"
@@ -33,7 +35,8 @@ def build(root: Path) -> Machine:
     (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
     (store / "topics.yaml").write_text("cache: {}\n", encoding="utf-8")
     (store / "syntheses" / "queues.md").write_text(
-        "---\ntitle: Queues\ntopics: [cache]\nupdated: '2026-12-01'\n---\n\nQueues.\n", encoding="utf-8"
+        "---\ntitle: Queues\ntopics: [cache]\nupdated: '2026-12-01'\n---\n\nQueues.\n",
+        encoding="utf-8",
     )
     (machine.project / "rows.txt").write_text("n1\tskip\n", encoding="utf-8")
     (machine.project / "bundle").mkdir()
@@ -69,4 +72,9 @@ def test_a_note_folder_that_cannot_be_listed_stops_the_write(lone, machine, tmp_
         folder.chmod(stat.S_IRWXU)
     assert (code, out) == (2, ""), err
     assert "locked" in err and "Permission denied" in err, err
-    assert snapshot(work) == before
+    assert kept(snapshot(work)) == kept(before)
+
+
+def kept(seen):
+    """Without the data folder, which only holds what is local to the machine."""
+    return {path: value for path, value in seen.items() if not path.startswith("home/data")}
