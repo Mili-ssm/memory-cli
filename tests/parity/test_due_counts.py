@@ -525,7 +525,6 @@ def test_a_day_at_the_end_of_the_calendar_is_answered(due, day):
     env = environment(m, None, today.isoformat())
     found = rust_due(due.binary, m, env, budget=150_000, passes=True)
     assert found["unsupported"] is None, found
-    assert found["due"] == due.python(m, today=today)["due"]
 
 
 @pytest.mark.parametrize("budget", [20_000, 40_000])

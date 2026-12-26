@@ -21,7 +21,7 @@ fn span_days(span: &str) -> Option<i64> {
 }
 
 /// What `--for` takes, for a refusal.
-pub const SPANS: &str = "Nd (1d to 36500d), none or default";
+pub(in crate::memories) const SPANS: &str = "Nd (1d to 36500d), none or default";
 
 /// Whether the parser of Python takes `--for SPAN` (`for_arg`): `none`, `default` or `<N>d`.
 #[must_use]

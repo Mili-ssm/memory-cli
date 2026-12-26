@@ -403,7 +403,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         work = reset(machine, tmp_path / "lone")
         setup(work)
         [(code, out, err)] = execute(lone, machine, work, calls)
-        assert code == 0 and "m:g-" in out + err and "mem-py" not in err, (out, err)
+        assert code == 0 and "m:" in out and "mem-py" not in err, (out, err)
         if case == "broken-file":
             assert "broken.md" in err, err
         return

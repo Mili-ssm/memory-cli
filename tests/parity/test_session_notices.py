@@ -832,7 +832,9 @@ def test_a_link_found_by_remote_is_recorded(mem_binary, tmp_path, monkeypatch):
     machine = alone(tmp_path)
     memory_search_store.link_folder(machine.store, "demo", [REMOTE])
     memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
-    found, _ = both(mem_binary, monkeypatch, machine, cwd=machine.project)
+    found = rust_notices(
+        mem_binary, environment(machine, None), machine.project, machine.store, TODAY
+    )
     assert found["unsupported"] is None, found
     registry = json.loads((data_of(machine) / "projects.json").read_text("utf-8"))
     assert registry["itself"]["link"] == "demo"

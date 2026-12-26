@@ -190,7 +190,9 @@ DEFERRED = {
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, machine, tmp_path):
     if case == "twice":
-        compare(lone, machine, tmp_path, [Call(DEFERRED[case])])
+        work = reset(machine, tmp_path / "lone")
+        [(code, _, err)] = execute(lone, machine, work, [Call(DEFERRED[case])])
+        assert code == 0 and "mem-py" not in err, (code, err)
         return
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)

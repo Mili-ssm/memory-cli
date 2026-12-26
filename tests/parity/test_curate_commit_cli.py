@@ -247,12 +247,10 @@ if sys.platform.startswith("linux"):  # other file systems refuse a name that is
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
-def test_a_machine_python_fails_on_still_records_the_pass(case, lone, machine, tmp_path):
+def test_a_store_that_cannot_be_committed_is_refused(case, lone, machine, tmp_path):
     # Python itself fails where git is missing or a name is not text: only the binary is checked
     env, setup = DEFERRED[case]
     work = reset(machine, tmp_path / "lone")
     chain(global_memory, setup)(work)
     [(code, out, err)] = execute(lone, machine, work, [Call(DONE, env=env)])
-    assert code == 0 and "recorded " in out and "mem-py" not in err, (code, out, err)
-    if case == "no-git-on-path":
-        assert "git" in err, err
+    assert (code, out) == (1, "") and "cannot be committed" in err and "mem-py" not in err, err

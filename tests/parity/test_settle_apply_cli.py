@@ -947,12 +947,12 @@ def test_a_value_only_pythons_reader_holds_is_read_as_python_reads_it(
 
 
 # a verdicts file the binary cannot read: refused, naming it
-REFUSED = {"integer-past-128-bits", "lone-surrogate", "trailing-comma", "unit-escape-at-the-end"}
+UNREAD = {"integer-past-128-bits", "lone-surrogate", "trailing-comma", "unit-escape-at-the-end"}
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
-    if name not in REFUSED:
+    if name not in UNREAD:
         defers(rig, DEFERRED[name])
         return
     lone, _, machine, tmp_path = rig

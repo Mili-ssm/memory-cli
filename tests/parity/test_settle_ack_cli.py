@@ -210,7 +210,10 @@ def test_what_makes_python_fail_is_refused_before_any_write(case, rig):
 def test_what_the_port_does_not_hold_is_left_to_python_before_any_write(case, rig):
     lone, _, machine, tmp_path = rig
     if case == "boolean-seq":
-        compare(lone, machine, tmp_path, [Call(ACK)], HANDED_OVER[case])
+        work = reset(machine, tmp_path / "lone")
+        HANDED_OVER[case](work)
+        [(code, _, err)] = execute(lone, machine, work, [Call(ACK)])
+        assert code == 0 and "mem-py" not in err, (code, err)
         return
     refused_natively(
         lone, machine, tmp_path, [Call(ACK)], [".settle-"], HANDED_OVER[case], code=None

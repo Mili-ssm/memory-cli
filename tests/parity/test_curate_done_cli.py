@@ -253,8 +253,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         pytest.skip("a folder cannot be made unwritable here (Windows, or root)")
     args, options = DEFERRED.get(case, (DONE, {}))
     machine = machines["broken" if case == "unreadable-memory" else "queue"]
-    if case in {"linked-marks", "unreadable-memory"}:
+    if case == "linked-marks":
         compare(lone, machine, tmp_path, [Call(args)], options.get("setup"))
+        return
+    if case == "unreadable-memory":
+        work = reset(machine, tmp_path / "lone")
+        [(code, out, err)] = execute(lone, machine, work, [Call(args)])
+        assert code == 0 and "recorded " in out and "broken.md" in err, (code, out, err)
         return
     if case in REFUSED:
         refused_natively(lone, machine, tmp_path, [Call(args)], [REFUSED[case]], options["setup"])
