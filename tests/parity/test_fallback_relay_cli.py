@@ -30,9 +30,9 @@ if (
 
 pytestmark = pytest.mark.slow
 
-# A payload that is not UTF-8: the binary reads standard input, hands the call over and forwards the bytes to the child.
+# A payload with a number out of the float range: the binary reads standard input, hands the call over and forwards the bytes to the child.
 CALL = ["compact-log", "--hook"]
-FORWARDED_TEXT = b"A \xff byte that is not UTF-8.\n"
+FORWARDED_TEXT = b'{"n": 1e999}\n'
 LATE = 3  # seconds the stub waits before it writes; a child that survives the parent writes its file by then
 
 
