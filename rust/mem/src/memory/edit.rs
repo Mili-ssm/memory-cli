@@ -11,10 +11,11 @@
 //! answer like Python before it writes goes to `mem-py` unchanged: the decision is made before the lock and the
 //! first write.
 
+use super::settle;
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
-use mem_core::memories::{EditLoad, EditOptions, HandleCall, edit};
+use mem_core::memories::{EditLoad, EditOptions, HandleCall, asks_nothing, edit};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
@@ -38,6 +39,8 @@ fn body_value<'a>(given: &mut std::slice::Iter<'a, OsString>) -> Option<&'a str>
         .to_str()
         .filter(|text| *text == "-" || !text.starts_with('-'))
 }
+
+const NOTHING_ASKED: &str = "memory edit needs --claim, --context, --body-file, --short, --topic, --no-load, --index-only or --load";
 
 /// The words after `memory edit`; `None` for any other shape.
 fn parse(rest: &[OsString]) -> Option<Words<'_>> {
@@ -91,6 +94,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = cli::current_dir()?;
     let today = config::today(&env);
+    if asks_nothing(&words.options) {
+        return Ok(cli::usage_refusal(NOTHING_ASKED));
+    }
     let call = HandleCall {
         env: &env,
         cwd: &cwd,
@@ -102,9 +108,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         today: &today,
         sandboxed: sandbox::active(&env),
     };
-    cli::answer(edit(&call, &words.options, &|| {
+    let edited = edit(&call, &words.options, &|| {
         stdin::python_text(stdin::read_all()?, &env)
-    }))
+    });
+    let handled = cli::answer(edited.outcome);
+    if edited.settle_check {
+        settle::start::if_due(&env, store, &today);
+    }
+    handled
 }
 
 #[cfg(test)]

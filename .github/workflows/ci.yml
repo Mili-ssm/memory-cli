@@ -94,6 +94,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
+          ignore-nothing-to-cache: true
       - if: needs.select.outputs.tests != ''
         run: uv sync --group dev --python ${{ matrix.python }}
       - name: Tests
@@ -145,6 +146,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+          ignore-nothing-to-cache: true
       - if: needs.select.outputs.tests != ''
         run: uv sync --group dev --python 3.12
       - name: Tests
@@ -186,6 +188,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
+          ignore-nothing-to-cache: true
       - run: uv sync --group dev --python ${{ matrix.python }}
       - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
 
@@ -199,6 +202,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+          ignore-nothing-to-cache: true
       - run: uv sync --group dev --python 3.12
       - run: uv run --group dev ruff check --no-fix .
       - run: uv run --group dev ruff format --check .
@@ -228,6 +232,7 @@ jobs:
       - name: Not affected
         if: needs.select.outputs.rust != 'true'
         shell: bash
+        working-directory: ${{ github.workspace }}  # nothing is checked out, so rust/ does not exist
         run: echo "::notice::Only documentation changed"
       - if: needs.select.outputs.rust == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -338,6 +343,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+          ignore-nothing-to-cache: true
       - if: needs.select.outputs.rust == 'true'
         run: uv sync --group dev --python 3.12
       - if: needs.select.outputs.rust == 'true'
@@ -398,6 +404,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+          ignore-nothing-to-cache: true
       - if: needs.select.outputs.rust == 'true'
         run: uv sync --group dev --python 3.12
       - name: Tests (failures are expected, the ratchet decides)
@@ -542,6 +549,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+          ignore-nothing-to-cache: true
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:

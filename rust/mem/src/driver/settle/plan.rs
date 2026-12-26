@@ -155,7 +155,9 @@ fn status_is_readable(status: &[(String, PyValue)]) -> bool {
 /// `dry`: a `--dry-run` only asks `mem settle due`, so what only a run needs (the brief, the lock, the run folder)
 /// is not checked.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Option<RunPlan> {
-    let package = env::package_of(env)?;
+    // a launcher that names no Python (`uv tool install` on Windows copies it away from its venv) leaves no Python to
+    // hand over to, and a run needs none: its brief is embedded and its `mem` is beside this binary
+    let package = env::package_of(env).unwrap_or(Package::Absent);
     run_plan_with(store, args, env, process_env(args, dry)?, &package, dry)
 }
 

@@ -86,7 +86,14 @@ impl<'a> Editor<'a> {
         if project.is_none() {
             watched.extend(path.parent().map(|folder| folder.join(SETTLE_STATE)));
         }
-        let before = journal::watch(&watched);
+        // one record that cannot be read is one failed edit: an error here would lose the state of a paid pass
+        let before = match journal::watch(&watched) {
+            Ok(before) => before,
+            Err(error) => {
+                jobs::append_log(run, &format!("not edited: {}", error.message))?;
+                return Ok(Edit::Failed);
+            }
+        };
         let handle = format!("m:{}", m.handle);
         let mut args = vec!["memory", "edit", &handle];
         if project.is_none() {

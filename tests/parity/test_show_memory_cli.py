@@ -551,14 +551,19 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     args, options = DEFERRED[case]
     setup = options.get("setup")
     call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
-    compare(beside, machine, tmp_path / "beside", [call], setup)
+    refused = case.startswith("ranges-alone")  # a usage error the binary answers itself
+    compare(lone if refused else beside, machine, tmp_path / "beside", [call], setup)
     work = reset(machine, tmp_path / "lone")
     if setup is not None:
         setup(work)
     before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, [call])
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    [(code, out, err)] = execute(lone, machine, work, [call])
+    assert snapshot(work) == before, "the binary wrote before it deferred or refused"
+    if refused:
+        assert (code, out) == (2, "") and "mem-py" not in err, err
+        assert "--ranges needs --outline" in err, err
+    else:
+        assert "mem-py" in err and code != 0
 
 
 def storeless(machine: Machine) -> Machine:

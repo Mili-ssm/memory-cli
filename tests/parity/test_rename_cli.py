@@ -401,17 +401,17 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
-NON_ASCII = stored(
-    "literature/cache/2018-nonascii-paper.md", literature("Paper", "Ådá Lovelace", 2018)
+ACCENTED = stored(
+    "literature/cache/2018-ada-lovelace-paper.md", literature("Paper", "Ådá Lovelace", 2018)
 )
 
 
-def test_a_literature_author_that_is_not_ascii_is_python_s(lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        rename("2018-nonascii-paper", "2018-nonascii-other"),
-        setup=NON_ASCII,
-    )
+@pytest.mark.parametrize(
+    ("new", "code"), [("2018-ada-lovelace-other", 0), ("2018-ada-other", 1)], ids=["kept", "cut"]
+)
+def test_an_accented_author_is_matched_without_its_accents(new, code, lone, machine, tmp_path):
+    done = renamed((lone, machine, tmp_path), rename("2018-ada-lovelace-paper", new), ACCENTED)
+    assert done[0] == code
 
 
 def test_a_markdown_file_that_cannot_be_read_stops_the_rename(lone, machine, tmp_path):

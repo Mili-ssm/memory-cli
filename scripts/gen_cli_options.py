@@ -51,10 +51,17 @@ pub(super) enum Value {
     Text,
     /// A whole number (`int`).
     Int,
+    /// A number (`float`).
+    Float,
+    /// A day as `YYYY-MM-DD` (`date_arg`).
+    Date,
+    /// `<N>d`, `none` or `default` (`for_arg`).
+    Span,
     /// A whole number at least the bound (a function that starts from `int(text)` and refuses a smaller one): the
     /// bound, the function's name (argparse's `invalid <name> value`) and the message it refuses a smaller one with.
     IntFrom(i64, &'static str, &'static str),
     /// Any other conversion: the classifier does not judge the text.
+    #[allow(dead_code, reason = "emitted for a converter not ported yet")]
     Other,
 }
 
@@ -133,6 +140,13 @@ def choices_of(action: argparse.Action) -> list[str]:
 INT_TYPES = {"int", "_limit", "_non_negative", "_offset"}  # each begins with `int(text)`
 
 
+CONVERTED = {
+    "float": "Float",
+    "date_arg": "Date",
+    "for_arg": "Span",
+}  # ported one by one
+
+
 def lowest(convert: Callable[[str], object]) -> int | None:
     """The smallest whole number `convert` takes, probed from -1 to 1 (`None` when it is not a plain lower bound)."""
     taken = [n for n in (-1, 0, 1, 2) if accepts(convert, n)]
@@ -163,6 +177,8 @@ def value_of(action: argparse.Action) -> str:
     if action.type in {None, str}:
         return "Text"
     name = getattr(action.type, "__name__", "")
+    if name in CONVERTED:
+        return CONVERTED[name]
     if name not in INT_TYPES:
         return "Other"
     low = lowest(action.type)  # pyright: ignore[reportArgumentType]

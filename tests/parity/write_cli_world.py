@@ -22,10 +22,12 @@ from memory_cli.core import frontmatter
 from parity import yaml_canon
 from parity.usage_parity import assert_same_outcomes
 from support import process_mode
+from support.waiting import wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+REMOVE_LIMIT = 30.0  # seconds a detached start may keep a folder of its call
 MEM_NAME = "mem.exe" if os.name == "nt" else "mem"  # Windows starts a program by its suffix
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 
@@ -158,10 +160,19 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path, onexc=_writable_then_retry)
 
 
+def _removed(path: Path) -> bool:
+    try:
+        remove_tree(path)
+    except PermissionError:
+        return False
+    return True
+
+
 def reset(machine: Machine, work: Path) -> Path:
     """A fresh copy of the machine at `work`; the same path every time within one test."""
     if work.exists():
-        remove_tree(work)
+        # Windows refuses to delete the working folder of a running process, such as a start an earlier call detached
+        wait_until(lambda: _removed(work), timeout=REMOVE_LIMIT, message=f"{work} is still in use")
     shutil.copytree(machine.root, work, symlinks=True)
     return work
 

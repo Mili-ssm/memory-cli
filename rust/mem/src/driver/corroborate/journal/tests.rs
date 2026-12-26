@@ -17,15 +17,15 @@ fn the_rows_and_the_saved_copy_are_those_python_writes() {
     fs::write(&a, "one\n").unwrap();
     let mut journal = Journal::new(&run);
 
-    let before = watch_folder(&gmem);
+    let before = watch_folder(&gmem).unwrap();
     fs::write(&a, "two\n").unwrap();
     fs::write(&b, "new\n").unwrap();
     fs::write(gmem.join(".curation-log"), "x\n").unwrap();
     journal.commit("write_global", before).unwrap();
-    let before = watch(std::slice::from_ref(&a));
+    let before = watch(std::slice::from_ref(&a)).unwrap();
     fs::write(&a, "three\n").unwrap();
     journal.commit("merge", before).unwrap();
-    let before = watch(std::slice::from_ref(&b));
+    let before = watch(std::slice::from_ref(&b)).unwrap();
     fs::remove_file(&b).unwrap();
     journal.commit("cases", before).unwrap();
 
@@ -69,9 +69,44 @@ fn a_record_that_was_there_but_not_watched_is_not_journaled_as_created() {
     let (a, b) = (temp.path().join("a.md"), temp.path().join("b.md"));
     fs::write(&a, "one\n").unwrap();
     fs::write(&b, "old\n").unwrap();
-    let before = watch(std::slice::from_ref(&a));
+    let before = watch(std::slice::from_ref(&a)).unwrap();
     fs::write(&a, "two\n").unwrap();
     Journal::new(temp.path()).commit("merge", before).unwrap();
     let rows = fs::read_to_string(temp.path().join("journal.jsonl")).unwrap();
     assert_eq!(rows.lines().count(), 1, "{rows}");
+}
+
+#[test]
+fn what_is_there_and_cannot_be_read_is_not_taken_for_absent() {
+    let temp = tempfile::tempdir().unwrap();
+    let (gmem, file) = (temp.path().join("gmem"), temp.path().join("file"));
+    fs::create_dir_all(gmem.join("a.md")).unwrap(); // a folder where a record is expected: it cannot be read
+    fs::write(&file, "x").unwrap();
+    assert!(watch(&[gmem.join("a.md")]).is_err());
+    assert!(watch_folder(&gmem).is_err());
+    assert!(watch_folder(&file).is_err());
+    assert!(watch(&[gmem.join("missing.md")]).is_ok());
+    assert!(watch_folder(&temp.path().join("missing")).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_nothing_is_there() {
+    let temp = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("nowhere.md", temp.path().join("a.md")).unwrap();
+    assert!(watch(&[temp.path().join("a.md")]).is_err());
+}
+
+#[test]
+fn a_new_file_that_cannot_be_read_gets_a_row_without_a_hash() {
+    let temp = tempfile::tempdir().unwrap();
+    let gmem = temp.path().join("gmem");
+    fs::create_dir(&gmem).unwrap();
+    let before = watch_folder(&gmem).unwrap();
+    fs::create_dir(gmem.join("a.md")).unwrap();
+    Journal::new(temp.path())
+        .commit("write_global", before)
+        .unwrap();
+    let rows = fs::read_to_string(temp.path().join("journal.jsonl")).unwrap();
+    assert!(rows.contains(r#""created": true, "hash": null"#), "{rows}");
 }

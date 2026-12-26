@@ -289,9 +289,15 @@ def test_a_note_name_pathlib_words_its_own_way_is_refused_as_python_refuses_it(
 
 @pytest.mark.parametrize("variable", PRINT_VARIABLES)
 def test_a_usage_error_where_the_print_may_differ_is_left_to_python(
-    variable, beside, store, tmp_path
+    variable, lone, store, tmp_path
 ):
-    same(beside, store, tmp_path, ["smith", "!!"], extra={variable: "40"})
+    """The binary answers it whatever the variable says; Python may wrap or colour its own usage."""
+    args, extra = ["smith", "!!"], {variable: "40"}
+    python = run([str(LAUNCHER)], store, args, tmp_path / "python", extra)
+    rust = run(lone, store, args, tmp_path / "rust", extra)
+    assert (rust[0], rust[1], rust[3]) == (python[0], python[1], python[3]) == (2, "", None)
+    for err in (python[2], rust[2]):
+        assert "query has no searchable words" in err, err
 
 
 def _store_with_odd_names(root: Path, chosen: bool) -> None:

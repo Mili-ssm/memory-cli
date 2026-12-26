@@ -6,10 +6,11 @@
 //! subcommand, an `=` form, an abbreviation, `--help`, a value that starts with a dash and a parse error go to
 //! `mem-py` unchanged.
 
+pub(super) mod start;
+
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
-use mem_core::memories::Deferral;
 use mem_core::platform::sandbox;
 use mem_core::py;
 use mem_core::session::settle::{Request, Subcommand, settle};
@@ -58,24 +59,14 @@ fn whole_number(word: &str) -> Option<String> {
 /// limit is Python's to answer.
 const MOST_DIGITS: usize = 4000;
 
-/// `settle undo WORD` and `settle due --minutes WORD` where the value cannot be read (`int(WORD)` or `float(WORD)`
-/// raises): argparse refuses it and words the error.
-fn refused_value(rest: &[OsString]) -> Result<(), Deferral> {
-    let refused = match rest {
+/// `settle undo WORD` where `int(WORD)` raises: argparse refuses the positional, which the option table that
+/// answers a refused `--minutes` does not judge.
+fn refused_number(rest: &[OsString]) -> Option<&str> {
+    match rest {
         [undo, word] if undo == "undo" => word
             .to_str()
-            .is_some_and(|word| !word.starts_with('-') && py::int::int(word).is_none()),
-        [due, minutes, word] if due == "due" && minutes == "--minutes" => {
-            word.to_str().is_some_and(|word| {
-                word.is_ascii() && !word.starts_with('-') && py::float(word).is_none()
-            })
-        }
-        _ => false,
-    };
-    if refused {
-        cli::byte_exact(cli::BAD_VALUE)
-    } else {
-        Ok(())
+            .filter(|word| !word.starts_with('-') && py::int::int(word).is_none()),
+        _ => None,
     }
 }
 
@@ -92,7 +83,10 @@ fn wall_clock() -> f64 {
 /// Runs `mem settle log`, `due`, `pending`, `ack` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["settle"]).or_not_mine()?;
-    refused_value(rest)?;
+    if let Some(word) = refused_number(rest) {
+        let message = format!("argument N: invalid int value: '{word}'");
+        return cli::usage_error("settle undo", &message).or_unparsed(&["settle"], rest);
+    }
     let subcommand = parse(rest).or_unparsed(&["settle"], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;

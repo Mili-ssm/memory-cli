@@ -25,8 +25,8 @@ mod usage;
 mod usage_table;
 
 pub(crate) use canonical::canonical;
-pub(crate) use unparsed::{BAD_VALUE, unparsed};
-pub(crate) use usage::{answer as usage_answer, refusal as usage_refusal};
+pub(crate) use unparsed::unparsed;
+pub(crate) use usage::{answer as usage_answer, error as usage_error, refusal as usage_refusal};
 
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};

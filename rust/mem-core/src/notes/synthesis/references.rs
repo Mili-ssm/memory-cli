@@ -1,4 +1,4 @@
-//! The references of a part's body (`syntheses/units.py` `_parse`), for an ASCII part with no code: the targets of
+//! The references of a section's body (`syntheses/units.py` `_parse`): the targets of
 //! the relative links into the note folders that belong to a sentence or a table row, and whether any link stands
 //! with no sentence before it (an orphan). `sources.rs` needs these two answers to judge a part as
 //! `document._unlisted_problems` and `_orphan_problems` do. The spans of the units and of every reference with its

@@ -2,11 +2,13 @@
 //! arguments, the known topics, the template body and the day to the note's path and text.
 //!
 //! The plan answers only what Python accepts. Every refusal of Python (a blank text, an unknown topic, a name that
-//! breaks the rules, an author that is not ASCII, a name that reads as an instruction) and every input this port
+//! breaks the rules, a name that reads as an instruction) and every input this port
 //! cannot vouch for is `Err` with the reason, and the command hands the call over before it writes.
 
+use super::super::check::slug as author_slug;
 use super::super::topics::Topics;
 use crate::frontmatter;
+use crate::py::int::int_text;
 use crate::yaml::{Layout, Value, dump};
 
 /// Imperatives that make a knowledge file name read as an instruction (`notes/fields.py` `_IMPERATIVES`).
@@ -121,14 +123,6 @@ fn instruction_word(stem: &str) -> Option<&'static str> {
         .find_map(|at| IMPERATIVES.iter().copied().find(|word| *word == tokens[at]))
 }
 
-/// `note_files.slugify` of an ASCII text: its lowercase letters and digits.
-fn slugify(text: &str) -> String {
-    text.to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        .collect()
-}
-
 /// `_starts_with_author`: the slug's first tokens spell the author again.
 fn repeats_author(slug: &str, first: &str) -> bool {
     let tokens: Vec<&str> = slug.split('-').collect();
@@ -187,14 +181,9 @@ fn pairs(fields: Vec<(&str, Value)>) -> Value {
     )
 }
 
-/// The year option: four ASCII digits that start with no zero, so Python's `int` and its name rule agree.
-fn year(value: &str) -> Result<&str, Refused> {
-    let digits = value.len() == 4 && value.bytes().all(|b| b.is_ascii_digit());
-    if digits && !value.starts_with('0') {
-        Ok(value)
-    } else {
-        Err("a year this port does not read like Python".into())
-    }
+/// The year option as Python's `int` reads it and prints it (the name rule then refuses all but four digits).
+fn year(value: &str) -> Result<String, Refused> {
+    int_text(value).ok_or_else(|| "a year that is not a whole number".into())
 }
 
 struct Target {
@@ -209,17 +198,18 @@ fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result
         args.get("url")?,
     );
     let (year, slug) = (year(args.get("year")?)?, args.get("slug")?);
+    let year = year.as_str();
     let names: Vec<&str> = author
         .split(',')
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .collect();
     let first = names.first().ok_or("no author")?;
-    if !first.is_ascii() {
-        return Err("an author that needs Unicode folding".into());
+    let first = author_slug(first);
+    if first.is_empty() {
+        return Err("an author with no letter or digit in ASCII".into());
     }
-    let first = slugify(first);
-    if first.is_empty() || repeats_author(slug, &first) || slug.split('-').next() == Some(year) {
+    if repeats_author(slug, &first) || slug.split('-').next() == Some(year) {
         return Err("a slug that repeats the author or the year".into());
     }
     let name = format!("{year}-{first}-{slug}");
