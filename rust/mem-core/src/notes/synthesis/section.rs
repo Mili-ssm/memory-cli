@@ -44,7 +44,7 @@ pub(in crate::notes) type Check<'a> = &'a dyn Fn(&str) -> Result<(), Refused>;
 
 /// One section of the file: its handle, the lines it spans and its text without the surrounding blank lines.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Section {
+pub(in crate::notes) struct Section {
     pub handle: String,
     /// The heading as written.
     pub title: String,
