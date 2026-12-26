@@ -330,12 +330,20 @@ def test_three_failures_wait_for_the_lessons_to_change(worlds: list[World]) -> N
     assert len(worlds[1].fake.calls) == asked + 2
 
 
-@pytest.mark.parametrize("taken", ["digest_file", "tries_file"])
-def test_a_file_that_cannot_be_written(worlds: list[World], taken: str) -> None:
-    for world in worlds:
-        getattr(world, taken).mkdir(parents=True)
-    plan(worlds, writer, checker)
-    assert "could not be written" in same(worlds)["stopped"]
+def test_a_digest_file_that_cannot_be_read_starts_no_session(worlds: list[World]) -> None:
+    rust = worlds[1]
+    rust.digest_file.mkdir(parents=True)
+    outcome = rust.run()
+    assert outcome.code == 1 and "rules-digest.json" in json.loads(outcome.out)["stopped"]
+    assert not rust.fake.calls and not rust.tries_file.exists()
+
+
+def test_a_tries_file_that_cannot_be_read_starts_no_session(worlds: list[World]) -> None:
+    rust = worlds[1]
+    rust.tries_file.mkdir(parents=True)
+    outcome = rust.run()
+    assert outcome.code == 1 and "digest-attempts.json" in json.loads(outcome.out)["stopped"]
+    assert not rust.fake.calls and not rust.digest_file.exists()
 
 
 def test_an_unwritable_sheet_does_not_fail_an_applied_run(worlds: list[World]) -> None:
@@ -364,7 +372,11 @@ def test_a_busy_lock(worlds: list[World]) -> None:
 
 
 def test_an_invalid_runner_setting_fails_the_step(worlds: list[World]) -> None:
-    assert same(worlds, env={"MEM_RUNNER": "other"})["stopped"] == "the step failed"
+    rust = worlds[1]
+    outcome = rust.run(env={"MEM_RUNNER": "other"})
+    stopped = json.loads(outcome.out)["stopped"]
+    assert outcome.code == 1 and stopped.startswith("the step failed: ") and "MEM_RUNNER" in stopped
+    assert rust.native_drivers and not rust.fake.calls
 
 
 def test_no_claude_binary(worlds: list[World]) -> None:

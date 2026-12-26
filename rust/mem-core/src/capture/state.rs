@@ -2,12 +2,13 @@
 //! `sessions/<hash>.json` (how far each session was read), `excluded.json` and `sweep-day.json`. Python and this port
 //! read and write the same files. The clock is a parameter.
 //!
-//! The exclusion registry fails closed: one that cannot be read is an error, never an empty set. Every other file
-//! reads as empty when missing, unreadable or odd (`jobs.read_json`).
+//! The exclusion registry and the session files fail closed: one that cannot be read is an error, never an empty
+//! state.
 //!
 //! `failure_line` is in `session::status`, beside its only caller.
 
 use crate::files::{io_error, is_link, resolve};
+use crate::platform::state_file::{self, StateFile};
 use crate::platform::{files, safe_io};
 use crate::py::PyError;
 use crate::py::json::Mode;
@@ -120,14 +121,17 @@ pub fn session_path(data: &Path, session: &str) -> PathBuf {
         .join(format!("{name}.json"))
 }
 
-/// `jobs.read_json`: the object in the file, else empty.
-fn read_json(path: &Path) -> PyValue {
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|text| parse_value_state(&text).ok().flatten())
-        .filter(|value| matches!(value, PyValue::Dict(_)))
-        .unwrap_or_else(|| PyValue::Dict(Vec::new()))
+/// The object in the file, empty for a missing or other JSON.
+fn read_json(path: &Path) -> Result<PyValue, String> {
+    match state_file::read(path, parse_value_state) {
+        StateFile::Value(value @ PyValue::Dict(_)) => Ok(value),
+        StateFile::Missing | StateFile::Value(_) => Ok(PyValue::Dict(Vec::new())),
+        StateFile::Unusable(why) => {
+            // the name alone: the capture log carries no path
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Err(state_file::refusal(name, &why))
+        }
+    }
 }
 
 /// A stored counter: a non-negative integer (a boolean is not one), else 0.
@@ -139,22 +143,31 @@ fn count(value: Option<&PyValue>) -> u64 {
     }
 }
 
-#[must_use]
-pub fn read_session(data: &Path, session: &str) -> Session {
-    let found = read_json(&session_path(data, session));
-    Session {
+/// # Errors
+/// The session file cannot be read, with why.
+pub fn read_session(data: &Path, session: &str) -> Result<Session, String> {
+    let found = read_json(&session_path(data, session))?;
+    Ok(Session {
         offset: count(found.get("offset")),
         attempts: count(found.get("attempts")),
-    }
+    })
 }
 
 /// The file's size at its last sweep, `None` when it was never swept.
-#[must_use]
-pub fn swept_size(data: &Path, session: &str) -> Option<u64> {
-    match read_json(&session_path(data, session)).get("swept_size") {
-        None | Some(PyValue::Null) => None,
-        found => Some(count(found)),
-    }
+///
+/// # Errors
+/// As [`read_session`].
+pub fn swept_size(data: &Path, session: &str) -> Result<Option<u64>, String> {
+    Ok(
+        match read_json(&session_path(data, session))?.get("swept_size") {
+            None | Some(PyValue::Null) => None,
+            found => Some(count(found)),
+        },
+    )
+}
+
+fn refused(why: String) -> PyError {
+    PyError::new("OSError", why)
 }
 
 fn session_state(session: &str, state: Session) -> Vec<(String, PyValue)> {
@@ -166,14 +179,14 @@ fn session_state(session: &str, state: Session) -> Vec<(String, PyValue)> {
 }
 
 /// # Errors
-/// The folder or the file cannot be written.
+/// The folder or the file cannot be written, or the file there cannot be read (it is left as it is).
 pub fn save_session(data: &Path, session: &str, state: Session, now: f64) -> Result<(), PyError> {
     let path = session_path(data, session);
     private_dir(path.parent().unwrap_or(data))?;
     let mut pairs = session_state(session, state);
     pairs.push(("updated".to_owned(), PyValue::Float(now)));
     // a capture keeps what the last sweep saw
-    if let Some(size) = swept_size(data, session) {
+    if let Some(size) = swept_size(data, session).map_err(refused)? {
         pairs.push(("swept_size".to_owned(), PyValue::Int(size.into())));
     }
     write_json(&path, &pairs)
@@ -182,11 +195,11 @@ pub fn save_session(data: &Path, session: &str, state: Session, now: f64) -> Res
 /// Remember the file's size at its sweep, next to the offset.
 ///
 /// # Errors
-/// The folder or the file cannot be written.
+/// As [`save_session`].
 pub fn save_swept_size(data: &Path, session: &str, size: u64, now: f64) -> Result<(), PyError> {
     let path = session_path(data, session);
     private_dir(path.parent().unwrap_or(data))?;
-    let mut pairs = session_state(session, read_session(data, session));
+    let mut pairs = session_state(session, read_session(data, session).map_err(refused)?);
     pairs.push(("swept_size".to_owned(), PyValue::Int(size.into())));
     pairs.push(("updated".to_owned(), PyValue::Float(now)));
     write_json(&path, &pairs)
@@ -224,23 +237,26 @@ pub fn utc_stamp(now: f64) -> String {
     format!("{}T{hour:02}:{minute:02}:{second:02}+00:00", utc_day(now))
 }
 
-#[must_use]
-pub fn sweeps_today(data: &Path, now: f64) -> u64 {
-    let found = read_json(&capture_dir(data).join(SWEEP_DAY_NAME));
-    match found.get("day") {
+/// The sessions swept today.
+///
+/// # Errors
+/// The count cannot be read, with why: the day's cap on paid sweeps is then unknown.
+pub fn sweeps_today(data: &Path, now: f64) -> Result<u64, String> {
+    let found = read_json(&capture_dir(data).join(SWEEP_DAY_NAME))?;
+    Ok(match found.get("day") {
         Some(PyValue::Str(day)) if *day == utc_day(now) => count(found.get("count")),
         _ => 0,
-    }
+    })
 }
 
 /// Count one swept session against today's cap.
 ///
 /// # Errors
-/// The folder or the file cannot be written.
+/// The folder or the file cannot be written, or the file there cannot be read (it is left as it is).
 pub fn note_sweep(data: &Path, now: f64) -> Result<(), PyError> {
     let folder = capture_dir(data);
     private_dir(&folder)?;
-    let today = sweeps_today(data, now).saturating_add(1);
+    let today = sweeps_today(data, now).map_err(refused)?.saturating_add(1);
     write_json(
         &folder.join(SWEEP_DAY_NAME),
         &[

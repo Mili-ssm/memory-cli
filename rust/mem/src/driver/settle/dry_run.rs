@@ -9,7 +9,10 @@ use mem_core::py::{self, json::value::PyValue};
 
 /// Why a run would not start, or `""` when it would.
 fn reason(plan: &RunPlan, due: bool, why: String) -> String {
-    let previous = jobs::read_status(&plan.dir).unwrap_or_default();
+    let previous = match jobs::read_status(&plan.dir) {
+        Ok(previous) => previous,
+        Err(why) => return why,
+    };
     let get = |key: &str| {
         previous
             .iter()

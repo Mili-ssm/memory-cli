@@ -1,11 +1,12 @@
 //! What `mem-integrate` remembers between and within runs (`state.py`): the done list and the record of each run.
 //!
-//! Both live in a state folder: `done.json` (`{note handle: digest}`) and `<run id>/record.json`. A file that is
-//! missing or unreadable reads as empty, so a damaged state costs a repeated check, never a failed run. A value Python
-//! reads and this port does not hold is [`Unmodeled`]: the caller refuses, it never rewrites a file it half read.
+//! Both live in a state folder: `done.json` (`{note handle: digest}`) and `<run id>/record.json`. A missing file reads
+//! as empty. One that cannot be read, is no JSON or holds a value this port does not is [`Unmodeled`]: the caller
+//! refuses, it never rewrites a file it half read.
 
 use crate::files::io_error;
 use crate::platform::safe_io;
+use crate::platform::state_file::{self, StateFile};
 use crate::py::PyError;
 use crate::py::json::Mode;
 use crate::py::json::dump::{Layout, dumps_with};
@@ -17,19 +18,17 @@ pub const RECORD_FILE: &str = "record.json";
 pub const INTENT_FILE: &str = "intent.json";
 const STATE_MODE: u32 = 0o600;
 
-/// Python reads this file and this port cannot hold what it reads.
+/// The file is there and cannot be used: why, with its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unmodeled(pub String);
 
-/// A file's JSON as `_read_json`: `Ok(None)` when it is missing, unreadable or no JSON.
+/// A file's JSON; `Ok(None)` when it is missing.
 fn read_json(path: &Path) -> Result<Option<PyValue>, Unmodeled> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Ok(None);
-    };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(None);
-    };
-    parse_value_state(&text).map_err(|why| Unmodeled(format!("{}: {}", path.display(), why.0)))
+    match state_file::read(path, parse_value_state) {
+        StateFile::Missing => Ok(None),
+        StateFile::Value(value) => Ok(Some(value)),
+        StateFile::Unusable(why) => Err(Unmodeled(state_file::refusal(path.display(), &why))),
+    }
 }
 
 fn write_json(path: &Path, value: &PyValue) -> Result<(), PyError> {
@@ -77,7 +76,7 @@ impl Done {
 /// `read_done`: entries that are not text to text are dropped.
 ///
 /// # Errors
-/// [`Unmodeled`] for a file Python reads and this port cannot hold.
+/// [`Unmodeled`] for a file that cannot be used.
 pub fn read_done(folder: &Path) -> Result<Done, Unmodeled> {
     Ok(match read_json(&folder.join(DONE_FILE))? {
         Some(PyValue::Dict(pairs)) => Done(
@@ -184,7 +183,7 @@ pub fn write_record(folder: &Path, record: &RunRecord) -> Result<(), PyError> {
 /// What reading a record found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Read {
-    /// `None` in Python: no file, not JSON, not an object, or a field Python's constructor refuses.
+    /// `None` in Python: no file, not an object, or a field Python's constructor refuses.
     Missing,
     Record(RunRecord),
     /// Python reads it and then fails or misbehaves on a value of the wrong type (a traceback): never guessed at.
@@ -280,7 +279,7 @@ fn record_of(data: &PyValue) -> Result<Option<RunRecord>, String> {
 /// `read_record` of `<folder>/<run_id>/record.json`.
 ///
 /// # Errors
-/// [`Unmodeled`] for a file Python reads and this port cannot hold.
+/// [`Unmodeled`] for a file that cannot be used.
 pub fn read_record(folder: &Path, run_id: &str) -> Result<Read, Unmodeled> {
     let Some(data) = read_json(&folder.join(run_id).join(RECORD_FILE))? else {
         return Ok(Read::Missing);
@@ -467,7 +466,27 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_done_list_reads_as_empty() {
+    fn a_done_list_or_record_that_cannot_be_read_is_refused() {
+        let dir = folder();
+        std::fs::create_dir(dir.path().join(DONE_FILE)).unwrap();
+        std::fs::create_dir_all(dir.path().join("r").join(RECORD_FILE)).unwrap();
+        assert!(read_done(dir.path()).unwrap_err().0.contains(DONE_FILE));
+        assert!(mark_done(dir.path(), "a", "d").is_err());
+        assert!(
+            read_record(dir.path(), "r")
+                .unwrap_err()
+                .0
+                .contains(RECORD_FILE)
+        );
+        std::fs::remove_dir(dir.path().join(DONE_FILE)).unwrap();
+        std::fs::write(dir.path().join(DONE_FILE), "{").unwrap();
+        assert!(mark_done(dir.path(), "a", "d").is_err());
+        let kept = std::fs::read_to_string(dir.path().join(DONE_FILE)).unwrap();
+        assert_eq!(kept, "{");
+    }
+
+    #[test]
+    fn a_done_list_that_is_no_object_reads_as_empty() {
         let dir = folder();
         std::fs::write(dir.path().join(DONE_FILE), "[1]").unwrap();
         assert!(read_done(dir.path()).unwrap().is_empty());
