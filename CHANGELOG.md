@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A note folder that cannot be listed now also stops `mem new`, `mem import`, `mem index`, `mem restore` and the `mem synthesis` writers before they write.
+- `mem synthesis split` names a synthesis that does not load: it refuses when that file may be the destination of the split, and otherwise says it left it out. A preview of a part with accented text no longer crashes.
 - `mem curate`, `mem memories` and `mem rules` name a memory file they cannot read and go on with the others.
 - Background runs no longer take a state file they cannot read, or one that is broken, for a missing one: the attempts files, `seen.json`, `status.json`, the integration's done list and records, the capture offset, the daily sweep count and the rules digest are left as they are, the run says which file, and no paid session starts. A session start says when the capture status file cannot be read. Delete the named file if the message does not go away.
 - A corroboration pass or capture sweep that fails now leaves a log line with the reason.
