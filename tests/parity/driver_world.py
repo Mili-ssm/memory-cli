@@ -316,9 +316,18 @@ def tree(world: World, folder: Path) -> dict[str, tuple | list[tuple]]:
     }
 
 
+def mode_of(path: Path) -> int | None:
+    """The POSIX permission bits of `path` (none on Windows). Of a run's settings and log only the owner's: the Rust
+    drivers write them for the owner alone (asserted in `driver/run.rs`), Python leaves the rest to the umask."""
+    if WINDOWS:
+        return None
+    mode = stat.S_IMODE(path.lstat().st_mode)
+    return mode & 0o700 if path.name in {"settings.json", "log.txt"} else mode
+
+
 def entry(world: World, path: Path) -> tuple[str, int | None, str | None]:
     """Kind, POSIX permission bits (none on Windows) and masked content of one path."""
-    mode = None if WINDOWS else stat.S_IMODE(path.lstat().st_mode)
+    mode = mode_of(path)
     if path.is_symlink():
         return ("link", None, norm(world, os.readlink(path)))
     if path.is_dir():

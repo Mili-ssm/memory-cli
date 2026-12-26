@@ -333,6 +333,19 @@ mod tests {
         assert_eq!(read_status(temp.path()).unwrap().len(), 1);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_log_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let temp = tempfile::tempdir().unwrap();
+        super::append_log(temp.path(), "a line").unwrap();
+        let mode = std::fs::metadata(temp.path().join("log.txt"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
     #[test]
     fn a_running_status_without_a_usable_start_is_stale() {
         let running = ("state".to_owned(), PyValue::Str("running".to_owned()));
