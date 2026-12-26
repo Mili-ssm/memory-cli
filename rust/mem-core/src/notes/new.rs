@@ -22,13 +22,13 @@ mod section_note;
 
 use self::plan::{Args, Refused, listed_topics, plan};
 pub(in crate::notes) use self::section_note::{
-    Held, NoteFields, Prepared, Section, prepare, reason, write as write_section_note,
+    Held, NoteFields, Prepared, Section, prepare, write as write_section_note,
 };
+use super::answer::refused;
 use super::check::{check, text_is_judged};
 use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
-use super::rename::refused;
 use super::search::Corpus;
 use super::synthesis::{
     Entry, Unlinked, Unread, body_text, entries, fingerprint, note_fingerprint, section_ref,

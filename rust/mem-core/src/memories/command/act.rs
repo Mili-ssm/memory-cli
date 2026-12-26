@@ -15,7 +15,7 @@ use super::{
 use crate::config::Env;
 use crate::files::{io_error, oserror_text};
 use crate::memories::locations::register;
-use crate::memories::move_memory::target::Scrub;
+use crate::memories::scrub::Scrub;
 use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::platform::store_write::{Written, read_before};

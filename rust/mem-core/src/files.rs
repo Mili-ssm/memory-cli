@@ -518,6 +518,32 @@ pub fn resolve(path: &Path) -> PathBuf {
     }
 }
 
+/// Which files the tests saw parsed into a record or a note, to bound the parses of a command.
+#[cfg(test)]
+pub(crate) mod parsed {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static SEEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(crate) fn note(path: &Path) {
+        SEEN.lock().expect("unpoisoned").push(path.to_path_buf());
+    }
+
+    /// The parses of the files below `root` so far (other tests parse their own folders).
+    pub(crate) fn below(root: &Path) -> usize {
+        let root = root.canonicalize().expect("a folder");
+        let seen = SEEN.lock().expect("unpoisoned");
+        seen.iter()
+            .filter(|path| {
+                path.canonicalize()
+                    .unwrap_or_else(|_| (*path).clone())
+                    .starts_with(&root)
+            })
+            .count()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "linux")]

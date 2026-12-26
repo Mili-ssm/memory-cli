@@ -148,7 +148,7 @@ fn yaml_text(head: &str) -> String {
     head.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
+pub(in crate::notes) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
     front_of(text).map(|(_, topics)| topics)
 }
 

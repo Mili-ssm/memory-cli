@@ -13,6 +13,7 @@ use super::command::act::{Call, refusal};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::Naming;
 use super::command::{Outcome, decided_then_locked, defer_unported, refuse};
+use super::edges::{Place, edge_entries};
 use super::mark::with_note;
 use super::matching::flagged_words;
 use super::pair::{
@@ -21,8 +22,7 @@ use super::pair::{
 };
 use super::search::{Folders, unresolved};
 use super::sightings::{
-    Place, edge_entries, merged_log, merged_versions, normalized_sources, sessions, standing,
-    standing_changes,
+    merged_log, merged_versions, normalized_sources, sessions, standing, standing_changes,
 };
 use super::{Memory, Scope, log_before, update, writable};
 use crate::py::strip;

@@ -17,11 +17,14 @@ mod name;
 use self::links::{handle_fields, link_edits};
 use self::name::{naming_problem, prefix_problem, windows_device};
 use super::Stop;
+use super::answer::reason;
+use super::answer::refused;
 use super::check::markdown_files;
 use super::discover::{note_files, read_note, read_text, unlisted_folder};
-use super::index::{check_index, check_index_after, listing_paths, render_pending};
+use super::index::{
+    Rendered, check_index_after, judged_listing_paths, listing_paths, render_pending,
+};
 use super::meta::get;
-use super::new::reason;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::{linked_log_refusal, log_is_usable};
 use crate::files::{self, Win32Error};
@@ -83,10 +86,6 @@ struct Plan {
     /// Why the index of the renamed store is refused, as Python words it after the rename; `None` when it renders.
     index_refusal: Option<String>,
     group: String,
-}
-
-pub(super) fn refused(message: &str) -> Outcome {
-    done(String::new(), format!("mem: {message}\n"), 1)
 }
 
 pub(super) fn unjudged<T>(Unjudged(why): Unjudged) -> Result<T, Outcome> {
@@ -366,18 +365,18 @@ fn index_after(
     }
 }
 
-/// `_index_files`: the README listings the index may rewrite, as they are now. The index must be one this port
-/// renders as Python does.
+/// The README listings of the store as they are now.
 pub(super) fn listings_of(root: &Path) -> Result<Held, Outcome> {
     // Python writes first and refuses after (exit 1, "renamed but the index was not updated"): a refusal it words is
-    // answered by the write path; what only Python can word is handed over.
-    if matches!(check_index(root), Err(Stop::Unsupported)) {
+    // answered by the write path (which lists none here, as `_index_files` does); what only Python can word is
+    // handed over.
+    let Ok(paths) = judged_listing_paths(root) else {
         return defer_unported("an index this port does not judge");
-    }
-    held_listings(root)
+    };
+    read_listings(paths)
 }
 
-/// The README listings of the store as they are now.
+/// The README listings of the store as they are now, with no verdict on the index.
 fn held_listings(root: &Path) -> Result<Held, Outcome> {
     // `_index_files` lists none when the topics or the targets are refused: the same refusal ends the rename after.
     let paths = match listing_paths(root) {
@@ -385,6 +384,10 @@ fn held_listings(root: &Path) -> Result<Held, Outcome> {
         Err(Stop::Message(_)) => Vec::new(),
         Err(Stop::Unsupported) => return defer_unported("an index Python words itself"),
     };
+    read_listings(paths)
+}
+
+fn read_listings(paths: Vec<PathBuf>) -> Result<Held, Outcome> {
     let mut held = Held::new();
     for path in paths.into_iter().filter(|path| files::is_file(path)) {
         let bytes = read_held(&path)?;
@@ -393,14 +396,14 @@ fn held_listings(root: &Path) -> Result<Held, Outcome> {
     Ok(held)
 }
 
-/// Records in `written` the index READMEs as they are, and as absent the ones a render would create.
-pub(super) fn keep_listings(written: &mut Written, root: &Path, listings: &Held) {
+/// Records in `written` the index READMEs as they are, and as absent the ones `rendered` would create.
+pub(super) fn keep_listings(written: &mut Written, listings: &Held, rendered: &Rendered) {
     for (path, bytes) in listings {
         written.file(path, Some(bytes.clone()));
     }
-    for path in listing_paths(root).unwrap_or_default() {
+    for path in rendered.paths() {
         if !path.exists() {
-            written.file(&path, None);
+            written.file(path, None);
         }
     }
 }
@@ -494,9 +497,9 @@ fn write_all(plan: &Plan, written: &mut Written) -> Result<(), Halt> {
         return Err(Halt::Unindexed(why.clone()));
     }
     let unindexed = |why: &str| Halt::Failed(format!("the index was not updated ({why})"));
-    keep_listings(written, &plan.root, &plan.listings);
     match render_pending(&plan.root) {
         Ok(rendered) => {
+            keep_listings(written, &plan.listings, &rendered);
             rendered.write().map_err(Halt::Failed)?;
         }
         Err(Stop::Message(why)) => return Err(unindexed(&why)),

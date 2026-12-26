@@ -18,13 +18,13 @@ const NO_CITATION: &str =
 /// What a link target names (`document._resolved`, `_target_problem`): the file it resolves to and whether that is
 /// a note of the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Target {
+pub(in crate::notes) struct Target {
     pub path: PathBuf,
     pub state: State,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum State {
+pub(in crate::notes) enum State {
     /// An existing note of the store.
     Note,
     /// Inside the store, but no note.
@@ -131,7 +131,7 @@ fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: u
 /// `_synthesis_note_origin`: the origin of the note that summarizes a part, from the kinds of source its `Sources:`
 /// line cites (`document.source_kinds`). `None` for a link whose path parts this port does not read as Python's
 /// `Path` does (a backslash, a NUL, a leading `//`) or whose escapes it does not decode.
-pub(super) fn note_origin(text: &str) -> Option<&'static str> {
+pub(in crate::notes) fn note_origin(text: &str) -> Option<&'static str> {
     let line = super::section::sources_line(text).unwrap_or("");
     let found = links(line);
     let mut folders: Vec<String> = Vec::new();
@@ -307,7 +307,10 @@ pub(super) fn problems(
 
 /// `document.validate_section` as the verdict of an edit: `Ok` for a part with no problem, the problems joined as
 /// Python joins them, or `Unjudged`.
-pub(super) fn check(text: &str, resolve: &dyn Fn(&str) -> Option<Target>) -> Result<(), Refused> {
+pub(in crate::notes) fn check(
+    text: &str,
+    resolve: &dyn Fn(&str) -> Option<Target>,
+) -> Result<(), Refused> {
     match problems(text, resolve) {
         Ok(found) if found.is_empty() => Ok(()),
         Ok(found) => Err(Refused::Message(found.join("; "))),

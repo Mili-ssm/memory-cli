@@ -4,7 +4,7 @@
 //!
 //! A section this port cannot judge as Python does (a link whose escapes are read twice) is [`Stop::Message`].
 
-use super::part::target_of;
+use super::reference::target_of;
 use super::references;
 use super::sources::{self, is_relative, links};
 use super::verdict::Part;

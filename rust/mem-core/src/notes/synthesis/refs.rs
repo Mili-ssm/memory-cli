@@ -13,8 +13,8 @@
 use super::change::{Proposal, change_references};
 use super::join::apply_part_text;
 use super::logged::Change;
-use super::part::{split_ref, target_of};
 use super::plan::is_handle;
+use super::reference::{split_ref, target_of};
 use super::section::{self, SUMMARY, bumped};
 use super::sources;
 use super::structure::{

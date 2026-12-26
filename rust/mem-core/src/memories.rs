@@ -9,7 +9,9 @@ mod confirm;
 mod curate;
 mod curation;
 mod distinct;
+mod edges;
 mod edit;
+mod folders;
 mod lifetimes;
 mod lifetimes_report;
 mod listing;
@@ -21,6 +23,7 @@ mod merge;
 mod merge3;
 mod model;
 mod move_memory;
+mod outcome;
 mod pair;
 mod parse;
 mod project_children;
@@ -31,6 +34,7 @@ mod remember;
 mod restore;
 pub mod rules;
 pub mod scan;
+mod scrub;
 pub mod search;
 mod show;
 mod sightings;
@@ -44,11 +48,7 @@ pub use command::act::Call as HandleCall;
 pub use command::date_parses;
 pub use command::end::span_parses;
 pub use command::screen::{Screened, make_terms_list, screen_refusing};
-pub use command::{Deferral, Kind, Outcome};
-pub use command::{
-    READ_ONLY_MEMORIES, defer, defer_byte_exact, defer_shape, defer_unported, done,
-    in_read_only_store, run_locked, writable_store,
-};
+pub use command::{READ_ONLY_MEMORIES, in_read_only_store, run_locked, writable_store};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curate::{
     Action as CurateAction, Attach as CurateAttach, Call as CurateCall, MemoryFiles,
@@ -78,6 +78,9 @@ pub use matching::{
 };
 pub use merge::{merge, merge_pair, pair_deferral};
 pub use merge3::{Merge, merge_texts};
+pub use outcome::{
+    Deferral, Kind, Outcome, defer, defer_byte_exact, defer_shape, defer_unported, done,
+};
 pub use pair::PairFailure;
 
 use model::SHORT_LIMIT;

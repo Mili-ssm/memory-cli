@@ -7,9 +7,9 @@
 
 use super::Note;
 use super::Stop;
+use super::answer::reason;
 use super::discover::{note_files, read_note, unlisted_folder};
 use super::index::render_pending;
-use super::new::reason;
 use super::rename::{Held, keep_listings, listings_of, log_entries};
 use super::resolve::{Resolved, ambiguous_text, resolve_note};
 use super::synthesis::headings;
@@ -175,9 +175,11 @@ fn swap(
     }
     safe_io::replace_file(&snap.path, new.as_bytes(), None).map_err(|e| failed(&e))?;
     written.file(&snap.path, Some(snap.original.clone()));
-    keep_listings(written, root, listings);
     match render_pending(root) {
-        Ok(rendered) => rendered.write().map(drop),
+        Ok(rendered) => {
+            keep_listings(written, listings, &rendered);
+            rendered.write().map(drop)
+        }
         Err(Stop::Message(why)) => Err(format!("the index was not updated ({why})")),
         Err(Stop::Unsupported) => Err("the index was not updated".to_owned()),
     }

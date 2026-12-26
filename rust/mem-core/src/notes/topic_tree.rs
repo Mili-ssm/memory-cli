@@ -1,8 +1,9 @@
 //! `mem topics`: the topic tree with note counts (`commands.read.topic_tree`). The command layer (printing) lives in
 //! the binary.
 
+use super::Stop;
 use super::discover;
-use super::find::{Filters, Stop, matching_notes};
+use super::find::{Filters, matching_notes};
 use super::meta::get;
 use super::topics::{Topics, unknown_topic_message};
 use crate::files;

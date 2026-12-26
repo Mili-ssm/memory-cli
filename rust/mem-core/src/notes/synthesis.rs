@@ -21,25 +21,25 @@
 mod change;
 mod code;
 mod conserve;
-mod covered;
+pub(super) mod covered;
 mod detach;
 mod findings;
-mod guard;
+pub(super) mod guard;
 mod headings;
 mod join;
 mod library;
 mod link;
 mod listing;
 mod logged;
-mod part;
-mod plan;
+pub(super) mod plan;
+pub(super) mod reference;
 mod references;
 mod refs;
 mod retopic;
 mod safe_attach;
-mod section;
+pub(super) mod section;
 mod shown;
-mod sources;
+pub(super) mod sources;
 mod structure;
 mod units;
 mod verdict;
@@ -60,8 +60,7 @@ pub use self::library::{Library, SectionHit};
 pub use self::link::{AttachRequest, attach_note};
 pub(in crate::notes) use self::link::{Unlinked, section_ref};
 pub use self::listing::list_syntheses;
-pub use self::part::{Lifted, NoteRequest, PartRequest, Verb, write_part};
-pub(in crate::notes) use self::part::{linked_log_refusal, log_is_usable};
+pub(in crate::notes) use self::reference::{linked_log_refusal, log_is_usable};
 pub(crate) use self::references::{Found, RefSpan, is_ref, parse as parse_body, unquoted_file};
 pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};
@@ -89,7 +88,7 @@ use crate::usage::{self, Json};
 use std::io::Write;
 use std::path::Path;
 
-const FOLDER: &str = "syntheses";
+pub(super) const FOLDER: &str = "syntheses";
 
 /// What the call asks: the three options and the day.
 pub struct Request<'a> {

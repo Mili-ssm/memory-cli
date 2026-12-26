@@ -2,6 +2,7 @@
 //! (`discover_notes`, `_read_note`, `split_frontmatter`). The frontmatter is loaded with the Hub profile and kept as
 //! a value: field validation belongs to `mem check` and the writers, not to reading.
 
+mod answer;
 mod check;
 mod curate;
 mod discover;
@@ -16,7 +17,9 @@ mod mark;
 mod meta;
 mod new;
 mod note_edit;
+mod part;
 mod passages;
+mod problem;
 mod project_synthesis;
 mod recover;
 mod related;
@@ -28,6 +31,7 @@ mod search_eval;
 mod show;
 mod split;
 mod stats;
+mod stop;
 pub(crate) mod synthesis;
 #[cfg(test)]
 mod test_support;
@@ -35,7 +39,7 @@ mod topic_tree;
 mod topics;
 mod unify;
 
-pub use check::{Problem, check, check_scoped};
+pub use check::{check, check_scoped};
 pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json, unlisted_folder};
 pub use due::{due_counts, review_lines};
@@ -45,7 +49,7 @@ pub use fetch_sources::{
     fetch_sources,
 };
 pub use find::{
-    Detail, Filters, HitOptions, Matched, Stop, format_hit, format_hit_with, matching_notes,
+    Detail, Filters, HitOptions, Matched, format_hit, format_hit_with, matching_notes,
     short_handles,
 };
 pub use import::{Request as ImportRequest, import_notes, recover_import};
@@ -55,7 +59,9 @@ pub use integrate::rows::{Action, Row, parse_rows};
 pub use integrate::{BadLog, IntegrateRowsRequest, Stamps, integrate_rows, integrate_stamps};
 pub use mark::{Request as MarkRequest, Verb as MarkVerb, mark_note};
 pub use new::{Request as NewRequest, new_note};
+pub use part::{Lifted, NoteRequest, PartRequest, Verb, write_part};
 pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages, source_text};
+pub use problem::Problem;
 pub use project_synthesis::{
     NamedProject, PartShown as ProjectPartShown, Request as ProjectPartRequest,
     add_part as add_project_part, confirm_part as confirm_project_part,
@@ -75,11 +81,11 @@ pub use split::{
     status as split_status, undo as split_undo,
 };
 pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
+pub use stop::Stop;
 pub use synthesis::{
-    AttachRequest, DetachRequest, Library, Lifted, NoteRequest, PartRequest, RefsRequest,
-    Request as NewSynthesisRequest, SectionAction, SectionHit, SectionRequest, TopicsRequest, Verb,
-    attach_note, change_refs, detach_note, judge_attach, list_syntheses, new_synthesis,
-    replace_topics, restructure_section, write_part,
+    AttachRequest, DetachRequest, Library, RefsRequest, Request as NewSynthesisRequest,
+    SectionAction, SectionHit, SectionRequest, TopicsRequest, attach_note, change_refs,
+    detach_note, judge_attach, list_syntheses, new_synthesis, replace_topics, restructure_section,
 };
 pub use topic_tree::{Row as TopicRow, Tree as TopicTree, topic_tree};
 pub use topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};

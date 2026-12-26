@@ -74,6 +74,8 @@ pub(super) fn split(text: &str) -> Split {
 }
 
 pub(super) fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
+    #[cfg(test)]
+    crate::files::parsed::note(path);
     note_from(kind, rel, read_text(path))
 }
 
