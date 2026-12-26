@@ -22,13 +22,21 @@ def answered(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     code: int,
     said: str,
 ) -> tuple[str, str]:
-    """Exit `code` and `said` in the output; a refusal prints nothing on standard output and writes nothing."""
+    """Exit `code` and `said` in the output; a refusal prints nothing on standard output and writes nothing outside the
+    data folder, which only holds what is local to the machine."""
     work = reset(machine, tmp_path / "answered")
     if setup is not None:
         setup(work)
-    before = snapshot(work) if code else None
+    before = _shared(work) if code else None
     [(got, out, err)] = execute(lone, machine, work, [call])
     assert got == code and said in (err if code else out + err), (got, out, err)
     if code:
-        assert not out and snapshot(work) == before, (out, err)
+        after = _shared(work)
+        changed = sorted(key for key in {*before, *after} if before.get(key) != after.get(key))
+        assert not out, (out, err)
+        assert not changed, (changed, err)
     return out, err
+
+
+def _shared(work: Path) -> dict:
+    return {key: value for key, value in snapshot(work).items() if not key.startswith("home/data")}

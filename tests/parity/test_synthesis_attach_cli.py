@@ -505,6 +505,6 @@ def test_what_the_binary_leaves_to_python_in_attach_is_left_before_any_write(
 ):
     args, options = DEFERRED[case]
     if case in ANSWERED:
-        answered(lone, machine, tmp_path, Call(args, **options), None, *ANSWERED[case])
+        answered(lone, machine, tmp_path, Call(args), options.get("setup"), *ANSWERED[case])
         return
     defers((lone, beside, machine, tmp_path), args, **options)
