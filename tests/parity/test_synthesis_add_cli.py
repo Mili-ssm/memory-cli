@@ -1082,7 +1082,6 @@ FORWARDED: dict[str, tuple[list[str], str, dict[str, Any]]] = {
         part("Línea."),
         {"env": {"LANG": "C", "LC_ALL": "C"}},
     ),
-    "other-input-codec": (DASH_ADD, part(), {"env": {"PYTHONIOENCODING": "utf-16"}}),
     "no-store": (DASH_ADD, part(), {"env": {"MEM_STORE": "/nonexistent-store-12d2b3"}}),
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
 }
@@ -1184,20 +1183,19 @@ def test_a_refusal_that_needs_no_text_does_not_wait_for_the_end_of_the_input(
         process.communicate()
 
 
-def test_input_that_is_not_utf8_is_left_to_python(beside, machine, tmp_path):
-    data = b"Texto \xff roto.\n\n" + SOURCES.encode() + b"\n"
-    outcomes = []
-    for command in ([str(LAUNCHER)], beside):
-        work = reset(machine, tmp_path / "m")
-        done = subprocess.run(
-            [*command, *DASH_ADD],
-            input=data,
-            capture_output=True,
-            env=environment(machine, work, {}),
-            cwd=work / "home" / "proj",
-            check=False,
-            timeout=120,
-        )
-        outcomes.append((done.returncode, done.stdout, done.stderr, snapshot(work)))
-    assert outcomes[0] == outcomes[1]
-    assert outcomes[0][0] != 0
+def test_input_is_read_as_utf8_whatever_pythonioencoding_says(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    call = Call(DASH_ADD, stdin=part("Línea."), env={"PYTHONIOENCODING": "utf-16"})
+    [(code, out, err)] = execute(lone, machine, work, [call])
+    assert code == 0 and out.startswith("s:queues#"), err
+    [synthesis] = work.rglob("syntheses/queues.md")
+    assert "Línea.".encode() in synthesis.read_bytes()
+
+
+def test_input_that_is_not_utf8_is_refused_without_a_write(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    before = snapshot(work)
+    call = Call(DASH_ADD, stdin=b"Texto \xff roto.\n\n" + SOURCES.encode() + b"\n")
+    [(code, out, err)] = execute(lone, machine, work, [call])
+    assert (code, out) == (2, "") and "standard input is not UTF-8" in err
+    assert snapshot(work) == before
