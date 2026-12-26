@@ -128,8 +128,7 @@ fn what_an_outcome_said_is_given_back_without_the_prefix() {
 #[cfg(unix)]
 #[test]
 fn a_listing_that_cannot_be_written_back_is_named() {
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::modes::chmod_file;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     store(root);
@@ -143,11 +142,12 @@ fn a_listing_that_cannot_be_written_back_is_named() {
     // the note is already gone, so the listing that still names it has to be written
     std::fs::remove_file(root.join(NOTE)).unwrap();
     let folder = root.join(&written[0]).parent().unwrap().to_owned();
-    std::fs::set_permissions(&folder, Permissions::from_mode(0o500)).unwrap();
+    let handle = std::fs::File::open(&folder).unwrap();
+    chmod_file(&handle, 0o500).unwrap();
     // a process that may write anyway (root) cannot show the failure
     let closed = std::fs::write(folder.join("probe"), "").is_err();
     let result = discard(root, &prepared);
-    std::fs::set_permissions(folder, Permissions::from_mode(0o700)).unwrap();
+    chmod_file(&handle, 0o700).unwrap();
     if closed {
         let left = result.expect_err("the listing was not written");
         assert!(left.contains("README.md"), "{left}");
