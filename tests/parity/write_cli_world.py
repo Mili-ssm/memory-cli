@@ -197,8 +197,6 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
             check=False,
             timeout=120,
         )
-        if "lone-bin" in command[0]:
-            print("PROBE", call.args, done.returncode, repr(done.stdout[:300]), repr(done.stderr[:400]).replace(str(work), "WORK"))
         results.append((
             done.returncode,
             _text(done.stdout).replace(str(work), "WORK"),
