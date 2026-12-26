@@ -18,8 +18,8 @@ use mem_core::memories::{Memory, Scope, load_memories};
 use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::{interrupt, safe_io};
 use mem_core::py::PyError;
-use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
+use mem_core::py::json::{self, Mode};
 use mem_core::runner::{self, Runner};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -151,19 +151,20 @@ fn read_state(path: &Path) -> Result<DigestState, String> {
     }
 }
 
-/// The digest the pass writes over, or why it may not: `read_digest` takes a file it cannot read, or a broken one,
-/// for an empty digest.
+/// The digest the pass writes over, or why it may not: `read_digest` takes a file it cannot read, or one that is
+/// not strict JSON, for an empty digest, and the pass would pay a session and write over it.
 fn stored_digest(data: &Path) -> Result<Digest, String> {
     let path = data.join(DIGEST_NAME);
     if let StateFile::Unusable(why) = state_file::read(&path, parse_value_wide) {
         return Err(state_file::refusal(path.display(), &why));
     }
-    read_digest(Some(data)).map_err(|_| {
-        format!(
+    if json::read_text(&path).is_some_and(|text| !matches!(json::parse(&text), Ok(Some(_)))) {
+        return Err(format!(
             "{} holds JSON this build cannot read: remove it",
             path.display()
-        )
-    })
+        ));
+    }
+    Ok(read_digest(Some(data)))
 }
 
 fn write_state(folder: &Path, state: &DigestState) -> Step<()> {

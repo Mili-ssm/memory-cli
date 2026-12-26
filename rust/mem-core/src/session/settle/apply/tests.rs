@@ -200,23 +200,21 @@ mod under_the_lock {
             ("XDG_CONFIG_HOME", home_path.as_str()),
             ("XDG_STATE_HOME", home_path.as_str()),
         ]);
-        // a reason holding a character this build cannot fold as Python does defers (see `reason_ok`)
+        // a merge of a record from a session is one the port does not write (see `pair_deferral`)
+        let session = dir.path().join("old-s.md");
+        let text = std::fs::read_to_string(&session).expect("a record");
+        let text = text.replace("kind: lesson\n", "kind: lesson\norigin: transcript\n");
+        std::fs::write(&session, text).expect("a record");
         let rows = |second: &str| {
             PyValue::List(vec![
                 row("old-m", "new-m", "merge", "the same lesson"),
-                row("old-s", "new-s", second, "newer \u{558} wording"),
+                row("old-s", "new-s", second, "the same lesson"),
             ])
         };
         let before = snapshot(dir.path());
-        for second in ["supersede", "distinct"] {
-            let outcome = under_lock(dir.path(), &request(&env), &rows(second));
-            assert!(matches!(outcome, Err(Outcome::Defer(_))), "{second}");
-            assert_eq!(
-                snapshot(dir.path()),
-                before,
-                "{second}: nothing was written"
-            );
-        }
+        let outcome = under_lock(dir.path(), &request(&env), &rows("merge"));
+        assert!(matches!(outcome, Err(Outcome::Defer(_))));
+        assert_eq!(snapshot(dir.path()), before, "nothing was written");
         // the control: the same file with a row the port does write runs and writes
         let outcome = under_lock(dir.path(), &request(&env), &rows("nothing"));
         assert!(matches!(outcome, Ok(ref done) if !matches!(done, Outcome::Defer(_))));

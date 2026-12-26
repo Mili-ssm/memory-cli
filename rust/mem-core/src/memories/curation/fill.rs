@@ -179,8 +179,8 @@ mod tests {
             assert_eq!(gave_up(entry(odd, &digest), "g:a"), Ok(false), "{odd}");
         }
         assert_eq!(gave_up(entry("2", &digest), "g:b"), Ok(false));
-        // Only the entry looked up on its present claim defers on a count beyond 64 bits.
-        assert!(gave_up(entry("1e30", &digest), "g:a").is_err());
+        // A count beyond 64 bits gives up, only for the entry looked up on its present claim.
+        assert_eq!(gave_up(entry("1e30", &digest), "g:a"), Ok(true));
         assert_eq!(gave_up(entry("1e30", "stale"), "g:a"), Ok(false));
         assert_eq!(gave_up(entry("1e30", &digest), "g:b"), Ok(false));
     }

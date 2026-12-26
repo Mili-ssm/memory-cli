@@ -7,6 +7,7 @@ and the hashes of the world's own paths, are masked."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -636,30 +637,27 @@ def test_an_unreachable_link_ends_a_run_by_hand_without_a_session(
     assert rs.fake.calls == []
 
 
-def test_a_sweep_logs_a_project_it_cannot_read_and_goes_on(
+def test_a_sweep_logs_the_sessions_it_cannot_read_and_goes_on(
     tmp_path: Path, tools: dw.Install
 ) -> None:
     world = build(tmp_path, "rs", tools)
-    del world.env["MEM_PROJECT"]
-    world.env["MEM_STORE"] = str(world.root / "store")
-    live = "link:\n  remotes: [z.org/l]\n"
-    write(world.root / "store" / "projects" / "live" / "mem-project.yaml", live)
-    odd = world.root / "odd"
-    odd.mkdir()
-    subprocess.run(["git", "init", "-q", str(odd)], check=True)
-    git(odd, "remote", "add", "origin", "https://[::1]/a/b.git")
+    states = world.state / "capture" / "sessions"
     for n in range(10):
-        write(world.transcript.with_name(f"odd{n}.jsonl"), transcript_of(world, odd), age_hours=7)
+        write(world.transcript.with_name(f"odd{n}.jsonl"), transcript_of(world, world.project),
+              age_hours=7)  # fmt: skip
+        # a folder where the session's state file belongs
+        name = hashlib.sha1(f"odd{n}".encode()).hexdigest()[:16]
+        (states / f"{name}.json").mkdir(parents=True)
     write(world.transcript, transcript_of(world, world.project), age_hours=8)
     world.fake.plan(candidates(CLAIMS[0]))
     assert sweep(world).code == 0
     lines = log_lines(world)
-    left = [line for line in lines if line.get("skipped", "") and "cannot read" in line["skipped"]]
+    left = [line for line in lines if "cannot be read" in (line.get("skipped") or "")]
     assert len(left) == 10 and all("/" not in line["skipped"] for line in left)
     assert [line["session"] for line in lines if "windows" in line] == ["abc"]
     assert len(world.fake.calls) == 1 and not world.python_drivers
     # nothing is marked swept: a later start looks at them again
-    assert len(list((world.state / "capture" / "sessions").iterdir())) == 1
+    assert len([path for path in states.iterdir() if path.is_file()]) == 1
 
 
 def test_a_sweep_refuses_an_excluded_idle_session(tmp_path: Path, tools: dw.Install) -> None:

@@ -356,7 +356,10 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
         .project_root(call.cwd, None)
         .map_err(|why| cannot_resolve(&why))?
     else {
-        return Err(refused("mem: not inside a project", 2));
+        return Err(refused(
+            "mem: not inside a git repository: pass --global, or set MEM_PROJECT to the project folder.",
+            2,
+        ));
     };
     let resolved = match folders.resolved_or_stop(&project) {
         Ok(Ok(resolved)) => resolved,

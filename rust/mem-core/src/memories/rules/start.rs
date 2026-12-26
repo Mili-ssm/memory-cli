@@ -36,7 +36,7 @@ pub(super) fn layout(env: &Env) -> &'static str {
 /// tracks them, `global` the global folder's, unfiltered.
 ///
 /// # Errors
-/// [`Unsupported`] for a digest file Python's `json` reads and Rust does not; the caller defers to Python.
+/// Never today; the callers read a `Result`.
 pub fn start(
     project: &[Memory],
     global: &[Memory],
@@ -55,7 +55,7 @@ pub fn start(
         )],
     };
     let layout = layout(env);
-    let digest = read_digest(data_dir(env).as_deref())?;
+    let digest = read_digest(data_dir(env).as_deref());
     let topics = topics_of(global, today);
     let speaking = (!digest.is_empty()).then_some(Speaking {
         digest: &digest,

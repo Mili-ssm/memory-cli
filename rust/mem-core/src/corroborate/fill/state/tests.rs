@@ -35,12 +35,9 @@ fn attempts_and_failed_sessions_are_counted() {
     assert!(state.waits("f"));
     assert!(!state.waits("g"));
     let huge = r#"{"lessons": {"k": {"digest": "d", "count": 100000000000000000000000000000000}}}"#;
-    assert!(
-        FillState::read(Some(huge))
-            .expect("read")
-            .charge("k", "d")
-            .is_err()
-    );
+    // a count no run can have written counts as given up
+    let charged = FillState::read(Some(huge)).expect("read").charge("k", "d");
+    assert_eq!(charged, Ok(true));
 }
 
 #[test]

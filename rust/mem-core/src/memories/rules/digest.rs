@@ -15,7 +15,7 @@ pub use ruling::{Counts, Ruled, decide};
 pub use state::DigestState;
 pub use work::{Heading, Work, asked_print, blocks, heading_key, line_key, pruned, work};
 
-use super::super::{Memory, Unsupported};
+use super::super::Memory;
 use super::choose::{INDEX, OVER, choose};
 use crate::files::{code_points, escape_json};
 use crate::platform::safe_io::replace_file;
@@ -228,25 +228,20 @@ fn topic_of(entry: &Value) -> Option<Topic> {
 }
 
 /// `digest.read`: the file's content in `data`; anything missing or wrong reads as empty, entry by entry.
-///
-/// # Errors
-/// Never: text that is no JSON reads as empty.
-pub fn read_digest(data: Option<&Path>) -> Result<Digest, Unsupported> {
-    let Some(text) = data.and_then(|dir| json::read_text(&dir.join(FILE))) else {
-        return Ok(Digest::default());
+#[must_use]
+pub fn read_digest(data: Option<&Path>) -> Digest {
+    let raw = data
+        .and_then(|dir| json::read_text(&dir.join(FILE)))
+        .and_then(|text| json::parse_wide(&text).ok().flatten());
+    let Some(topics) = raw.as_ref().and_then(|raw| raw.get("topics")?.as_object()) else {
+        return Digest::default();
     };
-    let Some(raw) = json::parse_wide(&text).ok().flatten() else {
-        return Ok(Digest::default());
-    };
-    let Some(topics) = raw.get("topics").and_then(Value::as_object) else {
-        return Ok(Digest::default());
-    };
-    Ok(Digest {
+    Digest {
         topics: topics
             .iter()
             .filter_map(|(name, entry)| Some((name.clone(), topic_of(entry)?)))
             .collect(),
-    })
+    }
 }
 
 /// `digest.write`: replaces the file in `data` (made when missing) as a whole.

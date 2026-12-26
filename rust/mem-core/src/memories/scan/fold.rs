@@ -85,38 +85,37 @@ pub fn fold(text: &str) -> Result<String, Uncertain> {
             "a character added to Unicode after Python 3.12 may fold differently",
         ));
     }
+    Ok(folded(text))
+}
+
+/// [`fold`] by this build's tables, whatever Python's say.
+fn folded(text: &str) -> String {
     let bare: String = text
         .nfkd()
         .filter(|c| canonical_combining_class(*c) == 0)
         .collect();
-    let folded = caseless::default_case_fold_str(&bare);
-    Ok(py::squash(&folded))
+    py::squash(&caseless::default_case_fold_str(&bare))
 }
 
 /// `term_hits`: the terms found in any text, or in all of them joined, in file order; a soft term with a kind counts
-/// only for that kind.
+/// only for that kind. Any alphabet is compared, by this build's case folding.
 ///
 /// # Errors
-/// [`Uncertain`] when a text or a term holds a character [`fold`] cannot vouch for.
+/// Never; the callers read a `Result`.
+#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 pub fn term_hits<'a>(
     texts: &[&str],
     terms: &'a [Term],
     kind: Option<&str>,
 ) -> Result<Vec<&'a Term>, Uncertain> {
-    let mut items = texts
-        .iter()
-        .map(|text| fold(text))
-        .collect::<Result<Vec<_>, _>>()?;
-    items.push(fold(&texts.join("\n"))?);
-    let mut hits = Vec::new();
-    for term in terms {
+    let mut items: Vec<String> = texts.iter().map(|text| folded(text)).collect();
+    items.push(folded(&texts.join("\n")));
+    let hits = terms.iter().filter(|term| {
         if term.kind.is_some() && term.kind.as_deref() != kind {
-            continue;
+            return false;
         }
-        let folded = fold(&term.text)?;
-        if !folded.is_empty() && items.iter().any(|item| item.contains(&folded)) {
-            hits.push(term);
-        }
-    }
-    Ok(hits)
+        let wanted = folded(&term.text);
+        !wanted.is_empty() && items.iter().any(|item| item.contains(&wanted))
+    });
+    Ok(hits.collect())
 }
