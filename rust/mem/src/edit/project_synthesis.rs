@@ -101,7 +101,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             heading: words.heading,
             paths: words.paths,
             body_file: words.body_file,
-            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
+            stdin: &stdin::body,
             today: &config::today(&env),
         }),
         Call::List => list_project_parts(&env, cwd.as_deref(), &config::today(&env)),

@@ -4,15 +4,14 @@ The handler appends exports to `CLAUDE_ENV_FILE` and keeps the config files `sto
 records) in step with the plugin options. Each case builds one deterministic machine afresh for each side and compares
 exit code, stdout, stderr, `CLAUDE_ENV_FILE` and every file and folder the run left behind (bytes and mode).
 
-A binary with no `mem-py` beside it (`lone`) runs every case that must be native: a deferral there fails. The cases that
-Python must answer (`mem init`, `settle log`, a store path spelled another way, a deleted current folder) go to the
-binary with `mem-py` beside it and to the lone one, which must refuse and leave the machine as it was: the choice is
-made before the first write. Skipped when the Rust binary or the `mem-py` launcher is missing.
+A binary with no `mem-py` beside it (`lone`) runs every case: all are native, the `mem init` and `mem settle log`
+children included (the lone binary starts itself). Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -21,17 +20,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.write_cli_world import place_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        os.name == "nt", reason="the default store path is spelled by Python's WindowsPath there"
-    ),
-]
+pytestmark = pytest.mark.slow
+POSIX = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell or raw-byte environment")
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 DIR = object()  # a folder in `machine`
@@ -54,14 +49,14 @@ def commands(mem_binary, tmp_path_factory):
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, bin_dir / "mem")
+    shutil.copy2(mem_binary, bin_dir / MEM_NAME)
     place_launcher(bin_dir)
     lone_dir = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, lone_dir / "mem")
+    shutil.copy2(mem_binary, lone_dir / MEM_NAME)
     return {
         "python": [str(LAUNCHER)],
-        "rust": [str(bin_dir / "mem")],
-        "lone": [str(lone_dir / "mem")],
+        "rust": [str(bin_dir / MEM_NAME)],
+        "lone": [str(lone_dir / MEM_NAME)],
     }
 
 
@@ -120,8 +115,18 @@ def snapshot(root: Path) -> State:
 
 def blanked(root: Path) -> State:
     """`snapshot` with the machine's own path blanked out of the contents."""
-    blank = str(root).encode()
-    return {k: (mode, data.replace(blank, b"<root>")) for k, (mode, data) in snapshot(root).items()}
+    plain = str(root).encode()
+    forms = (
+        plain.replace(b"\\", b"\\\\"),
+        plain,
+    )  # bash-quoted (a Windows `\` doubled), then as it is
+
+    def blank(data: bytes) -> bytes:
+        for form in forms:
+            data = data.replace(form, b"<root>")
+        return data
+
+    return {k: (mode, blank(data)) for k, (mode, data) in snapshot(root).items()}
 
 
 def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
@@ -176,6 +181,9 @@ def written(result: Result, name: str) -> bytes | None:
 
 CASES: dict[str, tuple[dict[str, str | None], Files]] = {
     "nothing-set": ({}, {}),
+    "config-store-named-before-any-default": ({}, {STORE: None, f"{CONFIG}/store": b"/c\n"}),
+    "default-store-spelled-differently": ({"XDG_DATA_HOME": "<root>/home//data"}, {}),
+    "default-store-dot-component": ({"XDG_DATA_HOME": "<root>/home/./data"}, {}),
     "default-store-exported": ({}, {}),
     "default-store-xdg-trailing-slash": ({"XDG_DATA_HOME": "<root>/home/data/"}, {}),
     "store-option": ({OPTION_STORE: "<root>/my store"}, {}),
@@ -333,7 +341,7 @@ def test_session_env_is_native_and_byte_equal(case, commands, tmp_path):
         ]
     if case == "default-store-exported":
         assert env_file(result).startswith(b"export MEM_STORE=")
-        assert b"agent-memory/store" in env_file(result)
+        assert re.search(rb"agent-memory[/\\]+store", env_file(result))
     if case == "set-overwrites-ours":
         assert written(result, "store") == written(result, "store.hook") == b"/new\n"
 
@@ -447,48 +455,52 @@ def test_standard_input_is_never_read(commands, tmp_path):
         assert (root / "session.env").read_bytes() == b"export MEM_STORE=/s\n"
 
 
-# --- what goes to Python -----------------------------------------------------------------------------------------
+# --- the children ------------------------------------------------------------------------------------------------
 
-DEFERRED: dict[str, tuple[dict[str, str | None], Files, bool]] = {
-    "auto-settle": ({"CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "true", OPTION_STORE: "/s"}, {}, False),
-    "init-needed": ({}, {STORE: None}, False),
-    "init-needed-with-config-store": ({}, {STORE: None, f"{CONFIG}/store": b"/c\n"}, False),
-    "init-needed-with-folder-but-no-marker": (
-        {},
-        {STORE: None, "home/data/agent-memory/store/x": b"1"},
-        False,
-    ),
-    "default-store-spelled-differently": ({"XDG_DATA_HOME": "<root>/home//data"}, {}, False),
-    "default-store-dot-component": ({"XDG_DATA_HOME": "<root>/home/./data"}, {}, False),
+INIT = {
+    "no-folder": {STORE: None},
+    "folder-but-no-marker": {STORE: None, "home/data/agent-memory/store/x": b"1"},
 }
 
 
-@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
-def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first(
-    case, commands, tmp_path
-):
-    env, files, gone = DEFERRED[case]
-    args: list[str] = []
-    env = {**ENV_FILE, **env}
-    lone = side(commands["lone"], tmp_path / "lone", args, files=files, env=env, gone_cwd=gone)
-    assert lone[0] != 0
-    assert "mem-py" in lone[2]
-    assert lone[1] == b""
-    machine(tmp_path / "before", files)
-    expected = snapshot(tmp_path / "before")
-    assert lone[3] == expected
-    if case in {
-        "default-store-spelled-differently",
-        "default-store-dot-component",
-    }:
-        # Python's answer is deterministic here: the binary with `mem-py` beside it gives the same
-        python = side(
-            commands["python"], tmp_path / "python", args, files=files, env=env, gone_cwd=gone
-        )
-        rust = side(commands["rust"], tmp_path / "rust", args, files=files, env=env, gone_cwd=gone)
-        assert rust == python
+@pytest.mark.parametrize("case", INIT, ids=list(INIT))
+def test_a_missing_default_store_is_made_by_mem_init(case, commands, tmp_path):
+    results = {
+        name: side(commands[name], tmp_path / name, [], files=INIT[case], env=ENV_FILE)
+        for name in ("python", "lone")
+    }
+    python, lone = results["python"], results["lone"]
+    assert lone[:3] == python[:3] == (0, b"", "")
+    assert env_file(lone) == env_file(python)
+    assert (STORE in lone[3]) == (STORE in python[3])
+    if case == "no-folder":
+        assert STORE in lone[3]
+        assert env_file(lone).startswith(b"export MEM_STORE=")
 
 
+@pytest.mark.parametrize("option", [{}, {OPTION_STORE: "/s"}], ids=["default-store", "option"])
+def test_auto_settle_exports_and_runs_the_settle_log(option, commands, tmp_path):
+    env = {**ENV_FILE, "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "true", **option}
+    python = side(commands["python"], tmp_path / "python", [], env=env)
+    lone = side(commands["lone"], tmp_path / "lone", [], env=env)
+    assert lone[:3] == python[:3] == (0, b"", "")
+    assert env_file(lone) == env_file(python)
+    assert b"export MEM_SETTLE_AUTO=1\nexport MEM_SETTLE_MINUTES=30\n" in env_file(lone)
+    settled = [sorted(k for k in result[3] if "settle" in k) for result in (lone, python)]
+    assert settled[0] == settled[1]
+
+
+@POSIX
+def test_an_option_that_is_not_text_is_ignored_with_a_line(commands, tmp_path):
+    files: Files = {f"{CONFIG}/store": b"/mine\n", f"{CONFIG}/store.hook": b"/mine\n"}
+    env = {**ENV_FILE, OPTION_STORE: "/h\udcff"}
+    code, out, err, after = side(commands["lone"], tmp_path / "lone", [], files=files, env=env)
+    assert (code, out) == (0, b"")
+    assert OPTION_STORE in err
+    assert after[f"{CONFIG}/store"][1] == b"/mine\n"  # not taken for a cleared option
+
+
+@POSIX
 def test_a_gone_current_folder_is_a_hook_line_on_stderr_and_nothing_else(commands, tmp_path):
     env = {**ENV_FILE, OPTION_STORE: "/s"}
     python = side(commands["python"], tmp_path / "python", [], env=env, gone_cwd=True)

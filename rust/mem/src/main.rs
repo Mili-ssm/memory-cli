@@ -130,9 +130,9 @@ fn main() {
                 match ported(&canonical) {
                     Ok(code) => std::process::exit(code),
                     // a line argparse refuses, or a help request: answered with this binary's own text
-                    Err(why) => {
-                        cli::usage_answer(&canonical).map_or(why, |code| std::process::exit(code))
-                    }
+                    Err(why) => cli::usage_answer(&canonical)
+                        .or_else(|| cli::refused_input(&why, &env))
+                        .map_or(why, |code| std::process::exit(code)),
                 }
             }
             Preflight::Refused(refusal) => std::process::exit(refusal.print()),

@@ -2,13 +2,12 @@
 
 The handler prints one fixed text for every subagent but the plugin's own, chosen by searching the raw standard input.
 A binary with no `mem-py` beside it (`lone`) must give Python's stdout, stderr and exit code byte for byte and leave
-nothing behind. Calls that go to Python (the Codex host, a bad `--host`, a deleted current folder)
-run on the binary with `mem-py` beside it; the ones decided before standard input is read must make the lone binary
-refuse without touching the machine. Skipped when the Rust binary or the `mem-py` launcher is missing.
+nothing behind. Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -16,18 +15,13 @@ import sysconfig
 from pathlib import Path
 
 import pytest
-from parity.write_cli_world import place_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(os.name == "nt", reason="Windows goes to Python"),
-]
+pytestmark = pytest.mark.slow
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 Result = tuple[int, bytes, bytes, list[str]]
-ON_POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="the binary hands every Windows call to Python"
-)
+ON_POSIX = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell removes the current folder")
 
 
 @pytest.fixture(scope="module")
@@ -35,14 +29,14 @@ def commands(mem_binary, tmp_path_factory):
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, bin_dir / "mem")
+    shutil.copy2(mem_binary, bin_dir / MEM_NAME)
     place_launcher(bin_dir)
     lone_dir = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, lone_dir / "mem")
+    shutil.copy2(mem_binary, lone_dir / MEM_NAME)
     return {
         "python": [str(LAUNCHER)],
-        "rust": [str(bin_dir / "mem")],
-        "lone": [str(lone_dir / "mem")],
+        "rust": [str(bin_dir / MEM_NAME)],
+        "lone": [str(lone_dir / MEM_NAME)],
     }
 
 
@@ -178,6 +172,7 @@ def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin(
     assert side(commands["lone"], tmp_path / "lone", stdin, env=env) == python
 
 
+@ON_POSIX
 def test_a_gone_current_folder_does_not_matter_when_the_payload_names_a_folder(commands, tmp_path):
     stdin = INPUTS["plain-agent"]
     python = side(commands["python"], tmp_path / "python", stdin, gone_cwd=True)
@@ -185,6 +180,7 @@ def test_a_gone_current_folder_does_not_matter_when_the_payload_names_a_folder(c
     assert python[1]
 
 
+@ON_POSIX
 @pytest.mark.parametrize(
     "stdin", [b'{"agent_type": "Plan"}', b"not json", b""], ids=["no-cwd", "text", "empty"]
 )
@@ -206,9 +202,12 @@ CODEX = {
 }
 
 
-@ON_POSIX
+# Windows file names hold no `"` and no `\\`
+QUOTED = "a quoted café" if os.name == "nt" else 'a "quoted" \\ café'
+
+
 @pytest.mark.parametrize("case", CODEX, ids=list(CODEX))
-@pytest.mark.parametrize("folder", ["plugin", 'a "quoted" \\ café', None])
+@pytest.mark.parametrize("folder", ["plugin", QUOTED, None], ids=["plugin", "quoted", "none"])
 def test_codex_without_a_mem_command_names_the_plugin_launcher(case, folder, commands, tmp_path):
     """Nothing on `PATH`: the plugin's `bin/mem`, through a link as Python resolves it; silent with no plugin folder."""
     env = dict(CODEX[case].get("env", {}))
@@ -220,11 +219,13 @@ def test_codex_without_a_mem_command_names_the_plugin_launcher(case, folder, com
     python = side(commands["python"], tmp_path / "python", INPUTS["plain-agent"], **kw)
     assert side(commands["lone"], tmp_path / "lone", INPUTS["plain-agent"], **kw) == python
     assert python[0] == 0
-    assert (b"bin/mem search" in python[1]) == (folder is not None)
+    named = (
+        json.dumps(str(Path("bin") / "mem"))[1:-1].encode() + b" search"
+    )  # as the text escapes it
+    assert (named in python[1]) == (folder is not None)
     assert (python[1] == b"") == (folder is None)
 
 
-@ON_POSIX
 @pytest.mark.parametrize("case", CODEX, ids=list(CODEX))
 def test_codex_with_a_mem_command_names_it(case, commands, tmp_path):
     kw = {"args": CODEX[case].get("args"), "env": dict(CODEX[case].get("env", {}))}

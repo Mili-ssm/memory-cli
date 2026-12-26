@@ -5,11 +5,10 @@ warmed by Python so the day's due-note count and the registry are current) and c
 every file the run left in the data folder. The hook log is compared with its real-clock fields (`t`, `ms`) masked
 and nothing else.
 
-A binary with no `mem-py` beside it (`lone`) runs every case that must be native: a deferral there fails. The cases
-the binary hands over BEFORE reading the input (Codex, a sweep with no interpreter to start it) must leave the machine as
-it was and refuse; the starts whose text needs Python AFTER the input is read run `mem-py session-index --hook` as a
-child (compared against Python with `mem-py` beside the binary); with no `mem-py` they print the fixed rules text.
-Skipped when the Rust binary or the `mem-py` launcher is missing.
+A binary with no `mem-py` beside it (`lone`) runs every case that must be native: a deferral there fails. A sweep with
+no interpreter to start it is handed over BEFORE the input is read and must leave the machine as it was; input only
+Python reads runs `mem-py session-index --hook` as a child AFTER the read, and with no `mem-py` prints the fixed rules
+text. Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
 from __future__ import annotations
@@ -28,17 +27,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.hooks.session_index import fallback
 from parity import matching_store, memory_search_store, search_store
-from parity.write_cli_world import place_launcher, write_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher, write_launcher
 
 if TYPE_CHECKING:
     from parity.memory_search_store import Machine
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        os.name == "nt", reason="the binary hands every Windows hook call to Python"
-    ),
-]
+pytestmark = pytest.mark.slow
+POSIX = pytest.mark.skipif(os.name == "nt", reason="needs a POSIX shell, shebang or FIFO")
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 TODAY = matching_store.TODAY
@@ -53,14 +48,14 @@ def commands(mem_binary, tmp_path_factory):
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, bin_dir / "mem")
+    shutil.copy2(mem_binary, bin_dir / MEM_NAME)
     place_launcher(bin_dir)
     lone_dir = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, lone_dir / "mem")
+    shutil.copy2(mem_binary, lone_dir / MEM_NAME)
     return {
         "python": [str(LAUNCHER)],
-        "rust": [str(bin_dir / "mem")],
-        "lone": [str(lone_dir / "mem")],
+        "rust": [str(bin_dir / MEM_NAME)],
+        "lone": [str(lone_dir / MEM_NAME)],
     }
 
 
@@ -346,17 +341,16 @@ def compared(commands, machine, tmp_path, stdin, **kw) -> Result:
     return python
 
 
-def test_a_cold_registry_is_answered_by_a_child(commands, shared, tmp_path):
-    """No warm start: Python writes the registry and the due-note count, so the binary runs it as a child."""
-    out = compared(commands, shared, tmp_path, payload(shared), warm=False, data_files=STATUS)
+def test_a_cold_start_writes_the_registry_natively(commands, shared, tmp_path):
+    out = native(commands, shared, tmp_path, payload(shared), warm=False, data_files=STATUS)
     assert out[1].startswith(b"memory-cli 0.9.1 ok\nmemory: the mem command")
     assert "projects.json" in out[3]
     assert len(log_lines(out)) == 1
 
 
-def test_a_child_gets_the_decoded_input_and_the_exports(commands, shared, tmp_path):
+def test_the_decoded_input_and_the_exports_reach_a_cold_start(commands, shared, tmp_path):
     for stdin in (b"\xef\xbb\xbf" + payload(shared, source="bom"), payload(shared, source="a\xe9")):
-        out = compared(
+        out = native(
             commands,
             shared,
             tmp_path / str(len(stdin)),
@@ -367,32 +361,29 @@ def test_a_child_gets_the_decoded_input_and_the_exports(commands, shared, tmp_pa
         assert log_lines(out)[0]["rules"] == 0
 
 
-def test_a_missing_plugin_record_is_written_by_the_child(commands, shared, tmp_path):
+def test_a_missing_plugin_record_is_written_natively(commands, shared, tmp_path):
     plugin = tmp_path / "plugin"
     (plugin / "hooks").mkdir(parents=True)
-    out = compared(
+    out = native(
         commands, shared, tmp_path / "run", payload(shared), env={"MEM_PLUGIN_ROOT": str(plugin)}
     )
     assert out[3]["plugin-root"] == str(plugin).encode()
 
 
-def test_json_only_python_reads_goes_to_the_child(commands, shared, tmp_path):
-    out = compared(commands, shared, tmp_path, b'{"cwd": NaN, "source": "nan"}')
+ONLY_PYTHON = b'{"n": 1e999}'  # JSON only Python reads: a number out of the float range
+
+
+def test_a_lone_surrogate_in_the_input_is_answered_natively(commands, shared, tmp_path):
+    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=b'{"source": "\\ud800"}')
+    assert out[0] == 0
+    assert out[1].startswith(b"memory: the mem command")
     assert len(log_lines(out)) == 1
 
 
 def test_a_start_python_must_answer_prints_the_rules_when_there_is_no_python(
     commands, shared, tmp_path
 ):
-    out = side(
-        commands["lone"],
-        shared,
-        tmp_path / "run",
-        [],
-        stdin=payload(shared),
-        warm=False,
-        data_files=STATUS,
-    )
+    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=ONLY_PYTHON, data_files=STATUS)
     assert out[0] == 0
     assert out[1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"
     assert "hooks/log.jsonl" not in out[3]
@@ -447,24 +438,24 @@ def site_of(folder: Path) -> Path:
     return (folder.parent / "lib" / "python3.12" / "site-packages").resolve()
 
 
+@POSIX
 def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "slow-bin"
     folder.mkdir(parents=True)
     command = fake_python(folder, mem_binary, "exec sleep 30", launcher_runs_body=True)
     began = time.monotonic()
-    out = side(
-        command, shared, tmp_path / "run", [], stdin=payload(shared), warm=False, data_files=STATUS
-    )
+    out = side(command, shared, tmp_path / "run", [], stdin=ONLY_PYTHON, data_files=STATUS)
     elapsed = time.monotonic() - began
     assert 3.5 < elapsed < 8
     assert out[:3] == (0, b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n", "")
 
 
+@POSIX
 def test_a_child_that_fails_gives_the_rules(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "failing-bin"
     folder.mkdir(parents=True)
     command = fake_python(folder, mem_binary, "echo partial; exit 3", launcher_runs_body=True)
-    out = side(command, shared, tmp_path / "run", [], stdin=payload(shared), warm=False)
+    out = side(command, shared, tmp_path / "run", [], stdin=ONLY_PYTHON)
     assert out[:3] == (0, fallback("claude").encode() + b"\n", "")
 
 
@@ -479,6 +470,7 @@ def wait_for(path: Path) -> str:
     pytest.fail("the sweep never ran")
 
 
+@POSIX
 def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "sweep-bin"
     folder.mkdir(parents=True)
@@ -522,6 +514,7 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
     )
 
 
+@POSIX
 def test_an_editable_install_puts_its_source_folder_on_the_sweeps_pythonpath(
     mem_binary, shared, tmp_path
 ):
@@ -547,6 +540,7 @@ def test_an_editable_install_puts_its_source_folder_on_the_sweeps_pythonpath(
     assert f"pythonpath: {editable_source(folder)}:/keep\n" in wait_for(seen)
 
 
+@POSIX
 def test_the_sweep_runs_the_interpreter_an_env_launcher_names(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "env-bin"
     folder.mkdir(parents=True)
@@ -573,6 +567,7 @@ def test_the_sweep_runs_the_interpreter_an_env_launcher_names(mem_binary, shared
     assert wait_for(seen).startswith("args: -P -m memory_cli --bin mem-capture sweep")
 
 
+@POSIX
 def test_a_sweep_where_python_would_look_elsewhere_for_the_package_is_handed_over(
     mem_binary, shared, tmp_path
 ):
@@ -613,8 +608,11 @@ def path_with_mem(commands) -> str:
 
 
 def path_without_mem() -> str:
+    names = ("mem.exe", "mem.cmd", "mem.bat") if os.name == "nt" else ("mem",)
     return os.pathsep.join(
-        p for p in os.environ["PATH"].split(os.pathsep) if not (Path(p) / "mem").exists()
+        entry
+        for entry in os.environ["PATH"].split(os.pathsep)
+        if not any((Path(entry) / name).exists() for name in names)
     )
 
 
@@ -676,9 +674,10 @@ def test_codex_without_a_mem_command_is_told_the_plugins(commands, shared, tmp_p
         env={"PATH": path_without_mem()},
         data_files={"plugin-root": str(plugin).encode()},
     )
-    assert f"run it as '{plugin}/bin/mem', or install".encode() in out[1]
+    assert f"run it as '{plugin / 'bin' / 'mem'}', or install".encode() in out[1]
 
 
+@POSIX
 def test_codex_without_a_mem_command_is_told_the_one_beside_the_interpreter(
     commands, shared, tmp_path
 ):
@@ -701,20 +700,17 @@ def test_codex_without_a_mem_command_is_told_the_one_beside_the_interpreter(
     assert b"memory: mem is not installed as a command" in out[1]
 
 
-def test_codex_with_a_mem_command_nobody_can_name_goes_to_python_unread(commands, shared, tmp_path):
-    before = files_of(shared.home / "state" / "agent-memory")
+def test_codex_with_no_plugin_and_no_interpreter_names_the_bare_command(commands, shared, tmp_path):
     out = side(
         commands["lone"],
         shared,
         tmp_path / "run",
         ["--host", "codex"],
         stdin=payload(shared),
-        warm=False,
         env={"PATH": path_without_mem()},
     )
-    assert out[0] != 0
-    assert "mem-py" in out[2]
-    assert out[3] == before
+    assert out[0] == 0
+    assert b"memory: mem is not installed as a command; run it as mem, or install" in out[1]
 
 
 def test_a_bad_host_is_refused_natively_with_nothing_written(commands, shared, tmp_path):
@@ -760,55 +756,51 @@ def test_standard_input_left_open_costs_the_two_second_deadline(commands, shared
     assert out.startswith(b"memory: the mem command")
 
 
-def test_a_deleted_current_folder_is_handed_over_before_anything_is_read(
-    commands, shared, tmp_path
-):
-    before = files_of(shared.home / "state" / "agent-memory")
-    where = tmp_path / "run"
-    shutil.copytree(shared.home / "state" / "agent-memory", where)
+def in_a_gone_folder(command, machine, tmp_path, stdin: bytes) -> tuple[int, bytes, str, bool]:
+    """The hook run from a removed folder; the last field says whether the data folder stayed as it was."""
+    where = tmp_path / "data"
+    shutil.copytree(machine.home / "state" / "agent-memory", where)
     gone = tmp_path / "gone"
     gone.mkdir()
+    before = files_of(where)
+    script = 'cd "$1" && rmdir "$1" && shift && exec "$@"'
     done = subprocess.run(
-        [
-            "sh",
-            "-c",
-            'cd "$1" && rmdir "$1" && shift && exec "$@"',
-            "sh",
-            str(gone),
-            *commands["lone"],
-            "hook",
-            "session-index",
-        ],
-        env=environment(shared, where, {}),
-        input=payload(shared),
+        ["sh", "-c", script, "sh", str(gone), *command, "hook", "session-index"],
+        env=environment(machine, where, {}),
+        input=stdin,
         capture_output=True,
         check=False,
         timeout=60,
     )
-    assert done.returncode != 0
-    assert "mem-py" in done.stderr.decode()
-    assert files_of(where) == before
+    return done.returncode, done.stdout, done.stderr.decode(), files_of(where) == before
 
 
-def test_a_default_store_python_would_spell_differently_is_handed_over(commands, shared, tmp_path):
+@POSIX
+def test_a_deleted_current_folder_is_a_line_on_stderr_unless_the_input_names_one(
+    commands, shared, tmp_path
+):
+    lost = in_a_gone_folder(commands["lone"], shared, tmp_path / "lost", b"{}")
+    assert lost[:2] == (0, b"")
+    assert lost[2].startswith("memory: hook: session-index: ")
+    assert lost[3]
+    named = in_a_gone_folder(commands["lone"], shared, tmp_path / "named", payload(shared))
+    assert named[0] == 0
+    assert named[1].startswith(b"memory: the mem command")
+
+
+def test_a_default_store_python_spells_another_way_is_native(commands, shared, tmp_path):
     """With no store option the marked default store is the store; `<xdg>//` is a path `Path` prints another way."""
-    data = tmp_path / "xdg" / "x" / "agent-memory"
-    shutil.copytree(shared.store, data / "store")
+    shutil.copytree(shared.store, tmp_path / "xdg" / "x" / "agent-memory" / "store")
     env: dict[str, str | None] = {
         "MEM_STORE": None,
         "CLAUDE_PLUGIN_OPTION_STORE": None,
         "XDG_DATA_HOME": f"{tmp_path}/xdg//x",
     }
-    before = files_of(data / "store")
-    out = side(
-        commands["lone"], shared, tmp_path / "lone", [], stdin=payload(shared), warm=False, env=env
-    )
-    assert out[0] != 0
-    assert "mem-py" in out[2]
-    assert files_of(data / "store") == before
-    assert out[3] == files_of(shared.home / "state" / "agent-memory")
+    out = native(commands, shared, tmp_path, payload(shared), env=env)
+    assert b"Store: " in out[1]
 
 
+@POSIX
 def test_a_text_that_outlasts_the_limit_is_the_rules_as_in_python(commands, shared, tmp_path):
     """The registry is a file nobody can read (no writer on a FIFO): the engine hangs, in either implementation, and
     the hook prints the rules `TIME_LIMIT` after it started."""

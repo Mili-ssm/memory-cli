@@ -15,6 +15,7 @@ use mem_core::memories::rules::{
     write_digest,
 };
 use mem_core::memories::{Memory, Scope, load_memories};
+use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::{interrupt, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::Mode;
@@ -28,8 +29,7 @@ const WRITER_OUT: &str = "digest-write.json";
 const CHECK_OUT: &str = "digest-check.json";
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const UNWRITTEN: &str = "the digest or its state could not be written";
-const UNREADABLE: &str =
-    "the digest file or its state holds JSON this build cannot read: remove it";
+const DIGEST_NAME: &str = "rules-digest.json";
 
 /// What the caller decides. `runner` is the `--runner` flag.
 #[derive(Debug, Clone)]
@@ -120,7 +120,7 @@ pub(in crate::driver::corroborate) fn digest_auto(
         Err(error) if error.name == "KeyboardInterrupt" || interrupt::requested().is_some() => {
             Err(error)
         }
-        Err(_) => Ok(result.stop("the step failed")),
+        Err(error) => Ok(result.stop(format!("the step failed: {}", error.text()))),
     }
 }
 
@@ -129,22 +129,41 @@ fn guarded(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> S
         result.stopped = Some("a run is going".to_owned());
         return Ok(());
     };
-    let done = locked(params, folder, env, result);
+    // no paid run while the folder's status file cannot be used
+    let done = match jobs::read_status(folder) {
+        Ok(_) => locked(params, folder, env, result),
+        Err(why) => {
+            result.stopped = Some(why);
+            Ok(())
+        }
+    };
     drop(lock);
     done
 }
 
-/// `jobs.read_json` and `_digest_state`: a missing or broken file is an empty state. `None` for JSON Python reads
-/// and this build does not.
-fn read_state(path: &Path) -> Option<DigestState> {
-    let text = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    let value = match text {
-        Some(text) => parse_value_wide(&text).ok()?,
-        None => None,
-    };
-    Some(DigestState::from_value(&value.unwrap_or(PyValue::Null)))
+/// The state file's value, or why the pass may not run on it: it is there and cannot be used, so nothing may replace
+/// it.
+fn read_state(path: &Path) -> Result<DigestState, String> {
+    match state_file::read(path, parse_value_wide) {
+        StateFile::Missing => Ok(DigestState::from_value(&PyValue::Null)),
+        StateFile::Value(value) => Ok(DigestState::from_value(&value)),
+        StateFile::Unusable(why) => Err(state_file::refusal(path.display(), &why)),
+    }
+}
+
+/// The digest the pass writes over, or why it may not: `read_digest` takes a file it cannot read, or a broken one,
+/// for an empty digest.
+fn stored_digest(data: &Path) -> Result<Digest, String> {
+    let path = data.join(DIGEST_NAME);
+    if let StateFile::Unusable(why) = state_file::read(&path, parse_value_wide) {
+        return Err(state_file::refusal(path.display(), &why));
+    }
+    read_digest(Some(data)).map_err(|_| {
+        format!(
+            "{} holds JSON this build cannot read: remove it",
+            path.display()
+        )
+    })
 }
 
 fn write_state(folder: &Path, state: &DigestState) -> Step<()> {
@@ -164,12 +183,23 @@ fn lessons(env: &Env) -> Vec<Memory> {
 
 fn locked(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> Step<()> {
     let lessons = lessons(env);
-    let data = config::state_dir(env);
-    let stored = read_digest(data.as_deref()).ok();
-    let state = read_state(&folder.join(STATE_NAME));
-    let (Some(data), Some(stored), Some(state)) = (data, stored, state) else {
-        result.stopped = Some(UNREADABLE.to_owned());
+    let Some(data) = config::state_dir(env) else {
+        result.stopped = Some("no state folder".to_owned());
         return Ok(());
+    };
+    let stored = match stored_digest(&data) {
+        Ok(stored) => stored,
+        Err(why) => {
+            result.stopped = Some(why);
+            return Ok(());
+        }
+    };
+    let state = match read_state(&folder.join(STATE_NAME)) {
+        Ok(state) => state,
+        Err(why) => {
+            result.stopped = Some(why);
+            return Ok(());
+        }
     };
     let topics = topics_of(&lessons, &config::today(env));
     let works = work(&topics, &stored, &state).map_err(unhashable)?;

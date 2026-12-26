@@ -13,7 +13,7 @@ use mem_core::config::{Env, expand_user, local_time};
 use mem_core::platform::{files, interrupt};
 use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value_state};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -256,6 +256,9 @@ impl Job<'_> {
         if excluded {
             return self.skip("transcript excluded");
         }
+        if jobs::read_status(&self.cdir).is_err() {
+            return self.skip("status.json cannot be read: delete it from the capture folder");
+        }
         self.capture(&project)
     }
 
@@ -320,7 +323,14 @@ impl Job<'_> {
     /// Read the session from its saved offset, in up to `MAX_WINDOWS` windows. `line.failed` holds the raw reason.
     fn read_windows(&mut self, project: &Path, run: &Path) -> Result<(), Halt> {
         let budget = rules::session_budget(self.host.env.get(BUDGET_OPTION));
-        self.saved = state::read_session(&self.host.data, &self.session);
+        self.saved = match state::read_session(&self.host.data, &self.session) {
+            Ok(saved) => saved,
+            // offset 0 would send the whole session to the model again
+            Err(why) => {
+                self.line.failed = Some(why);
+                return Ok(());
+            }
+        };
         if count_lines(self.request.transcript)? < self.saved.offset {
             self.saved = Session::default();
         }
@@ -435,12 +445,10 @@ impl Job<'_> {
     fn report_crash(&mut self, error: &PyError) {
         let reason = error.name.to_string();
         self.line.failed = Some(reason.clone());
-        let log = fs::read(self.cdir.join(jobs::STATUS_NAME))
+        let log = jobs::read_status(&self.cdir)
             .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| parse_value_state(&text).ok().flatten())
-            .and_then(|status| status.get("log").cloned())
-            .unwrap_or_else(|| PyValue::Str(String::new()));
+            .and_then(|status| status.into_iter().find(|(key, _)| key == "log"))
+            .map_or_else(|| PyValue::Str(String::new()), |(_, log)| log);
         let done = jobs::now();
         let failure = vec![
             ("at".to_owned(), PyValue::Float(done)),
@@ -472,5 +480,62 @@ pub(super) fn count_lines(path: &Path) -> Step<u64> {
             return Ok(lines);
         }
         lines += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Host, Project, Request, run};
+    use mem_core::capture::state::{capture_dir, session_path};
+    use mem_core::config::Env;
+    use std::collections::HashMap;
+    use std::fs;
+    use std::path::Path;
+
+    /// One run over a transcript of one session, with `unusable` of the data folder broken. No session may start,
+    /// and the file stays as it is.
+    fn refused(
+        unusable: impl Fn(&Path) -> std::path::PathBuf,
+    ) -> mem_core::capture::background::LogLine {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let path = unusable(&data);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{").unwrap();
+        let transcript = temp.path().join("s.jsonl");
+        fs::write(&transcript, "{}\n").unwrap();
+        let env = Env::from_pairs([("HOME", "/nowhere")]);
+        let host = Host {
+            env: &env,
+            vars: HashMap::new(),
+            data,
+            claude: Some("no-claude".to_owned()),
+        };
+        let request = Request {
+            trigger: "stop",
+            transcript: &transcript,
+            project: Project::Ready(temp.path().to_owned()),
+            lock_wait: 0.0,
+        };
+        let Ok(line) = run(&host, &request) else {
+            panic!("no signal was sent");
+        };
+        assert_eq!((line.windows, line.modeled), (0, false));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+        line
+    }
+
+    #[test]
+    fn an_unusable_session_file_starts_no_session() {
+        let line = refused(|data| session_path(data, "s"));
+        let why = line.failed.expect("a failure");
+        assert!(why.contains(".json cannot be read"), "{why}");
+    }
+
+    #[test]
+    fn an_unusable_status_file_starts_no_session() {
+        let line = refused(|data| capture_dir(data).join("status.json"));
+        let why = line.skipped.expect("a skip");
+        assert!(why.contains("status.json cannot be read"), "{why}");
     }
 }

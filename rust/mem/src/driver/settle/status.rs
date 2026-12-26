@@ -73,9 +73,17 @@ fn lines(data: &[(String, PyValue)], now: f64) -> Option<Vec<String>> {
     Some(out)
 }
 
+fn unreadable(why: &str) -> i32 {
+    text_mode::write_stderr(&format!("mem-settle: {why}\n"));
+    1
+}
+
 /// `cmd_status`.
 pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
-    let data = jobs::read_status(&state_of(store, env)?).ok()?;
+    let data = match jobs::read_status(&state_of(store, env)?) {
+        Ok(data) => data,
+        Err(why) => return Some(unreadable(&why)),
+    };
     let out = lines(&data, jobs::now())?;
     for line in out {
         text_mode::write_stdout(&format!("{line}\n"));
@@ -87,8 +95,10 @@ pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
 pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
     let dir = state_of(store, env)?;
     // An unwritable folder is a traceback in Python (`OSError` escapes `cmd_ack`): left to it, before any write.
-    if !jobs::read_status(&dir).ok()?.is_empty() && !files::can_write(&dir) {
-        return None;
+    match jobs::read_status(&dir) {
+        Ok(data) if !data.is_empty() && !files::can_write(&dir) => return None,
+        Ok(_) => {}
+        Err(why) => return Some(unreadable(&why)),
     }
     if let Err(error) = jobs::ack_state(&dir, jobs::now()) {
         // Only a failure the check above cannot see (a full disk, a race): Python's traceback is not reproduced.
@@ -101,7 +111,8 @@ pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::lines;
+    use super::{ack, lines, show, state_of};
+    use mem_core::config::Env;
     use mem_core::py::json::value::{PyValue, parse_value_wide as parse};
 
     fn read(text: &str) -> Vec<(String, PyValue)> {
@@ -151,5 +162,19 @@ mod tests {
     fn a_list_or_a_text_where_a_number_is_read_is_left_to_python() {
         assert!(lines(&read(r#"{"state": ["x"]}"#), 0.0).is_none());
         assert!(lines(&read(r#"{"started": "soon"}"#), 0.0).is_none());
+    }
+
+    #[test]
+    fn status_and_ack_say_that_the_status_file_cannot_be_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let env = Env::from_pairs([("MEM_DATA", data.to_str().unwrap())]);
+        let dir = state_of(temp.path(), &env).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("status.json"), "{").unwrap();
+        assert_eq!(show(temp.path(), &env), Some(1));
+        assert_eq!(ack(temp.path(), &env), Some(1));
+        let kept = std::fs::read_to_string(dir.join("status.json")).unwrap();
+        assert_eq!(kept, "{");
     }
 }

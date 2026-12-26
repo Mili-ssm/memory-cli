@@ -406,7 +406,9 @@ def test_a_requirements_file_that_cannot_be_examined_is_handed_over(commands, tm
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")
-def test_an_argument_or_environment_that_is_not_text_is_handed_over(commands, tmp_path):
+def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_ignored(
+    commands, tmp_path
+):
     root = hub(tmp_path, all_three)
     for extra_args, extra_env in (
         (["--today", os.fsdecode(b"2021-06-01\xff")], {}),
@@ -426,8 +428,11 @@ def test_an_argument_or_environment_that_is_not_text_is_handed_over(commands, tm
             )
             outcomes.append((done.returncode, done.stdout, done.stderr))
         assert outcomes[0] == outcomes[1]
-        assert outcomes[2][0] != 0
-        assert b"mem-py" in outcomes[2][2]
+        if extra_env:  # a variable no command needs is ignored
+            assert outcomes[2][:2] == outcomes[0][:2]
+        else:
+            assert outcomes[2][0] != 0
+            assert b"mem-py" in outcomes[2][2]
 
 
 def test_a_missing_store_is_handed_over(commands, tmp_path):

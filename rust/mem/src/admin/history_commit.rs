@@ -1,12 +1,12 @@
 //! Mirrors `memory_cli/commands/admin.py` (`cmd_history`, `_history_commit`, `common._commit_points`).
 //!
 //! `mem [--root ROOT] history init [STORE]` is in [`init`].
-//! `mem [--root ROOT] history commit [-m TEXT] [--hook [--detached] [--point start|end]]`, native for a store that
+//! `mem [--root ROOT] history commit [-m TEXT] [--hook] [--detached] [--point start|end]`, native for a store that
 //! is a git repository whose commit this port can finish as Python does (`hook.rs`: the session hook's form).
 //! A store that is not a folder or not a repository is refused in Python's words (the hook form is silent, exit 0);
 //! a store without `mem-store.yaml`, one whose `.git` is a file and a commit lock that is a link are committed as
 //! Python does (the lock fails in its words). Everything else goes to `mem-py` unchanged, before any side effect:
-//! `-n`, `=` forms and abbreviations, `--point` or `--detached` without `--hook`, a stopped-merge marker with no state
+//! another shape of the words, a stopped-merge marker with no state
 //! folder to take the write lock in, a store `mem check` cannot judge, a name in the tree that is not text, no git on
 //! `PATH`.
 //!
@@ -61,11 +61,30 @@ enum Call<'a> {
 /// The commits `mem history` lists without `-n`.
 const LISTED: i64 = 10;
 
-/// `-n N` of the listing: `int()` of a sign and ASCII digits that fit 64 bits (any other form is Python's).
+/// `-n N` of the listing: what `int()` reads, a number beyond 64 bits as the largest or smallest.
 fn listing_count(word: &str) -> Option<i64> {
-    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
-    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| word.parse().ok())?
+    let number = py::int::int(word)?;
+    i64::try_from(number.clamp(i64::MIN.into(), i64::MAX.into())).ok()
+}
+
+/// The `-n` options in front of the words (`-n 5`, `-n5`, `-n=5`; the last one wins) and the words after them;
+/// `None` for a count `int()` refuses.
+fn count_and_words(mut rest: &[OsString]) -> Option<(Option<i64>, &[OsString])> {
+    let mut count = None;
+    while let Some((flag, tail)) = rest.split_first() {
+        let Some(glued) = flag.to_str().and_then(|word| word.strip_prefix("-n")) else {
+            break;
+        };
+        let (number, tail) = if glued.is_empty() {
+            let (number, tail) = tail.split_first()?;
+            (number.to_str()?, tail)
+        } else {
+            (glued.strip_prefix('=').unwrap_or(glued), tail)
+        };
+        count = Some(listing_count(number)?);
+        rest = tail;
+    }
+    Some((count, rest))
 }
 
 /// `-m` of the commit: the next word, which must not look like an option, or the text glued to it (`-mTEXT`,
@@ -80,13 +99,10 @@ fn message<'a>(word: &'a str, rest: &mut std::slice::Iter<'a, OsString>) -> Opti
     }
 }
 
-/// `None` for any other shape: a listing flag after `commit`, a repeated or abbreviated option, `--long=value`
-/// forms, a point that is not `start` or `end`, a text that looks like an option, stray words.
+/// `None` for any other shape: a listing flag after `commit`, an abbreviated option or `--long=value` form (`main`
+/// writes those in full first), a point that is not `start` or `end`, a text that looks like an option, stray words.
 fn parse(rest: &[OsString]) -> Option<Call<'_>> {
-    let (count, words) = match rest {
-        [flag, number, tail @ ..] if flag == "-n" => (Some(listing_count(number.to_str()?)?), tail),
-        _ => (None, rest),
-    };
+    let (count, words) = count_and_words(rest)?;
     match words.split_first() {
         Some((init, folder)) if init == "init" && count.is_none() => parse_init(folder),
         None => Some(Call::Log(count.unwrap_or(LISTED))),
@@ -95,14 +111,15 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     }
 }
 
-/// The words after `init`: none, or one folder that is a plain word (not empty, not an option, no `~` to expand).
+/// The words after `init`: none, or one folder that is not an option.
 fn parse_init(words: &[OsString]) -> Option<Call<'_>> {
     match words {
         [] => Some(Call::Init(None)),
         [folder] => {
             let folder = folder.to_str()?;
-            (!folder.is_empty() && !folder.starts_with(['-', '~']))
-                .then_some(Call::Init(Some(folder)))
+            // an empty word is no folder for Python: the store is resolved
+            (!folder.starts_with('-'))
+                .then_some(Call::Init(Some(folder).filter(|folder| !folder.is_empty())))
         }
         _ => None,
     }
@@ -115,12 +132,12 @@ fn parse_commit(options: &[OsString]) -> Option<Asked<'_>> {
     while let Some(word) = words.next() {
         let word = word.to_str()?;
         match word {
-            _ if word.starts_with("-m") && text.is_none() => {
+            _ if word.starts_with("-m") => {
                 text = Some(message(word, &mut words)?);
             }
-            "--hook" if !hook => hook = true,
-            "--detached" if !detached => detached = true,
-            "--point" if point.is_none() => {
+            "--hook" => hook = true,
+            "--detached" => detached = true,
+            "--point" => {
                 point = Some(match words.next()?.to_str()? {
                     "start" => "start",
                     "end" => "end",

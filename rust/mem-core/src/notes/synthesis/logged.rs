@@ -3,9 +3,8 @@
 //! `rename`, `remove` and `detach`.
 
 use crate::files;
-use crate::platform::store_write::{Written, read_before};
+use crate::platform::store_write::Written;
 use crate::platform::{files as platform_files, safe_io};
-use std::io;
 use std::path::{Path, PathBuf};
 
 /// One file of a command: its path and its bytes as they were read and as they will be written.
@@ -49,21 +48,15 @@ fn changed_file(changes: &[Change]) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-/// `_write_logged_changes`: log the undo with `write_log` (which appends to `log`), check every file is as it was
+/// `_write_logged_changes`: log the undo (`entry`, appended to `log`), check every file is as it was
 /// read, then swap each file from its old bytes to its new ones. A file that is not as it was read, or any failure,
-/// puts every swapped file and `log` back as they were. The refusal is Python's message, or names what could not be
+/// puts every swapped file back and takes `entry` out of `log`. The refusal is Python's message, or names what could not be
 /// put back.
-pub(super) fn write_logged(
-    changes: &[Change],
-    log: &Path,
-    write_log: &dyn Fn() -> io::Result<()>,
-) -> Result<(), String> {
-    // a log that exists but cannot be read stops the call before any write, as Python's `OSError` does (a rollback
-    // must never delete a log it could not keep)
-    let kept = read_before(log).map_err(|error| files::io_error(log, &error).message)?;
+pub(super) fn write_logged(changes: &[Change], log: &Path, entry: &str) -> Result<(), String> {
     let mut written = Written::default();
-    written.file(log, kept);
-    write_log().map_err(|error| written.report(&files::io_error(log, &error).message, ""))?;
+    written
+        .append(log, entry)
+        .map_err(|error| written.report(&files::io_error(log, &error).message, ""))?;
     match changed_file(changes) {
         Err(why) => return Err(written.report(&why, "")),
         Ok(Some(name)) => {

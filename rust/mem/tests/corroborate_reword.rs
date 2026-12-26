@@ -142,7 +142,7 @@ fn a_held_lock_or_a_state_that_cannot_be_read_stops_the_run_before_any_session()
         report
             .stopped
             .expect("why")
-            .starts_with("the state cannot be read")
+            .contains("reword-attempts.json cannot be read")
     );
     assert_eq!((asked.len(), w.record_text()), (0, before));
     assert_eq!(

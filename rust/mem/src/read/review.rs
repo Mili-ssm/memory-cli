@@ -22,9 +22,6 @@ fn command() -> Command {
 
 /// The day `mem review WORDS...` reads as today; `None` when Python must answer the call first.
 fn plan(rest: &[OsString], env: &Env) -> Option<String> {
-    if !cli::environment_is_text() {
-        return None;
-    }
     match cli::parse(command(), &cli::plain_words(rest)?) {
         // argparse words its own help and its own refusal of a date
         Parsed::Help(_) | Parsed::Defer => None,
@@ -40,6 +37,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["review"]).or_not_mine()?;
     let env = Env::from_process();
     let today = plan(rest, &env).or_unparsed(&["review"], rest)?;
+    if let Some(code) = cli::refuse_unreadable(&env, &[]) {
+        return Ok(code);
+    }
     let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,

@@ -47,6 +47,9 @@ fn only_commit_with_an_optional_message_is_native() {
         (&["commit", "--point", "end"], ""),
         (&["commit", "--detached"], ""),
         (&["commit", "-m", "x", "--point", "end"], "x"),
+        (&["commit", "-m", "a", "-mb"], "b"),
+        (&["-n", "3", "-n", "4", "commit"], ""),
+        (&["-n3", "commit"], ""),
     ] {
         assert_eq!(parse(&argv(words)), Some(manual(text)), "{words:?}");
     }
@@ -55,12 +58,9 @@ fn only_commit_with_an_optional_message_is_native() {
         argv(&["commit", "-m"]),
         argv(&["commit", "-m", "-x"]),
         argv(&["commit", "-m="]),
-        argv(&["commit", "-m", "a", "-mb"]),
         argv(&["commit", "--message", "x"]),
         argv(&["commit", "--point", "middle"]),
         argv(&["commit", "-n", "3"]),
-        argv(&["-n", "3", "-n", "4", "commit"]),
-        argv(&["-n3", "commit"]),
         argv(&["commit", "extra"]),
     ] {
         assert_eq!(parse(&other), None, "{other:?}");
@@ -75,15 +75,15 @@ fn the_listing_reads_its_count_as_int_does() {
         (&["-n", "+3"], 3),
         (&["-n", "-1"], -1),
         (&["-n", "007"], 7),
+        (&["-n=5"], 5),
+        (&["-n", " 1_0 "], 10),
+        (&["-n", "99999999999999999999"], i64::MAX),
     ] {
         assert_eq!(parse(&argv(words)), Some(Call::Log(count)), "{words:?}");
     }
     for other in [
         &["-n"][..],
         &["-n", "x"],
-        &["-n", "1_0"],
-        &["-n", " 1"],
-        &["-n", "99999999999999999999"],
         &["-n", "2", "extra"],
         &["-n", "2", "init"],
     ] {
@@ -111,13 +111,17 @@ fn the_session_hook_form_is_native_in_its_exact_spelling() {
         parse(&argv(&["commit", "--point", "start", "-m", "x", "--hook"])),
         Some(session("x", "start", false))
     );
+    assert_eq!(
+        parse(&argv(&[
+            "commit", "--hook", "--hook", "--point", "end", "--point", "start"
+        ])),
+        Some(session("", "start", false))
+    );
     for other in [
         argv(&["commit", "--hook", "--point", "middle"]),
         argv(&["commit", "--hook", "--point"]),
         argv(&["commit", "--hook", "--point=start"]),
-        argv(&["commit", "--hook", "--hook"]),
         argv(&["commit", "--hook", "--detach"]),
-        argv(&["commit", "--hook", "--point", "end", "--point", "end"]),
     ] {
         assert_eq!(parse(&other), None, "{other:?}");
     }
@@ -217,19 +221,18 @@ fn a_push_is_said_after_the_failure_and_before_the_held_files() {
 }
 
 #[test]
-fn init_takes_no_folder_or_one_plain_word() {
+fn init_takes_no_folder_or_one_word_that_is_no_option() {
     assert_eq!(parse(&argv(&["init"])), Some(Call::Init(None)));
     assert_eq!(
         parse(&argv(&["init", "../store"])),
         Some(Call::Init(Some("../store")))
     );
-    for other in [
-        &["init", ""][..],
-        &["init", "-x"],
-        &["init", "~/store"],
-        &["init", "a", "b"],
-        &["ini"],
-    ] {
+    assert_eq!(parse(&argv(&["init", ""])), Some(Call::Init(None)));
+    assert_eq!(
+        parse(&argv(&["init", "~/store"])),
+        Some(Call::Init(Some("~/store")))
+    );
+    for other in [&["init", "-x"][..], &["init", "a", "b"], &["ini"]] {
         assert_eq!(parse(&argv(other)), None, "{other:?}");
     }
 }

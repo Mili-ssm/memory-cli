@@ -315,6 +315,11 @@ def test_job_failure_lines_agree(mem_binary, machine, monkeypatch, job, case):
     if default == PYTHON:
         left_to_python(mem_binary, monkeypatch, machine)
         return
+    if job == "capture" and case[0] in {"not-json", "bom", "not-utf8"}:
+        # the binary says that the file stops the capture, where Python shows nothing
+        found, expected = both(mem_binary, monkeypatch, machine)
+        assert "Automatic capture is stopped:" in found["notice"] and expected["notice"] is None
+        return
     found = agree(mem_binary, monkeypatch, machine)
     assert (found["notice"] is not None) == (default == LINE), found
 

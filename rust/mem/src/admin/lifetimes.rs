@@ -37,8 +37,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     match plan(rest).or_unparsed(&["lifetimes"], rest)? {
         cli::Bare::Help => Ok(cli::help(command())),
         cli::Bare::Print => {
-            if !cli::environment_is_text() {
-                return cli::unported("an environment that is not text");
+            if let Some(code) = cli::refuse_unreadable(&env, &[]) {
+                return Ok(code);
             }
             let store = cli::resolve_store(root_arg, &env)?;
             let cwd = cli::current_dir()?;
