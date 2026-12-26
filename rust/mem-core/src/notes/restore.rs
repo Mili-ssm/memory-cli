@@ -11,8 +11,8 @@
 //! around the decision and the writes.
 
 use super::Stop;
-use super::index::{apply_index, check_index_after};
 use super::discover::unlisted_folder;
+use super::index::{apply_index, check_index_after};
 use super::rename::rename_message;
 use super::resolve::{Resolved, handle as note_handle, resolve_note};
 use super::stats::is_index_readme;

@@ -294,10 +294,6 @@ REFUSED_NATIVELY = {
         candidate("s:broken#x"),
         store_file("syntheses/broken.md", "no frontmatter\n"),
     ),
-    "another-synthesis-without-a-summary": (
-        candidate(),
-        store_file("syntheses/broken.md", QUEUES.replace("## Summary", "## Intro")),
-    ),
     "an-unknown-topic-with-spaces": (candidate(topic="Loose Topic"), None),
     "a-proposal-that-is-a-folder": (["synthesis", "split", "--preview", "home"], None),
     "a-proposal-that-is-not-utf8": (
@@ -327,6 +323,21 @@ def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machin
     args, setup = REFUSED_NATIVELY[case]
     code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
     assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
+
+
+def test_a_broken_synthesis_of_another_topic_is_named_and_left_out(lone, machine, tmp_path):
+    setup = store_file("syntheses/broken.md", QUEUES.replace("## Summary", "## Intro"))
+    code, out, err = run_one(lone, machine, tmp_path, candidate(), setup=setup)
+    assert code == 0 and '"proposal"' in out, (code, out, err)
+    assert "syntheses/broken.md" in err and "left out" in err, err
+
+
+def test_a_broken_synthesis_of_the_destination_topic_refuses_the_split(lone, machine, tmp_path):
+    broken = SHARDS.replace("[shard]", "[queue]").replace("## Summary", "## Intro")
+    code, out, err = run_one(
+        lone, machine, tmp_path, candidate(), setup=store_file("syntheses/broken.md", broken)
+    )
+    assert (code, out) == (2, "") and "syntheses/broken.md" in err, (code, out, err)
 
 
 def test_an_abbreviated_status_answers_as_the_whole_option_does(lone, machine, tmp_path):

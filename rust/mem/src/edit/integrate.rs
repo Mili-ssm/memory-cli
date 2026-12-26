@@ -108,10 +108,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if matches!(words.form(), Some(Form::Rows(_))) {
-        if let Err(done) = cli::listed_note_folders(&root) {
-            return done;
-        }
+    if matches!(words.form(), Some(Form::Rows(_)))
+        && let Err(done) = cli::listed_note_folders(&root)
+    {
+        return done;
     }
     let outcome = match words.form() {
         None => return Ok(cli::refuse("give a rows file or --candidates, not both")),

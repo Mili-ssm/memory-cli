@@ -74,7 +74,7 @@ pub use self::structure::{Action as SectionAction, SectionRequest, restructure_s
 pub(in crate::notes) use self::units::{fingerprint, is_current, note_fingerprint, unit_texts};
 pub(crate) use self::units::{short_digest, without_references};
 pub(in crate::notes) use self::verdict::{
-    Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
+    Entry, Loaded, Part as Section, entries, is_summary, load, load_one, topics_of_broken,
 };
 
 use self::covered::covered_by;

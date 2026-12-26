@@ -39,6 +39,8 @@ pub(super) struct Plan {
     pub moves: Vec<String>,
     pub conflicts: Vec<String>,
     pub changes: Vec<Change>,
+    /// `Context::left_out`.
+    pub left_out: String,
 }
 
 /// A dict assignment: the change replaces the one of the same file, keeping its place, else goes last.
@@ -189,7 +191,7 @@ pub(super) fn prepare(
     today: &str,
     env: &Env,
 ) -> Result<Plan, Outcome> {
-    let ctx = context(root, &proposal.part)?;
+    let ctx = context(root, &proposal.part, &proposal.topic)?;
     let resolved = resolve(
         root,
         &ctx.library,
@@ -266,5 +268,6 @@ pub(super) fn prepare(
         moves: moves.clone(),
         conflicts: resolved.conflicts.iter().map(|c| (*c).to_owned()).collect(),
         changes,
+        left_out: ctx.left_out,
     })
 }

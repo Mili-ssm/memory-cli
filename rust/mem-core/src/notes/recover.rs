@@ -2,10 +2,9 @@
 //! `split_transaction.recover_split`): under the journal lock of `.integrate-recovery` or `.split-recovery`, a
 //! pending journal is rolled back and cleared (`recovered`), else `nothing to recover`.
 //!
-//! Both folders hold version 2 journals. Python's refusals are printed as `mem: MESSAGE`, exit 2. The deferrals,
-//! all decided before any restore write: a store that is not a store, a root this port cannot read as UTF-8, a
-//! link or another failure on the journal path or its lock, and a journal text Python alone words (not UTF-8 or not
-//! JSON, an `original` that is not strict base64).
+//! Both folders hold version 2 journals. A refusal is printed as `mem: MESSAGE`, exit 2, and decided before any
+//! restore write: a store that is not one, a link or another failure on the journal path or its lock, and a journal
+//! that cannot be read (not UTF-8 or not JSON, an `original` that is not strict base64).
 
 use crate::files;
 use crate::memories::{Outcome, done, writable_store};
@@ -18,8 +17,6 @@ pub const INTEGRATE_FOLDER: &str = ".integrate-recovery";
 /// The journal folder of `mem synthesis split`.
 pub use crate::platform::store_write::SPLIT_FOLDER;
 
-const BUSY: &str = "another file operation or recovery is running";
-
 fn refused(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)
 }
@@ -30,21 +27,24 @@ fn said(line: &str) -> Outcome {
 
 /// The work under the lock; `Err` is a failure of Python's to word with `mem: `, or a hand-over.
 fn under_lock(journal: &FileJournal) -> Result<&'static str, Outcome> {
-    let pending = journal
-        .pending()
-        .map_err(|_| Outcome::unported("a journal path Python refuses"))?;
+    let pending = journal.pending().map_err(|error| refused(&error.message))?;
     if !pending {
         return Ok("nothing to recover");
     }
     match journal.rollback() {
         Ok(()) => {}
         Err(JournalError::Py(error)) => return Err(refused(&error.message)),
-        Err(JournalError::OnlyPython) => {
-            return Err(Outcome::unported("a journal text Python alone words"));
-        }
+        Err(JournalError::OnlyPython) => return Err(unreadable(journal)),
     }
     journal.clear().map_err(|error| refused(&error.message))?;
     Ok("recovered")
+}
+
+fn unreadable(journal: &FileJournal) -> Outcome {
+    refused(&format!(
+        "{} is not a readable recovery journal; restore it or move it away",
+        journal.journal_path().display()
+    ))
 }
 
 /// The answer of `--recover` for the journal `folder` of the store at `store`.
@@ -54,23 +54,23 @@ pub fn recover(store: Option<&Path>, folder: &str) -> Outcome {
         Ok(root) => files::resolve(root),
         Err(outcome) => return outcome,
     };
-    let Ok(journal) = FileJournal::new(&root, folder, SPLIT_VERSION) else {
-        return Outcome::unported("a journal Python refuses");
+    let journal = match FileJournal::new(&root, folder, SPLIT_VERSION) {
+        Ok(journal) => journal,
+        Err(error) => return refused(&error.message),
     };
-    // read-only: a link on the journal's path is Python's to word, before any folder or lock file is made
-    if journal.pending().is_err() {
-        return Outcome::unported("a journal path Python refuses");
+    // read-only: a link on the journal's path is refused before any folder or lock file is made
+    if let Err(error) = journal.pending() {
+        return refused(&error.message);
     }
-    // read-only too: a journal text Python alone words is handed over before the lock file is made
+    // read-only too: a journal that is no readable text is refused before the lock file is made
     if journal.pending().is_ok_and(|pending| pending) && journal.is_only_python() {
-        return Outcome::unported("a journal text Python alone words");
+        return unreadable(&journal);
     }
     let answer: Result<Result<&str, Outcome>, PyError> = journal.locked(|| under_lock(&journal));
     match answer {
         Ok(Ok(line)) => said(line),
         Ok(Err(outcome)) => outcome,
-        Err(error) if error.message == BUSY => refused(BUSY),
-        Err(_) => Outcome::unported("a lock Python words itself"),
+        Err(error) => refused(&error.message),
     }
 }
 
@@ -144,15 +144,16 @@ mod tests {
     }
 
     #[test]
-    fn a_journal_that_is_not_json_and_a_missing_store_are_handed_over() {
+    fn a_journal_that_is_not_json_and_a_missing_store_are_refused_without_a_write() {
         let (_dir, root) = store();
         std::fs::create_dir(root.join(SPLIT_FOLDER)).expect("folder");
         std::fs::write(root.join(SPLIT_FOLDER).join("journal.json"), "not json").expect("journal");
-        assert!(matches!(
-            recover(Some(&root), SPLIT_FOLDER),
-            Outcome::Defer(_)
-        ));
+        let (stdout, stderr, code) = text(recover(Some(&root), SPLIT_FOLDER));
+        assert_eq!((stdout.as_str(), code), ("", 2));
+        assert!(stderr.contains("journal.json is not a readable recovery journal"));
         assert!(!root.join(SPLIT_FOLDER).join("run.lock").exists());
-        assert!(matches!(recover(None, SPLIT_FOLDER), Outcome::Defer(_)));
+        let (stdout, stderr, code) = text(recover(None, SPLIT_FOLDER));
+        assert_eq!((stdout.as_str(), code), ("", 2));
+        assert!(stderr.contains("no writable store"), "{stderr}");
     }
 }
