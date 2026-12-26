@@ -257,8 +257,19 @@ def mask_paths(text: str, state: str, root: str) -> str:
     return text
 
 
+# the binary looks for `claude` in more places than each Python driver says: Python's lists read as the binary's
+CLAUDE_PLACES = "--claude, MEM_CLAUDE, CLAUDE_CODE_EXECPATH or PATH"
+PYTHON_CLAUDE_PLACES = (
+    "--claude, CLAUDE_CODE_EXECPATH or PATH",
+    "use --claude, or CLAUDE_CODE_EXECPATH",
+)
+
+
 def mask_string(world: World, text: str) -> str:
-    """One value: the paths, the run folder's stamp and the random name of a temporary file."""
+    """One value: the paths, the run folder's stamp, the random name of a temporary file and the list of places a
+    missing `claude` was looked for."""
+    for listed in PYTHON_CLAUDE_PLACES:
+        text = text.replace(listed, CLAUDE_PLACES)
     text = mask_paths(text, str(world.state), str(world.root))
     return TEMP.sub(".<rand>.tmp", STAMP.sub("<RUN>", text))
 
