@@ -369,6 +369,7 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{Done, Limits, Mem, NotRun, ended};
+    use crate::driver::Stop;
     use mem_core::platform::capture;
     use std::cell::Cell;
     use std::collections::HashMap;
@@ -489,7 +490,6 @@ mod tests {
 #[cfg(test)]
 mod limit_tests {
     use super::{Mem, NotRun};
-    use crate::driver::Stop;
     use std::collections::HashMap;
     use std::path::Path;
     use std::process::Command;
