@@ -1,4 +1,4 @@
-//! The pure core of the lessons digest against what Python 3.12 gave for seeded random lessons, stored digests,
+//! The pure core of the lessons digest against what Python 3.12 gave for hand-picked lessons, stored digests,
 //! state files and model answers (`tests/golden/digest/cases.json`, made by `generate.py` beside it).
 
 use mem_core::memories::rules::{
