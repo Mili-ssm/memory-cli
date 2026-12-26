@@ -2,7 +2,8 @@
 //! that no hook captured, and one `auto` run for each.
 
 use super::Host;
-use super::auto::{self, Request, Stopped, count_lines, log_unusable, usable_path};
+use super::auto::{self, Request, count_lines, log_unusable, usable_path};
+use crate::driver::Stop;
 use crate::driver::jobs::{self, RunLock};
 use crate::driver::{Step, os};
 use mem_core::capture::background::{self as rules, LogLine};
@@ -19,8 +20,6 @@ use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-const EXCLUSIONS: &str = "ExclusionRegistryError";
-
 /// An idle transcript that may hold text no hook captured.
 struct Found {
     modified: f64,
@@ -33,18 +32,6 @@ struct Setup {
     codex: bool,
     project: Option<PathBuf>,
     found: Vec<Found>,
-}
-
-/// Why a sweep ends early.
-enum Halt {
-    Stopped(i32),
-    Failed(PyError),
-}
-
-impl From<PyError> for Halt {
-    fn from(error: PyError) -> Self {
-        Self::Failed(error)
-    }
 }
 
 /// `sweep` from a session start: always quiet. Only a registry that cannot be read is recorded.
@@ -62,10 +49,10 @@ pub(super) fn hook(host: &Host, input: &[u8]) -> i32 {
     };
     interrupt::install();
     match sweep(host, &transcript, &hook) {
-        Err(Halt::Stopped(signal)) => return interrupt::exit_code(signal),
-        Err(Halt::Failed(error)) if error.name == EXCLUSIONS => record_failure(host, &error),
+        Err(Stop::Interrupted(signal)) => return interrupt::exit_code(signal),
+        Err(Stop::Refused(why)) => record_failure(host, &why),
         // quiet for the session that starts, not for the log
-        Err(Halt::Failed(error)) => {
+        Err(error) => {
             let why = rules::without_paths(&error.text());
             log_unusable(&host.data, "sweep", &format!("the sweep failed: {why}"));
         }
@@ -74,11 +61,11 @@ pub(super) fn hook(host: &Host, input: &[u8]) -> i32 {
     0
 }
 
-fn record_failure(host: &Host, error: &PyError) {
+fn record_failure(host: &Host, why: &str) {
     let now = PyValue::Float(jobs::now());
     let failure = vec![
         ("at".to_owned(), now.clone()),
-        ("reason".to_owned(), PyValue::Str(error.message.clone())),
+        ("reason".to_owned(), PyValue::Str(why.to_owned())),
     ];
     let _ = jobs::save_status(
         &state::capture_dir(&host.data),
@@ -93,10 +80,7 @@ fn record_failure(host: &Host, error: &PyError) {
 
 fn excluded(host: &Host, path: &Path) -> Step<bool> {
     state::is_excluded(&host.data, path).map_err(|ExclusionRegistryError| {
-        PyError::new(
-            EXCLUSIONS,
-            "capture exclusion registry is unreadable or invalid",
-        )
+        Stop::Refused("capture exclusion registry is unreadable or invalid".to_owned())
     })
 }
 
@@ -106,7 +90,7 @@ fn parent_of(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn sweep(host: &Host, transcript: &Path, hook: &PyValue) -> Result<(), Halt> {
+fn sweep(host: &Host, transcript: &Path, hook: &PyValue) -> Step<()> {
     let now = jobs::now();
     let Some(setup) = start(host, transcript, hook, now)? else {
         return Ok(());
@@ -352,7 +336,7 @@ fn note_run(host: &Host, now: f64, file: &Found, run: &LogLine) -> Step<bool> {
     Ok(run.modeled)
 }
 
-fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
+fn examine(host: &Host, now: f64, setup: &Setup) -> Step<()> {
     let (mut examined, mut used) = (0, 0);
     for file in &setup.found {
         let today = match state::sweeps_today(&host.data, now) {
@@ -367,7 +351,7 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
             break;
         }
         if let Some(signal) = interrupt::requested() {
-            return Err(Halt::Stopped(signal));
+            return Err(Stop::Interrupted(signal));
         }
         let next = {
             let Some(_lock) = lock(host)? else {
@@ -403,7 +387,7 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Result<(), Halt> {
                 project,
                 lock_wait: rules::SWEEP_LOCK_WAIT_SECONDS,
             };
-            let run = auto::run(host, &request).map_err(|Stopped(signal)| Halt::Stopped(signal))?;
+            let run = auto::run(host, &request).map_err(Stop::Interrupted)?;
             used += u64::from(note_run(host, now, file, &run)?);
         }
     }

@@ -5,10 +5,11 @@
 //! it stops the group, marks nothing, and the next run tries again. After an interrupt no `mem` call starts, and
 //! what the last one changed is still journalled.
 
-use super::ask::interrupted;
 use super::journal::{self, Journal, Watched};
+use crate::driver::Step;
 use crate::driver::env::without_session_vars;
 use crate::driver::mem_child::{self, Done};
+use crate::driver::uninterrupted;
 use mem_core::corroborate::{
     Action, ActionKind, Group, Lesson, REMEMBER_BODY, case_confirms, first_case, remember_args,
 };
@@ -156,7 +157,7 @@ impl<'a> Applier<'a> {
         done
     }
 
-    fn lesson(&self, id: Option<&str>) -> Result<&'a Lesson, PyError> {
+    fn lesson(&self, id: Option<&str>) -> Step<&'a Lesson> {
         let id = id.unwrap_or_default();
         self.setup
             .lessons
@@ -165,11 +166,11 @@ impl<'a> Applier<'a> {
             .ok_or_else(|| PyError::new("KeyError", py::repr(id)))
     }
 
-    fn handle(&self, id: Option<&str>) -> Result<String, PyError> {
+    fn handle(&self, id: Option<&str>) -> Step<String> {
         Ok(format!("m:{}", self.lesson(id)?.memory.handle))
     }
 
-    fn path(&self, id: Option<&str>) -> Result<PathBuf, PyError> {
+    fn path(&self, id: Option<&str>) -> Step<PathBuf> {
         let memory = &self.lesson(id)?.memory;
         memory
             .path
@@ -178,9 +179,9 @@ impl<'a> Applier<'a> {
     }
 
     /// Journals what `action` changed, then ends the run if an interrupt came meanwhile.
-    fn commit(&mut self, action: &str, before: Watched) -> Result<(), PyError> {
+    fn commit(&mut self, action: &str, before: Watched) -> Step<()> {
         self.setup.journal.commit(action, before)?;
-        interrupted()
+        uninterrupted()
     }
 
     /// The record that `a` names, or the one this group wrote.
@@ -257,10 +258,10 @@ impl<'a> Applier<'a> {
     ///
     /// # Errors
     /// `KeyboardInterrupt`; an action that names no lesson; a journal that cannot be written.
-    pub fn apply(&mut self, group: &Group, actions: &[Action]) -> Result<bool, PyError> {
+    pub fn apply(&mut self, group: &Group, actions: &[Action]) -> Step<bool> {
         self.written = None;
         for a in actions {
-            interrupted()?;
+            uninterrupted()?;
             let went = match a.kind {
                 ActionKind::Merge | ActionKind::MergeGlobal => self.merge(group, a)?,
                 ActionKind::WriteGlobal => self.write_global(group, a)?,
@@ -275,7 +276,7 @@ impl<'a> Applier<'a> {
         Ok(true)
     }
 
-    fn merge(&mut self, group: &Group, a: &Action) -> Result<bool, PyError> {
+    fn merge(&mut self, group: &Group, a: &Action) -> Step<bool> {
         let (keep, gone) = (
             self.handle(a.keep.as_deref())?,
             self.handle(a.drop.as_deref())?,
@@ -307,7 +308,7 @@ impl<'a> Applier<'a> {
         })
     }
 
-    fn write_global(&mut self, group: &Group, a: &Action) -> Result<bool, PyError> {
+    fn write_global(&mut self, group: &Group, a: &Action) -> Step<bool> {
         let before = self
             .setup
             .global
@@ -351,7 +352,7 @@ impl<'a> Applier<'a> {
         folder.join(format!("{handle}.md"))
     }
 
-    fn sighting(&mut self, group: &Group, a: &Action) -> Result<bool, PyError> {
+    fn sighting(&mut self, group: &Group, a: &Action) -> Step<bool> {
         let (Some(target), Some(folder)) = (self.target(a), self.setup.global) else {
             return Ok(self.refuse(group));
         };
@@ -367,7 +368,7 @@ impl<'a> Applier<'a> {
         Ok(!failed || self.fail())
     }
 
-    fn cases(&mut self, group: &Group, a: &Action) -> Result<bool, PyError> {
+    fn cases(&mut self, group: &Group, a: &Action) -> Step<bool> {
         let (Some(target), Some(folder)) = (
             a.target.as_deref().filter(|t| !t.is_empty()),
             self.setup.global,
@@ -381,7 +382,7 @@ impl<'a> Applier<'a> {
         Ok(ok || self.fail())
     }
 
-    fn link(&mut self, group: &Group, a: &Action) -> Result<bool, PyError> {
+    fn link(&mut self, group: &Group, a: &Action) -> Step<bool> {
         let Some(target) = self.target(a) else {
             return Ok(self.refuse(group));
         };

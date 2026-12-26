@@ -9,6 +9,7 @@ use super::fill::{Host, Tool};
 use super::reword::auto::{Options, reword_auto};
 use super::run;
 use super::shared::{DEFAULT_BUDGET, append_log};
+use crate::driver::Step;
 use crate::driver::env;
 use crate::driver::start;
 use mem_core::config::Env;
@@ -141,7 +142,7 @@ fn stopped(why: String) -> PyValue {
 }
 
 /// `_logged_pass`: runs a pass and appends its result, or why it failed, and its duration to the log. None starts once an interrupt is pending.
-fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Result<PyValue, PyError>) {
+fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Step<PyValue>) {
     if interrupt::requested().is_some() {
         return;
     }

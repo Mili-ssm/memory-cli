@@ -111,7 +111,7 @@ pub(crate) fn save_status(
     dir: &Path,
     changes: Vec<(&str, PyValue)>,
     keep_null: bool,
-) -> Result<Vec<(String, PyValue)>, PyError> {
+) -> Step<Vec<(String, PyValue)>> {
     files::private_dir(dir).map_err(|error| io_error(dir, &error))?;
     let mut data = read_status(dir).map_err(PyError::value)?;
     for (key, value) in changes {
@@ -236,7 +236,7 @@ impl Drop for RunLock {
 ///
 /// # Errors
 /// The folder or the lock file cannot be made.
-pub(crate) fn take_lock(dir: &Path) -> Result<Option<RunLock>, PyError> {
+pub(crate) fn take_lock(dir: &Path) -> Step<Option<RunLock>> {
     Ok(take_run_lock(dir)?.map(RunLock))
 }
 
@@ -305,7 +305,7 @@ pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
 ///
 /// # Errors
 /// The status file cannot be read or written.
-pub(crate) fn ack(dir: &Path, now: f64) -> Result<(), PyError> {
+pub(crate) fn ack(dir: &Path, now: f64) -> Step<()> {
     let data = read_status(dir).map_err(PyError::value)?;
     if data.is_empty() {
         return Ok(());
@@ -340,7 +340,7 @@ pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
 ///
 /// # Errors
 /// The status file cannot be read or written.
-pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
+pub(crate) fn ack_state(dir: &Path, now: f64) -> Step<()> {
     let data = read_status(dir).map_err(PyError::value)?;
     if data.is_empty() {
         return Ok(());

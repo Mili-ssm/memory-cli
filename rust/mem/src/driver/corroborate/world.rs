@@ -1,6 +1,7 @@
 //! What the passes look at (`run.py::_read_world`, `_fill_world`): the counted projects, the global memories folder and
 //! the registry's name of each project. Memories are read when asked, so a caller sees what it wrote.
 
+use crate::driver::Step;
 use crate::driver::env::global_memories;
 use mem_core::config::Env;
 use mem_core::corroborate::{Lesson, Project, ProjectMemories, collect, counted_projects};
@@ -154,7 +155,7 @@ impl World {
     ///
     /// # Errors
     /// `ValueError` when the registry cannot be read.
-    pub fn read(env: &Env, sandboxed: bool, today: &str) -> Result<Self, PyError> {
+    pub fn read(env: &Env, sandboxed: bool, today: &str) -> Step<Self> {
         Registry::read(env, sandboxed)
             .and_then(|registry| registry.count(env, sandboxed, today, &|_| {}))
             .map_err(|_| PyError::new("ValueError", "the registry cannot be read"))

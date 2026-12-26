@@ -151,7 +151,8 @@ pub(super) fn brief_text(package: &Package, name: &str, input: &Path) -> Step<St
     Err(PyError::new(
         "AssertionError",
         format!("{name}-brief.md has unfilled placeholders: {left:?}"),
-    ))
+    )
+    .into())
 }
 
 impl Run<'_> {
@@ -572,10 +573,10 @@ fn key_error(name: &str) -> PyError {
 }
 
 /// The text of a unit of a part.
-fn unit_text(unit: &PyValue) -> Result<&str, PyError> {
+fn unit_text(unit: &PyValue) -> Step<&str> {
     match unit.get("text") {
         Some(PyValue::Str(found)) => Ok(found),
-        Some(_) => Err(PyError::new("TypeError", "a unit text is no string")),
+        Some(_) => Err(PyError::new("TypeError", "a unit text is no string").into()),
         None => Err(key_error("text")),
     }
 }

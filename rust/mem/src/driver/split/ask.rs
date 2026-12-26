@@ -100,7 +100,7 @@ impl Run<'_> {
         let started = Instant::now();
         let log = self.root.join(format!("{name}.jsonl"));
         let done = (self.session)(&cmd, &self.root, &log)?;
-        interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+        crate::driver::uninterrupted()?;
         self.result.cost += done.cost;
         self.log(&format!(
             "{name}: has_result={} error={} cost={:.3} wall={:.1}s answer={}",

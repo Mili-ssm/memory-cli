@@ -97,7 +97,7 @@ impl<'a> Run<'a> {
         full.extend_from_slice(args);
         let found = (self.mem_call)(&full)?;
         // a killed child is no answer: nothing may be decided from it
-        interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+        crate::driver::uninterrupted()?;
         self.log(&format!(
             "mem synthesis split {}: exit {} {}",
             args.first().copied().unwrap_or_default(),
@@ -147,7 +147,7 @@ pub(super) fn field<'v>(value: &'v PyValue, name: &str) -> Step<&'v PyValue> {
 pub(super) fn text_field<'v>(value: &'v PyValue, name: &str) -> Step<&'v str> {
     match field(value, name)? {
         PyValue::Str(text) => Ok(text),
-        _ => Err(PyError::new("TypeError", format!("{name} is no string"))),
+        _ => Err(PyError::new("TypeError", format!("{name} is no string")).into()),
     }
 }
 

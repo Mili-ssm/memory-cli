@@ -113,7 +113,8 @@ pub(super) fn read_text(path: &Path) -> Step<String> {
                     "'utf-8' codec can't decode byte 0x{:02x} in position {at}: {why}",
                     bytes[at]
                 ),
-            ))
+            )
+            .into())
         }
     }
 }
@@ -124,7 +125,8 @@ pub(super) fn cost_by_family(usage: &Value) -> Step<Vec<(String, f64)>> {
         return Err(PyError::new(
             "AttributeError",
             format!("'{}' object has no attribute 'items'", type_name(usage)),
-        ));
+        )
+        .into());
     };
     let mut costs: Vec<(String, f64)> = Vec::new();
     for (model, each) in models {
@@ -132,7 +134,8 @@ pub(super) fn cost_by_family(usage: &Value) -> Step<Vec<(String, f64)>> {
             return Err(PyError::new(
                 "AttributeError",
                 format!("'{}' object has no attribute 'get'", type_name(each)),
-            ));
+            )
+            .into());
         };
         let family = ["haiku", "sonnet", "opus"]
             .into_iter()
@@ -155,7 +158,8 @@ pub(super) fn cost_by_family(usage: &Value) -> Step<Vec<(String, f64)>> {
                         "float() argument must be a string or a real number, not '{}'",
                         type_name(other)
                     ),
-                ));
+                )
+                .into());
             }
         };
         match costs.iter_mut().find(|(name, _)| name == family) {
@@ -244,7 +248,8 @@ pub(super) fn brief(name: &str, skill: Option<&Path>, given: &[(&str, &str)]) ->
             "{name}-brief.md has unfilled placeholders: [{}]",
             shown.join(", ")
         ),
-    ))
+    )
+    .into())
 }
 
 /// `session_roots`: the folders a background session may read: the store, the global memories folder when it lies

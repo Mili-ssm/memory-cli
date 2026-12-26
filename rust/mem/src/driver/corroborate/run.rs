@@ -5,12 +5,14 @@
 //! fingerprint is not saved, the lock is freed.
 
 use super::applier::{Applier, Setup};
-use super::ask::{StopError, interrupted};
+use super::ask::StopError;
 use super::journal::{Journal, write_private};
 use super::shared::{DEFAULT_BUDGET, append_log, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
+use crate::driver::Stop;
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{env as child, jobs, refuse};
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{
@@ -70,6 +72,12 @@ pub(super) enum Fail {
 impl From<StopError> for Fail {
     fn from(error: StopError) -> Self {
         Self::Stop(error)
+    }
+}
+
+impl From<Stop> for Fail {
+    fn from(stop: Stop) -> Self {
+        Self::Raised(stop.error())
     }
 }
 
@@ -330,7 +338,7 @@ impl<'a> Run<'a> {
             return put(out, &format!("{text}\n"));
         }
         let refused = self.apply(&judged, refused, &lessons, &root, &world)?;
-        interrupted()?;
+        uninterrupted()?;
         let after = count(self)?.lessons(env, &today);
         let (marks, marked) = marks_after(&marks, &lessons, &after, &refused);
         let end = Ending {
@@ -400,7 +408,7 @@ impl<'a> Run<'a> {
         for group in &judged.kept {
             let before = applier.counts.failed_actions;
             if let Err(error) = applier.apply(group, &actions(group, lessons)) {
-                interrupted()?;
+                uninterrupted()?;
                 log(&format!("group failed: {}: {}", error.name, error.message));
                 applier.fail();
             }

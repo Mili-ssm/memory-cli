@@ -3,7 +3,7 @@
 //! failed session that charges no lesson. Without `apply` it writes no record and saves no state (the sessions still
 //! run, and cost).
 
-use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL, interrupted};
+use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL};
 use super::super::ask_file::{AskJob, Asked, ask};
 use super::super::briefs::{CHECK_BRIEF, REWORD_BRIEF};
 use super::super::fill::auto::{Call, Sessions};
@@ -12,6 +12,8 @@ use super::super::journal::write_private;
 use super::super::world::World;
 use super::edit::{Edit, Editor};
 use super::{Host, Tool};
+use crate::driver::Stop;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -103,7 +105,7 @@ pub fn reword_auto(
     claude: Option<&str>,
     budget: f64,
     options: &Options,
-) -> Result<Report, PyError> {
+) -> Step<Report> {
     let binary = claude.unwrap_or_default();
     let mut sessions = |call: Call<'_>, spend: &mut Spend| {
         ask(
@@ -131,7 +133,7 @@ pub fn reword_with(
     budget: f64,
     options: &Options,
     sessions: &mut Sessions<'_>,
-) -> Result<Report, PyError> {
+) -> Step<Report> {
     let mut run = Run {
         host,
         tool,
@@ -142,7 +144,7 @@ pub fn reword_with(
         sessions,
     };
     if let Err(error) = run.guarded() {
-        if interrupt::requested().is_some() || error.name == "KeyboardInterrupt" {
+        if interrupt::requested().is_some() || matches!(error, Stop::Interrupted(_)) {
             return Err(error);
         }
         run.report.stopped = Some(format!("the step failed: {}", error.text()));
@@ -208,18 +210,6 @@ struct Answers {
     proposed: Vec<Proposal>,
     accepted: Vec<String>,
     reasons: HashMap<String, String>,
-}
-
-/// Why a session gave no usable answer, or an error.
-enum End {
-    Stop(String),
-    Failed(PyError),
-}
-
-impl From<PyError> for End {
-    fn from(error: PyError) -> Self {
-        Self::Failed(error)
-    }
 }
 
 struct Run<'a, 's> {
@@ -321,13 +311,13 @@ impl Run<'_, '_> {
         }
         let answers = match self.sessions(asking, &mut spend) {
             Ok(answers) => answers,
-            Err(End::Stop(why)) => {
+            Err(Stop::Refused(why)) => {
                 state.failed(&asking.fingerprint);
                 self.save(state)?;
                 self.stop(&why);
                 return Ok(());
             }
-            Err(End::Failed(error)) => return Err(error),
+            Err(stop) => return Err(stop),
         };
         let accepted: Vec<&str> = answers.accepted.iter().map(String::as_str).collect();
         let mut outcome = reword_outcome(&asking.items, &answers.proposed, &accepted);
@@ -363,13 +353,13 @@ impl Run<'_, '_> {
             job,
         };
         let asked = (self.sessions)(call, spend)?;
-        interrupted()?;
+        uninterrupted()?;
         self.report.cost += asked.cost;
         Ok(asked)
     }
 
     /// The writer session and the code check, then the checker session on what passed.
-    fn sessions(&mut self, asking: &Asking<'_>, spend: &mut Spend) -> Result<Answers, End> {
+    fn sessions(&mut self, asking: &Asking<'_>, spend: &mut Spend) -> Step<Answers> {
         let temp = tempfile::Builder::new()
             .prefix("mem-corroborate-reword-")
             .tempdir()
@@ -406,7 +396,7 @@ impl Run<'_, '_> {
         let answer = asked.payload.as_ref().filter(|_| asked.ok);
         let checked = answer.and_then(|payload| Some((payload, validate_check(payload, &ids)?)));
         let Some((payload, faithful)) = checked else {
-            return Err(End::Stop(format!(
+            return Err(Stop::Refused(format!(
                 "the checker session gave no usable answer{}",
                 asked.why
             )));
@@ -428,7 +418,7 @@ impl Run<'_, '_> {
         asking: &Asking<'_>,
         scratch: &Path,
         spend: &mut Spend,
-    ) -> Result<Vec<Proposal>, End> {
+    ) -> Step<Vec<Proposal>> {
         let text = reword_blocks(&asking.items);
         let job = AskJob {
             template: REWORD_BRIEF,
@@ -441,7 +431,7 @@ impl Run<'_, '_> {
         answer
             .and_then(|payload| validate_reword(payload, &asking.items).ok())
             .ok_or_else(|| {
-                End::Stop(format!(
+                Stop::Refused(format!(
                     "the writer session gave no usable answer{}",
                     asked.why
                 ))

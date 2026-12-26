@@ -184,7 +184,7 @@ pub(super) fn from_sessions(
         }
         .into());
     }
-    ask::interrupted()?;
+    crate::driver::uninterrupted()?;
     put(&root.join("settings.json"), r#"{"disableAllHooks": true}"#)?;
     let proposal = propose(run, root, lines)?;
     let incomplete = !holds_list(&proposal, "groups");

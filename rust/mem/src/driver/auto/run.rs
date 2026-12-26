@@ -61,13 +61,14 @@ fn locked(store: &Path, env: &Env, claude: Option<&str>, given: &Args) -> Step<(
     if let Err(error) = execute(&state, env, claude, given, &mut account)
         && interrupt::requested().is_none()
     {
+        let error = error.error();
         account.failures.push(truncate_failure(&format!(
             "{}: {}",
             error.name, error.message
         )));
         // a status that cannot be written leaves stderr as the only place for the reason
         if let Err(unsaved) = finish(&state, &account) {
-            write_stderr(&format!("mem-auto: {}\n", unsaved.message));
+            write_stderr(&format!("mem-auto: {}\n", unsaved.error().message));
         }
     }
     drop(lock);
@@ -171,7 +172,7 @@ fn execute(
             only.as_ref(),
         )?,
     }
-    interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+    crate::driver::uninterrupted()?;
     if account.cost > budget + OVER {
         account.failures.push(format!(
             "cost {:.2} USD is over the budget {budget:.2}",

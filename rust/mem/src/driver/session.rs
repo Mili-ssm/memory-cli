@@ -134,7 +134,7 @@ pub(crate) fn run_until(
     log: &Path,
 ) -> Step<Ended> {
     let ran = headless::run_raw(cmd, work, env, timeout, Errors::Strict, &Instant::now);
-    interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+    crate::driver::uninterrupted()?;
     let (raw, failed) = match ran {
         Ok(raw) => {
             let failed = raw.timed_out.then(|| "time limit reached".to_owned());
@@ -146,7 +146,7 @@ pub(crate) fn run_until(
             (String::new(), Some(format!("cannot start claude: {why}")))
         }
         Err(RunError::Decode(error)) => {
-            return Err(PyError::new("UnicodeDecodeError", error.to_string()));
+            return Err(PyError::new("UnicodeDecodeError", error.to_string()).into());
         }
     };
     fs::write(log, raw.as_bytes()).map_err(os(log))?;
@@ -171,7 +171,8 @@ pub(crate) fn answer_line(answer: &Value) -> Step<String> {
     Err(PyError::new(
         "AttributeError",
         format!("'{kind}' object has no attribute 'split'"),
-    ))
+    )
+    .into())
 }
 
 /// A model's answer as text, for the Python method (`strip`) the caller calls on it: the `AttributeError` Python raises
@@ -183,7 +184,8 @@ pub(crate) fn answer_text<'a>(answer: &'a Value, method: &str) -> Step<&'a str> 
     Err(PyError::new(
         "AttributeError",
         format!("'{}' object has no attribute '{method}'", type_name(answer)),
-    ))
+    )
+    .into())
 }
 
 /// `type(value).__name__` of the Python value a JSON value becomes.

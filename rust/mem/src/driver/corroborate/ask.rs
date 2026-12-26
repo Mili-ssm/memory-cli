@@ -6,6 +6,7 @@
     reason = "a `HashMap` with the default hasher is what callers hold"
 )]
 
+use crate::driver::uninterrupted;
 use crate::driver::{Step, codex, session};
 use mem_core::corroborate::{CODEX_IO_ADDENDUM, Spend};
 use mem_core::headless::{self, Session};
@@ -46,11 +47,6 @@ pub struct Answer {
     pub because: String,
 }
 
-/// An interrupt as the error that ends a run.
-pub(super) fn interrupted() -> Step<()> {
-    interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))
-}
-
 /// One session of `spec` in `work` on the runner of `spend`, which takes what it spent; `process` is this process's
 /// environment. Codex writes its output file `out` in `work`, its whole sandbox: without it the session failed.
 ///
@@ -62,14 +58,14 @@ pub fn run_on(
     work: &Path,
     spec: &Session,
     out: Option<&Path>,
-) -> Result<Answer, PyError> {
-    interrupted()?;
+) -> Step<Answer> {
+    uninterrupted()?;
     let done = if spend.runner == Runner::Codex {
         codex_answer(spend, process, work, spec, out)
     } else {
         claude_answer(spend, process, work, spec)
     };
-    interrupted()?;
+    uninterrupted()?;
     done
 }
 

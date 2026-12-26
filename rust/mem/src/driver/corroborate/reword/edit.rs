@@ -1,9 +1,9 @@
 //! The step's `mem memory edit` calls, journaled in a run folder of their own, made at the first edit.
 
 use super::super::applier::{Applier, Setup};
-use super::super::ask::interrupted;
 use super::super::journal::{self, Journal, write_private};
 use super::{Host, Tool};
+use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
 use mem_core::memories::Memory;
 use mem_core::platform::files::private_dir;
@@ -111,7 +111,7 @@ impl<'a> Editor<'a> {
         });
         let done = applier.mem(&args, project, None, &SETTLE_VARS);
         journal.commit("reword", before)?;
-        interrupted()?;
+        uninterrupted()?;
         Ok(match done.map(|done| done.code) {
             Some(0) => Edit::Written,
             Some(REFUSED_EXIT) => Edit::Refused,

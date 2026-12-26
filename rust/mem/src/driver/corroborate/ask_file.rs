@@ -3,6 +3,7 @@
 
 use super::ask::{Answer, read_object, run_on};
 use super::journal::write_private;
+use crate::driver::Stop;
 use crate::driver::{Step, os};
 use mem_core::corroborate::{SessionLimits, Spend, session_spec};
 use mem_core::headless::Session;
@@ -59,7 +60,7 @@ pub(super) fn filled(template: &str, values: &[(&str, &Path)]) -> Step<String> {
             continue;
         }
         let Some((name, after)) = rest.split_once('}').filter(|_| brace == "{") else {
-            return Err(PyError::new("ValueError", "a single brace in a brief"));
+            return Err(PyError::new("ValueError", "a single brace in a brief").into());
         };
         let (_, value) = values
             .iter()
@@ -87,7 +88,7 @@ pub fn ask<S: std::hash::BuildHasher>(
     job: AskJob<'_>,
     spend: &mut Spend,
     process: &HashMap<String, String, S>,
-) -> Result<Asked, PyError> {
+) -> Step<Asked> {
     let env: HashMap<String, String> = process
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
@@ -116,8 +117,8 @@ fn ask_with(
     job: AskJob<'_>,
     spend: &mut Spend,
     process: &HashMap<String, String>,
-    session: impl FnOnce(&mut Spend, &Path, &Session, &Path) -> Result<Answer, PyError>,
-) -> Result<Asked, PyError> {
+    session: impl FnOnce(&mut Spend, &Path, &Session, &Path) -> Step<Answer>,
+) -> Step<Asked> {
     if spend.spent_up(process) {
         return Ok(failed(format!(
             ": {} tokens reached the token cap",
@@ -139,13 +140,12 @@ fn ask_with(
     );
     let done = match session(spend, &work, &spec, &out) {
         Ok(done) => done,
-        Err(error) if error.name == "KeyboardInterrupt" => return Err(error),
+        Err(stop @ Stop::Interrupted(_)) => return Err(stop),
         // Python catches `OSError`; its other errors are outputs it reads and this build may not
-        Err(error) => {
-            let why = if spend.runner == Runner::Codex && error.name == "FileNotFoundError" {
-                NO_CODEX
-            } else {
-                error.message.as_str()
+        Err(stop) => {
+            let why = match stop {
+                Stop::Missing(why) => why.to_owned(),
+                other => other.error().message,
             };
             return Ok(failed(format!(": {why}")));
         }

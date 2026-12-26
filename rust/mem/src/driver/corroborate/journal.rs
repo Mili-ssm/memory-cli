@@ -90,7 +90,7 @@ fn text_of(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// The `.md` files of `folder`, sorted; none for a folder that is not there.
-fn lessons(folder: &Path) -> Result<Vec<PathBuf>, PyError> {
+fn lessons(folder: &Path) -> Step<Vec<PathBuf>> {
     let mut found = Vec::new();
     for entry in present(fs::read_dir(folder))
         .map_err(os(folder))?
@@ -109,7 +109,7 @@ fn lessons(folder: &Path) -> Result<Vec<PathBuf>, PyError> {
     Ok(found)
 }
 
-fn add(watched: &mut Watched, path: PathBuf) -> Result<(), PyError> {
+fn add(watched: &mut Watched, path: PathBuf) -> Step<()> {
     if !watched.files.iter().any(|(known, _)| *known == path) {
         let text = text_of(&path).map_err(os(&path))?;
         watched.files.push((path, text));
@@ -121,7 +121,7 @@ fn add(watched: &mut Watched, path: PathBuf) -> Result<(), PyError> {
 ///
 /// # Errors
 /// One of them is there and cannot be read.
-pub fn watch(paths: &[PathBuf]) -> Result<Watched, PyError> {
+pub fn watch(paths: &[PathBuf]) -> Step<Watched> {
     let mut watched = Watched {
         files: Vec::new(),
         folder: None,
@@ -144,7 +144,7 @@ pub fn watch(paths: &[PathBuf]) -> Result<Watched, PyError> {
 ///
 /// # Errors
 /// The folder or one of the files is there and cannot be read.
-pub fn watch_folder(folder: &Path) -> Result<Watched, PyError> {
+pub fn watch_folder(folder: &Path) -> Step<Watched> {
     let mut watched = watch(&lessons(folder)?)?;
     add(&mut watched, as_python(&folder.join(CURATION_LOG)))?;
     watched.folder = Some(folder.to_path_buf());
@@ -173,7 +173,7 @@ impl Journal {
     /// # Errors
     /// The saved copy or the row cannot be written, a path is not UTF-8, or the folder cannot be listed (once the
     /// files already watched have their rows).
-    pub fn commit(&mut self, action: &str, mut before: Watched) -> Result<(), PyError> {
+    pub fn commit(&mut self, action: &str, mut before: Watched) -> Step<()> {
         let (appeared, unlisted) = match before.folder.take().map(|f| lessons(&f)) {
             Some(Ok(found)) => (found, None),
             Some(Err(error)) => (Vec::new(), Some(error)),
@@ -204,10 +204,7 @@ impl Journal {
         now: Option<&[u8]>,
     ) -> Step<()> {
         let Some(key) = path.to_str() else {
-            return Err(PyError::new(
-                "UnicodeEncodeError",
-                "a path that is not UTF-8",
-            ));
+            return Err(PyError::new("UnicodeEncodeError", "a path that is not UTF-8").into());
         };
         let created = if let Some(&created) = self.seen.get(key) {
             created

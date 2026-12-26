@@ -48,7 +48,7 @@ pub(super) fn propose(run: &mut Run, info: &PyValue) -> Step<Option<PyValue>> {
         return Ok(None);
     };
     let PyValue::Dict(mut proposal) = base.clone() else {
-        return Err(PyError::new("TypeError", "proposal is no mapping"));
+        return Err(PyError::new("TypeError", "proposal is no mapping").into());
     };
     for (key, text) in texts {
         match proposal.iter_mut().find(|(k, _)| *k == key) {

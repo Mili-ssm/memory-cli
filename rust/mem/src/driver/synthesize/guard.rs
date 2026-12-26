@@ -81,8 +81,7 @@ pub(super) fn guard(
             found.repeated.get_or_insert_with(|| handle.clone());
         } else if let (Some(was), Some(_)) = (texts(&old), texts(&new)) {
             if !begun {
-                interrupt::check()
-                    .map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+                crate::driver::uninterrupted()?;
                 begun = true;
             }
             if put_back(mem, topic, handle, &was)? {

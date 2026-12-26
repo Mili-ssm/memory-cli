@@ -6,11 +6,12 @@ pub mod apply;
 pub mod auto;
 mod dry_run;
 
-use super::ask::{interrupted, read_value};
+use super::ask::read_value;
 use super::journal::write_private;
 use super::shared::{DEFAULT_BUDGET, append_log, expanded};
 use crate::driver::env::{self, child_env};
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs};
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
@@ -172,7 +173,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
 }
 
 /// `resolve_runner` for the other passes.
-pub(super) fn runner_for(host: &Host<'_>) -> Result<mem_core::runner::Runner, PyError> {
+pub(super) fn runner_for(host: &Host<'_>) -> Step<mem_core::runner::Runner> {
     dry_run::runner_of(host)
 }
 
@@ -220,7 +221,7 @@ fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
     let start = Instant::now();
     let run = fill_run_folder(host.cdir)?;
     let done = apply::apply_fill(host, tool, items, &run, true)?;
-    interrupted()?;
+    uninterrupted()?;
     let counts = [
         ("asked", items.len()),
         ("written", done.written),

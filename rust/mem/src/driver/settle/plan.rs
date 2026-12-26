@@ -3,6 +3,7 @@
 //! (environment, files) and writes nothing; `None` hands the call to Python.
 
 use super::cli::Args;
+use crate::driver::Step;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs;
 use crate::driver::start;
@@ -60,7 +61,7 @@ pub(super) fn state_of(store: &Path, env: &Env) -> Option<PathBuf> {
 /// `runner.resolve_runner` for the sources Python reads: the flag (pinned as `MEM_RUNNER`), `MEM_RUNNER`, the
 /// `runner` config file, `MEM_RUNNER_OPTION`. A value that is no runner is Python's `ValueError`, raised after the
 /// lock and recorded as a `failed` status, so it stays an error here until the run reaches that point.
-fn runner_choice(args: &Args, env: &Env) -> Result<Runner, PyError> {
+fn runner_choice(args: &Args, env: &Env) -> Step<Runner> {
     let config_line = config::config_line(env, "runner");
     runner::resolve(&[
         ("--runner", args.runner.as_deref().unwrap_or_default()),
@@ -82,7 +83,7 @@ fn runner_choice(args: &Args, env: &Env) -> Result<Runner, PyError> {
 /// Everything a run needs, decided.
 pub(super) struct RunPlan {
     /// The runner the settings name, or the `ValueError` Python raises for one that is no runner.
-    pub runner: Result<Runner, PyError>,
+    pub runner: Step<Runner>,
     /// The process environment as Python's `os.environ` holds it (the flag pinned, the session's leftovers dropped).
     pub process: HashMap<String, String>,
     pub store: PathBuf,

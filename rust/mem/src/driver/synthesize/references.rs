@@ -4,6 +4,7 @@
 
 use super::lean::refs_total;
 use super::pipeline::{CHEAP, Context, brief, read_text};
+use crate::driver::Stop;
 use crate::driver::paths::{make_dir, make_dirs, permission_rule};
 use crate::driver::session::{answer_text, python_bool};
 use crate::driver::{Step, os, session};
@@ -30,9 +31,9 @@ const SESSION_TIMEOUT: Duration = Duration::from_mins(15);
 /// The entries of one synthesis in the done list: part handle and fingerprint, in the order they were set.
 pub(super) type Entries = Vec<(String, String)>;
 
-/// The `KeyboardInterrupt` a pending interrupt stands for.
-pub(super) fn keyboard_interrupt() -> PyError {
-    PyError::new("KeyboardInterrupt", "")
+/// The stop a pending interrupt stands for.
+pub(super) fn keyboard_interrupt() -> Stop {
+    Stop::Interrupted(interrupt::requested().unwrap_or(2))
 }
 
 /// Whether an error is the interrupt's: any error while one is pending (the sessions and `mem` children stop by
@@ -85,10 +86,9 @@ pub(super) fn save_done(path: &Path, store: &Path, handle: &str, entries: &Entri
         make_dirs(parent)?;
     }
     let Some(done) = load_done(path) else {
-        return Err(PyError::value(format!(
-            "{} is not a readable done list",
-            path.display()
-        )));
+        return Err(
+            PyError::value(format!("{} is not a readable done list", path.display())).into(),
+        );
     };
     let text = done.saved(&store.to_string_lossy(), handle, entries);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -353,6 +353,7 @@ pub(super) fn backfill_one(
     let stopped = match outcome {
         Err(error) if interrupted() => Some(error),
         Err(error) => {
+            let error = error.error();
             let said = format!("failed: {}: {}", error.name, error.message);
             step.row.status = said.chars().take(100).collect();
             None

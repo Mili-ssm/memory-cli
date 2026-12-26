@@ -4,6 +4,7 @@ use super::state::{State, failed};
 use crate::driver::jobs;
 use crate::driver::mem_child::history_commit;
 use crate::driver::session::{EPSILON, answer_text};
+use crate::driver::uninterrupted;
 use crate::driver::{Step, integrate, split, synthesize};
 use mem_core::config::Env;
 use mem_core::headless::NO_COST;
@@ -65,10 +66,6 @@ impl Run<'_> {
 }
 
 /// `KeyboardInterrupt` when an interrupt is pending.
-fn uninterrupted() -> Step<()> {
-    interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))
-}
-
 /// The phases named (all by default), in order. A stopping failure ends the run, and each phase left unstarted is
 /// marked for retry.
 pub(super) fn run_steps(

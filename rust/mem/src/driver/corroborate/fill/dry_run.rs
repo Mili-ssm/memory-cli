@@ -1,11 +1,12 @@
 //! `fill --dry-run --out FILE`: one writer session, its proposals in a file the owner reads; no record changes.
 
-use super::super::ask::{Answer, PROPOSE_MODEL, interrupted, missing_codex, read_value, run_on};
+use super::super::ask::{Answer, PROPOSE_MODEL, missing_codex, read_value, run_on};
 use super::super::ask_file::filled;
 use super::super::briefs::FILL_BRIEF;
 use super::super::world::World;
 use super::{Args, DEFAULT_BUDGET, Host, NAME, complain, expanded, say, stopped, write_private};
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -21,7 +22,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// `resolve_runner`: the pinned flag, `MEM_RUNNER`, the `runner` config file, the plugin's option.
-pub(super) fn runner_of(host: &Host<'_>) -> Result<Runner, mem_core::py::PyError> {
+pub(super) fn runner_of(host: &Host<'_>) -> Step<Runner> {
     let line = config::config_line(host.env, "runner");
     let var = |name: &str| host.process.get(name).map_or("", String::as_str);
     runner::resolve(&[
@@ -174,7 +175,7 @@ fn asked(
             None => return Ok(1),
         }
     };
-    interrupted()?;
+    uninterrupted()?;
     let items: Vec<DryItem> = dry_items(&candidates, proposed.kept, |id| {
         scopes.get(id).cloned().unwrap_or_default()
     });

@@ -5,10 +5,11 @@
 
 use super::notes::{contrast_notes, without_experience};
 use super::report::State;
-use super::run::{Context, Flow, Halt, Run};
+use super::run::{Context, Run};
 use super::text::head;
 use super::verdict::{self, apply, entry_json, report_json};
 use super::web;
+use crate::driver::Stop;
 use crate::driver::{Step, os};
 use mem_core::config::Env;
 use mem_core::net::connect::Direct;
@@ -103,7 +104,7 @@ pub(super) fn step(
     question: &str,
     web: &Web,
     state: &mut State,
-) -> Flow<()> {
+) -> Step<()> {
     let input = sendable_input(ctx, web, state);
     write(&run.folder.join("web-input.json"), &web::input_json(&input))?;
 
@@ -118,7 +119,7 @@ pub(super) fn step(
             return Ok(());
         }
         WebReply::Unreadable(_) => {
-            return Err(Halt::Stop(
+            return Err(Stop::Refused(
                 "the web session's reply holds JSON this build cannot read".to_owned(),
             ));
         }
@@ -175,8 +176,8 @@ fn check_pages(
     input: &mem_core::research::WebInput,
     rows: &[PyValue],
     state: &mut State,
-) -> Flow<Option<mem_core::research::Checked>> {
-    interrupt::check().map_err(|error| interrupted(&error))?;
+) -> Step<Option<mem_core::research::Checked>> {
+    crate::driver::uninterrupted()?;
     let pdf = pdf::locate(web.env);
     let fetcher = PageFetcher::new(
         Call::from_env(web.env, web.allow_hosts),
@@ -185,7 +186,7 @@ fn check_pages(
         &Direct,
     );
     let checked = check_rows(rows, input, &fetcher, run.until(), web.pages as usize);
-    interrupt::check().map_err(|error| interrupted(&error))?;
+    crate::driver::uninterrupted()?;
     state.dropped.extend(
         checked
             .dropped()
@@ -200,13 +201,6 @@ fn check_pages(
     Ok(Some(checked))
 }
 
-fn interrupted(error: &std::io::Error) -> Halt {
-    Halt::from(mem_core::py::PyError::new(
-        "KeyboardInterrupt",
-        error.to_string(),
-    ))
-}
-
 /// Step 4: the verdict session, then the verdicts through `Plan::run`.
 fn judge_and_apply(
     run: &mut Run,
@@ -215,7 +209,7 @@ fn judge_and_apply(
     input: &mem_core::research::WebInput,
     checked: &mem_core::research::Checked,
     state: &mut State,
-) -> Flow<()> {
+) -> Step<()> {
     let verdicts = verdict::step(run, ctx, &verdict::input(question, input, checked))?;
     state.web_answer = match verdicts.get("answer") {
         Some(PyValue::Str(answer)) => answer.clone(),
@@ -231,7 +225,7 @@ fn judge_and_apply(
     )?;
     // an interrupt during the last command, which had ended well, is seen only here
     if applied.interrupted || interrupt::requested().is_some() {
-        return Err(Halt::Interrupted);
+        return Err(Stop::Interrupted(interrupt::requested().unwrap_or(2)));
     }
     state.dropped.extend(
         report
