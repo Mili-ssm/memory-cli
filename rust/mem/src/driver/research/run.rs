@@ -7,6 +7,7 @@ use super::report::{self, State};
 use super::text::{head, shown};
 use crate::driver::Stop;
 use crate::driver::mem_child::Mem;
+use crate::driver::run as kit;
 use crate::driver::session::{answer_text, python_bool, run_until};
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
@@ -22,8 +23,6 @@ use std::time::{Duration, Instant};
 
 /// `EPSILON`: a budget below this counts as spent.
 const EPSILON: f64 = 1e-9;
-/// `KEEP_SECONDS`.
-const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 /// What the sessions of the memory step may spend of the budget, at most each.
 pub(super) const MEMORY_SHARE: f64 = 0.15;
 
@@ -92,11 +91,11 @@ impl Run {
     }
 
     pub(super) fn log(&self, text: &str) -> Step<()> {
-        jobs::append_log(&self.folder, &shown(text))
+        kit::append_log(&self.folder, &shown(text))
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {
-        jobs::save_status(&self.folder, changes, true).map(|_| ())
+        kit::save_status(&self.folder, changes, true).map(|_| ())
     }
 
     /// `step_dir`: `<folder>/<name>`, with its private `work` folder.
@@ -260,8 +259,8 @@ fn open(
 ) -> Step<(Run, Context)> {
     let base = runs_dir(store, env)?;
     files::private_dir(&base).map_err(os(&base))?;
-    jobs::prune_runs_older(&base, jobs::now(), KEEP_SECONDS);
-    let name = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
+    kit::prune_runs_older(&base, jobs::now(), kit::KEEP_SECONDS);
+    let name = kit::run_id()?;
     let folder = new_folder(&base, &name)?;
     let run = Run::new(folder.clone(), plan.budget, plan.seconds);
     run.save(vec![
@@ -273,7 +272,7 @@ fn open(
         ("cost", PyValue::Float(0.0)),
     ])?;
     let ctx = ctx_of(&folder);
-    fs::write(&ctx.settings, "{\"disableAllHooks\": true}").map_err(os(&ctx.settings))?;
+    kit::write_settings(&ctx.settings, Vec::new()).map_err(os(&ctx.settings))?;
     Ok((run, ctx))
 }
 

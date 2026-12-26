@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Rust port: `ack` of every background command also closes a `running` status that names no start, which its status already reads as a run that did not finish.
+- Rust port: the settings file of every background session, and the log of `mem-synthesize`, are readable by their owner only.
 - `mem-synthesize` deletes its `synthesize-*` and `backfill-*` run folders older than 30 days when a new run starts; before, they piled up in the state folder.
 - Every `mem-*` command looks for `claude` in the same places, in order: `--claude`, `MEM_CLAUDE`, `CLAUDE_CODE_EXECPATH`, then an absolute `PATH` entry; an empty variable counts as unset. Before, most ignored `MEM_CLAUDE`.
 - Every `mem-*` command refuses a `--budget` that is not a finite number above 0 (exit 2, naming the value) and starts nothing; before, most of them silently used the default. A bad budget in a plugin setting still means the default.

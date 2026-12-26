@@ -2,6 +2,7 @@
 
 use super::NAME;
 use crate::driver::jobs;
+use crate::driver::run as kit;
 use mem_core::platform::text_mode::{write_stderr, write_stdout};
 use mem_core::py;
 use mem_core::py::json::value::PyValue;
@@ -25,7 +26,7 @@ fn field<'a>(status: &'a Status, key: &str) -> Option<&'a PyValue> {
 
 /// The status file; `Err` is the exit code, its message printed.
 fn read(folder: &Path) -> Result<Status, i32> {
-    jobs::read_status(folder).map_err(|why| fail(&why))
+    kit::read_status(folder).map_err(|why| fail(&why))
 }
 
 fn fail(message: &str) -> i32 {
@@ -38,13 +39,6 @@ fn shown(value: Option<&PyValue>, default: &str) -> String {
     value
         .filter(|found| found.truthy())
         .map_or_else(|| default.to_owned(), PyValue::to_text)
-}
-
-/// Whether a `running` status is that of a killed run.
-fn stale(status: &Status, now: f64) -> bool {
-    let started = field(status, "started").filter(|value| !matches!(value, PyValue::Str(_)));
-    field(status, "state").and_then(PyValue::as_text) == Some("running")
-        && jobs::number(started).is_some_and(|at| now - at > jobs::STALE_RUNNING_SECONDS)
 }
 
 /// `float(data.get("cost") or 0)`.
@@ -81,14 +75,14 @@ fn fill_line(fill: &PyValue) -> Result<Option<String>, &'static str> {
 }
 
 fn lines(status: &Status, now: f64) -> Result<Vec<String>, &'static str> {
-    let state = if stale(status, now) {
+    let state = if kit::stale(status, now) {
         "failed (a run that did not finish)".to_owned()
     } else {
         field(status, "state").map_or_else(|| "?".to_owned(), PyValue::to_text)
     };
     let cost = cost(status).ok_or("a cost that is no number")?;
     let mut out = vec![format!("last run: state {state}, cost {cost:.3} USD")];
-    if let Some(failure) = jobs::failure(status, now) {
+    if let Some(failure) = kit::failure(status, now) {
         let reason = failure
             .get("reason")
             .map_or_else(|| "None".to_owned(), PyValue::to_text);
@@ -125,18 +119,11 @@ pub(super) fn show(folder: &Path) -> i32 {
 
 /// `jobs.ack`: the failure line dropped, a stale `running` closed.
 pub(super) fn ack(folder: &Path) -> i32 {
-    let status = match read(folder) {
-        Ok(status) => status,
-        Err(code) => return code,
-    };
-    if !status.is_empty() {
-        let mut changes = vec![("failure", PyValue::Null)];
-        if stale(&status, jobs::now()) {
-            changes.push(("state", PyValue::Str("failed".to_owned())));
-        }
-        if let Err(error) = jobs::save_status(folder, changes, false) {
-            return fail(&error.text());
-        }
+    if let Err(code) = read(folder) {
+        return code;
+    }
+    if let Err(error) = kit::ack(folder, jobs::now(), false) {
+        return fail(&error.text());
     }
     write_stdout("acknowledged: the failure line is cleared\n");
     0

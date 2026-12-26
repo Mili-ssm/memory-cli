@@ -7,13 +7,16 @@
 use super::applier::{Applier, Setup};
 use super::ask::StopError;
 use super::journal::{Journal, write_private};
-use super::shared::{DEFAULT_BUDGET, append_log, expanded, repo_above};
+use super::shared::{DEFAULT_BUDGET, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
 use crate::driver::Stop;
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{env as child, jobs, refuse};
+use mem_core::capture::background::{KEEP_RUN_DAYS, KEEP_RUNS};
+use mem_core::capture::state::prune_runs;
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{
     Ending, Judged, Lesson, Line, MAX_RETRIES, Pairs, Spend, actions, count_judgement, fingerprint,
@@ -33,12 +36,8 @@ use mem_core::py::json::value::{PyValue, parse_value_wide};
 use mem_core::runner::{self, Runner};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
-const KEEP_RUNS: usize = 20;
-const KEEP_RUN_AGE: Duration = Duration::from_hours(14 * 24);
 /// A registry this run cannot read; the run's log names the file.
 fn unreadable(env: &Env, detail: &str) -> StopError {
     let file = config::state_dir(env).map(|data| data.join("projects.json"));
@@ -128,7 +127,7 @@ pub(super) struct Run<'a> {
 
 fn append_line(folder: &Path, line: &str) {
     // a log that cannot be written never ends a run that is writing records
-    let _ = jobs::append_log(folder, line);
+    let _ = kit::append_log(folder, line);
 }
 
 impl<'a> Run<'a> {
@@ -178,8 +177,7 @@ impl<'a> Run<'a> {
         #[expect(clippy::cast_possible_truncation, reason = "a run's milliseconds")]
         let ms = ((jobs::now() - self.start) * 1000.0) as i64;
         self.line.ms = ms;
-        append_log(&self.cdir, &self.line.entries())
-            .map_err(|error| Fail::io(&self.cdir.join("log.jsonl"), &error))?;
+        kit::append_json_line(&self.cdir, &PyValue::Dict(self.line.entries()))?;
         self.logged = true;
         Ok(())
     }
@@ -212,23 +210,15 @@ impl<'a> Run<'a> {
             let reason: String = reason.chars().take(REASON_CAP).collect();
             end.push((
                 "failure",
-                PyValue::Dict(vec![
-                    ("at".to_owned(), PyValue::Float(now)),
-                    ("reason".to_owned(), text(&reason)),
-                    ("log".to_owned(), text(&log)),
-                ]),
+                kit::failure_entry(PyValue::Float(now), &reason, Some(text(&log))),
             ));
         }
-        jobs::save_status(&self.cdir, end, false)?;
+        kit::save_status(&self.cdir, end, false)?;
         Ok(())
     }
 
     fn make_folder(&mut self) -> Result<PathBuf, Fail> {
-        let root = self.cdir.join("runs").join(format!(
-            "{}-{}",
-            jobs::clock("%Y%m%d-%H%M%S")?,
-            std::process::id()
-        ));
+        let root = self.cdir.join("runs").join(kit::run_id()?);
         files::private_dir(&root).map_err(|error| Fail::io(&root, &error))?;
         self.folder = Some(root.clone());
         Ok(root)
@@ -246,7 +236,7 @@ impl<'a> Run<'a> {
             ("finished", PyValue::Null),
             ("log", PyValue::Str(root.to_string_lossy().into_owned())),
         ];
-        jobs::save_status(&self.cdir, running, false)?;
+        kit::save_status(&self.cdir, running, false)?;
         Ok(root)
     }
 
@@ -291,7 +281,7 @@ impl<'a> Run<'a> {
         if self.dry_run() {
             return Ok(());
         }
-        jobs::read_status(&self.cdir).map(drop).map_err(|why| {
+        kit::read_status(&self.cdir).map(drop).map_err(|why| {
             write_stderr(&format!("{NAME}: {why}\n"));
             StopError {
                 short: "status.json unreadable",
@@ -477,7 +467,12 @@ impl<'a> Run<'a> {
             self.report(fail, lock.is_some());
         }
         if lock.is_some() {
-            prune_runs(&self.cdir.join("runs"));
+            prune_runs(
+                &self.cdir.join("runs"),
+                KEEP_RUNS,
+                KEEP_RUN_DAYS,
+                jobs::now(),
+            );
         }
         drop(lock);
         match signal {
@@ -511,25 +506,6 @@ fn save_seen(
     let text = PyValue::dumps_pairs(&seen, Mode::AsciiSurrogateEscape);
     safe_io::replace_file(&path, text.as_bytes(), Some(0o600))
         .map_err(|error| Fail::io(&path, &error))
-}
-
-/// `capture.state.prune_runs`: run folders beyond the newest 20, and any older than 14 days, go.
-fn prune_runs(runs: &Path) {
-    let Ok(entries) = fs::read_dir(runs) else {
-        return;
-    };
-    let mut folders: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
-    folders.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    for (index, (modified, folder)) in folders.into_iter().enumerate() {
-        let old = modified.elapsed().is_ok_and(|age| age > KEEP_RUN_AGE);
-        if index >= KEEP_RUNS || old {
-            let _ = fs::remove_dir_all(folder);
-        }
-    }
 }
 
 /// The usage errors of `cmd_run`.

@@ -6,6 +6,7 @@ use super::window::{self, End, Ran};
 use super::{Host, NAME};
 use crate::driver::Stop;
 use crate::driver::jobs::{self, RunLock};
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, os, start_entry};
@@ -94,7 +95,7 @@ pub(super) fn log_unusable(data: &Path, trigger: &str, reason: &str) {
         ("trigger".to_owned(), text(trigger)),
         ("skipped".to_owned(), text(reason)),
     ]);
-    let _ = jobs::append_json_line(&state::capture_dir(data), &line);
+    let _ = kit::append_json_line(&state::capture_dir(data), &line);
 }
 
 /// The project of a session that worked in `cwd`, with everything a window will read of it.
@@ -202,7 +203,7 @@ pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, i32> {
 impl Job<'_> {
     fn finish_log(&mut self) -> Step<()> {
         self.line.ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        jobs::append_json_line(&self.cdir, &self.line.value())?;
+        kit::append_json_line(&self.cdir, &self.line.value())?;
         self.logged = true;
         Ok(())
     }
@@ -241,7 +242,7 @@ impl Job<'_> {
         if excluded {
             return self.skip("transcript excluded");
         }
-        if jobs::read_status(&self.cdir).is_err() {
+        if kit::read_status(&self.cdir).is_err() {
             return self.skip("status.json cannot be read: delete it from the capture folder");
         }
         self.capture(&project)
@@ -249,14 +250,10 @@ impl Job<'_> {
 
     /// The windows, then the end status and the log line.
     fn capture(&mut self, project: &Path) -> Step<bool> {
-        let stamp = local_time(jobs::now(), "%Y%m%d-%H%M%S").unwrap_or_default();
-        let run = self
-            .cdir
-            .join("runs")
-            .join(format!("{stamp}-{}", std::process::id()));
+        let run = self.cdir.join("runs").join(kit::run_id()?);
         files::private_dir(&run).map_err(os(&run))?;
         let log = PyValue::Str(run.to_string_lossy().into_owned());
-        jobs::save_status(
+        kit::save_status(
             &self.cdir,
             vec![
                 ("state", PyValue::Str("running".to_owned())),
@@ -289,16 +286,12 @@ impl Job<'_> {
             ("cost", self.line.cost.map_or(PyValue::Null, PyValue::Float)),
         ];
         if let Some(reason) = failed {
-            let failure = vec![
-                ("at".to_owned(), PyValue::Float(done)),
-                ("reason".to_owned(), PyValue::Str(reason.to_owned())),
-                ("log".to_owned(), log),
-            ];
-            changes.push(("failure", PyValue::Dict(failure)));
+            let failure = kit::failure_entry(PyValue::Float(done), reason, Some(log));
+            changes.push(("failure", failure));
         } else if self.modeled > 0 {
             changes.push(("failure", PyValue::Null));
         }
-        jobs::save_status(&self.cdir, changes, false).map(drop)
+        kit::save_status(&self.cdir, changes, false).map(drop)
     }
 
     fn save_session(&self) -> Step<()> {
@@ -386,7 +379,7 @@ impl Job<'_> {
             // nothing can run: a skip, not a failure; `more` keeps the file open for a sweep
             self.line.skipped = Some(start::NO_CLAUDE.to_owned());
             self.line.more = true;
-            jobs::append_log(
+            kit::append_log(
                 run,
                 &format!("window {number}: skipped: {}", start::NO_CLAUDE),
             )?;
@@ -406,7 +399,7 @@ impl Job<'_> {
         if let Some(reason) = &reason {
             said = format!("{said}, failed: {reason}");
         }
-        jobs::append_log(run, &said)?;
+        kit::append_log(run, &said)?;
         let last = ran.last as u64;
         if let Some(reason) = reason {
             self.line.failed = Some(reason);
@@ -434,22 +427,18 @@ impl Job<'_> {
     fn report_crash(&mut self, error: &PyError) {
         let reason = error.name.to_string();
         self.line.failed = Some(reason.clone());
-        let log = jobs::read_status(&self.cdir)
+        let log = kit::read_status(&self.cdir)
             .ok()
             .and_then(|status| status.into_iter().find(|(key, _)| key == "log"))
             .map_or_else(|| PyValue::Str(String::new()), |(_, log)| log);
         let done = jobs::now();
-        let failure = vec![
-            ("at".to_owned(), PyValue::Float(done)),
-            ("reason".to_owned(), PyValue::Str(reason)),
-            ("log".to_owned(), log),
-        ];
-        let _ = jobs::save_status(
+        let failure = kit::failure_entry(PyValue::Float(done), &reason, Some(log));
+        let _ = kit::save_status(
             &self.cdir,
             vec![
                 ("state", PyValue::Str("failed".to_owned())),
                 ("finished", PyValue::Float(done)),
-                ("failure", PyValue::Dict(failure)),
+                ("failure", failure),
             ],
             false,
         );

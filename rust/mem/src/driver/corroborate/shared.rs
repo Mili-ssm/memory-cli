@@ -1,13 +1,10 @@
 //! What several commands of the pass read the same way (`jobs.py`, the argument defaults of
-//! `entry/corroborate.py`) and the one writer of `log.jsonl`.
+//! `entry/corroborate.py`).
 
 use mem_core::config::{self, Env};
 use mem_core::files::resolve;
-use mem_core::platform::files;
-use mem_core::py::{json::Mode, json::value::PyValue};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 /// `DEFAULT_BUDGET`: USD per session.
@@ -47,17 +44,4 @@ pub(super) fn sheet_of(given: Option<&OsStr>, env: &Env) -> Result<Option<PathBu
         )),
         None => Ok(Some(sheet.components().collect())),
     }
-}
-
-/// `jobs.append_log`: `line` as one line of `log.jsonl` in the state folder.
-pub(super) fn append_log(cdir: &Path, line: &[(String, PyValue)]) -> io::Result<()> {
-    files::private_dir(cdir)?;
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let text = PyValue::dumps_pairs(line, Mode::Utf8);
-    options
-        .open(cdir.join("log.jsonl"))?
-        .write_all(format!("{text}\n").as_bytes())
 }

@@ -1,10 +1,10 @@
 //! What every model session of a run shares (`pipeline.py`): the briefs, the tools and folders a session may use, and
 //! the session itself.
 
-use crate::driver::Stop;
 use crate::driver::env::global_memories;
 use crate::driver::mem_child::Mem;
 use crate::driver::paths::permission_rule;
+use crate::driver::run as kit;
 use crate::driver::session::type_name;
 use crate::driver::{Step, os, session};
 use mem_core::config::Env;
@@ -79,15 +79,7 @@ impl Context {
 
     /// The run's `log.txt`: `HH:MM:SS text`, one line each (`_file_logger`).
     pub(super) fn log(&self, text: &str) -> Step<()> {
-        use std::io::Write as _;
-        let line = format!("{} {text}\n", crate::driver::jobs::clock("%H:%M:%S")?);
-        std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&self.log)
-            .and_then(|mut file| file.write_all(line.as_bytes()))
-            .map_err(os(&self.log))
-            .map_err(Stop::from)
+        kit::append_timed(&self.log, text)
     }
 }
 

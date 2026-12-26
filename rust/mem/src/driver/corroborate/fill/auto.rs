@@ -10,8 +10,9 @@ use super::super::journal::Journal;
 use super::super::world::World;
 use super::apply::{SETTLE_VARS, apply_fill};
 use super::dry_run::runner_of;
-use super::{Host, Tool, count, fill_run_folder, write_private};
+use super::{Host, Tool, count, write_private};
 use crate::driver::Stop;
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
@@ -217,7 +218,7 @@ impl Auto<'_, '_> {
         self.report.cost = format!("{:.6}", self.report.cost)
             .parse()
             .unwrap_or(self.report.cost);
-        jobs::save_status(self.host.cdir, vec![("fill", self.report.value())], false)?;
+        kit::save_status(self.host.cdir, vec![("fill", self.report.value())], false)?;
         Ok(self.report.clone())
     }
 
@@ -299,7 +300,7 @@ impl Auto<'_, '_> {
 
     fn locked(&mut self, has_claude: bool) -> Step<Report> {
         // before any session: the run could not record what it spent
-        if let Err(why) = jobs::read_status(self.host.cdir) {
+        if let Err(why) = kit::read_status(self.host.cdir) {
             self.report.stopped = Some(why);
             return Ok(self.report.clone());
         }
@@ -354,7 +355,7 @@ impl Auto<'_, '_> {
             .map_err(os(Path::new("mem-corroborate-fill-")))?;
         let scratch = temp.path();
         let settings = scratch.join("settings.json");
-        write_private(&settings, br#"{"disableAllHooks": true}"#).map_err(os(&settings))?;
+        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
         let mut proposals = self.write_session(plan, scratch)?;
         if !proposals.passed.is_empty() {
             self.check_session(plan, scratch, &mut proposals)?;
@@ -487,7 +488,7 @@ impl Auto<'_, '_> {
         if items.is_empty() {
             return Ok(Reached::default());
         }
-        let run = fill_run_folder(self.host.cdir)?;
+        let run = kit::fresh_folder(&self.host.cdir.join("runs"), "fill")?;
         let done = apply_fill(self.host, self.tool, &items, &run, false);
         match done {
             Ok(done) => {
@@ -586,7 +587,7 @@ impl Auto<'_, '_> {
 
 /// A line in the run's log; one that cannot be written is let go, the status keeps the reason.
 fn log_to(run: &Path, text: &str) {
-    let _ = jobs::append_log(run, text);
+    let _ = kit::append_log(run, text);
 }
 
 /// `applied.json`: the handles of the lessons written.

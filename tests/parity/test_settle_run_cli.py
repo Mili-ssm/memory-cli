@@ -21,7 +21,6 @@ import os
 import re
 import shutil
 import signal
-import stat
 import subprocess
 import time
 import zoneinfo
@@ -140,7 +139,7 @@ def snapshot(folder: Path) -> dict[str, tuple[str, bytes | None, int | None]]:
     if not folder.exists():
         return out
     for path in [folder, *sorted(folder.rglob("*"))]:
-        mode = stat.S_IMODE(path.lstat().st_mode) if os.name == "posix" else None
+        mode = dw.mode_of(path)
         kind = "dir" if path.is_dir() else "file"
         out[path.relative_to(folder).as_posix()] = (
             kind,

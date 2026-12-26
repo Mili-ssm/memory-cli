@@ -8,9 +8,10 @@ use super::fill::auto::fill_auto;
 use super::fill::{Host, Tool};
 use super::reword::auto::{Options, reword_auto};
 use super::run;
-use super::shared::{DEFAULT_BUDGET, append_log};
+use super::shared::DEFAULT_BUDGET;
 use crate::driver::Step;
 use crate::driver::env;
+use crate::driver::run as kit;
 use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
@@ -159,7 +160,7 @@ fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Step<PyValue>) {
         ("ms".to_owned(), PyValue::Int(ms)),
     ];
     // a log that cannot be written is no reason to speak or to stop the next pass
-    let _ = append_log(cdir, &line);
+    let _ = kit::append_json_line(cdir, &PyValue::Dict(line.into()));
 }
 
 #[cfg(test)]

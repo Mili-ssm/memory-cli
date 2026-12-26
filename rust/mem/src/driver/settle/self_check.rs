@@ -10,6 +10,7 @@ use crate::driver::env::Package;
 use crate::driver::env::{self, check_env};
 use crate::driver::jobs;
 use crate::driver::mem_child::{self, Mem};
+use crate::driver::run as kit;
 use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::headless;
@@ -67,7 +68,7 @@ fn tools_hold_no_bash(cmd: &[String], tmp: &Path) -> bool {
 
 /// `not state.status().get("state")`: the status file names no state.
 fn no_state(dir: &Path) -> bool {
-    jobs::read_status(dir).is_ok_and(|status| {
+    kit::read_status(dir).is_ok_and(|status| {
         status
             .iter()
             .all(|(name, value)| name != "state" || !value.truthy())

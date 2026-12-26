@@ -5,6 +5,7 @@
 use super::cli::Args;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs;
+use crate::driver::run as kit;
 use crate::driver::start;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
@@ -190,8 +191,8 @@ pub(super) fn run_plan_with(
         return None;
     }
     // an unusable status file is not Python's to answer: the run itself refuses it
-    if jobs::read_status(&dir).is_ok_and(|status| !status_is_readable(&status))
-        || (!dry && (!jobs::lock_possible(&dir) || !jobs::runs_listable(&dir.join("runs"))))
+    if kit::read_status(&dir).is_ok_and(|status| !status_is_readable(&status))
+        || (!dry && (!jobs::lock_possible(&dir) || !kit::runs_listable(&dir.join("runs"))))
     {
         return None;
     }

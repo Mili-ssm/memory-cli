@@ -5,8 +5,9 @@ use super::super::applier::{Applier, Setup};
 use super::super::journal::{self, Journal};
 use super::super::world::World;
 use super::{Host, Tool, write_private};
+use crate::driver::run as kit;
 use crate::driver::uninterrupted;
-use crate::driver::{Step, jobs, os};
+use crate::driver::{Step, os};
 use mem_core::config;
 use mem_core::corroborate::{
     FillItem, Known, claim_unchanged, fill_records, item_refusal, load_flag, parse_item,
@@ -87,7 +88,7 @@ struct Filler<'a, 'b> {
 
 impl Filler<'_, '_> {
     fn log(&self, text: &str) -> Step<()> {
-        jobs::append_log(self.run, text)
+        kit::append_log(self.run, text)
     }
 
     /// `mem memory edit` of the record, its changed files journaled. True when it wrote.
@@ -200,7 +201,7 @@ pub fn apply_fill(
     write_private(&marker, b"").map_err(os(&marker))?;
     let log = |text: &str| {
         // a log line that cannot be written shows again at the next one the run itself writes
-        let _ = jobs::append_log(run, text);
+        let _ = kit::append_log(run, text);
     };
     let applier = Applier::new(Setup {
         journal: Journal::new(run),

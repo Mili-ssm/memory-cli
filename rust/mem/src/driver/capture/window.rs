@@ -5,6 +5,7 @@ use super::NAME;
 use super::apply::{self, Applier};
 use super::cli::Args;
 use crate::driver::env::{sibling_mem, without_session_vars};
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::{EXIT_USAGE, paths, session};
 use mem_core::capture::context::{self, Places};
@@ -329,7 +330,7 @@ fn write_work(
     paths::write_private(&work.join("rules.txt"), &rules)?;
     (report.rules_chars, report.rules_cut) = (rules.chars().count(), cut);
     let settings = root.join("settings.json");
-    paths::write_private(&settings, r#"{"disableAllHooks": true}"#)?;
+    kit::write_settings(&settings, Vec::new())?;
     Ok(settings)
 }
 

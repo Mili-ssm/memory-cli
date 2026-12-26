@@ -15,6 +15,7 @@ use super::{Child, NAME, Places, cli};
 use crate::driver::env::{self, Package};
 use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::{Mem, history_commit, history_commit_finishing};
+use crate::driver::run as kit;
 use crate::driver::session::{
     self, EPSILON, MAX_INPUT_BYTES, SESSION_TIMEOUT, answer_line, python_bool, session_spec,
 };
@@ -182,8 +183,7 @@ impl Run<'_> {
         let input_file = work.join(format!("{name}.json"));
         fs::write(&input_file, serialized.as_bytes()).map_err(os(&input_file))?;
         let settings = self.root().join("settings.json");
-        let hooks = PyValue::Dict(vec![("disableAllHooks".to_owned(), PyValue::Bool(true))]);
-        fs::write(&settings, jobs::dumps(&hooks).as_bytes()).map_err(os(&settings))?;
+        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
         let brief = brief_text(self.package, name, &input_file)?;
         let started = Instant::now();
         let remaining = self.budget - self.cost();
@@ -757,7 +757,7 @@ fn start<'a>(
     claude: &'a str,
     (budget, stop_on_failure): (f64, bool),
 ) -> Step<Run<'a>> {
-    let run_id = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
+    let run_id = kit::run_id()?;
     let record = RunRecord::new(&run_id, &jobs::clock("%Y-%m-%dT%H:%M:%S%z")?);
     let root: PathBuf = places.folder.join(&run_id);
     let mut run = Run {

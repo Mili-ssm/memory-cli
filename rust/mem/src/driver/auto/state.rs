@@ -7,6 +7,7 @@ use crate::driver::Stop;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::Mem;
+use crate::driver::run as kit;
 use mem_core::config::{self, Env};
 use mem_core::headless::mem_child_env;
 use mem_core::py::json::value::PyValue;
@@ -64,13 +65,13 @@ impl State {
 
     /// The status file; empty when there is none. A file that cannot be used is an error: nothing is written over it.
     pub(super) fn status(&self) -> Step<Status> {
-        jobs::read_status(&self.dir)
+        kit::read_status(&self.dir)
             .map_err(PyError::value)
             .map_err(Stop::from)
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {
-        jobs::save_status(&self.dir, changes, true).map(|_| ())
+        kit::save_status(&self.dir, changes, true).map(|_| ())
     }
 
     /// Records written since the last run ended (or the last curation pass, whichever is later).
@@ -91,7 +92,7 @@ impl State {
     }
 
     pub(super) fn open_run(&self, now: f64) -> Step<PathBuf> {
-        jobs::open_run_folder(&self.dir, now)
+        kit::open_run_folder(&self.dir, now)
     }
 }
 

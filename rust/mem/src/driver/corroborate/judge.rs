@@ -6,6 +6,7 @@ use super::ask_file::filled;
 use super::briefs::{PROPOSE_BRIEF, VERIFY_BRIEF};
 use super::journal::write_private;
 use super::run::{Fail, Run};
+use crate::driver::run as kit;
 use crate::driver::start;
 use mem_core::corroborate::{
     Judged, Lesson, Pairs, SessionLimits, session_spec, validate_groups, validate_verdicts,
@@ -183,7 +184,8 @@ pub(super) fn from_sessions(
         .into());
     }
     crate::driver::uninterrupted()?;
-    put(&root.join("settings.json"), r#"{"disableAllHooks": true}"#)?;
+    let settings = root.join("settings.json");
+    kit::write_settings(&settings, Vec::new()).map_err(|error| Fail::io(&settings, &error))?;
     let proposal = propose(run, root, lines)?;
     let incomplete = !holds_list(&proposal, "groups");
     let (proposed, reasons) = validate_groups(&proposal, lessons);

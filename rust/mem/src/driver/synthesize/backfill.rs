@@ -7,6 +7,7 @@ use super::references::{Entries, backfill_one, load_done, save_done, select_at};
 use super::run::{Setup, complain, crashed, prune_old_runs, say};
 use crate::driver::mem_child::history_commit;
 use crate::driver::paths::make_dirs;
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
@@ -14,7 +15,6 @@ use mem_core::files::{is_dir, is_file, resolve};
 use mem_core::headless::NO_COST;
 use mem_core::platform::interrupt;
 use mem_core::py::PyError;
-use mem_core::py::json::value::PyValue;
 use mem_core::synthesize::backfill::{BackfillRow, backfill_row, backfill_table};
 use mem_core::synthesize::done::Done;
 use mem_core::synthesize::select::Selected;
@@ -79,7 +79,7 @@ fn dry_run(due: &Due, skipped: usize, budget: f64) {
 pub(super) fn make_root(state: &Path) -> Step<PathBuf> {
     make_dirs(state)?;
     prune_old_runs(state, jobs::now());
-    let prefix = format!("backfill-{}-", jobs::clock("%Y%m%d-%H%M%S")?);
+    let prefix = format!("backfill-{}-", kit::stamp()?);
     let root = tempfile::Builder::new()
         .prefix(&prefix)
         .rand_bytes(8)
@@ -171,8 +171,7 @@ fn sessions(
         due.len(),
         ctx.log.display()
     ));
-    let settings = PyValue::Dict(vec![("disableAllHooks".to_owned(), PyValue::Bool(true))]);
-    fs::write(&ctx.settings, jobs::dumps(&settings)).map_err(os(&ctx.settings))?;
+    kit::write_settings(&ctx.settings, Vec::new()).map_err(os(&ctx.settings))?;
     let log = |text: &str| ctx.log(text);
     history_commit(
         &ctx.mem(),

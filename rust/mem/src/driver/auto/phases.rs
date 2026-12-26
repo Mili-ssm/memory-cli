@@ -1,8 +1,8 @@
 //! The phases of a run in order (`curate`, `integrate`, `split`) and what each adds to the run's account.
 
 use super::state::{State, failed};
-use crate::driver::jobs;
 use crate::driver::mem_child::history_commit;
+use crate::driver::run as kit;
 use crate::driver::session::{EPSILON, answer_text};
 use crate::driver::uninterrupted;
 use crate::driver::{Step, integrate, split, synthesize};
@@ -60,7 +60,7 @@ pub(super) struct Run<'a> {
 
 impl Run<'_> {
     fn log(&self, text: &str) -> Step<()> {
-        jobs::append_log(self.root, text)
+        kit::append_log(self.root, text)
     }
 }
 

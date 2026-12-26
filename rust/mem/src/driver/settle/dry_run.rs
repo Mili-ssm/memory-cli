@@ -4,12 +4,13 @@
 use super::plan::RunPlan;
 use super::run::due_check;
 use crate::driver::jobs;
+use crate::driver::run as kit;
 use mem_core::platform::{locks, text_mode};
 use mem_core::py::{self, json::value::PyValue};
 
 /// Why a run would not start, or `""` when it would.
 fn reason(plan: &RunPlan, due: bool, why: String) -> String {
-    let previous = match jobs::read_status(&plan.dir) {
+    let previous = match kit::read_status(&plan.dir) {
         Ok(previous) => previous,
         Err(why) => return why,
     };
