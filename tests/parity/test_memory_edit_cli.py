@@ -911,7 +911,6 @@ def test_a_curation_log_that_is_not_a_file_is_refused(lone, machine, tmp_path):
     refused_over_the_log(lone, machine, tmp_path, not_a_file_log)
 
 
-
 UNBACKED_SHORTS = {
     "absolute": "It always works",
     "twice": "It always never works always",

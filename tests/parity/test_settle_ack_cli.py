@@ -13,6 +13,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
@@ -199,13 +200,21 @@ HANDED_OVER = {
 
 
 @pytest.mark.parametrize("case", list(CRASHES))
-def test_what_makes_python_fail_is_left_to_python_before_any_write(case, rig):
-    defers(rig, ACK, CRASHES[case], kind="byte-exact")
+def test_what_makes_python_fail_is_refused_before_any_write(case, rig):
+    lone, _, machine, tmp_path = rig
+    calls = [Call(ACK)]
+    refused_natively(lone, machine, tmp_path, calls, ["settle"], CRASHES[case], code=None)
 
 
 @pytest.mark.parametrize("case", list(HANDED_OVER))
 def test_what_the_port_does_not_hold_is_left_to_python_before_any_write(case, rig):
-    defers(rig, ACK, HANDED_OVER[case])
+    lone, _, machine, tmp_path = rig
+    if case == "boolean-seq":
+        compare(lone, machine, tmp_path, [Call(ACK)], HANDED_OVER[case])
+        return
+    refused_natively(
+        lone, machine, tmp_path, [Call(ACK)], [".settle-"], HANDED_OVER[case], code=None
+    )
 
 
 @pytest.mark.parametrize(

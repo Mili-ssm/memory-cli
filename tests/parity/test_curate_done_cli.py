@@ -15,8 +15,8 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from parity.refusals_w2a import refused_natively
 from parity.curate_world import FIVE, GLOBAL_QUEUE, PROJECT_QUEUE, SETS, build, record
+from parity.refusals_w2a import refused_natively
 from parity.write_cli_world import Call, compare, execute, remove_tree, reset, snapshot
 
 if TYPE_CHECKING:

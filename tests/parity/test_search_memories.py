@@ -462,9 +462,7 @@ def test_a_project_linked_by_id_or_flag_is_answered_here(
     read_folder_of(found, folder)
 
 
-def test_a_link_found_by_remote_is_recorded_and_read(
-    mem_binary, tmp_path, monkeypatch
-):
+def test_a_link_found_by_remote_is_recorded_and_read(mem_binary, tmp_path, monkeypatch):
     machine, folder = linked_machine(tmp_path)
     case = linked_case(machine)
     found = rust_search(mem_binary, case)

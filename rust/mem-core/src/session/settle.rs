@@ -121,7 +121,7 @@ fn unreadable_folders() -> Outcome {
 fn damaged(code: i32) -> Outcome {
     done(
         String::new(),
-        "mem: the settle state or log holds a value this command cannot use: repair or remove it by hand\n".to_owned(),
+        "mem: .settle-state.json or .settle-log in the global memories folder holds a value this command cannot use: repair or remove it by hand\n".to_owned(),
         code,
     )
 }

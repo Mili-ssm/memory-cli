@@ -904,21 +904,19 @@ DEFERRED = {
     sys.platform == "win32",
     reason="a read-only mode bit does not stop Windows from making a file in a folder",
 )
-def test_a_first_use_where_no_file_can_be_made_is_left_to_python_before_any_write(rig):
-    """Python words the failure with the random name of `mkstemp`'s file: nothing may be written (not even the
-    `.gitignore` of a repository) before the binary hands the call over."""
+def test_a_first_use_where_no_file_can_be_made_is_an_error(rig):
+    """The `.gitignore` of the repository is written first, as Python writes it; no state is made."""
     lone, _, machine, tmp_path = rig
     work = reset(machine, tmp_path / "lone")
     together(no_state, git_store, verdicts([MERGE_M]))(work)
     (memories(work) / LOCK).touch()
-    before = snapshot(work)
     memories(work).chmod(0o500)
     try:
         [(code, _, err)] = execute(lone, machine, work, [Call(apply_args(work))])
-        assert snapshot(work) == before, "the binary wrote before it deferred"
     finally:
         memories(work).chmod(0o700)
-    assert "mem-py" in err and code != 0, (code, err)
+    assert code != 0 and err.startswith("mem: ") and "mem-py" not in err, (code, err)
+    assert not (memories(work) / ".settle-state.json").exists()
 
 
 PYTHON_VALUES = {
@@ -948,6 +946,19 @@ def test_a_value_only_pythons_reader_holds_is_read_as_python_reads_it(
     run_one(lone, machine, tmp_path, PYTHON_VALUES[name])
 
 
+# a verdicts file the binary cannot read: refused, naming it
+REFUSED = {"integer-past-128-bits", "lone-surrogate", "trailing-comma", "unit-escape-at-the-end"}
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
-    defers(rig, DEFERRED[name])
+    if name not in REFUSED:
+        defers(rig, DEFERRED[name])
+        return
+    lone, _, machine, tmp_path = rig
+    work = reset(machine, tmp_path / "lone")
+    DEFERRED[name](work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(apply_args(work))])
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert (code, out) == (2, "") and err.startswith("mem: ") and "mem-py" not in err, err

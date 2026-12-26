@@ -828,9 +828,7 @@ def test_an_unreachable_link_leaves_the_project_out_of_the_lines(mem_binary, tmp
     assert found["notice"].startswith("Child projects")  # no parents, no leftovers
 
 
-def test_a_link_found_by_remote_is_recorded(
-    mem_binary, tmp_path, monkeypatch
-):
+def test_a_link_found_by_remote_is_recorded(mem_binary, tmp_path, monkeypatch):
     machine = alone(tmp_path)
     memory_search_store.link_folder(machine.store, "demo", [REMOTE])
     memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")

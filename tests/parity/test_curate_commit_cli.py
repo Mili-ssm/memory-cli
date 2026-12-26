@@ -27,7 +27,6 @@ from parity.history_commit_world import (
     build,
     chain,
     compare,
-    defers,
     hold_curation_lock,
     merge_head,
     odd_name,

@@ -19,7 +19,7 @@ def refused_natively(  # ruff: ignore[too-many-arguments]
     names: Sequence[str],
     setup: Callable[[Path], None] | None = None,
     *,
-    code: int = 2,
+    code: int | None = 2,
 ) -> str:
     work = reset(machine, tmp_path / "lone")
     if setup is not None:
@@ -28,6 +28,7 @@ def refused_natively(  # ruff: ignore[too-many-arguments]
     results = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it refused"
     got, out, err = results[-1]
-    assert (got, out) == (code, ""), (got, out, err)
+    assert got == code if code is not None else got != 0, (got, out, err)
+    assert not out, (got, out, err)
     assert "mem-py" not in err and all(name in err for name in names), err
     return err
