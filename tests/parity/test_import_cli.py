@@ -21,6 +21,7 @@ import parity.write_cli_world as world
 import pytest
 from memory_cli.commands import import_recovery
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -394,7 +395,17 @@ DEFERRED = {
 }
 
 
+ANSWERED = {
+    "a-home-folder": (2, "the source is not a folder: "),
+    "a-journal-python-alone-words": (2, "is not a readable recovery journal"),
+    "topics-in-another-style": (0, "topics"),
+}
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_untouched(name, lone, beside, machine, tmp_path):
     args, setup = DEFERRED[name]
+    if name in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[name])
+        return
     defers((lone, beside, machine, tmp_path), args, setup)

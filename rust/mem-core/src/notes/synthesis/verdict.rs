@@ -5,7 +5,7 @@
 //! error Python words itself, a name or text that is not UTF-8) is
 //! A file that does not load is [`Stop::Message`].
 
-use super::covered::{broken_reason, front_of, is_markdown, updated_of};
+use super::covered::{broken_reason, declared_topics, front_of, is_markdown, updated_of};
 use super::section::{self, SUMMARY};
 use crate::files;
 use crate::notes::Stop;
@@ -159,26 +159,9 @@ pub(in crate::notes) fn entries(root: &Path) -> Result<Vec<Entry>, Stop> {
     Ok(found.into_iter().map(|(_, entry)| entry).collect())
 }
 
-/// Some synthesis of the store certainly has an error for `document.load` (`broken_reason`): the store holds only
-/// files this port reads as UTF-8, and at least one is no valid synthesis. `false` also when it cannot say.
-pub(in crate::notes) fn has_invalid(root: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(root.join("syntheses")) else {
-        return false;
-    };
-    let mut broken = false;
-    for entry in entries {
-        let Ok(entry) = entry else { return false };
-        let path = entry.path();
-        let named = entry.file_name().to_str().is_some_and(is_markdown);
-        if !named || !files::is_file(&path) {
-            continue;
-        }
-        let Ok(text) = read_text(&path) else {
-            return false;
-        };
-        broken |= matches!(broken_reason(&text), Ok(Some(_)));
-    }
-    broken
+/// The topics a synthesis file that does not load still declares; `None` when the file or its list cannot be read.
+pub(in crate::notes) fn topics_of_broken(path: &Path) -> Option<Vec<String>> {
+    declared_topics(&read_text(path).ok()?)
 }
 
 /// Whether the section is the summary.

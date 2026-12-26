@@ -1,13 +1,14 @@
 //! `candidate_input`: the proposal a split starts from, with the snapshot of the files it would change.
 
 use super::find::{self, Candidate, Part};
-use super::{no_links, refusal, reply};
+use super::{no_links, refusal, reply, warned};
 use crate::files;
 use crate::memories::Outcome;
 use crate::notes::discover::note_files;
 use crate::notes::meta::get;
 use crate::notes::synthesis::{
-    Loaded, Section, Unlinked, has_invalid, is_handle, is_summary, load, load_one, section_ref,
+    Entry, Loaded, Section, Unlinked, entries, is_handle, is_summary, load, load_one, section_ref,
+    topics_of_broken,
 };
 use crate::notes::{Note, Topics, TopicsError, discover_notes};
 use crate::yaml::Value;
@@ -240,10 +241,34 @@ pub(super) struct Context {
     pub(super) library: Vec<Loaded>,
     pub(super) notes: Vec<Note>,
     pub(super) found: Vec<Candidate>,
+    /// The lines for standard error that name the broken syntheses the split does without.
+    pub(super) left_out: String,
+}
+
+/// The broken syntheses a split to `topic` can do without, one line each. One that declares the topic, or whose
+/// topics cannot be read, may be the destination: the split is refused then.
+fn left_out(root: &Path, topic: &str) -> Result<String, Outcome> {
+    let mut lines = String::new();
+    for entry in entries(root).or_else(|_| refusal(UNLOADED))? {
+        let Entry::Broken { rel, .. } = entry else {
+            continue;
+        };
+        let topics = topics_of_broken(&root.join(&rel));
+        if topics.is_none_or(|listed| listed.iter().any(|t| t == topic)) {
+            return refusal(&format!(
+                "{rel} does not load and may be the synthesis of the topic {topic}: repair it first (see mem check)"
+            ));
+        }
+        lines = lines
+            + "mem: "
+            + &rel
+            + " does not load and was left out of the split: repair it (see mem check)\n";
+    }
+    Ok(lines)
 }
 
 /// The reads `_resolve` starts from.
-pub(super) fn context(root: &Path, reference: &str) -> Result<Context, Outcome> {
+pub(super) fn context(root: &Path, reference: &str, topic: &str) -> Result<Context, Outcome> {
     named_part(root, reference)?;
     let known = Topics::load(root).or_else(|error| {
         refusal(&match error {
@@ -253,13 +278,8 @@ pub(super) fn context(root: &Path, reference: &str) -> Result<Context, Outcome> 
             }
         })
     })?;
-    let library = match load(root) {
-        Ok(library) => library,
-        Err(_) if has_invalid(root) => {
-            return refusal("cannot resolve destinations with an invalid synthesis");
-        }
-        Err(_) => return refusal(UNLOADED),
-    };
+    let library = load(root).or_else(|_| refusal(UNLOADED))?;
+    let left_out = left_out(root, topic)?;
     lone_cr_free(root)?;
     let notes = discover_notes(root);
     let parts: Vec<Part> = library
@@ -279,6 +299,7 @@ pub(super) fn context(root: &Path, reference: &str) -> Result<Context, Outcome> 
         library,
         notes,
         found,
+        left_out,
     })
 }
 
@@ -287,22 +308,26 @@ fn answer(root: &Path, part: &str, topic: &str) -> Result<Outcome, Outcome> {
         library,
         notes,
         found,
-    } = context(root, part)?;
+        left_out,
+    } = context(root, part, topic)?;
     let resolved = resolve(root, &library, &found, part, topic)?;
     let expected = snapshot(root, &resolved, &notes)?;
     let destination = resolved
         .destination
         .map_or(topic, |dest| dest.handle.as_str());
     let text = json(&resolved.section.text);
-    Ok(reply(&format!(
-        "{{\"proposal\": {{\"part\": {}, \"topic\": {}, \"parent_text\": {text}, \"child_heading\": {}, \
+    Ok(warned(
+        reply(&format!(
+            "{{\"proposal\": {{\"part\": {}, \"topic\": {}, \"parent_text\": {text}, \"child_heading\": {}, \
          \"child_text\": \"\", \"expected\": {expected}}}, \"original\": {text}, \"destination\": {}, \
          \"moves\": {}, \"conflicts\": {}}}",
-        json(part),
-        json(topic),
-        json(topic),
-        json(destination),
-        json_list(resolved.candidate.notes.iter().map(String::as_str)),
-        json_list(resolved.conflicts.iter().copied()),
-    )))
+            json(part),
+            json(topic),
+            json(topic),
+            json(destination),
+            json_list(resolved.candidate.notes.iter().map(String::as_str)),
+            json_list(resolved.conflicts.iter().copied()),
+        )),
+        &left_out,
+    ))
 }

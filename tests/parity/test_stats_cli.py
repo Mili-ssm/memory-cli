@@ -284,7 +284,9 @@ def test_a_call_python_must_answer_is_handed_over_before_anything_is_written(
         setup(work)
     before = snapshot(work)
     [(code, out, err)] = execute(native, machine, work, [Call(args, env=env)])
-    if parser_exit(args) is None or (code, out) == (DEFERRED, ""):
+    if name == "broken-synthesis":
+        assert code == 0 and out.startswith("store: "), (code, out, err)
+    elif parser_exit(args) is None or (code, out) == (DEFERRED, ""):
         assert (code, out) == (DEFERRED, "")
     else:  # a line Python refuses may be answered by the binary itself
         assert handed_over(args, code, err)

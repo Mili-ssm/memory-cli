@@ -115,8 +115,9 @@ fn without_urls(line: &str) -> String {
         match (start, end) {
             (Some(n), Some(end)) if end > at + n => at = end,
             _ => {
-                out.push(bytes[at] as char);
-                at += 1;
+                let next = rest.chars().next().map_or(1, char::len_utf8);
+                out.push_str(&rest[..next]);
+                at += next;
             }
         }
     }

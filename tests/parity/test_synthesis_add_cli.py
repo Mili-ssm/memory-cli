@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
@@ -25,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -35,7 +35,6 @@ from parity.write_cli_world import (
     pinned_env,
     reset,
     snapshot,
-    write_launcher,
 )
 
 if TYPE_CHECKING:
@@ -529,11 +528,20 @@ def test_a_curation_log_that_is_a_link_is_refused_before_any_write(lone, beside,
     refused_naming((lone, beside, machine, tmp_path), add(), setup, ".curation-log")
 
 
+ANSWERED_ADD = {
+    "log-is-a-folder": (1, ".curation-log is not a regular file"),
+}
+
+
 @pytest.mark.parametrize("case", list(DEFERRED_ADD))
 def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, text, options = DEFERRED_ADD[case]
+    if case in ANSWERED_ADD:
+        setup = together(body(text), options.get("setup") or (lambda _: None))
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED_ADD[case])
+        return
     defers((lone, beside, machine, tmp_path), args, text, **options)
 
 
@@ -549,11 +557,20 @@ def test_an_equals_form_option_in_append_is_written_as_python_writes_it(lone, ma
     assert code == 0, err
 
 
+ANSWERED_APPEND = {
+    "log-is-a-folder": (1, ".curation-log is not a regular file"),
+}
+
+
 @pytest.mark.parametrize("case", list(DEFERRED_APPEND))
 def test_what_the_binary_leaves_to_python_in_append_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, text, options = DEFERRED_APPEND[case]
+    if case in ANSWERED_APPEND:
+        setup = together(body(text), options.get("setup") or (lambda _: None))
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED_APPEND[case])
+        return
     defers((lone, beside, machine, tmp_path), args, text, **options)
 
 
@@ -1133,30 +1150,15 @@ def test_a_text_on_standard_input_that_the_binary_defers_reaches_python(
     assert "mem-py" not in err
 
 
-def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision(
+def test_a_large_body_with_a_fenced_heading_on_standard_input_is_added_whole(
     lone, machine, tmp_path
 ):
-    """The launcher beside the binary is a stub that keeps its argv and stdin: no write by the binary, same bytes."""
-    if os.name == "nt":
-        pytest.skip("the stub launcher is a shell script")
-    folder = tmp_path / "stubbed"
-    folder.mkdir()
-    shutil.copy2(lone[0], folder / "mem")
-    write_launcher(
-        folder / "mem-py",
-        '#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_OUT.args"\ncat > "$STUB_OUT.stdin"\necho from-python >&2\nexit 5\n',
-    )
-    work = reset(machine, tmp_path / "work")
-    before = snapshot(work)
-    # a text the port leaves to Python after reading it: a `##` line beside a code fence
+    work = reset(machine, tmp_path / "m")
     text = "```\n## Inner\n```\n\n" + part("x" * (1 << 20))
-    out = tmp_path / "out"
-    calls = [Call(DASH_ADD, env={"STUB_OUT": str(out), **UTF8}, stdin=text)]
-    [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)
-    assert (code, stdout, err) == (5, "", "from-python\n")
-    assert out.with_suffix(".stdin").read_bytes() == text.encode("utf-8")
-    assert out.with_suffix(".args").read_text("utf-8").splitlines() == DASH_ADD
-    assert snapshot(work) == before
+    [(code, out, err)] = execute(lone, machine, work, [Call(DASH_ADD, env=UTF8, stdin=text)])
+    assert code == 0 and "added" in out, (code, out, err)
+    written = (work / "home" / "store" / "syntheses" / "queues.md").read_text("utf-8")
+    assert "## Inner" in written and "x" * (1 << 20) in written
 
 
 def test_a_refusal_that_needs_no_text_does_not_wait_for_the_end_of_the_input(

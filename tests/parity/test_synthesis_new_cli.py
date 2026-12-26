@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -420,11 +421,19 @@ def test_another_synthesis_with_a_letter_newer_than_some_pythons_is_read_nativel
     assert "hand-over" not in err
 
 
+ANSWERED = {
+    "control-character": (1, "a control character in the title or a topic"),
+}
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env, setup, stdin = DEFERRED[case]
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args, env=env, stdin=stdin), setup, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, env=env, setup=setup, stdin=stdin)
 
 

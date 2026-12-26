@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -578,11 +579,32 @@ def test_a_child_heading_with_an_accent_is_split_as_python_splits_it(lone, machi
     run_both(lone, machine, tmp_path, preview(), deferral_setup(machine, "heading-with-accent"))
 
 
+ANSWERED = {
+    "a-child-heading-the-pythons-disagree-on": (
+        2,
+        "the forbidden terms cannot be searched in the proposal",
+    ),
+    "a-heading-in-the-text": (2, "holds a `## ` heading"),
+    "a-json-python-reads-more-of": (2, "is not valid JSON"),
+    "a-link-for-the-history": (2, ".split-history or a receipt in it is a link"),
+    "a-lost-figure": (2, "missing figure: 3"),
+    "a-lost-reference": (2, "knowledge/queue/n0.md"),
+    "a-note-with-a-byte-order-mark": (0, '"original"'),
+    "a-part-with-an-accent": (0, '"original"'),
+    "a-synthesis-with-crlf": (2, "syntheses/queues.md has CRLF line ends"),
+    "an-unreadable-json": (2, "is not valid JSON"),
+    "sources-that-miss-a-moved-note": (2, "knowledge/queue/n5.md"),
+}
+
+
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, machine, tmp_path):
     args, setup = DEFERRED[case]
     if isinstance(setup, str):
         setup = deferral_setup(machine, setup)
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[case])
+        return
     defers((lone, machine, tmp_path), args, setup)
 
 

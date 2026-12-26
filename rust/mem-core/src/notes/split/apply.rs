@@ -9,7 +9,7 @@ use super::candidate::{json, json_list};
 use super::prepare::{Change as Planned, Plan, prepare};
 use super::proposal::{Proposal, read};
 use super::receipt::{self, HISTORY, is_group};
-use super::{no_links, reply};
+use super::{no_links, reply, warned};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, writable_store};
@@ -204,6 +204,7 @@ fn locked(
     root: &Path,
     journal: &FileJournal,
     (proposal, group): (&Proposal, &str),
+    left_out: &mut String,
 ) -> Step {
     match journal.pending() {
         Err(error) => return Step::stop(&error.message),
@@ -215,6 +216,7 @@ fn locked(
         Err(Outcome::Done { stderr, .. }) => return Step::Stop(stderr),
         Err(Outcome::Defer(why)) => return Step::stop(&why.why),
     };
+    left_out.clone_from(&plan.left_out);
     if !plan.conflicts.is_empty() {
         return Step::stop("split has conflicts");
     }
@@ -240,16 +242,19 @@ pub fn preview(store: &Path, env: &Env, file: &str, today: &str) -> Outcome {
     let planned = read(file).and_then(|proposal| prepare(&root, &proposal, today, env));
     match planned {
         Err(outcome) => outcome,
-        Ok(plan) => reply(&format!(
-            "{{\"original\": {}, \"retained\": {}, \"moved\": {}, \"destination\": {}, \"moves\": {}, \
+        Ok(plan) => warned(
+            reply(&format!(
+                "{{\"original\": {}, \"retained\": {}, \"moved\": {}, \"destination\": {}, \"moves\": {}, \
              \"conflicts\": {}}}",
-            json(&plan.original),
-            json(&plan.parent_text),
-            json(&plan.child_text),
-            json(&plan.destination),
-            json_list(plan.moves.iter().map(String::as_str)),
-            json_list(plan.conflicts.iter().map(String::as_str)),
-        )),
+                json(&plan.original),
+                json(&plan.parent_text),
+                json(&plan.child_text),
+                json(&plan.destination),
+                json_list(plan.moves.iter().map(String::as_str)),
+                json_list(plan.conflicts.iter().map(String::as_str)),
+            )),
+            &plan.left_out,
+        ),
     }
 }
 
@@ -292,9 +297,11 @@ pub fn apply(req: &Request) -> Outcome {
         Ok(group) => group,
         Err(outcome) => return outcome,
     };
-    finish(&root, &group, |journal| {
-        locked(req, &root, journal, (&proposal, &group))
-    })
+    let mut left_out = String::new();
+    let outcome = finish(&root, &group, |journal| {
+        locked(req, &root, journal, (&proposal, &group), &mut left_out)
+    });
+    warned(outcome, &left_out)
 }
 
 /// Runs `under_lock` with the split journal's lock held and answers: `written` on standard output when it wrote.

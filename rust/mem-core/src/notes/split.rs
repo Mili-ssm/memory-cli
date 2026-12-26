@@ -34,6 +34,18 @@ fn reply(line: &str) -> Outcome {
     done(format!("{line}\n"), String::new(), 0)
 }
 
+/// A successful answer with `lines` on standard error; any other answer as it is.
+fn warned(outcome: Outcome, lines: &str) -> Outcome {
+    match outcome {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code: 0,
+        } => done(stdout, stderr + lines, 0),
+        other => other,
+    }
+}
+
 /// `safe_io.refuse_symlink_chain(root, root/parts...)` finds nothing: no component below `root` is a link.
 fn no_links(root: &Path, parts: &[&str]) -> bool {
     let mut current = root.to_path_buf();
