@@ -462,13 +462,13 @@ def test_a_project_linked_by_id_or_flag_is_answered_here(
     read_folder_of(found, folder)
 
 
-def test_a_link_found_by_remote_is_recorded_by_python_then_read_here(
+def test_a_link_found_by_remote_is_recorded_and_read(
     mem_binary, tmp_path, monkeypatch
 ):
     machine, folder = linked_machine(tmp_path)
     case = linked_case(machine)
-    why, _ = has_unsupported(mem_binary, case, monkeypatch)
-    assert why  # Python writes `link: demo` in the registry
+    found = rust_search(mem_binary, case)
+    assert found["unsupported"] is None, found
     assert registry_of(machine)["itself"]["link"] == "demo"
     read_folder_of(compare(mem_binary, monkeypatch, case), folder)
 
@@ -546,7 +546,7 @@ def broken_link_file(machine: Machine) -> None:
         "empty-id",
     ],
 )
-def test_what_python_writes_or_prints_is_left_to_it(
+def test_what_python_writes_or_prints_about_a_link(
     mem_binary, tmp_path, monkeypatch, capsys, scenario
 ):
     setup, env, effect = scenario
@@ -554,13 +554,17 @@ def test_what_python_writes_or_prints_is_left_to_it(
     memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
     setup(machine)
     before = registry_of(machine)
+    if setup in {stale_flag, unlinked_flag, cleared_flag, broken_link_file}:
+        found = rust_search(mem_binary, linked_case(machine))
+        assert found["unsupported"] is None, found
+        if setup is not broken_link_file:
+            assert registry_of(machine) != before  # the registry write of the resolution
+        return
     why, messages = has_unsupported(mem_binary, linked_case(machine), monkeypatch, env)
     assert why
     said = capsys.readouterr().err + " ".join(messages)
     if effect is not None and effect != "registry":
         assert effect in said
-    if setup in {stale_flag, unlinked_flag, cleared_flag}:
-        assert registry_of(machine) != before  # the write Rust leaves to Python
 
 
 def test_a_linked_worktree_is_resolved_through_its_main_worktree(mem_binary, tmp_path, monkeypatch):

@@ -828,12 +828,13 @@ def test_an_unreachable_link_leaves_the_project_out_of_the_lines(mem_binary, tmp
     assert found["notice"].startswith("Child projects")  # no parents, no leftovers
 
 
-def test_a_link_found_by_remote_is_left_to_python_which_records_it(
+def test_a_link_found_by_remote_is_recorded(
     mem_binary, tmp_path, monkeypatch
 ):
     machine = alone(tmp_path)
     memory_search_store.link_folder(machine.store, "demo", [REMOTE])
     memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
-    left_to_python(mem_binary, monkeypatch, machine, cwd=machine.project)
+    found, _ = both(mem_binary, monkeypatch, machine, cwd=machine.project)
+    assert found["unsupported"] is None, found
     registry = json.loads((data_of(machine) / "projects.json").read_text("utf-8"))
     assert registry["itself"]["link"] == "demo"
