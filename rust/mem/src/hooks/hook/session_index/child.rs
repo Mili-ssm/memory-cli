@@ -7,6 +7,7 @@
 
 use super::super::detached::wait_until;
 use mem_core::config::Env;
+use mem_core::platform::WINDOWS;
 use mem_core::platform::processes::kill_tree;
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -28,6 +29,9 @@ pub(super) fn text(env: &Env, input: &str, limit: Duration) -> Option<Vec<u8>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if WINDOWS && env.get_exact("PYTHONUTF8").is_none() {
+        command.env("PYTHONUTF8", "1"); // the input and the text are UTF-8 whatever the console code page
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0); // a group to kill whole
     let mut child = command.spawn().ok()?;
@@ -52,7 +56,16 @@ pub(super) fn text(env: &Env, input: &str, limit: Duration) -> Option<Vec<u8>> {
         give_up(&mut child);
         return None;
     };
-    status.success().then_some(printed)
+    status.success().then(|| lines_of(printed))
+}
+
+/// What Python printed in text mode, with the line ends the hook writes (`\n`; Windows text mode wrote `\r\n`).
+fn lines_of(printed: Vec<u8>) -> Vec<u8> {
+    match String::from_utf8(printed) {
+        Ok(text) if WINDOWS => text.replace("\r\n", "\n").into_bytes(),
+        Ok(text) => text.into_bytes(),
+        Err(raw) => raw.into_bytes(),
+    }
 }
 
 /// Kills the child's tree; neither the kill nor the exit is waited for: the hook answers now.

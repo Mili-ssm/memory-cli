@@ -5,25 +5,16 @@
 //! Python gives the check `TIME_LIMIT` seconds counted from the start of the hook and prints nothing after it; the
 //! check here is bounded text work that ends in milliseconds, so the limit is not kept.
 //!
-//! Handed over before standard input is read (`needs_python`): Windows (its paths compare as Python's `PureWindowsPath`
-//! does, which this port does not). A current folder that is gone is answered after it (`hook::gone_folder`). After the read, an input Python reads differently
-//! (`OnlyPython` JSON, a project folder spelled differently) is forwarded to
-//! `mem-py` as a child with the bytes on its stdin, before anything is written.
+//! A current folder that is gone is answered after the input is read (`hook::gone_folder`). Input only Python reads
+//! (`OnlyPython` JSON) is forwarded to `mem-py` as a child with the bytes on its stdin, before anything is written.
 
 use super::payload;
 use mem_core::config::Env;
-use mem_core::platform::WINDOWS;
 use mem_core::session::compact_log;
 use std::time::Instant;
 
 /// Why the call goes to Python after standard input is read.
 pub(in crate::hooks) struct Forward;
-
-/// Whether `mem session-index` goes to Python before standard input is read: Windows, or a gone current folder.
-/// The hooks and `mem signal` answer a gone folder themselves (`hook::gone_folder`).
-pub(in crate::hooks) fn needs_python_here() -> bool {
-    WINDOWS || std::env::current_dir().is_err()
-}
 
 /// What the hook prints for the raw input; appends the log line. `Err` writes nothing.
 pub(super) fn output(env: &Env, raw: &[u8]) -> Result<Vec<u8>, Forward> {
@@ -36,7 +27,7 @@ pub(in crate::hooks) fn output_for_text(env: &Env, text: &str) -> Result<Vec<u8>
     let payload = payload::object(text).map_err(|_| Forward)?;
     // gone: the callers have seen that the payload names an existing folder (`payload::folder_is_gone`)
     let current = std::env::current_dir().unwrap_or_default();
-    let cwd = payload::project_folder(payload.as_ref(), &current).ok_or(Forward)?;
+    let cwd = payload::project_folder(payload.as_ref(), &current);
     let data = payload.unwrap_or_default();
     let text = compact_log::check(&data, env, &cwd, started, true);
     Ok(if text.is_empty() {
