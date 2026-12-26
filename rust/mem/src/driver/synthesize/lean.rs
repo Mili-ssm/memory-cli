@@ -170,7 +170,7 @@ impl Loop<'_> {
             .iter()
             .map(|(key, value)| (*key, value.as_str()))
             .collect();
-        Ok(pipeline::brief(name, self.ctx.skill().as_deref(), &given)?)
+        pipeline::brief(name, self.ctx.skill().as_deref(), &given)
     }
 
     /// `step`: one session.

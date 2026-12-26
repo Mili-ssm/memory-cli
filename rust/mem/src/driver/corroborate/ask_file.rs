@@ -10,7 +10,6 @@ use mem_core::headless::Session;
 use mem_core::platform::files::mkdir_private;
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
-use mem_core::runner::Runner;
 use std::collections::HashMap;
 use std::path::Path;
 

@@ -37,6 +37,8 @@ const ONLY_IN: &[(&str, &str)] = &[
     ("run_captured", "driver/mem_child.rs"),
     // one order of places for the `claude` binary
     ("\"CLAUDE_CODE_EXECPATH\"", "driver/start.rs"),
+    // an interrupt is `Stop::Interrupted`; its Python name is for what is written out
+    ("\"KeyboardInterrupt\"", "driver.rs"),
 ];
 
 /// A use that is justified where it stands: (token, file, number of uses, why). One more use is a breach.

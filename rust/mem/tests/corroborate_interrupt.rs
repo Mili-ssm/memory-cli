@@ -83,7 +83,7 @@ fn a_command_that_finished_is_journalled_and_nothing_starts_after_an_interrupt()
     };
     let ended = applier.apply(&group, &[merge.clone(), merge]);
     assert_eq!(
-        ended.err().map(|error| error.name),
+        ended.err().map(|stop| stop.error().name),
         Some("KeyboardInterrupt")
     );
     assert_eq!(calls.get(), 1);

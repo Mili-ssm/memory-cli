@@ -392,10 +392,7 @@ mod tests {
             pending.set(true);
         };
         let ended = mem.call_unless(&["-c", "exit 6"], None, &check, pause);
-        assert_eq!(
-            ended.err().map(|stop| stop.error().name),
-            Some("KeyboardInterrupt")
-        );
+        assert!(matches!(ended, Err(Stop::Interrupted(2))));
         assert_eq!(pauses.get(), 1);
 
         let asked = Cell::new(0);
@@ -404,10 +401,7 @@ mod tests {
             (asked.get() > 1).then_some(2)
         };
         let ended = mem.call_unless(&["-c", "exit 130"], None, &during, |_| {});
-        assert_eq!(
-            ended.err().map(|stop| stop.error().name),
-            Some("KeyboardInterrupt")
-        );
+        assert!(matches!(ended, Err(Stop::Interrupted(2))));
     }
 
     fn sh_in<'a>(folder: &'a Path, env: &'a HashMap<String, String>) -> Mem<'a> {

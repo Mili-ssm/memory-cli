@@ -5,6 +5,7 @@
 use super::memory::file_cmd;
 use super::run::{Context, Run};
 use super::text::render;
+use crate::driver::INTERRUPT_NAME;
 use crate::driver::Stop;
 use crate::driver::mem_child::{Done, NotRun};
 use crate::driver::{Step, os};
@@ -184,7 +185,7 @@ impl Applier {
             Ok(done) => CommandResult::finished(Some(done.code), &done.stderr),
             Err(NotRun::Interrupted) => {
                 self.interrupted = true;
-                CommandResult::not_run("KeyboardInterrupt", "interrupted")
+                CommandResult::not_run(INTERRUPT_NAME, "interrupted")
             }
             Err(NotRun::Failed(kind, message)) => CommandResult::not_run(kind, &message),
         }

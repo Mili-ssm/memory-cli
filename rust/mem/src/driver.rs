@@ -36,7 +36,7 @@ use std::process::Command;
 
 /// Why a driver step ends its run early.
 #[derive(Debug)]
-pub(crate) enum Stop {
+pub enum Stop {
     /// An interrupt, with its signal.
     Interrupted(i32),
     /// The run will not go on, with the reason it reports.
@@ -48,7 +48,7 @@ pub(crate) enum Stop {
 }
 
 /// What a driver step gives back.
-pub(crate) type Step<T> = Result<T, Stop>;
+pub type Step<T> = Result<T, Stop>;
 
 impl From<PyError> for Stop {
     fn from(error: PyError) -> Self {
@@ -56,12 +56,15 @@ impl From<PyError> for Stop {
     }
 }
 
+pub(crate) const INTERRUPT_NAME: &str = "KeyboardInterrupt";
+
 impl Stop {
     /// The stop as the exception a status line or a log names.
-    pub(crate) fn error(&self) -> PyError {
+    #[must_use]
+    pub fn error(&self) -> PyError {
         match self {
             Self::Interrupted(signal) => {
-                PyError::new("KeyboardInterrupt", interrupt::error(*signal).to_string())
+                PyError::new(INTERRUPT_NAME, interrupt::error(*signal).to_string())
             }
             Self::Refused(why) => PyError::new("RuntimeError", why.clone()),
             Self::Missing(why) => PyError::new("FileNotFoundError", *why),
@@ -70,7 +73,8 @@ impl Stop {
     }
 
     /// [`PyError::text`] of [`Stop::error`].
-    pub(crate) fn text(&self) -> String {
+    #[must_use]
+    pub fn text(&self) -> String {
         self.error().text()
     }
 }
