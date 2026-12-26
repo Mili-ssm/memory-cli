@@ -153,3 +153,57 @@ impl Paid<'_, '_> {
 fn unusable(who: &str, why: &str) -> Stop {
     Stop::Refused(format!("the {who} session gave no usable answer{why}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AskJob, Asked, Call, Paid, Spend};
+    use crate::driver::Stop;
+    use mem_core::py::json::value::PyValue;
+    use mem_core::runner::Runner;
+
+    #[test]
+    fn every_session_has_the_budget_and_the_settings_and_its_cost_is_kept() {
+        let mut names = Vec::new();
+        let mut sessions = |call: Call<'_>, _: &mut Spend| {
+            let settings = std::fs::read_to_string(call.scratch.join("settings.json")).unwrap();
+            assert!(settings.contains("\"disableAllHooks\": true"), "{settings}");
+            assert!((call.limits.max_budget - 0.25).abs() < f64::EPSILON);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = std::fs::metadata(call.scratch)
+                    .unwrap()
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o700);
+            }
+            names.push(call.name.to_owned());
+            // the checker fails after it was paid for
+            let ok = call.name == "write";
+            Ok(Asked {
+                payload: ok.then_some(PyValue::Null),
+                cost: 0.5,
+                ok,
+                why: String::new(),
+            })
+        };
+        let (mut spend, mut cost) = (Spend::new(Runner::Claude), 0.0);
+        let mut paid = Paid {
+            sessions: &mut sessions,
+            spend: &mut spend,
+            cost: &mut cost,
+            budget: 0.25,
+        };
+        let job = AskJob {
+            template: "",
+            text: "",
+            text_key: "",
+            out_name: "",
+        };
+        let screen = |_: &PyValue| Some(((), Some(String::new())));
+        let done = paid.write_and_check("mem-pass-test-", job, screen, ("", ""), |(), _| Some(()));
+        assert!(matches!(done, Err(Stop::Refused(why)) if why.starts_with("the checker")));
+        assert!((cost - 1.0).abs() < f64::EPSILON);
+        assert_eq!(names, ["write", "check"]);
+    }
+}
