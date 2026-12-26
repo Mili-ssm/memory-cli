@@ -145,8 +145,11 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         text_mode::write_stderr(REFUSAL);
         return Ok(2);
     }
-    let dir = bin_dir(&request, &Env::from_process())
-        .or_unported("a launcher folder this port does not expand")?;
+    let Some(dir) = bin_dir(&request, &Env::from_process()) else {
+        return Ok(cli::refuse(
+            "the launcher folder cannot be found: HOME is unset or not text, or --bin-dir names another user's home.",
+        ));
+    };
     let launchers = targets(&dir).or_unported("a launcher path Python words differently")?;
     let mut report = Report::default();
     for (target, shown) in &launchers {

@@ -5,22 +5,19 @@
 //!
 //! A bad `--host` and an unknown or missing event are Python's usage refusals, answered here (`refusal`).
 //!
-//! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
-//! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
-//! there: a Codex option file no environment can hold (a NUL), an event word that is not text
-//! (other words are only compared), an `offload-policy` whose environment holds a variable it reads (`READS`) that is not
-//! text, any other event whose environment holds a variable that is not text, and a `session-env` or `session-index`
-//! that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
-//! the bytes read with `stdin::keep`, and `main` gives them to `mem-py` on its standard input with the
-//! original argv.
+//! The binary chooses native or Python from the argv and the environment BEFORE it reads standard input: a call
+//! handed over (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Only what a module
+//! hands over is left, and a `post-compact` payload only Python reads, handed over after the read (`hand_over`). A
+//! variable that is not text reads as unset (`paths::hook_store` chooses no store for one of the store's).
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
 
 pub(in crate::hooks) mod codex;
 mod detached;
-mod input;
+pub(in crate::hooks) mod input;
 mod offload_policy;
+pub(in crate::hooks) mod paths;
 pub(in crate::hooks) mod payload;
 pub(in crate::hooks) mod post_compact;
 mod pre_compact;
@@ -34,7 +31,7 @@ mod subagent_start;
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
-use mem_core::platform::{WINDOWS, text_mode};
+use mem_core::platform::text_mode;
 use mem_core::py::repr;
 use std::ffi::OsString;
 use std::io::Write;
@@ -132,7 +129,7 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
         } else {
             Native::SessionEnd
         }),
-        "session-env" if !session_env::settles(env) => Some(Native::SessionEnv),
+        "session-env" => Some(Native::SessionEnv),
         "session-index" if positional(words).first() == Some(&"status") => {
             Some(Native::SessionIndexStatus)
         }
@@ -152,10 +149,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if hook != "hook" {
         return cli::not_mine();
     }
-    // Python names the event in a refusal, so it must be text; the other words are only compared
-    if rest.first().is_some_and(|event| event.to_str().is_none()) {
-        return cli::unported("a hook event that is not text");
-    }
     let owned: Vec<String> = rest
         .iter()
         .map(|w| w.to_string_lossy().into_owned())
@@ -168,17 +161,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(0);
     }
     let native = plan(&words, &env).or_unported(cli::UNPARSED)?;
-    // an environment that is not text: Python reads it as bytes; only what the handler reads matters for a pure one
-    let unreadable = match native {
-        Native::OffloadPolicy { .. } => offload_policy::needs_python(&env),
-        _ => !cli::environment_is_text(),
-    };
-    if unreadable {
-        return cli::unported("an environment that is not text");
-    }
     let codex = codex_host(&words, &env) == Some(true);
     let env = if codex && native.takes_options() {
-        codex::applied(&env).or_unported("an option file that holds a NUL")?
+        codex::applied(&env)
     } else {
         env
     };
@@ -195,12 +180,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Native::SessionEnv => {
             if std::env::current_dir().is_err() {
                 gone_folder("session-env");
-                return Ok(0);
+            } else {
+                session_env::run(&env, started); // standard input is never read
             }
-            if session_env::needs_python(&env) {
-                return cli::unported("a hook state this port leaves to Python"); // before the first write, and standard input is never read
-            }
-            session_env::run(&env);
             return Ok(0);
         }
         Native::SessionIndex => {
@@ -218,9 +200,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             return session_start_sync::run(&env).map_or_else(cli::unported, |()| Ok(0));
         }
         Native::PostCompact => {
-            if WINDOWS {
-                return cli::unported("a hook state this port leaves to Python"); // before standard input is read
-            }
             let raw = input::read_stdin(input::DEADLINE);
             if payload::folder_is_gone(&payload::decode(&raw)) {
                 gone_folder("post-compact");
@@ -238,9 +217,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             pre_compact::output(&env, codex)
         }
         Native::SubagentStart { codex } => {
-            // before standard input is read
-            let command = subagent_start::command(&env, codex)
-                .or_unported("a hook state this port leaves to Python")?;
+            let command = subagent_start::command(&env, codex);
             let raw = input::read_stdin(input::DEADLINE);
             if payload::folder_is_gone(&payload::decode(&raw)) {
                 gone_folder("subagent-start");
@@ -346,7 +323,7 @@ mod tests {
                 &["session-env"],
                 &env(&[("CLAUDE_PLUGIN_OPTION_AUTO_SETTLE", "true")])
             ),
-            None
+            Some(Native::SessionEnv)
         );
         for words in [
             &[][..],

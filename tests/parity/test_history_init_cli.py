@@ -169,6 +169,13 @@ def test_a_store_that_is_a_git_file_is_a_repository(lone, machine, tmp_path):
     assert (code, err.endswith("is a git repository already\n")) == (2, True)
 
 
+@pytest.mark.parametrize("word", ["~/x", ""], ids=["tilde", "empty"])
+def test_a_home_relative_or_empty_folder_word_is_read_as_python_reads_it(
+    word, lone, machine, tmp_path
+):
+    compare(lone, machine, tmp_path, [Call(["history", "init", word])])
+
+
 def test_no_store_is_refused(lone, machine, tmp_path):
     [(code, out, _)] = compare(lone, machine, tmp_path, [Call(INIT, env={"MEM_STORE": ""})])
     assert (code, out) == (2, "")
@@ -246,8 +253,6 @@ def odd_name(work: Path) -> None:
 
 DEFERRED = {
     "no-git-on-path": (INIT, ignore_file(b""), {"PATH": "/nonexistent"}),
-    "tilde-folder": (["history", "init", "~/x"], None, {}),
-    "empty-folder-word": (["history", "init", ""], None, {}),
     "dash-folder-word": (["history", "init", "-x"], None, {}),
     "abbreviated": (["history", "ini"], None, {}),
     "two-folders": (["history", "init", "../store", "../store"], None, {}),

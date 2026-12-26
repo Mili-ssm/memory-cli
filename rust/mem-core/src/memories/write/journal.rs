@@ -100,7 +100,13 @@ pub fn log_text_before(
     now: &str,
 ) -> std::io::Result<()> {
     let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-    safe_io::append_text(&log, &line(now, action, handle, before))
+    safe_io::append_text(&log, &text_line((handle, action), before, now))
+}
+
+/// The line [`log_text_before`] appends.
+#[must_use]
+pub fn text_line((handle, action): (&str, &str), before: &str, now: &str) -> String {
+    line(now, action, handle, before)
 }
 
 /// `log_before`: append the file's whole current text to the `.curation-log` beside it, before an action changes

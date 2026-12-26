@@ -22,11 +22,11 @@ use mem_core::corroborate::{
 };
 use mem_core::files::{resolve, store_hash};
 use mem_core::memories::Memory;
+use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::{interrupt, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value};
 use std::collections::HashMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -145,26 +145,20 @@ pub fn reword_with(
         if interrupt::requested().is_some() || error.name == "KeyboardInterrupt" {
             return Err(error);
         }
-        run.report.stopped = Some("the step failed".to_owned());
+        run.report.stopped = Some(format!("the step failed: {}", error.text()));
     }
     let mut report = run.report;
     report.cost = format!("{:.6}", report.cost).parse().unwrap_or(report.cost);
     Ok(report)
 }
 
-/// The state file, or why the pass may not run on it: it is there and cannot be read, so nothing may replace it.
+/// The state file, or why the pass may not run on it: it is there and cannot be used, so nothing may replace it.
 fn read_state(path: &Path) -> Result<RewordState, String> {
-    let unreadable = |why: &str| format!("the state cannot be read: {why}");
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(unreadable(&error.to_string())),
-    };
-    let data = match std::str::from_utf8(&bytes) {
-        Ok(text) => parse_value(text).map_err(|beyond| unreadable(beyond.0))?,
-        Err(_) => None,
-    };
-    Ok(RewordState::read(data.as_ref()))
+    match state_file::read(path, parse_value) {
+        StateFile::Missing => Ok(RewordState::read(None)),
+        StateFile::Value(value) => Ok(RewordState::read(Some(&value))),
+        StateFile::Unusable(why) => Err(state_file::refusal(path.display(), &why)),
+    }
 }
 
 /// The candidates of a run and what it knows of them.
@@ -256,7 +250,14 @@ impl Run<'_, '_> {
             self.stop("a run is going");
             return Ok(());
         };
-        let done = self.locked();
+        // no paid run while the folder's status file cannot be used
+        let done = match jobs::read_status(self.host.cdir) {
+            Ok(_) => self.locked(),
+            Err(why) => {
+                self.stop(&why);
+                Ok(())
+            }
+        };
         drop(lock);
         done
     }

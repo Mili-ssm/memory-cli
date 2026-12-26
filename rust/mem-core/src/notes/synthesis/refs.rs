@@ -18,14 +18,13 @@ use super::plan::is_handle;
 use super::section::{self, SUMMARY, bumped};
 use super::sources;
 use super::structure::{
-    CURATION_LOG, FOLDER, Planned, Stop, finish, group_entries, lf, members_of_each, ready,
-    refused, synthesis_text, unwritable,
+    FOLDER, Planned, Stop, finish, group_entries, lf, members_of_each, ready, refused,
+    synthesis_text, unwritable,
 };
 use super::units::{is_current, note_fingerprint, without_all_references};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, writable_store};
-use crate::platform::safe_io;
 use crate::py;
 use crate::py::repr::repr_str;
 use crate::usage;
@@ -389,12 +388,11 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
     ready(&planned, root)?;
     let group = (call.new_group)().ok_or_else(|| unreadable("no source of randomness"))?;
     let entries = group_entries(&planned, "refs", &group, &usage::utc_now());
-    let log = root.join(CURATION_LOG);
     Ok(finish(
         (call.env, root, call.cwd),
         "refs",
         &planned,
-        &|| safe_io::append_text(&log, &entries),
+        &entries,
     ))
 }
 

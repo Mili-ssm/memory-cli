@@ -28,7 +28,7 @@ from memory_cli.entry.integrate import MAX_INPUT_BYTES, place_input
 from memory_cli.integrate import state as run_state
 from parity import driver_world as dw
 from parity import integrate_run_world as iw
-from parity.integrate_run_world import GROUP, GROUP2, RUN, compare
+from parity.integrate_run_world import GROUP, GROUP2, RUN, compare, make
 from support import process_mode
 from support.executables import WINDOWS
 
@@ -100,11 +100,19 @@ def setup_status(  # ruff: ignore[complex-structure] - one branch per state of a
 
 @pytest.mark.parametrize(
     "kind",
-    ["none", "finished", "failed", "running", "stale", "undone", "newer record shape", "damaged"],
+    ["none", "finished", "failed", "running", "stale", "undone", "newer record shape"],
 )
 def test_status(tmp_path: Path, tools: dw.Install, kind: str) -> None:
     pair = compare(tmp_path, tools, "status", setup=setup_status(kind))
     assert pair.rs_out.code == 0
+
+
+def test_status_of_a_damaged_record_says_so(tmp_path: Path, tools: dw.Install) -> None:
+    """Python takes it for no run."""
+    world = make(tmp_path / "rs", "rs", tools)
+    setup_status("damaged")(world)
+    done = world.start("status")
+    assert done.code == 1 and "record.json cannot be read" in done.err and not done.out
 
 
 def test_status_names_the_run_and_its_cost(tmp_path: Path, tools: dw.Install) -> None:

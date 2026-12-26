@@ -57,6 +57,9 @@ def ours(*names: str) -> Setup:
     return setup
 
 
+POSIX_HOME = pytest.mark.skipif(os.name == "nt", reason="`ntpath` reads USERPROFILE, not HOME")
+
+
 def tree(world: Path) -> Tree:
     """Every file, folder and link under the world, with its bytes or its link target."""
     found: Tree = {}
@@ -338,31 +341,6 @@ def test_a_folder_pathlib_spells_differently_is_left_to_python_on_windows(
     check_handed_over((lone, beside), tmp_path, ["--remove", "--bin-dir", bin_dir], ours("mem"))
 
 
-@pytest.mark.skipif(os.name == "nt", reason="`ntpath` reads USERPROFILE, not HOME")
-@pytest.mark.parametrize(
-    ("argv", "home"),
-    [
-        (
-            ["--remove"],
-            "",
-        ),  # the environment reader drops an empty HOME: Python reads it as the root
-        (
-            ["--remove", "--bin-dir", "~/mem-cli-parity-no-such-folder"],
-            None,
-        ),  # Python asks the password database
-    ],
-    ids=["empty-home-default-folder", "unset-home"],
-)
-def test_a_home_the_binary_cannot_read_is_left_to_python(tmp_path, lone, beside, argv, home):
-    def edit(env: dict[str, str]) -> None:
-        if home is None:
-            del env["HOME"]
-        else:
-            env["HOME"] = home
-
-    check_handed_over((lone, beside), tmp_path, argv, ours(), Options(env_edit=edit))
-
-
 @pytest.mark.skipif(os.name == "nt" or IS_ROOT, reason="needs a folder the owner cannot write to")
 def test_an_unremovable_launcher_is_reported_and_the_others_still_go(tmp_path, lone):
     def setup(world: Path) -> None:
@@ -412,6 +390,33 @@ def ours_in_both_folders(world: Path) -> None:
         put(world / "home" / ".local" / "bin" / name, launcher_text())
 
 
+@pytest.mark.parametrize(
+    ("argv", "home"),
+    [
+        pytest.param(["--remove"], "", id="empty-home-default-folder", marks=POSIX_HOME),
+        pytest.param(
+            ["--remove", "--bin-dir", "~/no-such"], None, id="unset-home", marks=POSIX_HOME
+        ),
+        pytest.param(["--remove", "--bin-dir", "~nobody/bin"], "kept", id="another-user"),
+    ],
+)
+def test_a_launcher_folder_the_binary_cannot_find_is_refused(tmp_path, lone, argv, home):
+    def edit(env: dict[str, str]) -> None:
+        if home is None:
+            del env["HOME"]
+        elif home != "kept":
+            env["HOME"] = home
+
+    code, out, err, files = run(
+        lone, tmp_path / "w", argv, ours_in_both_folders, Options(env_edit=edit)
+    )
+    assert (code, out) == (2, "")
+    assert "the launcher folder cannot be found" in err
+    for name in LAUNCHERS:
+        assert files[f"bin/{name}"] == launcher_text()
+        assert files[f"home/.local/bin/{name}"] == launcher_text()
+
+
 HANDED_OVER = [
     ["--help"],
     ["-h"],
@@ -423,7 +428,6 @@ HANDED_OVER = [
     ["--remove", "--"],
     ["--remove", "--unknown"],
     ["--remove", "--bin-dir"],
-    ["--remove", "--bin-dir", "~nobody/bin"],
 ]
 
 

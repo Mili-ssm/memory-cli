@@ -536,9 +536,7 @@ STDIN_TEXTS = {
 
 @pytest.mark.parametrize(
     "name",
-    [
-        name for name in STDIN_TEXTS if os.name != "nt" or name != "lone-carriage-return"
-    ],  # Windows hands it over
+    list(STDIN_TEXTS),
 )
 @pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
 def test_a_body_on_standard_input_is_read_as_python_reads_it(name, env, lone, machine, tmp_path):
@@ -849,20 +847,17 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert (code, out) == (2, "") and "mem-py" not in err and "needs --claim" in err, err
 
 
-def test_a_standard_input_python_decodes_differently_reaches_python_whole(
-    lone, beside, machine, tmp_path
-):
-    """Bytes Python decodes with another codec cannot be judged here: the bytes already read go to `mem-py`."""
+def test_a_standard_input_is_read_as_utf8_whatever_pythonioencoding_says(lone, machine, tmp_path):
     call = Call(
         ["memory", "edit", "p-plain", "--body-file", "-", "--shrink"],
         env={"PYTHONIOENCODING": "latin-1"},
         stdin="Cuerpo con ñ\n",
     )
-    compare(beside, machine, tmp_path / "beside", [call])
     work = reset(machine, tmp_path / "lone")
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, [call])
-    assert code != 0 and "mem-py" in err and snapshot(work) == before
+    [(code, out, err)] = execute(lone, machine, work, [call])
+    assert (code, out) == (0, "m:p-plain\tedited body\n"), err
+    written = (work / "home" / "proj" / ".memory" / "p-plain.md").read_bytes()
+    assert "Cuerpo con ñ".encode() in written
 
 
 @pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])

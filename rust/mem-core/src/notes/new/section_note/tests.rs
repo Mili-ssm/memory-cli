@@ -123,3 +123,33 @@ fn what_an_outcome_said_is_given_back_without_the_prefix() {
     assert_eq!(reason(&said), "the note has 1 problems");
     assert_eq!(reason(&Outcome::unported("a store")), "a store");
 }
+
+/// A listing the discard has to write sits in a folder closed for writing.
+#[cfg(unix)]
+#[test]
+fn a_listing_that_cannot_be_written_back_is_named() {
+    use crate::platform::modes::chmod_file;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    store(root);
+    let prepared = prepared(root);
+    // the listings name the note, so taking it away has them written again
+    std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+    let note = "---\nclaim: x\ntopics: [queue]\nconfidence: high\nlevel: basic\norigin: research\n\
+                updated: '2026-12-01'\n---\n\n## Claim\n\nx\n";
+    std::fs::write(root.join(NOTE), note).unwrap();
+    let written = crate::notes::apply_index(root).expect("index");
+    // the note is already gone, so the listing that still names it has to be written
+    std::fs::remove_file(root.join(NOTE)).unwrap();
+    let folder = root.join(&written[0]).parent().unwrap().to_owned();
+    let handle = std::fs::File::open(&folder).unwrap();
+    chmod_file(&handle, 0o500).unwrap();
+    // a process that may write anyway (root) cannot show the failure
+    let closed = std::fs::write(folder.join("probe"), "").is_err();
+    let result = discard(root, &prepared);
+    chmod_file(&handle, 0o700).unwrap();
+    if closed {
+        let left = result.expect_err("the listing was not written");
+        assert!(left.contains("README.md"), "{left}");
+    }
+}

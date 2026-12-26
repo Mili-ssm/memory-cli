@@ -6,12 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- A write that fails partway through `mem rename`, `mem unify`, `mem note confirm|dispute|edit` or a `mem synthesis` edit puts back every file the command had changed and says what it could not put back, instead of leaving the store half written or handing the call to Python. A note folder that cannot be listed now stops these commands before they write, where it read as empty.
+- Background runs no longer take a state file they cannot read, or one that is broken, for a missing one: the attempts files, `seen.json`, `status.json`, the integration's done list and records, the capture offset, the daily sweep count and the rules digest are left as they are, the run says which file, and no paid session starts. A session start says when the capture status file cannot be read. Delete the named file if the message does not go away.
+- A corroboration pass or capture sweep that fails now leaves a log line with the reason.
+- A write that fails partway through `mem rename`, `mem unify`, `mem note confirm|dispute|edit` or a `mem synthesis` edit puts back every file the command had changed and says what it could not put back, instead of leaving the store half written or handing the call to Python. A note folder that cannot be listed now stops `mem rename`, `mem unify` and the `mem note` commands before they write, where it read as empty.
 - `mem-capture --write` records a lesson from a transcript dated later than today (clock skew, a synced file): the day passed to `mem` is at most today, where `mem` refused every lesson before.
+- A settling run starts when the installation of the `mem-py` beside it cannot be read, as with the copy `uv tool install` puts in `~/.local/bin` on Windows; before, that run was handed to Python and never happened.
 
 ### Changed
 
 - Rust port: `mem import`, `mem import-recover` and the `mem synthesis` commands no longer hand a call to Python for what they read (accents, code and CRLF files included); what they cannot read is refused with a message that names it, before anything is written.
+- Rust port: on Windows, and with `auto_settle`, a missing default store or an option that is not text on any system, the hooks `session-env`, `session-index`, `subagent-start` and `post-compact`, `mem session-index --hook`, `mem signal` and `mem compact-log` are answered by the binary without Python. An option file holding a NUL now counts as unset.
+- Rust port: the binary reads more command lines by itself: numbers as Python's `int()` and `float()` read them, short options with a glued value, `mem history init ~/folder`, `--root` before `init` and `terms`, and `mem memories --pretty` in a terminal. A body or action list on standard input is read as UTF-8 whatever the locale. It now refuses, naming the cause, a variable it needs or standard input that is not UTF-8, `mem projects add --name ""`, and `mem install-command --remove` without `HOME`.
 - Rust port: `mem check` (and with it `mem history commit`) no longer runs in Python for a store with a literature note whose first author has accents or a synthesis whose summary holds code or non-ASCII text; `mem new` and `mem rename` answer such an author too. On a store of 1,200 notes `mem check` went from about 2.0 s to 0.4 s.
 - `mem-corroborate undo` no longer can delete a record the run did not create: an action whose files are there but cannot be read is not run (that record waits for the next run), where before the unreadable file was journaled as created by the run.
 - Rust port: commands that load the whole store read memory and note files on up to four threads, so they answer sooner on a large store; output is unchanged.

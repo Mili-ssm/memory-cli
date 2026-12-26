@@ -29,7 +29,7 @@ use crate::memories::{
     Outcome, defer_byte_exact, defer_unported, done, moved_group_line, writable_store,
 };
 use crate::platform::file_journal::sha256_hex;
-use crate::platform::store_write::{Written, read_before};
+use crate::platform::store_write::Written;
 use crate::platform::{files as platform_files, safe_io};
 use crate::py::repr::repr_str;
 use crate::usage;
@@ -405,6 +405,11 @@ pub(super) fn keep_listings(written: &mut Written, root: &Path, listings: &Held)
     }
 }
 
+/// Why a file with no held original is not written: putting back would remove it.
+pub(super) fn no_original(path: &Path) -> String {
+    format!("{}: its original text is not held", path.display())
+}
+
 pub(super) fn failed_at(path: &Path, error: &std::io::Error) -> Outcome {
     refused(&files::io_error(path, error).message)
 }
@@ -471,13 +476,14 @@ fn write_all(plan: &Plan, written: &mut Written) -> Result<(), Halt> {
     let at =
         |path: &Path, error: &std::io::Error| Halt::Failed(files::io_error(path, error).message);
     let log = plan.root.join(CURATION_LOG);
-    let log_before = read_before(&log).map_err(|e| at(&log, &e))?;
     for (path, text) in &plan.edits {
         // the held text of the renamed note sits under its new name
         let held = if *path == plan.old { &plan.new } else { path };
-        let before = plan.originals.iter().find(|(key, _)| key == held);
+        let Some((_, before)) = plan.originals.iter().find(|(key, _)| key == held) else {
+            return Err(Halt::Failed(no_original(path)));
+        };
         safe_io::replace_file(path, text.as_bytes(), None).map_err(|e| at(path, &e))?;
-        written.file(path, before.map(|(_, bytes)| bytes.clone()));
+        written.file(path, Some(before.clone()));
     }
     let sources = plan.sources.iter().filter(|(from, _)| from.is_dir());
     for (from, to) in std::iter::once(&(plan.old.clone(), plan.new.clone())).chain(sources) {
@@ -501,8 +507,7 @@ fn write_all(plan: &Plan, written: &mut Written) -> Result<(), Halt> {
     let held = (&plan.listings, &plan.originals);
     let entries = log_entries(&plan.root, held, &plan.group, "rename", moved)
         .map_err(|outcome| Halt::Failed(reason(&outcome)))?;
-    written.file(&log, log_before);
-    safe_io::append_text(&log, &entries).map_err(|e| at(&log, &e))
+    written.append(&log, &entries).map_err(|e| at(&log, &e))
 }
 
 /// Writes, puts everything back when a write fails, and says what the command did.

@@ -244,7 +244,6 @@ DEFERRED = {
     "add-without-term": (["terms", "add"], {}),
     "add-two-terms": (["terms", "add", "a", "b"], {}),
     "dash-term": (["terms", "add", "-x"], {}),
-    "root-option": (["--root", "STORE", "terms", "list"], {}),
 }
 
 
@@ -254,6 +253,13 @@ def test_an_abbreviated_soft_flag_is_read_as_python_reads_it(lone, machine, tmp_
 
 def test_a_repeated_soft_flag_is_read_as_python_reads_it(lone, machine, tmp_path):
     run(lone, machine, tmp_path, ["terms", "add", "x", "--soft", "--soft"], listed(LIST))
+
+
+def test_a_root_before_terms_is_read_as_python_reads_it(lone, machine, tmp_path):
+    [(code, _, err)] = run(
+        lone, machine, tmp_path, ["--root", "STORE", "terms", "list"], listed(LIST)
+    )
+    assert code == 0, err
 
 
 def test_a_sandboxed_list_prints_what_python_prints(lone, machine, tmp_path):

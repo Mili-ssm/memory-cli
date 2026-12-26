@@ -202,11 +202,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "min-missing-value": (with_both, ["--min"], {}),
     "min-twice": (with_both, ["--min", "0.5", "--min", "0.6"], {}),
     "min-not-a-number": (with_both, ["--min", "high"], {}),
-    "min-nan": (with_both, ["--min", "nan"], {}),
-    "min-inf": (with_both, ["--min", "inf"], {}),
-    "min-exponent": (with_both, ["--min", "5e-1"], {}),
-    "min-underscore": (with_both, ["--min", "0_5"], {}),
-    "min-spaces": (with_both, ["--min", " 0.5 "], {}),
     "min-two-points": (with_both, ["--min", "0.5.1"], {}),
     "min-only-a-point": (with_both, ["--min", "."], {}),
     "min-non-ascii-digits": (with_both, ["--min", "\u0660.5"], {}),
@@ -286,6 +281,15 @@ def test_native_search_eval_prints_what_python_prints(name, commands, tmp_path):
     same(commands, (tmp_path, mutate), args, "lone")
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["nan", "inf", "5e-1", "0_5", " 0.5 "],
+    ids=["nan", "inf", "exponent", "underscore", "spaces"],
+)
+def test_every_number_float_reads_is_a_minimum(value, commands, tmp_path):
+    same(commands, (tmp_path, with_both), ["--min", value], "lone")
+
+
 def test_a_hit_and_a_miss_are_measured(commands, tmp_path):
     code, out, err, log = same(commands, (tmp_path, with_both), [], "lone")
     assert code == 1
@@ -359,7 +363,9 @@ def test_a_table_that_is_not_utf8_is_handed_over_and_writes_nothing(commands, tm
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")
-def test_an_argument_or_environment_that_is_not_text_is_handed_over(commands, tmp_path):
+def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_ignored(
+    commands, tmp_path
+):
     root = hub(tmp_path, with_both)
     for extra_args, extra_env in (
         (["--min", os.fsdecode(b"0.5\xff")], {}),
@@ -379,8 +385,11 @@ def test_an_argument_or_environment_that_is_not_text_is_handed_over(commands, tm
             )
             outcomes.append((done.returncode, done.stdout, done.stderr))
         assert outcomes[0] == outcomes[1]
-        assert outcomes[2][0] != 0
-        assert b"mem-py" in outcomes[2][2]
+        if extra_env:  # a variable no command needs is ignored
+            assert outcomes[2][:2] == outcomes[0][:2]
+        else:
+            assert outcomes[2][0] != 0
+            assert b"mem-py" in outcomes[2][2]
 
 
 def test_a_missing_store_is_handed_over(commands, tmp_path):

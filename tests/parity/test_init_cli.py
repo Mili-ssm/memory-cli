@@ -257,6 +257,18 @@ def test_a_terms_list_that_cannot_be_made_does_not_fail_the_call(native, machine
     assert (code, err) == (0, "")
 
 
+@pytest.mark.parametrize(
+    "args",
+    [["--root", "x", "init", "~/fresh"], ["--root=x", "init", "~/fresh"], ["init", ""]],
+    ids=["root", "root-equals", "empty-folder"],
+)
+def test_a_root_before_init_and_an_empty_folder_are_answered_as_python_answers(
+    args, native, machine, tmp_path
+):
+    (code, _, err), _ = run_both(native, machine, tmp_path, args)
+    assert code == 0, err
+
+
 # --- what is refused ----------------------------------------------------------------------------------------------
 
 
@@ -356,12 +368,9 @@ def test_no_templates_are_needed_where_the_folder_has_them(mem_binary, machine, 
 # --- what Python answers ------------------------------------------------------------------------------------------
 
 DEFERRED = {
-    "root": (["--root", "x", "init", "~/fresh"], {}),
-    "root-equals": (["--root=x", "init", "~/fresh"], {}),
     "help": (["init", "--help"], {}),
     "option": (["init", "-x"], {}),
     "two-folders": (["init", "~/a", "~/b"], {}),
-    "empty-folder": (["init", ""], {}),
     "other-user": (["init", "~root/x"], {}),
     "abbreviated-help": (["init", "--he"], {}),
     "no-folder-to-default-to": (["init"], {"HOME": "", "XDG_DATA_HOME": ""}),

@@ -31,12 +31,12 @@ use super::sources::{self, State, Target, note_origin};
 use crate::config::Env;
 use crate::files;
 use crate::files::body::{Unread, body_text};
-use crate::memories::{Outcome, Screened, done, log_text_before, screen_refusing, writable_store};
+use crate::memories::{Outcome, Screened, done, screen_refusing, text_line, writable_store};
 use crate::notes::new::{
     Held, NoteFields, Prepared, Section as NoteSection, prepare, reason, write_section_note,
 };
 use crate::platform::safe_io;
-use crate::platform::store_write::{Written, read_before};
+use crate::platform::store_write::Written;
 use crate::py;
 use crate::usage::{self, Json};
 use std::path::{Path, PathBuf};
@@ -219,16 +219,20 @@ fn long_note(handle: &str, section: &str, file: &str) -> String {
     }
 }
 
-/// The side effects in Python's order: the log line holding the file as it was, then the file.
+/// The side effects in Python's order: the log line holding the file as it was, then the file, each recorded in
+/// `written`.
 fn write(
+    written: &mut Written,
     path: &Path,
     (handle, action): (&str, &str),
     (before, after): (&str, &str),
     now: &str,
 ) -> Result<(), Outcome> {
     let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-    log_text_before(path, (handle, action), before, now)
+    written
+        .append(&log, &text_line((handle, action), before, now))
         .map_err(|error| failed(&files::io_error(&log, &error).message))?;
+    written.file(path, Some(before.as_bytes().to_vec()));
     safe_io::replace_file(path, after.as_bytes(), None)
         .map_err(|error| failed(&files::io_error(path, &error).message))
 }
@@ -364,21 +368,6 @@ fn prepared_note(
     prepare((root, today), &topics, (&fields, note_body), &linked).map(Some)
 }
 
-/// The synthesis and its log as they were before the writes, to put them back.
-struct Snapshot(Written);
-
-impl Snapshot {
-    /// `synthesis_edit.snapshot`; `None` for a file or log that cannot be read.
-    fn take(path: &Path) -> Option<Self> {
-        let log = path.with_file_name(CURATION_LOG);
-        let log_before = read_before(&log).ok()?;
-        let mut written = Written::default();
-        written.file(&log, log_before);
-        written.file(path, Some(std::fs::read(path).ok()?));
-        Some(Self(written))
-    }
-}
-
 /// The file with the edit the command asks for.
 fn edited_file(
     call: &PartRequest,
@@ -416,27 +405,22 @@ fn write_all(
     (before, after, now): (&str, &str, &str),
     prepared: Option<&Prepared>,
 ) -> Result<Option<String>, Outcome> {
-    let Some(snapshot) = Snapshot::take(path) else {
-        return Err(failed(&format!(
-            "{} or its curation log cannot be read; nothing was written",
-            path.display()
-        )));
-    };
-    write(path, (handle, action), (before, after), now)
-        .map_err(|outcome| after_failed_note(&snapshot, outcome))?;
+    let mut written = Written::default();
+    write(&mut written, path, (handle, action), (before, after), now)
+        .map_err(|outcome| after_failed_note(&written, outcome))?;
     let Some(prepared) = prepared else {
         return Ok(None);
     };
     write_section_note(root, prepared)
         .map(Some)
-        .map_err(|outcome| after_failed_note(&snapshot, outcome))
+        .map_err(|outcome| after_failed_note(&written, outcome))
 }
 
 /// The answer once a write of the synthesis or its note failed: both files are put back first, and one that cannot
 /// be is named.
-fn after_failed_note(snapshot: &Snapshot, outcome: Outcome) -> Outcome {
+fn after_failed_note(written: &Written, outcome: Outcome) -> Outcome {
     let why = reason(&outcome);
-    match snapshot.0.put_back() {
+    match written.put_back() {
         Ok(()) => match outcome {
             Outcome::Defer(_) => failed(&format!("{why}; nothing was written")),
             done @ Outcome::Done { .. } => done,

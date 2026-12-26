@@ -49,8 +49,8 @@ fn fetch(root_arg: Option<&str>, rest: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if !cli::environment_is_text() {
-        return cli::unported("an environment that is not text");
+    if let Some(code) = cli::refuse_unreadable(&env, &[]) {
+        return Ok(code);
     }
     let cwd = cli::current_dir()?;
     let sandboxed = sandbox::active(&env);

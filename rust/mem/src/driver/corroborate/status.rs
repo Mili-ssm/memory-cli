@@ -25,7 +25,7 @@ fn field<'a>(status: &'a Status, key: &str) -> Option<&'a PyValue> {
 
 /// The status file; `Err` is the exit code, its message printed.
 fn read(folder: &Path) -> Result<Status, i32> {
-    jobs::read_status(folder).map_err(|why| fail(&format!("the status cannot be read: {}", why.0)))
+    jobs::read_status(folder).map_err(|why| fail(&why))
 }
 
 fn fail(message: &str) -> i32 {

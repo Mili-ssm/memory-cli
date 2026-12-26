@@ -23,7 +23,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// `_history_init_folder`: the store folder to turn into a repository, or the answer that refuses.
 fn folder(word: Option<&str>, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
     let folder = match word {
-        Some(word) => PathBuf::from(word),
+        Some(word) => match config::expand_user(word, env) {
+            Ok(folder) => folder,
+            Err(_) => {
+                return Err(Ok(cli::refuse(&format!(
+                    "the home folder of {word} cannot be found"
+                ))));
+            }
+        },
         None => match cli::resolve_store(root_arg, env).map_err(Err)? {
             Some(root) => root,
             None => return Err(cli::refuse_no_store(env)),

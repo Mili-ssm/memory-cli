@@ -10,15 +10,20 @@ be read, a long hyphenated claim that `--pretty --full` would wrap.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 import pytest
 from parity.rules_store import day, write
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
+    environment,
     execute,
     init_project,
     pinned_env,
@@ -214,6 +219,51 @@ def test_the_claims_wrap_to_the_columns_python_reads(columns, lone, world, tmp_p
     assert not err
 
 
+def on_a_terminal(command: list[str], machine: Machine, work: Path, width: int) -> bytes:
+    """What `memories --pretty --full --all --dead` prints on a terminal `width` columns wide, with no COLUMNS."""
+    pty, termios = import_module("pty"), import_module("termios")  # absent on Windows
+    env = environment(machine, work, {})
+    env.pop("COLUMNS", None)
+    ours, theirs = pty.openpty()
+    try:
+        termios.tcsetwinsize(theirs, (24, width))
+        child = subprocess.Popen(
+            [*command, "memories", "--pretty", "--full", "--all", "--dead"],
+            stdin=subprocess.DEVNULL,
+            stdout=theirs,
+            stderr=subprocess.PIPE,
+            env=env,
+            cwd=work / "home" / "proj",
+        )
+    finally:
+        os.close(theirs)
+    printed = b""
+    try:
+        while chunk := os.read(ours, 65536):
+            printed += chunk
+    except OSError:
+        pass  # Linux ends a terminal whose other side closed with EIO, macOS with an empty read
+    finally:
+        os.close(ours)
+    _, err = child.communicate(timeout=120)
+    assert child.returncode == 0, err
+    return printed.replace(str(work).encode(), b"WORK")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX pseudo-terminal")
+def test_the_claims_wrap_to_the_terminal_without_columns(lone, world, tmp_path):
+    _, machine = world
+    printed = {}
+    for name, command in {"py": [str(LAUNCHER)], "rs": lone}.items():
+        for width in (9, 0):
+            work = reset(machine, tmp_path / name)
+            register_other(work)
+            printed[name, width] = on_a_terminal(command, machine, work, width)
+    assert printed["rs", 9] == printed["py", 9]
+    assert printed["rs", 0] == printed["py", 0]
+    assert printed["rs", 9] != printed["rs", 0]
+
+
 def test_the_pages_say_how_to_continue(lone, tmp_path_factory, tmp_path):
     machine = build(tmp_path_factory.mktemp("memories-pages"), many_project, mixed_global)
     [(_, out, _)] = compare(lone, machine, tmp_path, [Call(["memories"])], register_other)
@@ -311,13 +361,18 @@ def with_hyphenated_claim(work: Path) -> None:
     write(folder, "hyphens", **fields("A well-known long-lived claim " + "wide " * 30))
 
 
+def test_columns_is_read_as_int_reads_it(lone, machine, tmp_path):
+    calls = [Call(["memories", "--pretty", "--full"], env={"COLUMNS": "6_0"})]
+    [(code, _, err)] = compare(lone, machine, tmp_path, calls, register_other)
+    assert code == 0, err
+
+
 DEFERRED = {
     "hyphen-wrap": (["memories", "--pretty", "--full"], {"setup": with_hyphenated_claim}),
     "cut-at-a-full-line": (
         ["memories", "--pretty", "--full", "--global"],
         {"env": {"COLUMNS": "7"}},
     ),
-    "odd-columns": (["memories", "--pretty", "--full"], {"env": {"COLUMNS": "6_0"}}),
     "global-and-all": (["memories", "--global", "--all"], {}),
     "non-ascii-project": (["memories", "--project", "Ünï"], {"setup": linked}),
     "unreadable-link": (["memories", "--project", "atlas"], {"setup": with_broken_link}),

@@ -9,11 +9,11 @@
 
 use super::link::ambiguous;
 use super::logged::Change;
-use super::structure::{CURATION_LOG, Planned, Stop, finish, lf, ready, refused, unwritable};
+use super::structure::{Planned, Stop, finish, lf, ready, refused, unwritable};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
-use crate::memories::{Outcome, log_text_before, writable_store};
+use crate::memories::{Outcome, text_line, writable_store};
 use crate::notes::discover::{note_files, split_stored};
 use crate::notes::meta;
 use crate::notes::resolve::{Resolved, handle, resolve_note};
@@ -76,11 +76,10 @@ pub fn detach_note(call: &DetachRequest) -> Outcome {
         }],
         rels: vec![rel.clone()],
     };
-    let log = root.join(CURATION_LOG);
     // `edit._log_note` stamps with the real clock, which no test pin changes
-    let write_log = || log_text_before(&log, (&rel, "detach"), &text, &usage::utc_now());
+    let entry = text_line((&rel, "detach"), &text, &usage::utc_now());
     match ready(&planned, root) {
-        Ok(()) => finish((call.env, root, call.cwd), "detach", &planned, &write_log),
+        Ok(()) => finish((call.env, root, call.cwd), "detach", &planned, &entry),
         Err(Stop::Refused(message)) => refused(&message),
         Err(Stop::Outcome(outcome)) => outcome,
     }

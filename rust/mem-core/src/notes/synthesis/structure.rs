@@ -27,11 +27,10 @@ use crate::memories::{Outcome, Screened, done, group_line, screen_refusing, writ
 use crate::notes::discover::{normalized, note_files, split, split_stored};
 use crate::notes::meta;
 use crate::notes::resolve::handle as note_handle;
-use crate::platform::{file_journal::sha256_hex, safe_io};
+use crate::platform::file_journal::sha256_hex;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::cmp::Ordering;
-use std::io;
 use std::path::{Path, PathBuf};
 
 pub(super) const FOLDER: &str = "syntheses";
@@ -177,15 +176,15 @@ pub(super) fn ready(planned: &Planned, root: &Path) -> Result<(), Stop> {
     }
 }
 
-/// The writes (`logged::write_logged`; `write_log` appends the undo to the store's log), then the usage line and the
+/// The writes (`logged::write_logged`; `entries` is the undo appended to the store's log), then the usage line and the
 /// answer.
 pub(super) fn finish(
     (env, root, cwd): (&Env, &Path, Option<&Path>),
     action: &str,
     planned: &Planned,
-    write_log: &dyn Fn() -> io::Result<()>,
+    entries: &str,
 ) -> Outcome {
-    if let Err(message) = write_logged(&planned.changes, &root.join(CURATION_LOG), write_log) {
+    if let Err(message) = write_logged(&planned.changes, &root.join(CURATION_LOG), entries) {
         return refused(&message);
     }
     usage::log_usage(
@@ -299,10 +298,7 @@ pub fn restructure_section(call: &SectionRequest) -> Outcome {
     }
     let action = call.action.name();
     let entries = group_entries(&planned, action, &group, &usage::utc_now());
-    let log = root.join(CURATION_LOG);
-    finish((call.env, root, call.cwd), action, &planned, &|| {
-        safe_io::append_text(&log, &entries)
-    })
+    finish((call.env, root, call.cwd), action, &planned, &entries)
 }
 
 /// Why a plan stops.

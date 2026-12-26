@@ -3,16 +3,14 @@
 //! JSON. Nothing else is read, written or logged. On Codex without a `mem` command on `PATH` the text names the
 //! plugin's launcher instead, and nothing is printed where the plugin folder is unknown.
 //!
-//! Handed over before standard input is read (`command`): Windows (untestable here) and a launcher path that is not
-//! text.
-//!
 //! The input is searched as text, never parsed, so a deeply nested one gets the same answer as any other: Python's JSON
 //! reader raises `RecursionError` on it at a depth that differs by version, and the subagent then loses its hint.
 
 use super::offload_policy::PLUGIN_ROOT_VARIABLES;
+use super::paths;
 use mem_core::config::Env;
 use mem_core::files;
-use mem_core::platform::{WINDOWS, executables};
+use mem_core::platform::executables;
 use std::path::Path;
 
 const OWN_AGENTS: [&str; 5] = [
@@ -32,20 +30,16 @@ fn text(cmd: &str) -> String {
 }
 
 /// The command the text names: `mem`; on Codex without one on `PATH`, `bin/mem` of the plugin folder, resolved;
-/// empty when that folder is unknown (nothing is printed); `None` when Python must answer.
-pub(super) fn command(env: &Env, codex: bool) -> Option<String> {
-    if WINDOWS {
-        return None;
-    }
+/// empty when that folder is unknown (nothing is printed).
+pub(super) fn command(env: &Env, codex: bool) -> String {
     let path = env.get_exact("PATH").unwrap_or_default();
     if !codex || executables::resolve("mem", Some(path), true).is_some() {
-        return Some("mem".to_owned());
+        return "mem".to_owned();
     }
     let Some(root) = PLUGIN_ROOT_VARIABLES.iter().find_map(|name| env.get(name)) else {
-        return Some(String::new());
+        return String::new();
     };
-    let launcher = files::resolve(Path::new(root)).join("bin").join("mem");
-    launcher.to_str().map(str::to_owned)
+    paths::spelled(&files::resolve(Path::new(root)).join("bin").join("mem"))
 }
 
 /// The value of the first `"agent_type"\s*:\s*"([^"]*)"` of `text` (`re.ASCII`: the blanks are ASCII ones).

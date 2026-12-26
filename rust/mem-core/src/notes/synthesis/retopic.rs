@@ -16,7 +16,7 @@ use super::section::bumped;
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter;
-use crate::memories::{Outcome, done, log_text_before, writable_store};
+use crate::memories::{Outcome, done, text_line, writable_store};
 use crate::notes::topics::{Topics, TopicsError};
 use crate::py;
 use crate::usage::{self, Json};
@@ -217,8 +217,8 @@ pub fn replace_topics(call: &TopicsRequest) -> Outcome {
     }
     let now = usage::utc_stamp(call.env);
     let log = path.with_file_name(CURATION_LOG);
-    let write_log = || log_text_before(&path, (handle, "topics"), &old, &now);
-    if let Err(message) = write_logged(&changes, &log, &write_log) {
+    let entry = text_line((handle, "topics"), &old, &now);
+    if let Err(message) = write_logged(&changes, &log, &entry) {
         return refused(&message);
     }
     usage::log_usage(
