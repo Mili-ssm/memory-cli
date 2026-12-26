@@ -27,7 +27,7 @@ def answered(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     work = reset(machine, tmp_path / "answered")
     if setup is not None:
         setup(work)
-    before = _shared(work) if code else None
+    before = _shared(work)
     [(got, out, err)] = execute(lone, machine, work, [call])
     assert got == code and said in (err if code else out + err), (got, out, err)
     if code:
