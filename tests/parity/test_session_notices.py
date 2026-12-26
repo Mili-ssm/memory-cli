@@ -191,7 +191,13 @@ def python_notices(
 
 
 def rust_notices(
-    binary: Path, env: dict[str, str], cwd: Path, store: Path | None, day: datetime.date
+    binary: Path,
+    env: dict[str, str],
+    cwd: Path,
+    store: Path | None,
+    day: datetime.date,
+    *,
+    records_a_link: bool = False,
 ) -> dict[str, Any]:
     args = ["__session-notices", "--today", day.isoformat()]
     if store is not None:
@@ -213,7 +219,7 @@ def rust_notices(
         timeout=120,
     )
     assert done.returncode == 0, done.stderr.decode()
-    if home:
+    if home and not records_a_link:
         assert snapshot(Path(home).parent) == before  # Rust writes nothing
     return json.loads(done.stdout)
 
@@ -833,7 +839,12 @@ def test_a_link_found_by_remote_is_recorded(mem_binary, tmp_path, monkeypatch):
     memory_search_store.link_folder(machine.store, "demo", [REMOTE])
     memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
     found = rust_notices(
-        mem_binary, environment(machine, None), machine.project, machine.store, TODAY
+        mem_binary,
+        environment(machine, None),
+        machine.project,
+        machine.store,
+        TODAY,
+        records_a_link=True,
     )
     assert found["unsupported"] is None, found
     registry = json.loads((data_of(machine) / "projects.json").read_text("utf-8"))

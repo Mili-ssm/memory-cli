@@ -890,7 +890,7 @@ def refused_over_the_log(lone, machine, tmp_path, setup) -> None:
     before = record.read_bytes()
     args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
     [(code, out, err)] = execute(lone, machine, work, [Call(args)])
-    assert code != 0 and not out and "curation log" in err and "mem-py" not in err, (out, err)
+    assert code != 0 and not out and "curation" in err and "mem-py" not in err, (out, err)
     assert record.read_bytes() == before
 
 

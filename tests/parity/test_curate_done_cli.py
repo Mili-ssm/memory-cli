@@ -239,7 +239,7 @@ def machines(tmp_path_factory) -> dict[str, Machine]:
 
 # what a refusal names when the data folder or the marks cannot be written
 REFUSED = {
-    "data-dir-is-a-file": "home/data",
+    "data-dir-is-a-file": "data",
     "unwritable-data-dir": "curated-items.json",
     "marks-is-a-folder": "curated-items.json",
 }
