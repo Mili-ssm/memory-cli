@@ -882,9 +882,6 @@ def test_a_text_with_an_unreadable_list_of_terms_is_refused_as_python_refuses_it
     assert err.endswith("); nothing was written.\n")
 
 
-@pytest.mark.skipif(
-    os.name == "nt", reason="Windows keeps a mode-0 file readable (it only becomes read-only)"
-)
 def refused_over_the_log(lone, machine, tmp_path, setup) -> None:
     """Python ends in a traceback on such a log: the binary names it and leaves the record as it is."""
     work = reset(machine, tmp_path / "lone")
@@ -897,6 +894,9 @@ def refused_over_the_log(lone, machine, tmp_path, setup) -> None:
     assert record.read_bytes() == before
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows keeps a mode-0 file readable (it only becomes read-only)"
+)
 @pytest.mark.skipif(running_as_root(), reason="root reads a file whatever its mode")
 def test_an_unreadable_curation_log_is_refused(lone, machine, tmp_path):
     def unreadable_log(work: Path) -> None:
@@ -905,6 +905,20 @@ def test_an_unreadable_curation_log_is_refused(lone, machine, tmp_path):
         log.chmod(0)
 
     refused_over_the_log(lone, machine, tmp_path, unreadable_log)
+
+
+def test_a_read_only_store_holds_no_global_memory_to_edit(lone, machine, tmp_path):
+    def read_only_store(work: Path) -> None:
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["g-plain", "--claim", "Fine new claim words here"],
+        setup=read_only_store,
+    )
+    assert code == 2 and "no memory named g-plain" in err
 
 
 def test_a_curation_log_that_is_not_a_file_is_refused(lone, machine, tmp_path):
