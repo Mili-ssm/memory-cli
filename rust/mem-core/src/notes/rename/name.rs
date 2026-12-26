@@ -44,8 +44,8 @@ fn head<'a>(items: &'a [&'a str], n: usize) -> &'a [&'a str] {
 /// `old` (its frontmatter has the `authors`) or repeats it after it, if it does.
 ///
 /// # Errors
-/// [`Unjudged`] for a prefix this port cannot work out as Python does: an author that is not ASCII, a name with no
-/// prefix to keep.
+/// [`Unjudged`] for a prefix this port cannot work out as Python does: a name with no prefix to
+/// keep.
 pub(super) fn prefix_problem(
     old: &str,
     stem: &str,
@@ -56,7 +56,7 @@ pub(super) fn prefix_problem(
     let (year, tokens) = (parts[0], &parts[1..]);
     let author = match authors {
         Some(list @ Value::List(items)) if authors_ok(list) => match items.first() {
-            Some(Value::Str(first)) => slug(first).ok_or(unjudged)?,
+            Some(Value::Str(first)) => slug(first),
             _ => return Err(unjudged),
         },
         _ => (*tokens.first().ok_or(unjudged)?).to_owned(),

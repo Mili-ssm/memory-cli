@@ -1,6 +1,9 @@
 //! The undo record of one run (`corroborate/state.py::Journal`): before an action the files it may change are read,
 //! after it each one that changed gets a row in `journal.jsonl`, and the first change to a file that existed saves
 //! its text from before under `before/`, written before the row.
+//!
+//! A row that says "created" makes undo remove the file, so before an action only a file or folder that is not there
+//! counts as absent: one that cannot be read is an error, and the action must not run.
 
 use crate::driver::{Step, os};
 use mem_core::platform::file_journal::sha256_hex;
@@ -68,39 +71,63 @@ pub(super) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     file.write_all(data)
 }
 
-/// The `.md` files of `folder`, sorted.
-fn lessons(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return Vec::new();
-    };
-    let mut found: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().ends_with(".md"))
-        })
-        .collect();
-    found.sort();
-    found
-}
-
-fn add(watched: &mut Watched, path: PathBuf) {
-    if !watched.files.iter().any(|(known, _)| *known == path) {
-        let text = read_bytes(&path);
-        watched.files.push((path, text));
+/// `found`, none where the file or folder is not there.
+fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+    match found {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
+/// The text of `path`, none where nothing is there; a link to nothing is there.
+fn text_of(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let text = present(fs::read(path))?;
+    if text.is_none() && fs::symlink_metadata(path).is_ok() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(text)
+}
+
+/// The `.md` files of `folder`, sorted; none for a folder that is not there.
+fn lessons(folder: &Path) -> Result<Vec<PathBuf>, PyError> {
+    let mut found = Vec::new();
+    for entry in present(fs::read_dir(folder))
+        .map_err(os(folder))?
+        .into_iter()
+        .flatten()
+    {
+        let path = entry.map_err(os(folder))?.path();
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".md"))
+        {
+            found.push(path);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn add(watched: &mut Watched, path: PathBuf) -> Result<(), PyError> {
+    if !watched.files.iter().any(|(known, _)| *known == path) {
+        let text = text_of(&path).map_err(os(&path))?;
+        watched.files.push((path, text));
+    }
+    Ok(())
+}
+
 /// `Journal.watch`: `paths` and the curation log beside each.
-#[must_use]
-pub fn watch(paths: &[PathBuf]) -> Watched {
+///
+/// # Errors
+/// One of them is there and cannot be read.
+pub fn watch(paths: &[PathBuf]) -> Result<Watched, PyError> {
     let mut watched = Watched {
         files: Vec::new(),
         folder: None,
     };
     for path in paths {
-        add(&mut watched, as_python(path));
+        add(&mut watched, as_python(path))?;
     }
     let logs: Vec<PathBuf> = watched
         .files
@@ -108,18 +135,20 @@ pub fn watch(paths: &[PathBuf]) -> Watched {
         .filter_map(|(path, _)| Some(path.parent()?.join(CURATION_LOG)))
         .collect();
     for log in logs {
-        add(&mut watched, as_python(&log));
+        add(&mut watched, as_python(&log))?;
     }
-    watched
+    Ok(watched)
 }
 
 /// `Journal.watch_folder`: every record of `folder` and its curation log.
-#[must_use]
-pub fn watch_folder(folder: &Path) -> Watched {
-    let mut watched = watch(&lessons(folder));
-    add(&mut watched, as_python(&folder.join(CURATION_LOG)));
+///
+/// # Errors
+/// The folder or one of the files is there and cannot be read.
+pub fn watch_folder(folder: &Path) -> Result<Watched, PyError> {
+    let mut watched = watch(&lessons(folder)?)?;
+    add(&mut watched, as_python(&folder.join(CURATION_LOG)))?;
     watched.folder = Some(folder.to_path_buf());
-    watched
+    Ok(watched)
 }
 
 /// The journal of the run folder `run`, which exists.
@@ -142,26 +171,29 @@ impl Journal {
     /// in the folder count as created.
     ///
     /// # Errors
-    /// The saved copy or the row cannot be written, or a path is not UTF-8.
+    /// The saved copy or the row cannot be written, a path is not UTF-8, or the folder cannot be listed (once the
+    /// files already watched have their rows).
     pub fn commit(&mut self, action: &str, mut before: Watched) -> Result<(), PyError> {
-        for path in before
-            .folder
-            .take()
-            .map(|f| lessons(&f))
-            .unwrap_or_default()
-        {
+        let (appeared, unlisted) = match before.folder.take().map(|f| lessons(&f)) {
+            Some(Ok(found)) => (found, None),
+            Some(Err(error)) => (Vec::new(), Some(error)),
+            None => (Vec::new(), None),
+        };
+        for path in appeared {
             let path = as_python(&path);
             if !before.files.iter().any(|(known, _)| *known == path) {
                 before.files.push((path, None));
             }
         }
         for (path, old) in before.files {
-            let now = read_bytes(&path);
-            if now != old {
+            // a file that cannot be read now gets a row with no hash: undo then refuses instead of passing over it
+            let now = text_of(&path).map_err(|_| ());
+            if now.as_ref() != Ok(&old) {
+                let now = now.ok().flatten();
                 self.record(action, &path, old.as_deref(), now.as_deref())?;
             }
         }
-        Ok(())
+        unlisted.map_or(Ok(()), Err)
     }
 
     fn record(

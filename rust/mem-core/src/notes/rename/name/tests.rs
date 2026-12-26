@@ -83,9 +83,12 @@ fn an_author_that_spans_tokens_is_kept_whole() {
 }
 
 #[test]
-fn what_python_judges_by_normalizing_is_not_judged() {
-    let accent = authors(&["Ådá"]);
-    assert!(prefix_problem("2020-ada-notes", "2020-ada-x", Some(&accent)).is_err());
+fn an_accented_author_is_judged_and_a_name_without_a_prefix_is_not() {
+    let accent = authors(&["Ådá Løv"]); // NFKD does not split the ø: it is dropped
+    assert_eq!(
+        prefix_problem("2020-ada-lv-notes", "2020-ada-x", Some(&accent)).expect("judged"),
+        Some("the name must keep the prefix 2020-ada-lv-".to_owned())
+    );
     assert!(prefix_problem("2020", "2020-ada-x", None).is_err());
 }
 

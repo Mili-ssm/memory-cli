@@ -3,6 +3,7 @@
 use super::Note;
 use crate::files;
 use crate::frontmatter;
+use crate::parallel;
 use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -183,14 +184,12 @@ fn note_kind(rel: &str) -> Option<&'static str> {
 /// [`discover_notes`] as the store would be once `overlay` is written.
 pub(super) fn discover_notes_over(root: &Path, overlay: Overlay) -> Vec<Note> {
     let replaced = |rel: &str| overlay.iter().find(|(r, _)| r == rel).map(|(_, t)| t);
-    let mut notes: Vec<Note> = note_files(root)
-        .into_iter()
-        .filter_map(|(kind, path, rel)| match replaced(&rel) {
-            None => Some(read_note(kind, &path, rel)),
-            Some(None) => None,
-            Some(Some(text)) => Some(note_from(kind, rel, Ok(normalized(text)))),
-        })
-        .collect();
+    let found = parallel::map(&note_files(root), |(kind, path, rel)| match replaced(rel) {
+        None => Some(read_note(kind, path, rel.clone())),
+        Some(None) => None,
+        Some(Some(text)) => Some(note_from(kind, rel.clone(), Ok(normalized(text)))),
+    });
+    let mut notes: Vec<Note> = found.into_iter().flatten().collect();
     for (rel, text) in overlay {
         let Some((kind, text)) = note_kind(rel).zip(text.as_ref()) else {
             continue;
@@ -206,10 +205,9 @@ pub(super) fn discover_notes_over(root: &Path, overlay: Overlay) -> Vec<Note> {
 /// The typed notes below `root`, sorted by path.
 #[must_use]
 pub fn discover_notes(root: &Path) -> Vec<Note> {
-    let mut notes: Vec<Note> = note_files(root)
-        .into_iter()
-        .map(|(kind, path, rel)| read_note(kind, &path, rel))
-        .collect();
+    let mut notes = parallel::map(&note_files(root), |(kind, path, rel)| {
+        read_note(kind, path, rel.clone())
+    });
     notes.sort_by(|a, b| files::code_points(&a.rel).cmp(files::code_points(&b.rel)));
     notes
 }

@@ -1,5 +1,4 @@
 use super::{section_messages, summary_messages};
-use crate::notes::Stop;
 use crate::notes::synthesis::Section;
 use std::path::Path;
 
@@ -14,25 +13,18 @@ fn part(text: &str) -> Section {
 
 #[test]
 fn a_summary_with_a_reference_is_worded_once_per_reference() {
-    assert_eq!(summary_messages("").expect("clean"), Vec::<String>::new());
+    let lone = "[n](../knowledge/a/b.md) opens. [m](../knowledge/a/c.md)";
+    assert_eq!(summary_messages(lone).len(), 2);
+    let none: [String; 0] = [];
+    assert_eq!(summary_messages(""), none);
+    let quoted = "Plain words, a `[code](../knowledge/a/b.md)` span and an é.";
+    assert_eq!(summary_messages(quoted), none);
     assert_eq!(
-        summary_messages("Plain words.").expect("clean"),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        summary_messages("It. [n](../knowledge/a/b.md)").expect("one"),
+        summary_messages("Así `es`. [n](../knowledge/a/b.md)"),
         [
             "reference ../knowledge/a/b.md stands in the Summary, which is not a part: a reference stands after the sentence it supports, in a part"
         ]
     );
-}
-
-#[test]
-fn a_summary_with_code_is_left_to_python() {
-    assert!(matches!(
-        summary_messages("A `code` word."),
-        Err(Stop::Unsupported)
-    ));
 }
 
 #[test]

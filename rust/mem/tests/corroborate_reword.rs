@@ -151,3 +151,16 @@ fn a_held_lock_or_a_state_that_cannot_be_read_stops_the_run_before_any_session()
     );
     assert!(!w.cdir.join("runs").exists());
 }
+
+#[test]
+fn a_file_that_cannot_be_read_fails_its_edit_and_the_paid_pass_is_kept() {
+    let w = World::new();
+    let before = w.record_text();
+    // a folder in its place: it is there and cannot be read
+    let settle = w.root.join("gmem/.settle-state.json");
+    let (report, asked) = w.run(|| fs::create_dir(&settle).expect("folder"));
+    assert_eq!(asked, ["write", "check"]);
+    assert_eq!((report.written, report.failed_edits), (0, 1));
+    assert_eq!((report.stopped, w.record_text()), (None, before));
+    assert!(w.cdir.join("reword-attempts.json").is_file());
+}

@@ -409,6 +409,21 @@ def test_a_native_run_needs_a_log_that_works_to_be_proved_native(tmp_path, tools
         dw.ran_natively(quiet)
 
 
+def test_a_launcher_that_names_no_python_does_not_stop_a_run(tmp_path, tools):
+    """`uv tool install` on Windows copies `mem-py.exe` to `~/.local/bin`, away from the venv that would name its
+    Python: a run handed over there never happens."""
+    copied = tmp_path / "copied"
+    copied.mkdir()
+    for name in ("mem", "mem-settle"):
+        shutil.copy2(tools.binary(name), copied)
+    (copied / dw.LAUNCHER).write_bytes(b"names no Python")
+    _, rs = rw.seeded(tmp_path, replace(tools, bin=copied))
+    rs.fake.plan(default=rw.verdicts())
+    out = rs.start()
+    assert out.code == 0, out.err
+    assert dw.ran_natively(rs) and rw.status(rs)["state"] == "ok"
+
+
 def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, tools):
     def settled(tmp: Path, tools: dw.Install):
         both = rw.seeded(tmp, tools, pair=False)

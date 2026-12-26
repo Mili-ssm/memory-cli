@@ -4,7 +4,8 @@ One machine is built once; each case resets a copy, runs the command through `me
 Rust binary. Compared: exit code, stdout, stderr and every file under the machine (the list byte for byte). The native
 cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show it writes nothing.
 Not native: `=` forms, abbreviations, `--help`, `--root` and a list the port cannot look up; what argparse refuses
-(no subcommand, `--kind` without `--soft`, an unknown kind) is a byte-exact hand-over: only its wording is Python's.
+(no subcommand, an unknown kind) is a byte-exact hand-over: only its wording is Python's. `--kind` without `--soft` is
+refused by the binary itself.
 """
 
 from __future__ import annotations
@@ -259,8 +260,20 @@ def test_a_sandboxed_list_prints_what_python_prints(lone, machine, tmp_path):
     run(lone, machine, tmp_path, ["terms", "list"], listed(LIST), env={"MEM_SANDBOX": "1"})
 
 
+def run_refused(lone, machine, tmp_path, args):
+    """Python refuses the call with a usage error and so does the binary, writing nothing."""
+    calls = [Call(args)]
+    python, _ = outcome([str(LAUNCHER)], machine, tmp_path, calls, listed(LIST))
+    work = reset(machine, tmp_path / "m")
+    listed(LIST)(work)
+    before = snapshot(work)
+    [rust] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert_same_outcome(args, rust, python[0])
+    assert "mem-py" not in rust[2] and "--kind needs --soft" in rust[2], rust
+
+
 BYTE_EXACT = {  # argparse refuses these: only its usage text is left to Python
-    "kind-without-soft",
     "kind-unknown",
     "no-subcommand",
     "add-without-term",
@@ -277,5 +290,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env = DEFERRED[case]
+    if case == "kind-without-soft":  # a usage error the binary answers itself
+        run_refused(lone, machine, tmp_path, args)
+        return
     kind = "byte-exact" if case in BYTE_EXACT else "unported"
     defers((lone, beside, machine, tmp_path), args, listed(LIST), kind=kind, env=env)

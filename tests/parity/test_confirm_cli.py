@@ -1044,6 +1044,17 @@ DEFERRED = {
 }
 
 
+# a value or a repeat the binary refuses itself, and what its message names
+REFUSED = {
+    "for-zero": "'0d'",
+    "for-too-long": "'36501d'",
+    "for-word": "'week'",
+    "outcome-unknown": "'lost'",
+    "seen-on-not-a-day": "'2026-02-30'",
+    "seen-on-week-form": "'2026-W49-1'",
+}
+
+
 SPELLINGS = {
     "equals-form": ["confirm", "live-lesson", "--for=3d"],
     "abbreviation": ["confirm", "live-lesson", "--glob"],
@@ -1067,10 +1078,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
     locks = sorted(work.rglob("memory-write.lock"))
-    [(code, _, err)] = execute(lone, machine, work, calls)
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock to defer"
-    assert handed_over(args, code, err)
+    [(code, out, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred or refused"
+    assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock"
+    if case in REFUSED:
+        assert (code, out) == (2, "") and "mem-py" not in err and REFUSED[case] in err, err
+    else:
+        assert handed_over(args, code, err)
 
 
 @pytest.mark.parametrize("args", [["--for", "3d"], ["--for", "default"]])

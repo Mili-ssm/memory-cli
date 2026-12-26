@@ -21,7 +21,8 @@ fn span_days(span: &str) -> Option<i64> {
 }
 
 /// Whether the parser of Python takes `--for SPAN` (`for_arg`): `none`, `default` or `<N>d`.
-pub(in crate::memories) fn span_parses(span: &str) -> bool {
+#[must_use]
+pub fn span_parses(span: &str) -> bool {
     matches!(span, "none" | "default") || span_days(span).is_some()
 }
 

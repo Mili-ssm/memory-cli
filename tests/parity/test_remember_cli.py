@@ -515,7 +515,6 @@ def test_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path)
 
 
 DEFERRED = {
-    "global-settle-flag": ([*LESSON, "x y", "--global"], {"MEM_SETTLE_AUTO": "1"}, "project"),
     "global-uncertain-context": (
         [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
         {},
@@ -552,6 +551,15 @@ DEFERRED = {
     "help": (["remember", "--help"], {}, "project"),
     "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
     "abbreviated-command": (["rem", "--kind", "lesson", "--claim", "x y"], {}, "project"),
+}
+
+
+# a value the binary refuses itself, and what its message names
+REFUSED_VALUES = {
+    "for-zero-days": "'0d'",
+    "for-past-the-longest-span": "'36501d'",
+    "for-a-word": "'week'",
+    "for-with-a-leading-zero": "'03d'",
 }
 
 
@@ -610,7 +618,16 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env, where = DEFERRED[case]
-    deferred((lone, beside), machine, tmp_path, [Call(args, env=env, where=where)])
+    call = Call(args, env=env, where=where)
+    if case not in REFUSED_VALUES:
+        deferred((lone, beside), machine, tmp_path, [call])
+        return
+    compare(lone, machine, tmp_path / "compared", [call])
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [call])
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert (code, out) == (2, "") and "mem-py" not in err and REFUSED_VALUES[case] in err, err
 
 
 STDIN_BODY = "Body from a pipe.\nSecond line.\n"

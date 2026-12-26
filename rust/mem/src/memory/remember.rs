@@ -10,8 +10,9 @@
 //! value (a whole negative number such as `-5`, or a word with a space, judged by `cli::is_dash_value`; `-` alone
 //! is a value too; any other dash-led word goes to `mem-py`), a body on standard input (`--body-file -`) Python
 //! would decode differently (read last, after every other decision; a hand-over then forwards the bytes), and a call the engine cannot answer like Python
-//! before it writes (a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
+//! before it writes (a claim a record from a transcript holds, a scan hit ...).
 
+use super::settle;
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin;
@@ -163,14 +164,21 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         span: options.span,
     };
     let remembered = memories::remember(&call);
-    answer(remembered, &mut |lines| text_mode::write_stderr(lines))
+    let settle_check = remembered.settle_check;
+    let handled = answer(remembered, &mut |lines| text_mode::write_stderr(lines));
+    if settle_check {
+        settle::start::if_due(&env, store, &today);
+    }
+    handled
 }
 
 /// Prints what `remember` answered. The lines of an automatic link go on standard error first, then the rest of
 /// the answer; a hand-over to Python prints them before it returns, because Python finds the project linked
 /// and prints nothing about the link. `say` writes to standard error.
 fn answer(remembered: Remembered, say: &mut dyn FnMut(&str)) -> Handled {
-    let Remembered { outcome, announced } = remembered;
+    let Remembered {
+        outcome, announced, ..
+    } = remembered;
     match outcome {
         Outcome::Done {
             stdout,
@@ -201,6 +209,7 @@ mod tests {
         let handed = |announced: &str| Remembered {
             outcome: Outcome::unported("a reason"),
             announced: announced.to_owned(),
+            settle_check: false,
         };
         let mut said = Vec::new();
         let result = answer(handed("mem: linked\n"), &mut |text| {

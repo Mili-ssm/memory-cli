@@ -152,6 +152,13 @@ pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     }
 }
 
+/// Whether a write of a record of `scope` and `origin` asks the caller to check for a due settle run: a global one
+/// not made by a pipeline, while the session start hook's flag is on. Whether a run is due, and its start, are the
+/// caller's.
+pub(super) fn asks_settle_check(env: &Env, scope: Scope, origin: Option<&str>) -> bool {
+    scope == Scope::Global && origin != Some("pipeline") && env.get("MEM_SETTLE_AUTO") == Some("1")
+}
+
 /// The answer of a command that refuses before it writes: `mem: <message>` on stderr, exit 2.
 pub(super) fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)
@@ -221,6 +228,12 @@ pub(super) fn strict_date(text: &str) -> Option<&str> {
         && year >= 1
         && jiff::civil::Date::new(year, i8::try_from(month).ok()?, i8::try_from(day).ok()?).is_ok();
     real.then_some(text)
+}
+
+/// Whether the parser of Python takes `text` as a day (`date_arg`).
+#[must_use]
+pub fn date_parses(text: &str) -> bool {
+    strict_date(text).is_some()
 }
 
 /// `inside(path, store)`: the path, symlinks resolved, is the store or lies in it.

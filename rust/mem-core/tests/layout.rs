@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// Lowest rank first; a module may name only modules of a lower rank (the same rank is no edge either).
 const RANKS: &[&[&str]] = &[
-    &["py", "net"],
+    &["py", "net", "parallel"],
     &["yaml"],
     &["frontmatter"],
     &["files"],

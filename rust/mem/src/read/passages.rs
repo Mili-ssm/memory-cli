@@ -106,6 +106,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
+    // `cmd_passages` refuses a query with no words before it reads anything
+    if tokenize(&request.query).is_empty() {
+        return Ok(cli::usage_refusal(
+            "query has no searchable words: use letters or digits",
+        ));
+    }
     let raw_names =
         env.get("PYTHONIOENCODING").is_none() && stdin::errors(&env) == Some(Errors::Escape);
     let printed = answer(&root, &request, raw_names)?;
@@ -122,9 +128,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 /// `cmd_passages` over the store at `root`.
 fn answer(root: &Path, request: &Request, raw_names: bool) -> Result<Printed, Deferral> {
-    if tokenize(&request.query).is_empty() {
-        return usage_error();
-    }
     let literature = notes::literature_rels(root)
         .or_else(|_| cli::unported("a note file Python cannot stat (`cannot read passages`)"))?;
     let rel = match notes::resolve_note(root, &request.path, true) {
@@ -196,14 +199,6 @@ fn answer(root: &Path, request: &Request, raw_names: bool) -> Result<Printed, De
             logged,
         }
     })
-}
-
-/// The refusal for a query with no words: `parser.error` prints the usage of `mem`, whose layout argparse changes
-/// between Python versions (and with the terminal and its variables), so Python words it.
-fn usage_error() -> Result<Printed, Deferral> {
-    cli::byte_exact(
-        "a usage error argparse words with a usage that changes with the Python version",
-    )
 }
 
 /// `Path(rel).stem` as Python 3.12's `pathlib` words it (3.14 changed a trailing dot): the last component, cut at its

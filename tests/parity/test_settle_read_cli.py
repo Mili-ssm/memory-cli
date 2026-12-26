@@ -459,10 +459,8 @@ DEFERRED = {
 }
 
 
-BYTE_EXACT = {
-    "minutes-text",
-    "minutes-double-underscore",
-}  # argparse refuses the value: only its wording is Python's
+# values the binary refuses itself, and what its message names
+REFUSED = {"minutes-text": "'soon'", "minutes-double-underscore": "'1__0'"}
 
 
 def memories_path(work: Path) -> Path:
@@ -675,7 +673,18 @@ ENVIRONMENTS = {
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
-    defers(rig, args, setup, kind="byte-exact" if case in BYTE_EXACT else None)
+    if case not in REFUSED:
+        defers(rig, args, setup)
+        return
+    lone, _, machine, tmp_path = rig
+    calls = [Call(args)]
+    compare(lone, machine, tmp_path / "compared", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert (code, out) == (2, "") and "mem-py" not in err and REFUSED[case] in err, err
 
 
 @pytest.mark.parametrize("case", list(CRASHES))

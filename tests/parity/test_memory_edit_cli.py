@@ -4,8 +4,8 @@ Same method as `test_triage_cli.py`: one machine (a project in a git repository,
 data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the
 Rust binary; exit code, stdout, stderr and every file under the machine are compared. The native cases run a
 binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing,
-creates no lock or folder and hands the call over. A global write while the settle flag is on is Python's (it may
-start a settle run).
+creates no lock or folder and hands the call over. The settle run a global edit may start is proven in
+`test_settle_start_cli.py`.
 """
 
 from __future__ import annotations
@@ -17,8 +17,9 @@ import stat
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from parity.usage_parity import handed_over
+from parity.usage_parity import assert_same_outcome, handed_over
 from parity.write_cli_world import (
+    LAUNCHER,
     TODAY,
     Call,
     Machine,
@@ -815,20 +816,12 @@ def not_a_file_log(work: Path) -> None:
 
 DEFERRED = {
     "nothing-asked": (["g-plain"], {}),
-    "body-settle-flag-global": (
-        ["g-plain", "--body-file", f"{BODIES}/plain.md"],
-        {"MEM_SETTLE_AUTO": "1"},
-    ),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
     "dash-value": (["g-plain", "--claim", "-x"], {}),
     "two-handles": (["g-plain", "both", "--claim", "Fine new claim words here"], {}),
     "help": (["--help"], {}),
-    "settle-flag-global": (
-        ["g-plain", "--claim", "Fine new claim words here"],
-        {"MEM_SETTLE_AUTO": "1"},
-    ),
 }
 
 
@@ -840,7 +833,20 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     root, rest = (
         (args[:2], args[2:]) if args[:1] == ["--root"] else ([], args)
     )  # `--root` goes before the command
-    defers((lone, beside, machine, tmp_path), [*root, "memory", "edit", *rest], env=env)
+    line = [*root, "memory", "edit", *rest]
+    if case != "nothing-asked":
+        defers((lone, beside, machine, tmp_path), line, env=env)
+        return
+    work = reset(machine, tmp_path / "python")
+    [python] = execute([str(LAUNCHER)], machine, work, [Call(line)])
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    [rust] = execute(lone, machine, work, [Call(line)])
+    (code, out, err) = rust
+    assert_same_outcome(line, rust, python)
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert not list(work.rglob("memory-write.lock")), "the binary took the lock to refuse"
+    assert (code, out) == (2, "") and "mem-py" not in err and "needs --claim" in err, err
 
 
 def test_a_standard_input_python_decodes_differently_reaches_python_whole(
