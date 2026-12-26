@@ -1,12 +1,12 @@
 //! Mirrors `memory_cli/commands/admin.py` (`cmd_history`, `_history_commit`, `common._commit_points`).
 //!
 //! `mem [--root ROOT] history init [STORE]` is in [`init`].
-//! `mem [--root ROOT] history commit [-m TEXT] [--hook [--detached] [--point start|end]]`, native for a store that
+//! `mem [--root ROOT] history commit [-m TEXT] [--hook] [--detached] [--point start|end]`, native for a store that
 //! is a git repository whose commit this port can finish as Python does (`hook.rs`: the session hook's form).
 //! A store that is not a folder or not a repository is refused in Python's words (the hook form is silent, exit 0);
 //! a store without `mem-store.yaml`, one whose `.git` is a file and a commit lock that is a link are committed as
 //! Python does (the lock fails in its words). Everything else goes to `mem-py` unchanged, before any side effect:
-//! `-n`, `=` forms and abbreviations, `--point` or `--detached` without `--hook`, a stopped-merge marker with no state
+//! another shape of the words, a stopped-merge marker with no state
 //! folder to take the write lock in, a store `mem check` cannot judge, a name in the tree that is not text, no git on
 //! `PATH`.
 //!
@@ -99,8 +99,8 @@ fn message<'a>(word: &'a str, rest: &mut std::slice::Iter<'a, OsString>) -> Opti
     }
 }
 
-/// `None` for any other shape: a listing flag after `commit`, a repeated or abbreviated option, `--long=value`
-/// forms, a point that is not `start` or `end`, a text that looks like an option, stray words.
+/// `None` for any other shape: a listing flag after `commit`, an abbreviated option or `--long=value` form (`main`
+/// writes those in full first), a point that is not `start` or `end`, a text that looks like an option, stray words.
 fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     let (count, words) = count_and_words(rest)?;
     match words.split_first() {

@@ -66,8 +66,6 @@ DEFERRED = [
     ["missing", "!!"],
     ["smith", "alpha", "--count", "0"],
     ["smith", "alpha", "--words", "x"],
-    ["smith", "alpha", "--count", "99999999999999999999999"],
-    ["smith", "alpha", "--words", "9223372036854775808"],
     ["smith", "alpha", "--count", " 2"],
     ["smith"],
     ["smith", "alpha", "extra"],
@@ -265,6 +263,19 @@ def test_a_store_that_is_no_folder_is_refused_as_python_refuses_it(lone, store, 
         python = run([str(LAUNCHER)], root, ["smith", "alpha"], tmp_path / "python")
         assert run(lone, root, ["smith", "alpha"], tmp_path / "rust") == python
         assert python[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("--count", "99999999999999999999999"), ("--words", "9223372036854775808")],
+)
+def test_a_number_beyond_64_bits_is_the_largest_one(option, value, lone, store, tmp_path):
+    """Only the usage log differs from Python: it keeps the clamped number."""
+    args = ["smith", "alpha", option, value]
+    python = run([str(LAUNCHER)], store, args, tmp_path / "python")
+    rust = run(lone, store, args, tmp_path / "rust")
+    assert rust[:3] == python[:3]
+    assert rust[0] == 0 and str(2**63 - 1) in rust[3]
 
 
 @pytest.mark.parametrize("args", DEFERRED, ids=[" ".join(a) or "none" for a in DEFERRED])

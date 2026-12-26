@@ -111,13 +111,17 @@ fn the_session_hook_form_is_native_in_its_exact_spelling() {
         parse(&argv(&["commit", "--point", "start", "-m", "x", "--hook"])),
         Some(session("x", "start", false))
     );
+    assert_eq!(
+        parse(&argv(&[
+            "commit", "--hook", "--hook", "--point", "end", "--point", "start"
+        ])),
+        Some(session("", "start", false))
+    );
     for other in [
         argv(&["commit", "--hook", "--point", "middle"]),
         argv(&["commit", "--hook", "--point"]),
         argv(&["commit", "--hook", "--point=start"]),
-        argv(&["commit", "--hook", "--hook"]),
         argv(&["commit", "--hook", "--detach"]),
-        argv(&["commit", "--hook", "--point", "end", "--point", "end"]),
     ] {
         assert_eq!(parse(&other), None, "{other:?}");
     }

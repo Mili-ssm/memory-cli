@@ -311,13 +311,18 @@ def with_hyphenated_claim(work: Path) -> None:
     write(folder, "hyphens", **fields("A well-known long-lived claim " + "wide " * 30))
 
 
+def test_columns_is_read_as_int_reads_it(lone, machine, tmp_path):
+    calls = [Call(["memories", "--pretty", "--full"], env={"COLUMNS": "6_0"})]
+    [(code, _, err)] = compare(lone, machine, tmp_path, calls, register_other)
+    assert code == 0, err
+
+
 DEFERRED = {
     "hyphen-wrap": (["memories", "--pretty", "--full"], {"setup": with_hyphenated_claim}),
     "cut-at-a-full-line": (
         ["memories", "--pretty", "--full", "--global"],
         {"env": {"COLUMNS": "7"}},
     ),
-    "odd-columns": (["memories", "--pretty", "--full"], {"env": {"COLUMNS": "6_0"}}),
     "global-and-all": (["memories", "--global", "--all"], {}),
     "non-ascii-project": (["memories", "--project", "Ünï"], {"setup": linked}),
     "unreadable-link": (["memories", "--project", "atlas"], {"setup": with_broken_link}),

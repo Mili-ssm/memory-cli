@@ -208,6 +208,13 @@ def test_the_tables_show_the_layers_and_each_problem_once(lone, machine, tmp_pat
     assert f"WORK/{PROJECT}: lifetimes.lapsed: needs a number of days" in problems
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the environment is text on Windows")
+def test_a_variable_that_is_not_text_and_not_needed_is_ignored(lone, machine, tmp_path):
+    compare(
+        lone, machine, tmp_path, [Call(["lifetimes"], env={"MEM_JUNK": "\udcff"})], put(STORE, GOOD)
+    )
+
+
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = {
@@ -217,7 +224,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = 
     "help-twice": (put(STORE, GOOD), ["lifetimes", "-h", "-h"], {}),
 }
 if os.name != "nt":
-    DEFERRED["environment-not-text"] = (put(STORE, GOOD), ["lifetimes"], {"MEM_JUNK": "\udcff"})
     DEFERRED["argument-not-text"] = (put(STORE, GOOD), ["lifetimes", "\udcff"], {})
 
 
