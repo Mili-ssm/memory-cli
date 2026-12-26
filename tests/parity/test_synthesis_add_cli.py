@@ -26,7 +26,6 @@ import pytest
 from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
-    LAUNCHER,
     Call,
     Machine,
     compare,
