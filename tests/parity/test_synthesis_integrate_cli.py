@@ -734,12 +734,12 @@ def defers(rig, setup, extra=(), args=None):
     assert handed_over(call.args, code, err), (code, err)
 
 
-def integrates(rig, setup, code: int, said: str, args=None, wrote=None) -> None:
+def integrates(rig, setup, code: int, said: str, args=None) -> None:
     """The binary alone answers an `integrate` of the rows file."""
     lone, _, machine, tmp_path = rig
     words = args or (lambda work: args_for(work, "--group", GROUP))
     call = Call(words(tmp_path / "answered"))
-    answered(lone, machine, tmp_path, call, setup, code, said, wrote)
+    answered(lone, machine, tmp_path, call, setup, code, said)
 
 
 def raw_crlf(rel: str = "knowledge/queue/n3.md") -> Callable[[Path], None]:
@@ -852,8 +852,9 @@ ANSWERED = {
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
     if name in ANSWERED:
-        code, said, *wrote = ANSWERED[name]
-        integrates(rig, DEFERRED[name], code, said, wrote=wrote[0] if wrote else None)
+        lone, _, machine, tmp_path = rig
+        call = Call(args_for(tmp_path / "answered", "--group", GROUP))
+        answered(lone, machine, tmp_path, call, DEFERRED[name], *ANSWERED[name])
         return
     defers(rig, DEFERRED[name], ["--group", GROUP])
 
