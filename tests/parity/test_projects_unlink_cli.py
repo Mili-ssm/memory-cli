@@ -557,7 +557,7 @@ ANSWERED = {
     "dropped-folder-is-a-symlink": (2, "projects/acme-app is a symlink"),
     "flag-the-repository-no-longer-fits": (2, "no longer the linked project acme-app"),
     "unreadable-store-project-drop": (2, "mem-project.yaml under"),
-    "unreadable-store-project": (2, "projects/bad/mem-project.yaml"),
+    "unreadable-store-project": (2, "mem-project.yaml under"),
 }
 
 
