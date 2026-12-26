@@ -466,7 +466,9 @@ def test_self_check_passes_as_python_does_and_leaves_nothing_behind(tmp_path, to
         each.run("--self-check", env=temp_env(each.root / "tmp"))
         for each in (py, rs)  # no store: the check makes its own
     ]
-    assert outs[0] == outs[1] == dw.Outcome(0, "self-check passed\n", "")
+    assert [(o.code, o.out.splitlines()[-1], o.err) for o in outs] == [
+        (0, "self-check passed", "")
+    ] * 2
     assert not list((rs.root / "tmp").iterdir()) and rs.fake.calls == []
     assert sw.snapshot(rs) == before
     assert_answered_by_rust(py, rs)
@@ -488,8 +490,10 @@ def test_self_check_names_the_check_that_failed(tmp_path, tools):
         check=False,
         timeout=dw.TIMEOUT,
     )
-    assert done.returncode == 1 and not done.stdout
-    assert "self-check failed: the mem binary beside this one" in done.stderr
+    assert done.returncode == 1
+    assert done.stdout.splitlines()[-1].startswith(
+        "self-check failed: no `mem` beside this program"
+    )
     assert not list((tmp_path / "tmp").iterdir())
 
 

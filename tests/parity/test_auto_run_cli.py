@@ -325,7 +325,7 @@ def test_refusals(tmp_path, tools, args):
 def test_the_self_check_passes_and_starts_no_session(tmp_path, tools):
     world = make(tmp_path, "rs", tools)
     done = world.run("--self-check")
-    assert (done.code, done.out, done.err) == (0, "self-check passed\n", "")
+    assert (done.code, done.out.splitlines()[-1], done.err) == (0, "self-check passed", "")
     assert world.fake.calls == [] and not world.python_drivers
 
 

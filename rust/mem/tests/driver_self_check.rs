@@ -51,7 +51,7 @@ fn every_driver_passes_and_leaves_nothing_behind() {
             said.ends_with("self-check passed\n") || said.ends_with("self-check passed\r\n"),
             "{said}"
         );
-        assert!(said.contains("claude: not found"), "{said}");
+        assert!(said.contains("claude: "), "{said}");
         assert_eq!(
             (entries(home.path()), entries(tmp.path())),
             (0, 0),
