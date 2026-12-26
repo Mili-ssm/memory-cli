@@ -22,6 +22,7 @@ import parity.write_cli_world as world
 import pytest
 from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -493,9 +494,17 @@ def test_a_curation_log_that_is_a_link_is_refused_before_any_write(lone, beside,
     refused_naming((lone, beside, machine, tmp_path), attach(), log_is_a_link, ".curation-log")
 
 
+ANSWERED = {
+    "log-is-a-folder": (2, ".curation-log is not a regular file"),
+}
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_in_attach_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, options = DEFERRED[case]
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args, **options), None, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, **options)

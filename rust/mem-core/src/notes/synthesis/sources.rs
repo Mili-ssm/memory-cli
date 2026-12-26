@@ -34,7 +34,7 @@ pub(super) enum State {
 }
 
 const SOURCES: &str = "Sources:";
-const UNJUDGED: &str = "a link target of the part cannot be resolved; fix the link";
+const UNJUDGED: &str = "a link target of the part cannot be resolved (a backslash or an escaped # in it); fix the link";
 
 /// `[label](target)` as `document._LINK` finds it: the byte range of each match and its target.
 pub(crate) fn links(line: &str) -> Vec<(std::ops::Range<usize>, &str)> {

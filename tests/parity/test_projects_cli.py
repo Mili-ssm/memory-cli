@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -358,8 +359,18 @@ DEFERRED = {
 }
 
 
+ANSWERED = {
+    "list-over-links": (0, "alpha\tmissing"),
+    "add-empty-name-registry": (2, "a project registered under an empty name"),
+    "remove-empty-name-registry": (2, "a project registered under an empty name"),
+}
+
+
 @pytest.mark.parametrize("case", sorted(DEFERRED))
 def test_what_the_binary_leaves_to_python(case, lone, beside, machine, tmp_path):
     args, setup = DEFERRED[case]
     setup = together(folders("g"), setup) if setup else folders("g")
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, setup)

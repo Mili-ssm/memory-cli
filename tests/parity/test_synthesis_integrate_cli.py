@@ -25,6 +25,7 @@ from integrate.integrate_store import PART
 from memory_cli.core.platform import locks
 from memory_cli.syntheses import units
 from parity.usage_parity import assert_same_outcomes, handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -732,6 +733,14 @@ def defers(rig, setup, extra=(), args=None):
     assert handed_over(call.args, code, err), (code, err)
 
 
+def integrates(rig, setup, code: int, said: str, args=None) -> None:
+    """The binary alone answers an `integrate` of the rows file."""
+    lone, _, machine, tmp_path = rig
+    words = args or (lambda work: args_for(work, "--group", GROUP))
+    call = Call(words(tmp_path / "answered"))
+    answered(lone, machine, tmp_path, call, setup, code, said)
+
+
 def raw_crlf(rel: str = "knowledge/queue/n3.md") -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         path = store_of(work) / rel
@@ -824,18 +833,31 @@ def test_a_part_of_a_crlf_synthesis_is_refused_as_python_refuses_it(lone, machin
     assert code == 0 and "queues.md has CRLF line ends" in out
 
 
+ANSWERED = {
+    "claim-with-code": (0, "cannot be read"),
+    "crlf-member-of-the-changed-part": (0, "applied"),
+    "rows-file-missing": (2, "rows.txt"),
+    "rows-file-not-utf8": (2, "is not valid UTF-8"),
+}
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
+    if name in ANSWERED:
+        integrates(rig, DEFERRED[name], *ANSWERED[name])
+        return
     defers(rig, DEFERRED[name], ["--group", GROUP])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
-def test_a_symlinked_log_is_left_to_python_before_the_lock(rig):
-    defers(rig, together(write_rows(row("n1")), link_target(LOG)), ["--group", GROUP])
+def test_a_symlinked_log_is_refused(rig):
+    integrates(
+        rig, together(write_rows(row("n1")), link_target(LOG)), 2, "the curation log is a link"
+    )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
-def test_a_symlinked_synthesis_is_left_to_python_before_the_lock(rig):
+def test_a_symlinked_synthesis_is_refused(rig):
     def link_synthesis(work: Path) -> None:
         path = store_of(work) / "syntheses" / "queues.md"
         target = work / "home" / "queues-real.md"
@@ -843,7 +865,7 @@ def test_a_symlinked_synthesis_is_left_to_python_before_the_lock(rig):
         path.unlink()
         path.symlink_to(target)
 
-    defers(rig, together(write_rows(row("n1")), link_synthesis), ["--group", GROUP])
+    integrates(rig, together(write_rows(row("n1")), link_synthesis), 2, "queues.md is a symlink")
 
 
 def test_a_repeated_expect_notes_option_reads_the_last_file_as_python_does(lone, machine, tmp_path):
@@ -860,12 +882,20 @@ def test_expected_notes_with_a_json_syntax_error_are_refused_as_python_refuses_t
     lone, machine, tmp_path
 ):
     setup = together(write_rows(row("n1")), broken_json)
-    run_one(lone, machine, tmp_path, setup, args=expect_notes_args)
+    integrates(
+        (lone, None, machine, tmp_path),
+        setup,
+        2,
+        "expected.json is not valid JSON",
+        expect_notes_args,
+    )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
-def test_a_symlinked_journal_is_left_to_python(rig):
-    defers(rig, together(write_rows(row("n1")), link_journal), ["--group", GROUP])
+def test_a_symlinked_journal_is_refused(rig):
+    integrates(
+        rig, together(write_rows(row("n1")), link_journal), 2, ".integrate-recovery is a symlink"
+    )
 
 
 @pytest.mark.parametrize(

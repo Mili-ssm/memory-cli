@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     TODAY,
     Call,
@@ -381,6 +382,13 @@ if not WINDOWS:
     )
 
 
+ANSWERED = {
+    "file-time-before-1970": (0, "modified 1969-12-31"),
+    "link-found-by-remote": (0, "linked svc"),
+    "path-with-a-doubled-separator": (0, "no child projects"),
+}
+
+
 @pytest.mark.parametrize("case", sorted(DEFERRED))
 def test_what_the_binary_leaves_to_python(case, lone, beside, machine, tmp_path):
     args, setup = DEFERRED[case]
@@ -390,4 +398,7 @@ def test_what_the_binary_leaves_to_python(case, lone, beside, machine, tmp_path)
         if setup is not None:
             setup(work)
 
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), prepared, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, prepared)

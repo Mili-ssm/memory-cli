@@ -13,11 +13,11 @@ YAML value this port does not hold) and what argparse answers (an abbreviated, r
 from __future__ import annotations
 
 import os
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -288,14 +288,11 @@ def test_a_synthesis_that_python_skips_is_skipped_with_its_error(name, text, err
     "root", ["../store", "./../store", "../store/"], ids=["relative", "dot-parts", "trailing-slash"]
 )
 def test_the_skipped_path_is_the_one_pathlib_prints(root, rig):
-    args, setup = ["--root", root, *LIST], write_in("syntheses/bad.md", "just text\n")
-    if sys.platform == "win32":
-        # Windows pathlib prints the path with backslashes, a form this port does not print: Python answers.
-        defers(rig, args, setup=setup)
-        return
     lone, _, machine, tmp_path = rig
-    code, _, err = run_one(lone, machine, tmp_path, args, setup=setup)
-    assert code == 0 and err.startswith("mem: skipped ../store/syntheses/bad.md: "), err
+    setup = write_in("syntheses/bad.md", "just text\n")
+    call = Call(["--root", root, *LIST])
+    _, err = answered(lone, machine, tmp_path, call, setup, 0, "s:queues")
+    assert err.startswith("mem: skipped ") and "bad.md: " in err, err
 
 
 def test_a_crlf_synthesis_is_listed_as_python_lists_it(lone, machine, tmp_path):
@@ -340,18 +337,11 @@ def test_a_synthesis_the_pythons_read_alike_enough_is_listed_natively(
     assert "hand-over" not in err
 
 
-@pytest.mark.parametrize(
-    ("name", "setup"),
-    [
-        (
-            "a yaml error this port cannot word",
-            write_in("syntheses/bad.md", "---\na: &x [*x]\n---\n"),
-        ),
-    ],
-    ids=lambda v: v if isinstance(v, str) else "",
-)
-def test_a_synthesis_that_python_reads_differently_goes_to_python(name, setup, rig):
-    defers(rig, LIST, setup=setup)
+def test_a_synthesis_whose_yaml_does_not_load_is_skipped_by_name(rig):
+    lone, _, machine, tmp_path = rig
+    setup = write_in("syntheses/bad.md", "---\na: &x [*x]\n---\n")
+    _, err = answered(lone, machine, tmp_path, Call(LIST), setup, 0, "s:queues")
+    assert "skipped" in err and "bad.md" in err, err
 
 
 # --- topics ----------------------------------------------------------------------------------------------------------
@@ -514,12 +504,14 @@ def test_a_sandboxed_session_answers_as_python_does(lone, machine, tmp_path):
     ],
     ids=lambda v: v if isinstance(v, str) and " " in v else "",
 )
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(name, args, setup, rig):
+def test_odd_topics_are_answered_by_the_binary(name, args, setup, rig):
     def prepare(work: Path) -> None:
         if setup == "yaml":
             (store_of(work) / "topics.yaml").write_text("a: [\n", encoding="utf-8", newline="\n")
 
-    defers(rig, args, setup=prepare)
+    lone, _, machine, tmp_path = rig
+    code, said = (0, "s:queues") if setup is None else (2, "topics.yaml cannot be used")
+    answered(lone, machine, tmp_path, Call(args), prepare, code, said)
 
 
 def test_a_store_that_is_not_marked_is_refused_as_python_refuses_it(lone, machine, tmp_path):

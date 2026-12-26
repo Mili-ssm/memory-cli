@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 from parity import yaml_canon
 from parity.usage_parity import assert_same_outcomes, handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -544,7 +545,19 @@ def test_an_abbreviated_option_or_an_equals_form_is_answered_as_python_answers(
 @pytest.mark.parametrize("case", sorted(NATIVE_REFUSALS))
 def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine, tmp_path):
     args, setup, options = NATIVE_REFUSALS[case]
+    if case == "memory-is-a-file":
+        call = Call(args, **options)
+        answered(lone, machine, tmp_path, call, setup, 2, ".memory is not a folder")
+        return
     run(lone, machine, tmp_path, args, setup, **options)
+
+
+ANSWERED = {
+    "dropped-folder-is-a-symlink": (2, "projects/acme-app is a symlink"),
+    "flag-the-repository-no-longer-fits": (2, "no longer the linked project acme-app"),
+    "unreadable-store-project-drop": (2, "mem-project.yaml under"),
+    "unreadable-store-project": (2, "projects/bad/mem-project.yaml"),
+}
 
 
 @pytest.mark.parametrize("case", sorted(DEFERRED))
@@ -552,4 +565,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup, options = DEFERRED[case]
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args, **options), setup, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, setup, **options)

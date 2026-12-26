@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 import parity.write_cli_world as world
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -572,13 +573,13 @@ def test_the_entries_are_added_to_a_log_that_is_already_there(rig):
     assert read(rig, ".curation-log").startswith(old)
 
 
-def test_a_log_that_is_a_folder_goes_to_python(rig):
+def test_a_log_that_is_a_folder_is_refused(rig):
     def folder(work: Path) -> None:
         (store_of(work) / ".curation-log").mkdir()
 
-    # the harness cannot read a log that is a folder, so only the binary's side is compared
-    defers(rig, rename(), setup=folder, oracle=False)
-    defers(rig, detach(), setup=folder, oracle=False)
+    lone, _, machine, tmp_path = rig
+    for args in (rename(), detach()):
+        answered(lone, machine, tmp_path, Call(args), folder, 2, "is not a regular file")
 
 
 # --- what the binary leaves to Python, before any write ------------------------------------------------------------
@@ -677,9 +678,20 @@ def test_a_crlf_note_that_is_not_a_member_does_not_stop_the_section(rig):
     )
 
 
+ANSWERED = {
+    "detach-a-lone-cr-file": (2, "knowledge/cache/lru.md: its frontmatter cannot be edited"),
+    "detach-broken-yaml": (2, "knowledge/cache/broken-note.md: its frontmatter cannot be edited"),
+    "member-with-a-lone-cr-in-its-frontmatter": (2, "knowledge/cache/lru.md has CRLF line ends"),
+}
+
+
 @pytest.mark.parametrize("case", list(LEFT))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = LEFT[case]
+    if case in ANSWERED:
+        lone, _, machine, tmp_path = rig
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[case])
+        return
     defers(rig, args, setup=setup)
 
 
@@ -990,6 +1002,11 @@ LEFT_TO_PYTHON = {
 }
 
 
+ANSWERED_CODE = {
+    "refs-in-a-part-with-code": (0, "added 1"),
+}
+
+
 @pytest.mark.parametrize("case", list(LEFT_TO_PYTHON))
 def test_a_part_with_code_is_left_to_python_before_any_write(case, rig):
     args, setup = LEFT_TO_PYTHON[case]
@@ -1006,4 +1023,8 @@ def test_a_part_with_code_is_left_to_python_before_any_write(case, rig):
             )
         setup(work)
 
+    if case in ANSWERED_CODE:
+        lone, _, machine, tmp_path = rig
+        answered(lone, machine, tmp_path, Call(args), prepare, *ANSWERED_CODE[case])
+        return
     defers(rig, args, setup=prepare)

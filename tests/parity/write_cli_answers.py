@@ -1,0 +1,34 @@
+"""The assertion for a call the binary answers on its own, where its words need not be Python's."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from parity.write_cli_world import execute, reset, snapshot
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from parity.write_cli_world import Call, Machine
+
+
+def answered(
+    lone: list[str],
+    machine: Machine,
+    tmp_path: Path,
+    call: Call,
+    setup: Callable[[Path], None] | None,
+    code: int,
+    said: str,
+) -> tuple[str, str]:
+    """Exit `code` and `said` in the output; a refusal prints nothing on standard output and writes nothing."""
+    work = reset(machine, tmp_path / "answered")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work) if code else None
+    [(got, out, err)] = execute(lone, machine, work, [call])
+    assert got == code and said in (err if code else out + err), (got, out, err)
+    if code:
+        assert out == "" and snapshot(work) == before, (out, err)
+    return out, err
