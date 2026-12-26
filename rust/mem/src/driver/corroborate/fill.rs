@@ -194,8 +194,8 @@ fn apply_file(host: &Host<'_>, items: &OsString) -> i32 {
     let Some(tool) = Tool::of(host) else {
         return complain(1, "fill failed: this installation has no usable `mem`");
     };
-    let code =
-        apply_locked(host, &tool, &items).unwrap_or_else(|error| stopped("fill failed", &error.error()));
+    let code = apply_locked(host, &tool, &items)
+        .unwrap_or_else(|error| stopped("fill failed", &error.error()));
     drop(lock);
     code
 }

@@ -79,7 +79,9 @@ pub(super) fn dumps_utf8(value: &PyValue) -> String {
 }
 
 fn write(path: &Path, content: &str) -> Step<()> {
-    fs::write(path, content).map_err(os(path)).map_err(Stop::from)
+    fs::write(path, content)
+        .map_err(os(path))
+        .map_err(Stop::from)
 }
 
 /// `verdict_step`: the verdicts the session wrote, as a JSON object.

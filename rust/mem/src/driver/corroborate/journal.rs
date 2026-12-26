@@ -238,7 +238,8 @@ impl Journal {
         options
             .open(&journal)
             .and_then(|mut file| file.write_all(line.as_bytes()))
-            .map_err(os(&journal)).map_err(Stop::from)
+            .map_err(os(&journal))
+            .map_err(Stop::from)
     }
 }
 

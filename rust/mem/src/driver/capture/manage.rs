@@ -52,6 +52,9 @@ fn ack(data: &Path) -> i32 {
             text_mode::write_stdout("acknowledged: the failure line is cleared\n");
             0
         }
-        Err(error) => failed(&format!("cannot clear the failure line: {}", error.error().message)),
+        Err(error) => failed(&format!(
+            "cannot clear the failure line: {}",
+            error.error().message
+        )),
     }
 }

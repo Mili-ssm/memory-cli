@@ -342,7 +342,7 @@ fn session_in(
 ) -> Result<i32, i32> {
     let work = root.join("work");
     let written = paths::make_private_dir(&work)
-        .map_err(|error| error.error().message)
+        .map_err(|stop| stop.error().message)
         .and_then(|()| write_work(root, &work, trial, env, report).map_err(|error| words(&error)));
     let settings = match written {
         Ok(settings) => settings,

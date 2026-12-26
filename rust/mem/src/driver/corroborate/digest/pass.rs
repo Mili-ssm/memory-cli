@@ -157,7 +157,9 @@ fn stored_digest(data: &Path) -> Result<Digest, String> {
 fn write_state(folder: &Path, state: &DigestState) -> Step<()> {
     let path = folder.join(STATE_NAME);
     let text = state.to_value().dumps(Mode::AsciiSurrogateEscape);
-    safe_io::replace_file(&path, text.as_bytes(), Some(PRIVATE_FILE_MODE)).map_err(os(&path)).map_err(Stop::from)
+    safe_io::replace_file(&path, text.as_bytes(), Some(PRIVATE_FILE_MODE))
+        .map_err(os(&path))
+        .map_err(Stop::from)
 }
 
 /// The ready global lessons.

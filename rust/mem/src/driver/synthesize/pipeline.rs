@@ -86,7 +86,8 @@ impl Context {
             .create(true)
             .open(&self.log)
             .and_then(|mut file| file.write_all(line.as_bytes()))
-            .map_err(os(&self.log)).map_err(Stop::from)
+            .map_err(os(&self.log))
+            .map_err(Stop::from)
     }
 }
 

@@ -25,7 +25,9 @@ fn settled_state(run: &Run, group: &str) -> Step<Option<Receipt>> {
             return Err(value_error(format!("--recover failed: {why}")).into());
         }
     }
-    receipt_state(run.store, group).map_err(value_error).map_err(Stop::from)
+    receipt_state(run.store, group)
+        .map_err(value_error)
+        .map_err(Stop::from)
 }
 
 /// `true` when the intent is resolved and the run may go on; `false` when a failure was recorded (the intent stays) or

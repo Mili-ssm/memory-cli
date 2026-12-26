@@ -1,7 +1,7 @@
 //! The folders a driver run makes and the permission rules over them, shared by the drivers.
 
-use crate::driver::Stop;
 use super::Step;
+use crate::driver::Stop;
 use mem_core::files::{Win32Error, io_error};
 use mem_core::headless;
 use mem_core::platform::files::{self, OpenFlags};
@@ -26,13 +26,17 @@ fn mkdir_error(path: &Path, error: std::io::Error) -> PyError {
 
 /// `path.mkdir(parents=True, exist_ok=True)`.
 pub(crate) fn make_dirs(path: &Path) -> Step<()> {
-    fs::create_dir_all(path).map_err(|error| mkdir_error(path, error))
-}.map_err(Stop::from)
+    fs::create_dir_all(path)
+        .map_err(|error| mkdir_error(path, error))
+        .map_err(Stop::from)
+}
 
 /// `path.mkdir()`: no parents, and `FileExistsError` when it exists.
 pub(crate) fn make_dir(path: &Path) -> Step<()> {
-    fs::create_dir(path).map_err(|error| mkdir_error(path, error))
-}.map_err(Stop::from)
+    fs::create_dir(path)
+        .map_err(|error| mkdir_error(path, error))
+        .map_err(Stop::from)
+}
 
 /// `path.mkdir(mode=0o700)`: the folder is private to its owner (the mode does nothing on Windows).
 pub(crate) fn make_private_dir(path: &Path) -> Step<()> {
@@ -45,7 +49,8 @@ pub(crate) fn make_private_dir(path: &Path) -> Step<()> {
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, PRIVATE_MODE);
     builder
         .create(path)
-        .map_err(|error| mkdir_error(path, error)).map_err(Stop::from)
+        .map_err(|error| mkdir_error(path, error))
+        .map_err(Stop::from)
 }
 
 /// The rule that lets a session use `tool` on every file under `folder`.

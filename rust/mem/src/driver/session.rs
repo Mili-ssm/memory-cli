@@ -1,9 +1,9 @@
 //! One model session of a run (`session` of `entry/settle.py`): the command line runs, the raw event stream goes to
 //! the session's log file once it ended, then it is read: the result, its cost and its answer.
 
-use crate::driver::Stop;
 use super::Step;
 use super::os;
+use crate::driver::Stop;
 use mem_core::files::spawn_error;
 use mem_core::headless::{self, Errors, ParseError, Parsed, RunError, Session};
 use mem_core::platform::interrupt;
@@ -84,18 +84,21 @@ fn start(
             }
             RunError::Decode(error) => PyError::new("UnicodeDecodeError", error.to_string()),
         })
-}.map_err(Stop::from)
+        .map_err(Stop::from)
+}
 
 /// The facts of a session's stream.
 fn read(raw: &str) -> Step<Parsed> {
-    headless::parse(raw).map_err(|error| match error {
-        ParseError::Raises(raised) => PyError::new(raised.class, raised.message),
-        // Python reads what this port cannot (`NaN`, a lone surrogate, nesting past 128): see the report
-        ParseError::OnlyPython => PyError::new(
-            "ValueError",
-            "the session output holds JSON this build does not read",
-        ),
-    }).map_err(Stop::from)
+    headless::parse(raw)
+        .map_err(|error| match error {
+            ParseError::Raises(raised) => PyError::new(raised.class, raised.message),
+            // Python reads what this port cannot (`NaN`, a lone surrogate, nesting past 128): see the report
+            ParseError::OnlyPython => PyError::new(
+                "ValueError",
+                "the session output holds JSON this build does not read",
+            ),
+        })
+        .map_err(Stop::from)
 }
 
 /// A session whose stream is not logged (a capture window): what it printed, decoded strictly.

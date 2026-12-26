@@ -171,7 +171,9 @@ mod tests {
     #[test]
     fn a_pass_that_fails_leaves_a_line_with_the_reason() {
         let temp = tempfile::tempdir().unwrap();
-        logged(temp.path(), "fill", || Err(PyError::value("no room left").into()));
+        logged(temp.path(), "fill", || {
+            Err(PyError::value("no room left").into())
+        });
         let log = std::fs::read_to_string(temp.path().join("log.jsonl")).unwrap();
         assert!(
             log.contains("the pass failed: ValueError: no room left"),

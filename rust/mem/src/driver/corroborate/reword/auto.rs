@@ -232,7 +232,9 @@ impl Run<'_, '_> {
             return Ok(());
         }
         let path = self.host.cdir.join(ATTEMPTS_NAME);
-        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600)).map_err(os(&path)).map_err(Stop::from)
+        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600))
+            .map_err(os(&path))
+            .map_err(Stop::from)
     }
 
     fn guarded(&mut self) -> Step<()> {

@@ -1,8 +1,8 @@
 //! `Run`: one attempt's result, log, folders and the `mem` calls aimed at the store.
 
-use crate::driver::Stop;
 use super::SplitResult;
 use super::apply::write_private;
+use crate::driver::Stop;
 use crate::driver::env::Package;
 use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::Done;
@@ -115,8 +115,10 @@ impl<'a> Run<'a> {
     }
 
     fn declined(&self) -> Step<Vec<PyValue>> {
-        read_declined(&self.folder).map_err(|why| PyError::new("ValueError", why))
-    }.map_err(Stop::from)
+        read_declined(&self.folder)
+            .map_err(|why| PyError::new("ValueError", why))
+            .map_err(Stop::from)
+    }
 
     /// Whether this snapshot of the candidate was declined before.
     pub(super) fn is_declined(&self, info: &PyValue) -> Step<bool> {
@@ -141,7 +143,8 @@ impl<'a> Run<'a> {
 pub(super) fn field<'v>(value: &'v PyValue, name: &str) -> Step<&'v PyValue> {
     value
         .get(name)
-        .ok_or_else(|| PyError::new("KeyError", format!("'{name}'"))).map_err(Stop::from)
+        .ok_or_else(|| PyError::new("KeyError", format!("'{name}'")))
+        .map_err(Stop::from)
 }
 
 /// `value[name]` where a text is needed.

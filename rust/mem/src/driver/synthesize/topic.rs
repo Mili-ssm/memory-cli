@@ -28,7 +28,7 @@ fn clipped(text: &str) -> String {
 
 /// `f"{type}: {exc}"[:100]`.
 fn failure(error: &PyError) -> String {
-    clipped(&format!("failed: {}: {}", error.error().name, error.error().message))
+    clipped(&format!("failed: {}: {}", error.name, error.message))
 }
 
 struct Topic<'a> {
@@ -101,7 +101,8 @@ impl Topic<'_> {
                 Err(error) => {
                     self.row.status = clipped(&format!(
                         "ok, references not added: {}: {}",
-                        error.error().name, error.error().message
+                        error.error().name,
+                        error.error().message
                     ));
                     return Ok(0.0);
                 }
@@ -130,7 +131,8 @@ impl Topic<'_> {
             Err(error) if interrupted() => Err(error),
             Err(error) => self.ctx.log(&format!(
                 "{}: done list not saved: {}",
-                self.name, error.error().message
+                self.name,
+                error.error().message
             )),
         }
     }

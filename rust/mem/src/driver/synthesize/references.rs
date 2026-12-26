@@ -55,7 +55,7 @@ fn unreadable() -> PyError {
 /// A synthesis whose parts cannot be judged.
 pub(super) fn parts_at(path: &Path) -> Step<Vec<Part>> {
     match read_text(path) {
-        Ok(text) => parts_of(&text).map_err(|_| unreadable()),
+        Ok(text) => parts_of(&text).map_err(|_| unreadable().into()),
         Err(_) => Ok(Vec::new()),
     }
 }
@@ -98,7 +98,9 @@ pub(super) fn save_done(path: &Path, store: &Path, handle: &str, entries: &Entri
         std::process::id()
     ));
     fs::write(&tmp, text).map_err(os(&tmp))?;
-    platform_files::replace(&tmp, path).map_err(os(path)).map_err(Stop::from)
+    platform_files::replace(&tmp, path)
+        .map_err(os(path))
+        .map_err(Stop::from)
 }
 
 /// A row as Python's `repr` of its dict shows it in the log.

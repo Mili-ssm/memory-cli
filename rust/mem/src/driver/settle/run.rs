@@ -464,7 +464,8 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
     if let (Err(error), None) = (attempted, interrupted) {
         out.failures.push(truncate_failure(&format!(
             "{}: {}",
-            error.error().name, error.error().message
+            error.error().name,
+            error.error().message
         )));
         // a status that cannot be written leaves stderr as the only place for the reason
         if let Err(unsaved) = finish(plan, &out) {

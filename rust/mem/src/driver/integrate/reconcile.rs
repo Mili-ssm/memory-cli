@@ -6,8 +6,8 @@
 //! Nothing is guessed: a journal or intent that cannot be read, a log Python reads and this port does not, or a
 //! `mem --recover` that fails leaves the intent where it is and records the failure.
 
-use crate::driver::Stop;
 use crate::driver::Step;
+use crate::driver::Stop;
 use crate::driver::jobs::{append_log, truncate_failure};
 use crate::driver::mem_child::{Done, problem};
 use mem_core::integrate::log::log_entries;

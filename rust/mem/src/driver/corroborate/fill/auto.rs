@@ -224,7 +224,9 @@ impl Auto<'_, '_> {
 
     fn save(&self, state: &FillState) -> Step<()> {
         let path = self.host.cdir.join(ATTEMPTS_NAME);
-        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600)).map_err(os(&path)).map_err(Stop::from)
+        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600))
+            .map_err(os(&path))
+            .map_err(Stop::from)
     }
 
     /// The candidates, or why there is nothing to read them from.
@@ -501,7 +503,10 @@ impl Auto<'_, '_> {
                 let stopped = record_applied(plan, &run, &done.applied)
                     .err()
                     .map(|error| {
-                        let why = format!("applied.json could not be written: {}", error.error().message);
+                        let why = format!(
+                            "applied.json could not be written: {}",
+                            error.error().message
+                        );
                         log_to(&run, &why);
                         why
                     });
@@ -593,7 +598,9 @@ fn record_applied(plan: &Plan, run: &Path, applied: &[String]) -> Step<()> {
         .map(|l| PyValue::Str(l.handle.clone()))
         .collect();
     let path = run.join("applied.json");
-    write_private(&path, PyValue::List(handles).dumps(Mode::Ascii).as_bytes()).map_err(os(&path)).map_err(Stop::from)
+    write_private(&path, PyValue::List(handles).dumps(Mode::Ascii).as_bytes())
+        .map_err(os(&path))
+        .map_err(Stop::from)
 }
 
 /// The fill item of a short form that passed; it names no `load`.
