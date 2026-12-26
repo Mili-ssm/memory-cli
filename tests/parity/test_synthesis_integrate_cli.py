@@ -658,8 +658,9 @@ def test_recover_with_a_rows_file_is_refused(lone, machine, tmp_path):
     assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
 
 
-def test_a_journal_that_is_not_json_is_left_to_python(rig):
-    defers(rig, pending_journal("not json"), args=recover_call("--recover"))
+def test_a_journal_that_is_not_json_is_refused(rig):
+    said = "journal.json is not a readable recovery journal"
+    integrates(rig, pending_journal("not json"), 2, said, recover_call("--recover"))
 
 
 def digests(*, drop: str = "", **changes: str) -> Callable[[Path], None]:

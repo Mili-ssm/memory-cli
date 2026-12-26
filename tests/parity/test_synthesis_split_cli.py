@@ -475,7 +475,6 @@ def test_recover_with_a_busy_lock_changes_nothing(lone, machine, tmp_path):
     assert rust[0] == [(2, "", "mem: another file operation or recovery is running\n")]
 
 
-def test_a_journal_that_is_not_json_is_left_to_python_before_any_write(
-    lone, beside, machine, tmp_path
-):
-    defers((lone, beside, machine, tmp_path), RECOVER, setup=pending_journal("not json"))
+def test_a_journal_that_is_not_json_is_refused_before_any_write(lone, machine, tmp_path):
+    said = "journal.json is not a readable recovery journal"
+    answered(lone, machine, tmp_path, Call(RECOVER), pending_journal("not json"), 2, said)
