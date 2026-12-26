@@ -2,7 +2,7 @@
 //! (`commands/memory/shared.py::_End`, `_end_choice`, `_end_of_span`; `commands/parser_args.py::for_arg`).
 
 use super::lifetimes::Lifetimes;
-use super::{Outcome, plus_days, refuse};
+use super::{Outcome, plus_days, bad_value, refuse};
 use crate::memories::MANUAL;
 use crate::py::dates::iso_date;
 use crate::yaml::Value;
@@ -19,6 +19,9 @@ fn span_days(span: &str) -> Option<i64> {
         .flatten()
         .filter(|days| *days <= MAX_DAYS)
 }
+
+/// What `--for` takes, for a refusal.
+pub const SPANS: &str = "Nd (1d to 36500d), none or default";
 
 /// Whether the parser of Python takes `--for SPAN` (`for_arg`): `none`, `default` or `<N>d`.
 #[must_use]
@@ -90,13 +93,13 @@ pub(in crate::memories) fn end_choice(
             "--until and --valid-until are one flag: give only one",
         )),
         ([(flag, _)], Some(_)) => Err(refuse(&format!("{flag} and --for cannot be used together"))),
-        ([(_, until)], None) => match iso_date(until) {
+        ([(flag, until)], None) => match iso_date(until) {
             Ok(date) => Ok(End {
                 chosen: true,
                 date: Some(date),
                 mark: Some(MANUAL),
             }),
-            Err(_) => Err(refuse(&format!("{until} is not a date: write YYYY-MM-DD."))),
+            Err(_) => Err(bad_value(flag, until, "YYYY-MM-DD")),
         },
         (_, span) => end_of_span(span, kind, today, lifetimes),
     }

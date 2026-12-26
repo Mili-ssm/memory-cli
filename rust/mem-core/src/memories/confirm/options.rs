@@ -1,8 +1,8 @@
 //! The options of `mem confirm` / `mem observe` as typed (`commands/memory/marks.py`: the parser) and the end date
 //! they ask for (`command::end`).
 
-use crate::memories::command::end::{EndFlags, span_parses};
-use crate::memories::command::refuse;
+use crate::memories::command::bad_value;
+use crate::memories::command::end::{EndFlags, SPANS, span_parses};
 use crate::memories::command::{Outcome, strict_date};
 
 const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
@@ -21,19 +21,18 @@ pub struct Options<'a> {
 }
 
 impl Options<'_> {
-    /// The values the parser of Python refuses (`for_arg`, the `--outcome` choices, `date_arg`): the call is handed
-    /// back, and the binary answers the refusal from its option table.
+    /// The values the command line does not take.
     pub(super) fn parsed(&self) -> Result<(), Outcome> {
-        let span_ok = self.span.is_none_or(span_parses);
-        let outcome_ok = self.outcome.is_none_or(|o| OUTCOMES.contains(&o));
-        let seen_ok = self.seen_on.is_none_or(|day| strict_date(day).is_some());
-        if span_ok && outcome_ok && seen_ok {
-            Ok(())
-        } else {
-            Err(refuse(
-                "a value of --for, --outcome or --seen-on is not valid.",
-            ))
+        if let Some(span) = self.span.filter(|span| !span_parses(span)) {
+            return Err(bad_value("--for", span, SPANS));
         }
+        if let Some(outcome) = self.outcome.filter(|o| !OUTCOMES.contains(o)) {
+            return Err(bad_value("--outcome", outcome, "worked, failed or seen"));
+        }
+        if let Some(day) = self.seen_on.filter(|day| strict_date(day).is_none()) {
+            return Err(bad_value("--seen-on", day, "YYYY-MM-DD"));
+        }
+        Ok(())
     }
 }
 

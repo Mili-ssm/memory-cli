@@ -20,14 +20,14 @@ mod screen;
 mod text;
 mod transcript;
 
-use super::command::end::{End, EndFlags, end_choice, span_parses};
+use super::command::end::{End, EndFlags, SPANS, end_choice, span_parses};
 use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
-    Outcome, READ_ONLY_MEMORIES, asks_settle_check, cannot_resolve, done, in_read_only_store,
-    log_usage_line, plan_registry, read_only_refusal, refresh_registry, refuse, refuse_unreachable,
-    run_locked, strict_date,
+    Outcome, READ_ONLY_MEMORIES, asks_settle_check, bad_value, cannot_resolve, done,
+    in_read_only_store, log_usage_line, plan_registry, read_only_refusal, refresh_registry, refuse,
+    refuse_unreachable, run_locked, strict_date,
 };
 use super::locations::Resolved;
 use super::model::{short_problems, short_refusal};
@@ -838,25 +838,33 @@ fn refusal_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<O
     again_plan(call, plan, &same).err()
 }
 
-/// The values the parser of Python refuses before anything else runs (the binary answers the refusal from its option
-/// table), and the calls only Python answers: a
+/// The values the command line does not take, refused before anything else; then the calls only Python answers: a
 /// transcript origin (sessions and their standing).
 fn parsed(call: &Call) -> Result<(), Outcome> {
-    let dates = [call.until, call.valid_until, call.seen_on];
-    if !KINDS.contains(&call.kind)
-        || call.reach.is_some_and(|reach| !REACHES.contains(&reach))
-        || call.weight.is_some_and(|weight| !WEIGHTS.contains(&weight))
-        || call.origin.is_some_and(|origin| !ORIGINS.contains(&origin))
-        || call.span.is_some_and(|span| !span_parses(span))
-        || call
-            .outcome
-            .is_some_and(|outcome| !OUTCOMES.contains(&outcome))
-        || dates
-            .iter()
-            .flatten()
-            .any(|date| strict_date(date).is_none())
-    {
-        return Err(refused("mem: a value of an option is not valid.", 2));
+    let choices = [
+        ("--kind", Some(call.kind), &KINDS[..]),
+        ("--reach", call.reach, &REACHES[..]),
+        ("--weight", call.weight, &WEIGHTS[..]),
+        ("--origin", call.origin, &ORIGINS[..]),
+        ("--outcome", call.outcome, &OUTCOMES[..]),
+    ];
+    for (option, value, takes) in choices {
+        if let Some(value) = value.filter(|value| !takes.contains(value)) {
+            return Err(bad_value(option, value, &takes.join(", ")));
+        }
+    }
+    if let Some(span) = call.span.filter(|span| !span_parses(span)) {
+        return Err(bad_value("--for", span, SPANS));
+    }
+    let dates = [
+        ("--until", call.until),
+        ("--valid-until", call.valid_until),
+        ("--seen-on", call.seen_on),
+    ];
+    for (option, date) in dates {
+        if let Some(date) = date.filter(|date| strict_date(date).is_none()) {
+            return Err(bad_value(option, date, "YYYY-MM-DD"));
+        }
     }
     Ok(())
 }

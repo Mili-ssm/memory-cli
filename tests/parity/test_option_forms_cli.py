@@ -12,8 +12,11 @@ from parity.write_cli_world import (
     Call,
     Machine,
     compare,
+    execute,
     init_project,
     pinned_env,
+    reset,
+    snapshot,
 )
 
 pytestmark = pytest.mark.slow
@@ -76,7 +79,8 @@ def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
 
 
 def test_an_empty_value_python_refuses_is_refused_natively(lone, machine, tmp_path):
-    [(code, _, err)] = compare(
-        lone, machine, tmp_path, [Call(["confirm", "live-lesson", "--for="])]
-    )
-    assert code == 2 and "--for" in err
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(["confirm", "live-lesson", "--for="])])
+    assert (code, out) == (2, "") and "--for: ''" in err and "mem-py" not in err, err
+    assert snapshot(work) == before

@@ -183,6 +183,11 @@ pub(super) fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)
 }
 
+/// The refusal of an option value the command line does not take: the option, the value and what it takes.
+pub(super) fn bad_value(option: &str, value: &str, takes: &str) -> Outcome {
+    refuse(&format!("{option}: '{value}' is not valid; give {takes}."))
+}
+
 /// The answer of a command whose project is linked to a folder the store lacks (`LinkUnreachableError`, printed by
 /// `common.refusal_code`): the reason on stderr, exit 1, nothing written.
 pub(super) fn refuse_unreachable(message: &str) -> Outcome {
