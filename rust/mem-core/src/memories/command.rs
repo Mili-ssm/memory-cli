@@ -13,7 +13,7 @@ pub(super) mod screen;
 use super::lifetimes::STORE_MARKER;
 use super::{Scope, Unsupported};
 use crate::config::Env;
-use crate::files::resolve;
+use crate::files::{os_message, resolve};
 use crate::memories::locations::register;
 use crate::platform::write_lock::{self, LockError};
 use crate::usage::{self, Json};
@@ -139,7 +139,7 @@ pub fn defer_byte_exact<T>(why: &'static str) -> Result<T, Outcome> {
 pub fn writable_store(store: Option<&Path>) -> Result<&Path, Outcome> {
     match store {
         Some(root) if crate::config::is_store(root) => Ok(root),
-        _ => defer_unported("no writable store"),
+        _ => Err(refuse("no writable store; run mem init.")),
     }
 }
 
@@ -159,9 +159,33 @@ pub(super) fn asks_settle_check(env: &Env, scope: Scope, origin: Option<&str>) -
     scope == Scope::Global && origin != Some("pipeline") && env.get("MEM_SETTLE_AUTO") == Some("1")
 }
 
+/// The refusal for a location that cannot be resolved.
+pub(super) fn cannot_resolve(why: &Unsupported) -> Outcome {
+    refuse(&format!(
+        "cannot resolve the project: {}; nothing was written.",
+        why.0
+    ))
+}
+
+/// The refusal for a record whose file cannot be rewritten without losing something.
+pub(super) fn unwritable(memory: &super::Memory, why: &dyn std::fmt::Display) -> Outcome {
+    let file = memory.path.as_deref().map_or_else(
+        || format!("m:{}", memory.handle),
+        |path| path.display().to_string(),
+    );
+    refuse(&format!(
+        "{file} cannot be rewritten ({why}); repair the file. Nothing was written."
+    ))
+}
+
 /// The answer of a command that refuses before it writes: `mem: <message>` on stderr, exit 2.
 pub(super) fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)
+}
+
+/// The refusal of an option value the command line does not take: the option, the value and what it takes.
+pub(super) fn bad_value(option: &str, value: &str, takes: &str) -> Outcome {
+    refuse(&format!("{option}: '{value}' is not valid; give {takes}."))
 }
 
 /// The answer of a command whose project is linked to a folder the store lacks (`LinkUnreachableError`, printed by
@@ -181,9 +205,11 @@ pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) 
             format!("mem: {busy}\n"),
             write_lock::BUSY_EXIT,
         ),
-        Err(LockError::Io(_) | LockError::NoStateFolder) => {
-            Outcome::unported("the write lock cannot be taken")
-        }
+        Err(LockError::Io(error)) => refuse(&format!(
+            "the write lock cannot be taken ({}); nothing was written.",
+            os_message(&error)
+        )),
+        Err(LockError::NoStateFolder) => refuse(write_lock::NO_STATE_FOLDER),
     }
 }
 
@@ -266,15 +292,10 @@ pub fn in_read_only_store(store: Option<&Path>, paths: &[&Path]) -> bool {
     })
 }
 
-/// The registry change a command makes for the project `root`, planned before any write; `Defer` when the
-/// registry cannot be written back.
-pub(super) fn plan_registry(
-    env: &Env,
-    root: &Path,
-    today: &str,
-) -> Result<Option<register::Planned>, Outcome> {
-    register::plan(env, root, today)
-        .or_else(|_| defer_unported("a registry of projects this port cannot write back"))
+/// The registry change a command makes for the project `root`, planned before any write; `None` also for a registry
+/// that cannot be written back, which Python's `register_project` passes over.
+pub(super) fn plan_registry(env: &Env, root: &Path, today: &str) -> Option<register::Planned> {
+    register::plan(env, root, today).unwrap_or(None)
 }
 
 /// The registry write after the command: planned again, as a fresh read, and written when it changes anything.

@@ -1,10 +1,8 @@
 //! The section edits of a synthesis (`syntheses/edit.py` `prepare_add`, `append_text`, `_replace`, `_bump`): from the
 //! file's text and the new text to the file's new text, all in memory.
 //!
-//! Only what Python accepts and this port reproduces exactly gives a new text. A refusal of Python's is
-//! [`Refused::Message`] (its words, which the command prints), and a shape this port does not judge (a carriage
-//! return, a heading with an accent, a heading inside code) is [`Refused::Unjudged`]: the command hands the call over
-//! before it writes.
+//! A refusal of Python's is [`Refused::Message`] (its words, which the command prints); a file or link that cannot
+//! be read is [`Refused::Unjudged`], which the command refuses before it writes.
 
 use super::covered::{Unjudged, topics_of};
 use super::headings::{handle_of, headings};
@@ -16,7 +14,7 @@ use std::borrow::Cow;
 pub(super) const SUMMARY: &str = "summary";
 /// Why an edit hands the call over when the file does not load as this port reads it ([`Refused::Unjudged`]); a
 /// caller that can word Python's error for a file that does not load tells them apart by this text.
-pub(super) const UNREAD: &str = "a file Python reads differently";
+pub(super) const UNREAD: &str = "the file does not load as a synthesis; run mem check";
 const SOURCES: &str = "Sources:";
 
 /// Why an edit gives no text.
@@ -122,30 +120,11 @@ pub(super) struct Edited {
     pub handle: String,
 }
 
-/// The title of a line `document._H2` takes for a heading: `## ` and a title that starts with a non-space.
-fn heading_title(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("##")?;
-    let title = rest.strip_prefix(' ')?.trim_start_matches(' ');
-    let title = title.trim_end_matches(py::is_space);
-    title
-        .chars()
-        .next()
-        .is_some_and(|c| !py::is_space(c))
-        .then_some(title)
-}
-
-/// `_check_body`: the text holds no `## ` line outside code. A text with a fence or a carriage return and a line
-/// that starts with `##` is not judged; a `##` line that is no heading (`### x`, `##x`) is text for Python too.
+/// `_check_body`: the text holds no `## ` line outside code.
 fn without_headings(text: &str) -> Result<(), Refused> {
-    let marked = |line: &&str| line.starts_with("##");
-    if !text.split('\n').any(|line| marked(&line)) {
-        return Ok(());
-    }
-    if text.contains(['\r']) || text.contains("```") || text.contains("~~~") {
-        return Err("a heading-like line beside code".into());
-    }
-    match text.split('\n').find_map(heading_title) {
-        Some(title) => refuse(format!(
+    let lines: Vec<&str> = text.split('\n').collect();
+    match headings(&lines, 0).first() {
+        Some((_, title)) => refuse(format!(
             "the text contains a `## {title}` heading: a section is one heading and its text"
         )),
         None => Ok(()),

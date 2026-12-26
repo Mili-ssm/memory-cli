@@ -7,6 +7,7 @@ import pytest
 from memory_cli import mem
 from memory_cli.commands import common
 from memory_cli.memories import records
+from support.exits import exit_code
 
 EXIT_USAGE = 2
 EXIT_DUPLICATE = 3
@@ -204,9 +205,8 @@ def test_body_file_from_stdin_and_empty_body(repo, monkeypatch):
 
 @pytest.mark.parametrize("argv", [["--valid-until", "2026-13-01"], ["--kind", "rumor"]])
 def test_argparse_rejects_bad_values(repo, argv):
-    with pytest.raises(SystemExit) as e:
-        mem.main(["remember", "--kind", "lesson", "--claim", "c", *argv])
-    assert e.value.code == EXIT_USAGE
+    call = ["remember", "--kind", "lesson", "--claim", "c", *argv]
+    assert exit_code(lambda: mem.main(call)) == EXIT_USAGE
 
 
 def test_usage_log_has_command_and_scope_but_never_the_claim(repo):

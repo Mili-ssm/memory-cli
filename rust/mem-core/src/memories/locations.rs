@@ -1,12 +1,10 @@
 //! Where a project's memories live (`memories/locations.py`): the project root of a working folder and the memory
 //! folder of a project, which is the store folder it is linked to or its own `.memory/`.
 //!
-//! Resolution only reads. Python also writes while it resolves (it records a link it found by remote in the registry,
-//! drops a stale flag) and prints a line when it does. A link found by remote is [`Refusal::Records`] (a caller that
-//! can record it itself does); every other such case is [`Refusal::Python`], so the caller hands
-//! the command to Python and the write or the line happens there. Where Python raises `LinkUnreachableError`
-//! (a project linked to a folder the store lacks, remotes git cannot read) the answer is [`Refusal::Unreachable`]:
-//! a caller that Python keeps going there (a parent that is not usable) may do the same, any other hands over.
+//! Resolution writes what Python writes while it resolves: a link found by remote is recorded in the registry and a
+//! flag that no longer fits is cleared, with a line on standard error. Where Python raises `LinkUnreachableError`
+//! (a project linked to a folder the store lacks, remotes git cannot read, a registry that cannot be read over live
+//! links) the answer is [`Refusal::Unreachable`].
 
 mod candidate;
 mod git;
@@ -15,7 +13,7 @@ pub mod register;
 mod registry;
 mod remote;
 
-use crate::config::{Env, expand_user, resolve_store};
+use crate::config::{self, Env, expand_user, resolve_store};
 use crate::files::resolve;
 pub use candidate::{LINK_REMOTES_FILE, link_candidate, slug_from};
 use links::{find_by_remote, read_links_checked};
@@ -30,16 +28,15 @@ pub(crate) use git::{common_dir, git_path, main_worktree, tracked_listing};
 pub use links::Link;
 pub use registry::{Entry, Invalid};
 
-/// A case this port does not answer.
+/// Why a project has no memory folder to answer with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// Python would write or print while resolving, or reads something this port does not reproduce.
+    /// A path this process cannot resolve (`~user`, no home); the text names it.
     Python(String),
-    /// Python raises `LinkUnreachableError`; the text it carries when this port words it exactly (the command
-    /// prints it as `mem: <text>`), else `None`.
+    /// Python raises `LinkUnreachableError`; the text a command prints as `mem: <text>`.
     Unreachable(Option<String>),
-    /// Python resolves the project to this link, found by remote, and records it in the registry on the way
-    /// (`set_registry_link`). A caller that can make that write itself does so; any other hands over.
+    /// The project resolves to this link, found by remote, and the registry does not hold it yet: only
+    /// [`Locations::unrecorded`] answers this, its caller makes the write.
     Records(Link),
 }
 
@@ -67,7 +64,7 @@ pub struct Locations<'a> {
     /// `None` when the store is not a folder; else its links and whether Python reads them with no problem.
     links: OnceCell<Option<Checked>>,
     resolved: RefCell<HashMap<PathBuf, Found>>,
-    /// The day written into the registry when this resolver makes Python's writes itself ([`Locations::capturing`]).
+    /// The day the capture names for the registry writes; the local day otherwise ([`Locations::capturing`]).
     capture: Option<String>,
 }
 
@@ -95,9 +92,7 @@ impl<'a> Locations<'a> {
         }
     }
 
-    /// For the capture, which has no Python behind it: the registry writes Python makes while it resolves are made
-    /// here (a link found by remote is recorded as `today`, a flag that no longer fits is cleared, with Python's
-    /// line on stderr), and a registry that cannot be read over live links is [`Refusal::Unreachable`].
+    /// The day written into the registry is the one the capture was started with.
     #[must_use]
     pub(crate) fn capturing(mut self, today: &str) -> Self {
         self.capture = Some(today.to_owned());
@@ -116,7 +111,7 @@ impl<'a> Locations<'a> {
     }
 
     /// `_store_links`: `None` when the store is not a folder.
-    fn links(&self) -> Result<Option<&[Link]>, Refusal> {
+    pub(crate) fn links(&self) -> Result<Option<&[Link]>, Refusal> {
         let found = self.links.get_or_init(|| {
             let store = self.store.as_deref().filter(|s| s.is_dir())?;
             Some(read_links_checked(store))
@@ -183,7 +178,10 @@ impl<'a> Locations<'a> {
     /// # Errors
     /// [`Refusal`] as [`Locations::linked`], except [`Refusal::Records`].
     pub fn resolve_folder(&self, project: &Path) -> Result<Resolved, Refusal> {
-        match self.memory_folder(project) {
+        match self
+            .unrecorded(project)
+            .map(|link| link.map_or_else(|| project.join(super::PROJECT_DIR), |l| l.folder))
+        {
             Ok(folder) => Ok(Resolved {
                 folder,
                 recording: None,
@@ -208,26 +206,41 @@ impl<'a> Locations<'a> {
             .map(str::to_owned)
     }
 
-    /// `linked`: the link `project` resolves to, `None` for the local `.memory/`.
+    /// `linked`: the link `project` resolves to, `None` for the local `.memory/`. A link found by remote is
+    /// recorded in the registry on the way (`set_registry_link`).
     ///
     /// # Errors
-    /// [`Refusal::Python`] where Python would write or print, [`Refusal::Unreachable`] where it raises.
+    /// [`Refusal::Unreachable`] where Python raises, [`Refusal::Python`] for a path that cannot be resolved.
     pub fn linked(&self, project: &Path) -> Found {
-        if let Some(known) = self.resolved.borrow().get(project) {
-            return known.clone();
-        }
-        let answer = match self.decide(project, &|| git_remotes(project, self.env)) {
-            Err(Refusal::Records(link)) if self.capture.is_some() => {
-                let today = self.capture.as_deref().unwrap_or_default();
-                register::set_link(self.env, project, today, &link.slug);
+        match self.unrecorded(project) {
+            Err(Refusal::Records(link)) => {
+                register::set_link(self.env, project, &self.today(), &link.slug);
                 Ok(Some(link))
             }
             other => other,
-        };
+        }
+    }
+
+    /// [`Locations::linked`] for a caller that records a link found by remote itself: that one is
+    /// [`Refusal::Records`].
+    ///
+    /// # Errors
+    /// As [`Locations::linked`], and [`Refusal::Records`].
+    pub(crate) fn unrecorded(&self, project: &Path) -> Found {
+        if let Some(known) = self.resolved.borrow().get(project) {
+            return known.clone();
+        }
+        let answer = self.decide(project, &|| git_remotes(project, self.env));
         self.resolved
             .borrow_mut()
             .insert(project.to_owned(), answer.clone());
         answer
+    }
+
+    fn today(&self) -> String {
+        self.capture
+            .clone()
+            .unwrap_or_else(|| config::today(self.env))
     }
 
     /// The order of `linked`: `MEM_SANDBOX`, `MEM_PROJECT_ID`, the registry's flag, the remotes against the store's
@@ -246,11 +259,13 @@ impl<'a> Locations<'a> {
         // record in the registry fails as quietly (`set_registry_link` swallows the `ValueError`).
         let registry = match self.registry() {
             Ok(registry) => registry,
-            Err(Invalid) if live && self.capture.is_some() => {
-                return Err(Refusal::Unreachable(None));
-            }
             Err(Invalid) if live => {
-                return Err(python("a registry of projects that cannot be read"));
+                let file = config::data_dir(self.env)
+                    .map(|data| data.join("projects.json").display().to_string())
+                    .unwrap_or_default();
+                return Err(unreachable(format!(
+                    "the registry of projects {file} cannot be read and the store holds linked projects; repair or delete the file."
+                )));
             }
             Err(Invalid) => &[],
         };
@@ -273,7 +288,7 @@ impl<'a> Locations<'a> {
         }
         if let (Some(wanted), Some(remotes)) = (wanted, &remotes) {
             let link = if remotes.is_empty() {
-                Some(self.named(wanted, found, "MEM_PROJECT_ID")?)
+                Some(Self::named(wanted, found, "MEM_PROJECT_ID")?)
             } else {
                 found.and_then(|links| links.iter().find(|l| l.slug == wanted))
             };
@@ -284,22 +299,24 @@ impl<'a> Locations<'a> {
             }
         }
         if let Some(slug) = flagged {
-            let link = self.named(slug, found, "the registry")?;
+            let link = Self::named(slug, found, "the registry")?;
             if !shares_remote(link, remotes.as_deref().unwrap_or_default()) {
                 // the path was reused by another repository: the flag goes and does not decide
-                self.drop_flag(project, "a registry flag the repository does not fit", || {
-                    format!(
+                self.drop_flag(
+                    project,
+                    &format!(
                         "mem: the folder at this path is no longer the linked project {slug}; ignoring this \
                          machine's registry link. If this is the same project, run \"mem projects link\" here."
-                    )
-                })?;
+                    ),
+                );
             } else if link.unlinked {
-                self.drop_flag(project, "a registry flag for an unlinked project", || {
-                    format!(
+                self.drop_flag(
+                    project,
+                    &format!(
                         "mem: {slug} was unlinked on another machine; run \"mem projects unlink\" in this project \
                          to copy its memories back to .memory/."
-                    )
-                })?;
+                    ),
+                );
                 return Ok(None);
             } else {
                 return Ok(Some(link.clone()));
@@ -311,23 +328,14 @@ impl<'a> Locations<'a> {
         self.by_remote(entry, links, &remotes, registry_usable)
     }
 
-    /// A stale registry flag: Python removes it and says `line`; else the command is Python's (`why`).
-    fn drop_flag(
-        &self,
-        project: &Path,
-        why: &str,
-        line: impl FnOnce() -> String,
-    ) -> Result<(), Refusal> {
-        if self.capture.is_none() {
-            return Err(python(why));
-        }
+    /// A stale registry flag goes and says `line`.
+    fn drop_flag(&self, project: &Path, line: &str) {
         register::clear_link(self.env, project);
-        crate::platform::text_mode::write_stderr(&format!("{}\n", line()));
-        Ok(())
+        crate::platform::text_mode::write_stderr(&format!("{line}\n"));
     }
 
-    /// `_by_remote`: the live link one of the remotes names, `origin` first. Python records the match in the
-    /// registry, so that is [`Refusal::Python`] unless it has no data folder to write to.
+    /// `_by_remote`: the live link one of the remotes names, `origin` first. A match the registry does not hold is
+    /// [`Refusal::Records`] unless there is no data folder to write to.
     fn by_remote(
         &self,
         entry: Option<&Entry>,
@@ -346,13 +354,11 @@ impl<'a> Locations<'a> {
             }
         }
         let tombstoned = remotes.iter().any(|r| find_by_remote(links, r).is_some());
-        if tombstoned && writes && entry.is_some_and(|e| e.link.is_some()) {
-            if self.capture.is_none() {
-                return Err(python("an unlinked mark that clears a registry flag"));
-            }
-            if let Some(entry) = entry {
-                register::clear_link(self.env, &entry.path);
-            }
+        if tombstoned
+            && writes
+            && let Some(entry) = entry.filter(|e| e.link.is_some())
+        {
+            register::clear_link(self.env, &entry.path);
         }
         Ok(None)
     }
@@ -361,26 +367,16 @@ impl<'a> Locations<'a> {
 impl Locations<'_> {
     /// `_named`: the link whose slug is `slug`; `why` says what named it. The refusal carries Python's text unless
     /// the store's links have a problem Python adds to it.
-    fn named<'l>(
-        &self,
-        slug: &str,
-        found: Option<&'l [Link]>,
-        why: &str,
-    ) -> Result<&'l Link, Refusal> {
+    fn named<'l>(slug: &str, found: Option<&'l [Link]>, why: &str) -> Result<&'l Link, Refusal> {
         let Some(links) = found else {
             return Err(unreachable(format!(
                 "this project is linked to {slug} ({why}) but the store cannot be found"
             )));
         };
         links.iter().find(|l| l.slug == slug).ok_or_else(|| {
-            let clean = matches!(self.links.get(), Some(Some(Ok((_, Some(true))))));
-            if clean {
-                unreachable(format!(
-                    "this project is linked to {slug} ({why}) but the store holds no folder for it"
-                ))
-            } else {
-                Refusal::Unreachable(None)
-            }
+            unreachable(format!(
+                "this project is linked to {slug} ({why}) but the store holds no folder for it"
+            ))
         })
     }
 }

@@ -6,9 +6,10 @@
 //! port cannot write back) goes to Python before any write, as for `merge`, which this mirrors.
 
 use super::command::act::Call;
-use super::command::{Outcome, decided_then_locked, defer_unported};
+use super::command::{Outcome, decided_then_locked};
 use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
+use crate::memories::command::unwritable;
 use crate::usage;
 use crate::yaml::Value;
 use std::path::Path;
@@ -31,10 +32,7 @@ pub fn supersede_deferral(store: Option<&Path>, old: &Memory, new: &Memory) -> R
 }
 
 fn rewritable(old: &Memory) -> Result<(), Outcome> {
-    if writable(old).is_err() {
-        return defer_unported("a record whose YAML this port does not write back");
-    }
-    Ok(())
+    writable(old).map_err(|why| unwritable(old, &why))
 }
 
 /// `_supersede_pair`'s writes, in Python's order: the log line, then the mark on the old record. `now` is the

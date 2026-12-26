@@ -59,9 +59,11 @@ fn a_text_written_from_the_readers_form_is_refused() {
 }
 
 #[test]
-fn a_part_with_code_in_a_reference_part_is_not_judged() {
-    let old = format!("A `code` fact. [n]({N})\n\nSources: [n]({N})");
-    assert!(matches!(guard(&old, "x"), Err(Refused::Unjudged(_))));
+fn code_and_accents_in_a_part_with_references_are_judged() {
+    let old = format!("Una `caché` se vacía. [n]({N})\n\nSources: [n]({N})");
+    let dropped = format!("Una `caché` se vacía.\n\nSources: [n]({N})");
+    assert!(guard(&old, &old).is_ok());
+    assert!(message(guard(&old, &dropped)).contains("reference"));
 }
 
 #[test]

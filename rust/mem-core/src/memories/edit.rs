@@ -9,8 +9,8 @@
 
 use super::command::act::{Call, Command, Effect, Plan, run_with, run_without_registry};
 use super::command::scope::Naming;
-use super::command::{Outcome, asks_settle_check, defer_unported, done, refuse, run_locked};
-use super::model::{ascii_short_problems, short_refusal};
+use super::command::{Outcome, asks_settle_check, done, refuse, run_locked};
+use super::model::{short_problems, short_refusal};
 use super::scan::secret_in;
 use super::sightings::version_list;
 use super::write::CURATION_LOG;
@@ -210,7 +210,9 @@ fn log_readable(memory: &Memory) -> Result<(), Outcome> {
         let log = folder.join(CURATION_LOG);
         log.exists() && (!log.is_file() || std::fs::File::open(&log).is_err())
     }) {
-        return defer_unported("a curation log that is not a readable file");
+        return Err(refuse(
+            "the curation log is not a readable file; nothing was written.",
+        ));
     }
     Ok(())
 }
@@ -235,10 +237,9 @@ fn checks(options: &Options, cleaned: &Cleaned, memory: &Memory) -> Result<(), O
     if let Some(short) = cleaned.short.as_deref().filter(|short| !short.is_empty())
         && !options.user_read
     {
-        match ascii_short_problems(claim, short) {
-            None => return defer_unported("a short form with characters outside ASCII"),
-            Some(reasons) if !reasons.is_empty() => return Err(refuse(&short_refusal(&reasons))),
-            Some(_) => {}
+        let reasons = short_problems(claim, short);
+        if !reasons.is_empty() {
+            return Err(refuse(&short_refusal(&reasons)));
         }
     }
     Ok(())
@@ -401,8 +402,7 @@ fn reword_failed(call: &Call, options: &Options) -> Outcome {
     )
 }
 
-/// The body `--body-file` names: `None` when it names none, the refusal Python words when it cannot be a body, and a
-/// deferral when only Python can say (a standard input this port cannot read as Python does).
+/// The body `--body-file` names: `None` when it names none, the refusal when it cannot be a body.
 fn read_body(
     call: &Call,
     options: &Options,
@@ -414,7 +414,9 @@ fn read_body(
     match body_text(source, stdin) {
         Ok(body) => Ok(Some(body)),
         Err(Unread::Refused(message)) => Err(run_locked(call.env, || Ok(refuse(&message)))),
-        Err(Unread::Unjudged) => defer_unported("a standard input Python reads differently"),
+        Err(Unread::Unjudged) => Err(refuse(
+            "standard input cannot be read as UTF-8 text; nothing was written.",
+        )),
     }
 }
 

@@ -73,8 +73,11 @@ fn slug_folder(machine: &Machine, slug: &str) -> PathBuf {
     machine.store.join("projects").join(slug)
 }
 
-fn is_python(answer: &Result<PathBuf, Refusal>) -> bool {
-    matches!(answer, Err(Refusal::Python(_)))
+/// Whether the registry still flags the project with a link.
+fn flagged(machine: &Machine) -> bool {
+    fs::read_to_string(machine.data.join("projects.json"))
+        .unwrap()
+        .contains("\"link\"")
 }
 
 /// Python records the link it found in the registry, and says which.
@@ -177,14 +180,17 @@ fn the_registry_flag_decides_without_a_write() {
 }
 
 #[test]
-fn a_flag_that_changes_the_registry_or_prints_is_left_to_python() {
+fn a_flag_that_no_longer_fits_is_cleared() {
     let m = machine();
     link(&m, "demo", "  remotes: [x.org/a]\n");
     link(&m, "old", "  remotes: [x.org/o]\n  unlinked: 2026-12-01\n");
     register(&m, r#", "link": "demo""#);
-    assert!(is_python(&folder(&m, &[], Some(&["y.org/b"])))); // stale: the flag goes, a line prints
+    let own = Ok(m.project.join(".memory"));
+    assert_eq!(folder(&m, &[], Some(&["y.org/b"])), own); // stale: the path holds another repository
+    assert!(!flagged(&m));
     register(&m, r#", "link": "old""#);
-    assert!(is_python(&folder(&m, &[], Some(&["x.org/o"])))); // unlinked elsewhere: flag goes, a line prints
+    assert_eq!(folder(&m, &[], Some(&["x.org/o"])), own); // unlinked on another machine
+    assert!(!flagged(&m));
     register(&m, r#", "link": "ghost""#);
     assert_eq!(
         folder(&m, &[], Some(&["x.org/a"])),
@@ -235,12 +241,23 @@ fn a_mark_left_by_unlinking_clears_a_flag_only_when_one_is_there() {
         folder(&m, &[], Some(&["x.org/o"])),
         Ok(m.project.join(".memory"))
     );
+    register(&m, r#", "link": "gone""#);
+    let env = env(&m, &[]);
+    let locations = Locations::new(&env, false).unwrap();
+    let remotes = || Ok(Some(vec!["x.org/o".to_owned()]));
+    let answer = locations.decide(&m.project, &remotes);
+    assert!(matches!(answer, Err(Refusal::Unreachable(Some(_)))));
     register(&m, r#", "link": """#);
-    assert!(is_python(&folder(&m, &[], Some(&["x.org/o"]))));
+    assert_eq!(
+        folder(&m, &[], Some(&["x.org/o"])),
+        Ok(m.project.join(".memory"))
+    );
+    assert!(!flagged(&m));
 }
 
 #[test]
-fn a_registry_that_cannot_be_used_is_left_to_python_and_a_doubled_path_reads_the_first_entry() {
+fn a_registry_that_cannot_be_used_is_refused_over_live_links_and_a_doubled_path_reads_the_first_entry()
+ {
     let m = machine();
     fs::write(m.data.join("projects.json"), "{").unwrap();
     // no live link needs it: Python goes on with none

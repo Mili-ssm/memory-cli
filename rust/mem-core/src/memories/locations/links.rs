@@ -20,6 +20,8 @@ pub struct Link {
     pub remotes: Vec<String>,
     /// Carries an `unlinked` mark (a tombstone, whatever its value): the link no longer resolves.
     pub unlinked: bool,
+    /// The mark's value as `mem projects list` prints it; empty for a live link.
+    pub since: String,
 }
 
 fn get<'a>(map: &'a [(Value, Value)], key: &str) -> Option<&'a Value> {
@@ -43,6 +45,11 @@ fn link_of(slug: &str, folder: &Path, mapping: &[(Value, Value)]) -> Link {
         folder: folder.to_owned(),
         remotes,
         unlinked: get(mapping, "unlinked").is_some_and(|v| *v != Value::Null),
+        since: match get(mapping, "unlinked") {
+            Some(Value::Date(day)) => day.clone(),
+            Some(Value::Str(text)) => text.clone(),
+            _ => String::new(),
+        },
     }
 }
 
@@ -88,6 +95,7 @@ fn unlinked_is_valid(value: Option<&Value>) -> Option<bool> {
 /// `_read_folder`: the link of one project folder, if its file holds one. A missing file holds none. A file that
 /// is oversized, symlinked, undecodable or not a mapping holds none and is a problem. YAML this port cannot read
 /// is [`Refusal::Python`]: another parser may read it.
+#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 fn read_folder(slug: &str, folder: &Path) -> Result<Folder, Refusal> {
     let file = folder.join(PROJECT_FILE);
     match std::fs::symlink_metadata(&file) {
@@ -101,8 +109,10 @@ fn read_folder(slug: &str, folder: &Path) -> Result<Folder, Refusal> {
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(PROBLEM);
     };
-    let doc = load(&text, Profile::Safe)
-        .map_err(|_| Refusal::Python("a mem-project.yaml this port cannot read".to_owned()))?;
+    let Ok(doc) = load(&text, Profile::Safe) else {
+        warn(&file, "it is not YAML this build reads");
+        return Ok(PROBLEM);
+    };
     let pairs = match doc {
         Value::Null => return Ok(NONE),
         Value::Map(pairs) => pairs,
@@ -118,6 +128,14 @@ fn read_folder(slug: &str, folder: &Path) -> Result<Folder, Refusal> {
     })
 }
 
+/// One line for a store entry that is left out.
+fn warn(path: &Path, why: &str) {
+    crate::platform::text_mode::write_stderr(&format!(
+        "mem: skipping {}: {why}.\n",
+        path.display()
+    ));
+}
+
 /// `read_links` with its problems: every project folder of the store with a `link:` mapping, in slug order, and
 /// whether Python reads them all with no problem (`None` when this port cannot tell). An unreadable `projects/`
 /// folder is a problem.
@@ -130,20 +148,21 @@ pub(super) fn read_links_checked(store: &Path) -> Result<(Vec<Link>, Option<bool
         Err(_) => return Ok((Vec::new(), Some(false))),
     };
     let mut folders = Vec::new();
+    let mut unnamed = false;
     for entry in entries.flatten() {
         let path = entry.path();
         if !is_dir(&path) {
             continue;
         }
-        // `Path` sorts such a name by surrogate escapes, which this port does not rebuild.
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| Refusal::Python("a project folder name that is not UTF-8".to_owned()))?;
+        let Ok(name) = entry.file_name().into_string() else {
+            warn(&path, "its name is not UTF-8");
+            unnamed = true;
+            continue;
+        };
         folders.push((name, path));
     }
     folders.sort();
-    let (mut links, mut clean) = (Vec::new(), Some(true));
+    let (mut links, mut clean) = (Vec::new(), Some(!unnamed));
     for (name, path) in &folders {
         let found = read_folder(name, path)?;
         links.extend(found.link);
@@ -176,7 +195,7 @@ pub(super) fn find_by_remote<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{PROJECT_FILE, PROJECTS_DIR, Refusal, read_links, read_links_checked};
+    use super::{PROJECT_FILE, PROJECTS_DIR, read_links, read_links_checked};
     use std::fs;
     use std::path::Path;
 
@@ -222,10 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn broken_yaml_is_left_to_python() {
+    fn a_broken_settings_file_links_nothing() {
         let store = tempfile::tempdir().unwrap();
         project(store.path(), "bad", "link: [oops\n");
-        assert!(matches!(read_links(store.path()), Err(Refusal::Python(_))));
+        assert_eq!(read_links(store.path()).map(|links| links.len()), Ok(0));
     }
 
     #[test]

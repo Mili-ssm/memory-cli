@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core.platform import locks
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import assert_same_outcomes, handed_over, parser_exit
 from parity.write_cli_world import (
     LAUNCHER,
@@ -522,6 +523,10 @@ def test_a_settling_that_names_a_record_outside_the_folder_is_refused_as_it_is_n
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
+    if case in {"curation-log-not-utf8", "files-a-list", "hashes-not-text", "seq-is-true"}:
+        lone, _, machine, tmp_path = rig
+        refused_natively(lone, machine, tmp_path, [Call(args)], ["mem: "], setup, code=None)
+        return
     kind = "byte-exact" if case in BYTE_EXACT else None
     defers(rig, args, setup, crashes=case in CRASHES, kind=kind)
 

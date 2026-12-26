@@ -40,11 +40,7 @@ impl Attempts {
         else {
             return Ok(Self::default());
         };
-        let Ok(parsed) = json::parse(&text) else {
-            return Err(Unsupported::new(
-                "a fill attempts file only Python's json reads",
-            ));
-        };
+        let parsed = json::parse_wide(&text).ok().flatten();
         let Some(Value::Object(mut root)) = parsed else {
             return Ok(Self::default());
         };
@@ -78,17 +74,11 @@ pub fn attempt_count(entry: Option<&Value>, digest: &str) -> Result<i64, Unsuppo
     let Some(count) = entry.get("count") else {
         return Ok(0);
     };
-    if huge_count(count) {
-        return Err(Unsupported::new("a fill attempt count beyond 64 bits"));
+    // a count past the integers a float holds exactly is corrupt: as many attempts as it takes to give up
+    if count.as_f64().is_some_and(|n| n >= EXACT_INTEGER) {
+        return Ok(i64::MAX);
     }
-    Ok(count
-        .as_i64()
-        .or_else(|| count.as_u64().map(|_| i64::MAX))
-        .unwrap_or(0))
-}
-
-fn huge_count(count: &Value) -> bool {
-    count.is_f64() && count.as_f64().is_some_and(|n| n.abs() >= EXACT_INTEGER)
+    Ok(count.as_i64().unwrap_or(0))
 }
 
 /// `claim_digest`: the SHA-256 of the claim as stored.
@@ -189,8 +179,8 @@ mod tests {
             assert_eq!(gave_up(entry(odd, &digest), "g:a"), Ok(false), "{odd}");
         }
         assert_eq!(gave_up(entry("2", &digest), "g:b"), Ok(false));
-        // Only the entry looked up on its present claim defers on a count beyond 64 bits.
-        assert!(gave_up(entry("1e30", &digest), "g:a").is_err());
+        // A count beyond 64 bits gives up, only for the entry looked up on its present claim.
+        assert_eq!(gave_up(entry("1e30", &digest), "g:a"), Ok(true));
         assert_eq!(gave_up(entry("1e30", "stale"), "g:a"), Ok(false));
         assert_eq!(gave_up(entry("1e30", &digest), "g:b"), Ok(false));
     }

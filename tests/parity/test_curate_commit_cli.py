@@ -27,7 +27,6 @@ from parity.history_commit_world import (
     build,
     chain,
     compare,
-    defers,
     hold_curation_lock,
     merge_head,
     odd_name,
@@ -38,7 +37,7 @@ from parity.history_commit_world import (
     unjudged,
     write,
 )
-from parity.write_cli_world import Call
+from parity.write_cli_world import Call, execute, reset
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -248,11 +247,10 @@ if sys.platform.startswith("linux"):  # other file systems refuse a name that is
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
-):
+def test_a_store_that_cannot_be_committed_is_refused(case, lone, machine, tmp_path):
+    # Python itself fails where git is missing or a name is not text: only the binary is checked
     env, setup = DEFERRED[case]
-    # Python itself fails where git is missing or a name is not text, in words of its own
-    oracle = case not in {"no-git-on-path", "name-that-is-not-text"}
-    rig = (lone, beside, machine, tmp_path)
-    defers(rig, DONE, setup=chain(global_memory, setup), oracle=oracle, env=env)
+    work = reset(machine, tmp_path / "lone")
+    chain(global_memory, setup)(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(DONE, env=env)])
+    assert (code, out) == (1, "") and "cannot be committed" in err and "mem-py" not in err, err

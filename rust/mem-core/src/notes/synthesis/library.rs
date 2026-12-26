@@ -26,7 +26,7 @@ impl Library {
     /// `document.load(root / "syntheses")`.
     ///
     /// # Errors
-    /// [`Stop::Unsupported`] for a file that does not load cleanly or that this port reads differently.
+    /// None at present: a file that does not load is left out.
     pub fn load(root: &Path) -> Result<Self, Stop> {
         load(root).map(Self)
     }

@@ -8,7 +8,8 @@
 use super::options::Options;
 use crate::memories::command::end::{End, end_choice};
 use crate::memories::command::lifetimes::Lifetimes;
-use crate::memories::command::{Outcome, defer_unported, refuse};
+use crate::memories::command::unwritable;
+use crate::memories::command::{Outcome, refuse};
 use crate::memories::sightings::{
     counted as sighting_counted, log_with, normalized_sources, session_key, sessions, sighting,
     sighting_entry, standing, standing_changes,
@@ -296,6 +297,11 @@ fn noted_body(memory: &Memory, note: Option<&str>) -> Option<(String, Option<Val
     ))
 }
 
+/// The refusal for a record whose `observed` is not a count.
+fn uncounted(memory: &Memory) -> Outcome {
+    unwritable(memory, &"observed is not a number")
+}
+
 /// `add_sighting` for a session not counted yet (`_confirm_observe` of a transcript lesson with a source): the
 /// case, the source (with its project when it names one), the count when the session is new, the edges and the
 /// standing, in one write, then `--until` or `--for`.
@@ -306,7 +312,9 @@ pub(in crate::memories) fn sighting_write(
     (lifetimes, edges): (&Lifetimes, Edges),
 ) -> Result<Write, Outcome> {
     let Some((key, project)) = options.source.and_then(sighting) else {
-        return defer_unported("a source that is no session entry");
+        return Err(refuse(
+            "--source is not a session entry: write 'session <id>'",
+        ));
     };
     let outcome = options.outcome.unwrap_or("seen");
     let mut changes = Write::new();
@@ -325,10 +333,7 @@ pub(in crate::memories) fn sighting_write(
             .collect();
         normalized_sources(&held.iter().map(String::as_str).collect::<Vec<_>>())
     } else {
-        let observed: u64 = memory
-            .observed
-            .parse()
-            .or_else(|_| defer_unported("an observed count that is not a number"))?;
+        let observed: u64 = memory.observed.parse().map_err(|_| uncounted(memory))?;
         // `renewed` asks for the end first: past the year 9999 Python raises, whatever the memory is
         lifetimes.end(memory.kind, today)?;
         changes.push((
@@ -380,10 +385,7 @@ fn observe(
             repeated: false,
         });
     }
-    let observed: u64 = memory
-        .observed
-        .parse()
-        .or_else(|_| defer_unported("an observed count that is not a number"))?;
+    let observed: u64 = memory.observed.parse().map_err(|_| uncounted(memory))?;
     // `renewed` asks for the end first: past the year 9999 Python raises, whatever the memory is
     let renewal = lifetimes.end(memory.kind, today)?;
     let mut first = vec![

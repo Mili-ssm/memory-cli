@@ -7,7 +7,8 @@
 //! A problem only Python can word (a YAML error this port cannot name, a lone carriage return) answers `None`, so
 //! that the command goes to Python before it has written anything.
 
-use super::{Outcome, defer_unported, done, plus_days};
+use super::refuse;
+use super::{Outcome, done, plus_days};
 use crate::config::Env;
 use crate::memories::Scope;
 use crate::memories::lifetimes::{layers, merged, problems};
@@ -23,7 +24,8 @@ pub(in crate::memories) struct Lifetimes {
 
 impl Lifetimes {
     /// Whether Python prints nothing about these settings.
-    pub(in crate::memories) fn is_clean(&self) -> bool {
+    #[cfg(test)]
+    fn is_clean(&self) -> bool {
         self.problems.is_empty()
     }
 
@@ -63,7 +65,7 @@ impl Lifetimes {
         };
         match plus_days(today, days) {
             Some(end) => Ok(Some(end)),
-            None => defer_unported("an end date past the year 9999"),
+            None => Err(refuse("the end date would be past the year 9999")),
         }
     }
 }
@@ -71,6 +73,7 @@ impl Lifetimes {
 /// The effective lifetimes of a memory of `scope` with the problems Python prints about them, or `None` when a
 /// problem is one only Python can word.
 /// `folder` is the memory folder of the current project (read only for a project memory).
+#[expect(clippy::unnecessary_wraps, reason = "`merge` reads the option")]
 pub(in crate::memories) fn load_for(
     env: &Env,
     store: Option<&Path>,
@@ -78,13 +81,17 @@ pub(in crate::memories) fn load_for(
     scope: Scope,
 ) -> Option<Lifetimes> {
     let layers: Vec<_> = layers(env, store, folder, scope).collect();
-    if layers.iter().any(|layer| layer.unworded) {
-        return None;
-    }
     let rows = merged(&layers);
+    let mut problems = problems(&layers, &rows);
+    problems.extend(
+        layers
+            .iter()
+            .filter(|layer| layer.unworded)
+            .map(|layer| format!("{}: these settings cannot be read", layer.name)),
+    );
     Some(Lifetimes {
         days: rows.iter().map(|row| (row.key, row.days)).collect(),
-        problems: problems(&layers, &rows),
+        problems,
     })
 }
 

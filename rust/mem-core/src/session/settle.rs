@@ -26,8 +26,8 @@ use crate::config::Env;
 use crate::files::{decode_utf8, is_dir};
 use crate::memories::search::Folders;
 use crate::memories::{
-    self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer_unported, done,
-    in_read_only_store, load_memories,
+    self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, done, in_read_only_store,
+    load_memories,
 };
 use crate::py::json::value::{Beyond, PyValue, parse_value};
 use crate::py::universal_newlines;
@@ -109,11 +109,25 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
 }
 
 fn unreadable_folders() -> Outcome {
-    Outcome::unported("a memories folder this port does not locate as Python does")
+    done(
+        String::new(),
+        "mem: cannot tell the memories folder to settle: check MEM_STORE and MEM_MEMORIES\n"
+            .to_owned(),
+        2,
+    )
 }
 
-/// `log` and `due`: the state (written first when there is none), then the answer. Everything that hands the call
-/// over is decided before the first write; an answer that is an error still comes after the first use, as in Python.
+/// The refusal of a log line or state value that cannot be read; `code` 1 where Python crashes on it.
+fn damaged(code: i32) -> Outcome {
+    done(
+        String::new(),
+        "mem: .settle-state.json or .settle-log in the global memories folder holds a value this command cannot use: repair or remove it by hand\n".to_owned(),
+        code,
+    )
+}
+
+/// `log` and `due`: the state (written first when there is none), then the answer; an answer that is an error still
+/// comes after the first use, as in Python.
 fn read(folder: &Path, request: &Request) -> Result<Outcome, Outcome> {
     let (state, init) = load_state(folder)?;
     let answer = match &request.subcommand {
@@ -135,32 +149,25 @@ fn read(folder: &Path, request: &Request) -> Result<Outcome, Outcome> {
                 None => Ok(done(String::new(), String::new(), 1)),
             }
         }
-        _ => Err(Outcome::unported("not a read")),
+        _ => Err(damaged(2)),
     };
-    if matches!(answer, Err(Outcome::Defer(_))) {
-        return answer;
-    }
     if let Some(init) = init {
         init.write(folder)?;
     }
     answer
 }
 
-/// A value Python raises on or this port does not hold, as the hand-over that says which.
+/// A value Python raises on or this program does not hold, as its refusal.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the error is mapped by value with `map_err`"
 )]
 fn deferred(error: Unsupported) -> Outcome {
-    if error == traceback() {
-        Outcome::byte_exact(TRACEBACK)
-    } else {
-        Outcome::unported(BEYOND)
-    }
+    damaged(if error == traceback() { 1 } else { 2 })
 }
 
 /// `load_state`: the state object, and the first use to write when there is no file. Anything that is not a state
-/// is answered or handed over by [`state::bad_text`].
+/// is refused by [`state::bad_text`].
 fn load_state(folder: &Path) -> Result<(PyValue, Option<first_use::Init>), Outcome> {
     let Some(text) = state::read_text(folder)? else {
         let memories = load_memories(folder, Scope::Global);
@@ -181,7 +188,7 @@ fn load_state(folder: &Path) -> Result<(PyValue, Option<first_use::Init>), Outco
 }
 
 /// `settle_verdicts.read_log`: the objects among the lines. A log that cannot be read is empty; one that is not UTF-8
-/// is Python's `UnicodeDecodeError` (a refusal, exit 2); a line whose value this port does not hold is handed over.
+/// is Python's `UnicodeDecodeError` (a refusal, exit 2); a line whose value this program does not hold is refused.
 fn read_log(folder: &Path) -> Result<Vec<PyValue>, Outcome> {
     let Ok(bytes) = std::fs::read(folder.join(LOG_NAME)) else {
         return Ok(Vec::new());
@@ -192,7 +199,11 @@ fn read_log(folder: &Path) -> Result<Vec<PyValue>, Outcome> {
         match parse_value(line) {
             Ok(Some(entry @ PyValue::Dict(_))) => found.push(entry),
             Ok(_) => {}
-            Err(Beyond(why)) => return defer_unported(why),
+            Err(Beyond(why)) => {
+                return Err(refusal(&format!(
+                    "{LOG_NAME} holds a line that cannot be read ({why}): repair it by hand"
+                )));
+            }
         }
     }
     Ok(found)

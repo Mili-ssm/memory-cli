@@ -90,8 +90,7 @@ pub(crate) fn normalize_remote(url: &str) -> Option<String> {
 }
 
 /// `git_remotes`: the normalized remotes of the repository at `project`, `origin` first, then the others by name.
-/// `Ok(None)` when git fails or times out. A URL whose reading depends on Python's version (a control character, a
-/// bracket) is [`Refusal::Python`].
+/// `Ok(None)` when git fails or times out.
 pub(crate) fn git_remotes(project: &Path, env: &Env) -> Result<Option<Vec<String>>, Refusal> {
     remotes_of(project, env, false)
 }
@@ -102,6 +101,7 @@ pub(super) fn git_remotes_all(project: &Path, env: &Env) -> Result<Option<Vec<St
     remotes_of(project, env, true)
 }
 
+#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 fn remotes_of(
     project: &Path,
     env: &Env,
@@ -118,11 +118,6 @@ fn remotes_of(
     let mut found: HashMap<&str, Vec<String>> = HashMap::new();
     for line in &lines {
         let (key, url) = line.split_once(' ').unwrap_or((line, ""));
-        if url.chars().any(|c| c.is_control() && !c.is_whitespace()) || url.contains(['[', ']']) {
-            return Err(Refusal::Python(
-                "a remote URL with brackets or control characters".to_owned(),
-            ));
-        }
         let name = key.strip_prefix("remote.").unwrap_or(key);
         let name = name.strip_suffix(".url").unwrap_or(name);
         if let Some(norm) = normalize_remote(url) {

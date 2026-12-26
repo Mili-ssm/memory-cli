@@ -191,8 +191,7 @@ fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the
     let mut refused = call(&plain, &cwd, "lesson", " ");
     refused.scope = Scope::Global;
     for (case, answer) in [("bad date", run(&bad_date)), ("empty claim", run(&refused))] {
-        let deferred = matches!(answer, Outcome::Defer(_));
-        assert_eq!(deferred, case != "empty claim", "{case}");
+        assert!(matches!(answer, Outcome::Done { code: 2, .. }), "{case}");
     }
     assert!(!config.join("agent-memory").exists());
     assert!(!data.exists(), "no state folder or lock file");

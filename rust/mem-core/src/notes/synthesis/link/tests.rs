@@ -122,14 +122,15 @@ fn the_note_gets_the_link_and_the_log_the_old_text() {
 }
 
 #[test]
-fn a_note_this_port_does_not_read_as_python_does_is_left_unwritten() {
+fn a_note_that_cannot_be_read_is_refused_and_left_unwritten() {
     let note = b"---\nclaim: \xff\n---\n".to_vec();
     {
         let dir = store(&note);
-        assert!(matches!(
-            attach(dir.path(), "n", "s:t#basics"),
-            Outcome::Defer(_)
-        ));
+        let Outcome::Done { stderr, code, .. } = attach(dir.path(), "n", "s:t#basics") else {
+            panic!("answered");
+        };
+        assert_eq!(code, 2);
+        assert!(stderr.contains("knowledge/a/n.md"), "{stderr}");
         assert_eq!(
             std::fs::read(dir.path().join("knowledge/a/n.md")).expect("note"),
             note

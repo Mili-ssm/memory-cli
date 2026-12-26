@@ -1,5 +1,4 @@
-use super::{has_invalid, is_summary, load};
-use crate::notes::Stop;
+use super::{is_summary, load, topics_of_broken};
 
 const HEAD: &str =
     "---\ntitle: One\ntopics: [a]\ncreated: 2026-11-07\nupdated: 2026-11-07\n---\n\n";
@@ -32,26 +31,18 @@ fn a_clean_synthesis_gives_its_handle_topics_and_section_lines() {
 }
 
 #[test]
-fn a_file_that_does_not_load_cleanly_is_left_to_python() {
+fn a_file_that_does_not_load_cleanly_is_skipped() {
     let root = store_with("one.md", "---\ntopics: [a]\n---\n## Summary\n");
-    assert!(matches!(load(root.path()), Err(Stop::Unsupported)));
+    assert!(load(root.path()).expect("loads").is_empty());
     let none = tempfile::tempdir().expect("temp dir");
     assert!(load(none.path()).expect("no folder").is_empty());
 }
 
 #[test]
-fn a_store_with_a_synthesis_python_gives_an_error_is_invalid() {
+fn a_broken_synthesis_still_tells_its_topics_when_its_list_reads() {
     let root = store_with("one.md", &format!("{HEAD}## Intro\n\nx\n"));
-    assert!(has_invalid(root.path()));
-    let clean = store_with("one.md", &format!("{HEAD}## Summary\n\nx\n"));
-    assert!(!has_invalid(clean.path()));
-    // `one.md` is broken, so only the early return on `two.md` keeps the answer `false`.
-    let unreadable = store_with("one.md", &format!("{HEAD}## Intro\n\nx\n"));
-    std::fs::write(unreadable.path().join("syntheses/two.md"), b"\xff").expect("file");
-    assert!(
-        !has_invalid(unreadable.path()),
-        "a file that is not UTF-8 is Python's to word"
-    );
-    let none = tempfile::tempdir().expect("temp dir");
-    assert!(!has_invalid(none.path()));
+    let one = root.path().join("syntheses/one.md");
+    assert!(topics_of_broken(&one).is_some());
+    std::fs::write(&one, "no frontmatter\n").expect("file");
+    assert_eq!(topics_of_broken(&one), None);
 }

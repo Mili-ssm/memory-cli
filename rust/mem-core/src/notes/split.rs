@@ -7,12 +7,8 @@
 //! bodies, a secret or forbidden term, sources that miss a moved note, the conflicts, the pending recovery, the used
 //! group and a held lock under the lock, and an unknown, damaged, already undone or since-changed group.
 //!
-//! Each remaining [`Outcome::Defer`] names its reason where it is returned; the groups are:
-//! - texts Python words with paths, figures or validator problems (conservation, an invalid original part, a part
-//!   that does not validate after its link, a `##` heading in a text);
-//! - JSON Python words itself (syntax errors, `NaN`, deep nesting) and file names it prints differently;
-//! - stores this port reads differently (a link on a path read, a carriage return, a byte order mark, a heading
-//!   with an accent, a YAML error).
+//! Every call is answered here; a refusal has exit code 2 and writes nothing.
+
 mod apply;
 mod candidate;
 pub(super) mod find;
@@ -36,6 +32,18 @@ use std::path::Path;
 /// The one line a form prints.
 fn reply(line: &str) -> Outcome {
     done(format!("{line}\n"), String::new(), 0)
+}
+
+/// A successful answer with `lines` on standard error; any other answer as it is.
+fn warned(outcome: Outcome, lines: &str) -> Outcome {
+    match outcome {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code: 0,
+        } => done(stdout, stderr + lines, 0),
+        other => other,
+    }
 }
 
 /// `safe_io.refuse_symlink_chain(root, root/parts...)` finds nothing: no component below `root` is a link.

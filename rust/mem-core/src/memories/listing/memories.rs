@@ -3,11 +3,11 @@
 use super::super::command::scope;
 use super::super::project_link::stored_folder;
 use super::super::search::{Folders, forget_after_of, status_label, unconfirmed};
-use super::super::{
-    Memory, Outcome, Scope, defer_byte_exact, defer_unported, done, load_memories, quarantined,
-};
-use super::no_read_errors;
+use super::super::{Memory, Outcome, Scope, done, load_memories, quarantined};
+use super::skipped;
 use crate::config::{Env, resolve_store};
+use crate::memories::command::refuse;
+use crate::memories::search::unresolved;
 use crate::py::textwrap::fill;
 use crate::py::{shlex_quote as quoted, squash};
 use std::cmp::Reverse;
@@ -64,12 +64,14 @@ pub struct Call<'a> {
 /// `_stored_link` for a name the registry lacks: the folder of the live link of the store with that slug or alias,
 /// else the refusal `_other_projects` prints.
 fn linked_folder(env: &Env, name: &str) -> Result<PathBuf, Outcome> {
-    let Ok(store) = resolve_store(None, env) else {
-        return defer_unported("a store path Python expands differently");
-    };
+    let store = resolve_store(None, env)
+        .map_err(|_| refuse("the store path cannot be expanded: check MEM_STORE and HOME"))?;
     let found = match store.filter(|folder| folder.is_dir()) {
-        Some(store) => stored_folder(&store, name).or_else(|()| {
-            defer_unported("a link or a name this port does not read as Python does")
+        Some(store) => stored_folder(&store, name).map_err(|()| {
+            refuse(&format!(
+                "cannot read the project links of {}: check them by hand",
+                store.display()
+            ))
         })?,
         None => None,
     };
@@ -82,39 +84,40 @@ fn linked_folder(env: &Env, name: &str) -> Result<PathBuf, Outcome> {
     })
 }
 
-/// The memories of the asked scope, loaded.
-fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
-    let loaded = match &call.options.which {
+/// The memories of the asked scope, loaded, and the warnings for the files that cannot be read.
+fn load(call: &Call<'_>) -> Result<(Vec<Memory>, String), Outcome> {
+    let (root, loaded) = match &call.options.which {
         Which::Named(name) => {
-            let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-                return defer_unported("a location Python resolves with side effects");
-            };
-            let Ok(registered) = folders.registered_folder(name) else {
-                return defer_unported("a registry of projects Python words itself");
-            };
+            let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
+            let registered = folders
+                .registered_folder(name)
+                .map_err(|why| unresolved(&why))?;
             let folder = match registered {
                 Some(folder) => folder,
                 None => linked_folder(call.env, name)?,
             };
             if !folder.is_dir() {
-                return defer_byte_exact(
-                    "a project folder that is missing: Python words the error",
-                );
+                return Err(refuse(&format!(
+                    "the memory folder of project {name} was not found: {} (moved or deleted?)",
+                    folder.display()
+                )));
             }
-            load_memories(&folder, Scope::Project)
+            let root = folders.project_root(call.cwd, None).ok().flatten();
+            (root, load_memories(&folder, Scope::Project))
         }
         which => {
             let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
             let (project, global) = (scopes.project, scopes.global);
-            match which {
+            let asked = match which {
                 Which::Project => project,
                 Which::Global => global,
                 _ => project.into_iter().chain(global).collect(),
-            }
+            };
+            (scopes.root, asked)
         }
     };
-    no_read_errors(&loaded)?;
-    Ok(loaded)
+    let warnings = skipped(call.env, root.as_deref(), &loaded);
+    Ok((loaded, warnings))
 }
 
 /// `_loaded` for `--all` reads both scopes before it filters, so an error in either is Python's to print.
@@ -122,7 +125,8 @@ fn listed<'a>(loaded: &'a [Memory], options: &Options, today: &str) -> Vec<&'a M
     let mut shown: Vec<&Memory> = loaded
         .iter()
         .filter(|m| {
-            options.kind.as_deref().is_none_or(|kind| m.kind == kind)
+            m.error.is_none()
+                && options.kind.as_deref().is_none_or(|kind| m.kind == kind)
                 && (options.dead
                     || m.is_live(today)
                     || (options.quarantine && m.status == "active"))
@@ -152,21 +156,17 @@ fn forget_after(call: &Call<'_>, m: &Memory) -> Option<i64> {
 }
 
 /// The claim of a `--full` entry: wrapped to the terminal under `--pretty` (`textwrap.fill`).
-fn claim_text(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
+fn claim_text(call: &Call<'_>, m: &Memory) -> String {
     let claim = squash(&m.claim);
     if !call.options.shape.pretty {
-        return Ok(claim);
+        return claim;
     }
-    let Some(width) = call.columns else {
-        return defer_unported("a terminal width Python reads from the terminal");
-    };
-    fill(&claim, width).map_or_else(
-        || defer_unported("a claim wider than the terminal that textwrap breaks at a hyphen or cuts at a full line"),
-        Ok,
-    )
+    // the width Python takes when there is no terminal to ask
+    let width = call.columns.unwrap_or(100);
+    fill(&claim, width)
 }
 
-fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
+fn entry(call: &Call<'_>, m: &Memory) -> String {
     let dead = status_label(m, call.today, forget_after(call, m))
         .map_or_else(String::new, |label| format!(" \u{b7} {label}"));
     let topic = m
@@ -180,39 +180,39 @@ fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
     } else {
         ""
     };
-    Ok(format!(
+    format!(
         "### m:{}\n{}{topic} \u{b7} observed {} \u{b7} {created}{}{quarantine}{dead}\n\n{}",
         m.handle,
         m.kind,
         m.observed,
         unconfirmed(m, false).replace(", ", " \u{b7} "),
-        claim_text(call, m)?,
-    ))
+        claim_text(call, m),
+    )
 }
 
-fn body(call: &Call<'_>, items: &[&Memory]) -> Result<String, Outcome> {
+fn body(call: &Call<'_>, items: &[&Memory]) -> String {
     let options = call.options;
     let lines = items
         .iter()
         .map(|m| {
-            Ok(if options.shape.names {
+            if options.shape.names {
                 format!(
                     "{}m:{}",
                     if options.shape.pretty { "- " } else { "" },
                     m.handle
                 )
             } else if options.shape.full {
-                entry(call, m)?
+                entry(call, m)
             } else {
                 super::super::search::memory_line(m, call.today, forget_after(call, m), false)
-            })
+            }
         })
-        .collect::<Result<Vec<String>, Outcome>>()?;
-    Ok(lines.join(if options.shape.full && !options.shape.names {
+        .collect::<Vec<String>>();
+    lines.join(if options.shape.full && !options.shape.names {
         "\n\n"
     } else {
         "\n"
-    }))
+    })
 }
 
 /// `_memories_groups`: topic groups by count descending then name; the no-topic group last.
@@ -325,7 +325,7 @@ fn page_size(options: &Options) -> Option<usize> {
 }
 
 /// `_print_memories`: the listing text of the matched memories.
-fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
+fn text(call: &Call<'_>, matched: &[&Memory]) -> String {
     let options = call.options;
     let end = page_size(options).map_or(matched.len(), |size| options.offset.saturating_add(size));
     let shown = &matched[options.offset.min(matched.len())..end.min(matched.len())];
@@ -337,12 +337,12 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
                 sections.push(format!(
                     "## {topic} ({})\n\n{}",
                     items.len(),
-                    body(call, &items)?
+                    body(call, &items)
                 ));
             }
             sections.join("\n\n")
         } else {
-            body(call, shown)?
+            body(call, shown)
         };
         out.push_str(&listing);
         out.push_str("\n\n");
@@ -353,17 +353,18 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
     }
     out.push_str(&footer(shown));
     out.push('\n');
-    Ok(out)
+    out
 }
 
 /// Runs `mem memories`: the listing, or the reason Python must answer.
 #[must_use]
 pub fn memories(call: &Call<'_>) -> Outcome {
     match load(call) {
-        Ok(loaded) => match text(call, &listed(&loaded, call.options, call.today)) {
-            Ok(listing) => done(listing, String::new(), 0),
-            Err(outcome) => outcome,
-        },
+        Ok((loaded, warnings)) => done(
+            text(call, &listed(&loaded, call.options, call.today)),
+            warnings,
+            0,
+        ),
         Err(outcome) => outcome,
     }
 }

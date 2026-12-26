@@ -11,6 +11,7 @@
 //! (`marked_tracked`) only changes how a hit prints, so it is not read here.
 
 mod folders;
+pub(in crate::memories) use folders::unresolved;
 mod hits;
 mod lifetimes;
 mod line;
@@ -31,6 +32,7 @@ use std::time::{Duration, Instant};
 pub use hits::ScopeHits;
 pub use line::{handle_line, memory_line};
 pub(crate) use line::{status_label, unconfirmed};
+pub(in crate::memories) use shown::shown_from;
 pub use shown::{Bases, shown_error, shown_path};
 pub use tracked::{Marks, marks_at_start, marks_of};
 

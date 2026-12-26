@@ -8,7 +8,7 @@ use std::path::PathBuf;
 mod short;
 
 pub(crate) use short::short_problems;
-pub(super) use short::{ascii_short_problems, short_refusal};
+pub(super) use short::short_refusal;
 
 pub(in crate::memories) const SHORT_LIMIT: usize = 120;
 pub(super) const TRIAGE_REASON_LIMIT: usize = 200;

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 from parity import yaml_canon
 from parity.usage_parity import assert_same_outcomes, handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -719,6 +720,25 @@ def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine
     run(lone, machine, tmp_path, args, setup, **options)
 
 
+ANSWERED = {
+    "empty-alias": (
+        0,
+        "linked acme-app",
+        {"home/store/projects/acme-app/mem-project.yaml": "github.com/acme/app"},
+    ),
+    "git-store-with-attributes-that-are-not-utf8": (2, "is not UTF-8"),
+    "git-store-without-git-on-the-path": (2, "the merge driver cannot be registered"),
+    "store-and-project-settings-of-different-number-types": (2, "lifetimes"),
+    "store-settings-with-a-list": (2, "mem-project.yaml holds settings that cannot be rewritten"),
+    "unicode-name": (
+        0,
+        "linked caf",
+        {"home/store/projects/caf/mem-project.yaml": "github.com/acme/app"},
+    ),
+    "unreadable-store-project": (2, "projects/bad/mem-project.yaml"),
+}
+
+
 @pytest.mark.parametrize("case", sorted(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
@@ -727,4 +747,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     # `ROOT` is the machine's folder, which `environment` moves to each copy
     env = {k: v.replace("ROOT", str(machine.root)) for k, v in options.get("env", {}).items()}
     options = {**options, "env": env} if env else options
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args, **options), setup, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, setup, **options)

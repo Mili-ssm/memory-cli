@@ -6,6 +6,7 @@ import subprocess
 import pytest
 from memory_cli import mem
 from memory_cli.memories import records
+from support.exits import exit_code
 
 EXIT_USAGE = 2
 TODAY = datetime.date.today()
@@ -103,12 +104,10 @@ def test_until_with_for_is_refused(project, command, capsys):
 @pytest.mark.parametrize("bad", ["0d", "3w", "-1d", "", "d", "45", "99999999d"])
 @ALL_COMMANDS
 def test_a_bad_for_exits_2_naming_the_forms(project, command, bad, capsys):
-    with pytest.raises(SystemExit) as exit_info:
-        run(
-            command, project, f"--for={bad}"
-        )  # one word: Python 3.12 reads a separate "-1d" as an option
-    assert exit_info.value.code == EXIT_USAGE
-    assert "<N>d, none or default" in capsys.readouterr().err
+    # one word: Python 3.12 reads a separate "-1d" as an option
+    assert exit_code(lambda: run(command, project, f"--for={bad}")) == EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "--for" in err and "none or default" in err
 
 
 def test_for_default_removes_a_mark_already_there(project):

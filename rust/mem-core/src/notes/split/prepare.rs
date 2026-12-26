@@ -1,20 +1,19 @@
 //! `split_plan.prepare_split`: the files a split writes, with their old and new bytes, made without touching the
 //! store.
 //!
-//! Every step follows Python's order. A refusal Python words and this port words is `Err(Done)` (exit 2); every
-//! other refusal, and every part, file or store this port does not judge as Python does, is [`Outcome::Defer`].
+//! Every step follows Python's order. A refusal is `Err(Done)` (exit 2).
 
 use super::candidate::{Resolved, context, resolve, snapshot_entries};
 use super::proposal::Proposal;
 use super::{no_links, refusal};
 use crate::config::{self, Env};
+use crate::memories::Outcome;
 use crate::memories::scan::{read_terms, secret_in, term_hits};
-use crate::memories::{Outcome, defer_byte_exact, defer_unported};
-use crate::notes::integrate::{member_edits, plain_notes};
+use crate::notes::integrate::member_edits;
 use crate::notes::synthesis::set_part_of;
 use crate::notes::synthesis::{
-    apply_part_text, bumped, conserves, handle_of, is_accepted, is_summary, note_fingerprint,
-    render, supports, with_section, with_see_also,
+    apply_part_text, bumped, handle_of, headings, is_accepted, is_summary, missing,
+    note_fingerprint, render, supports, with_section, with_see_also,
 };
 use crate::py;
 use std::collections::BTreeMap;
@@ -40,6 +39,8 @@ pub(super) struct Plan {
     pub moves: Vec<String>,
     pub conflicts: Vec<String>,
     pub changes: Vec<Change>,
+    /// `Context::left_out`.
+    pub left_out: String,
 }
 
 /// A dict assignment: the change replaces the one of the same file, keeping its place, else goes last.
@@ -50,14 +51,14 @@ fn upsert(changes: &mut Vec<Change>, change: Change) {
     }
 }
 
-/// The text of a file Python reads with `edit._lf`: UTF-8 and LF only; `defer` otherwise.
+/// The text of a file Python reads with `edit._lf`: UTF-8 and LF only.
 fn lf_text(root: &Path, rel: &str) -> Result<(Vec<u8>, String), Outcome> {
-    let Ok(bytes) = std::fs::read(root.join(rel)) else {
-        return defer_unported("a file Python cannot read");
-    };
+    let bytes = std::fs::read(root.join(rel))
+        .or_else(|error| refusal(&format!("cannot read {rel}: {error}")))?;
     match String::from_utf8(bytes.clone()) {
         Ok(text) if !text.contains('\r') => Ok((bytes, text)),
-        _ => defer_unported("a file with carriage returns or not UTF-8"),
+        Ok(_) => refusal(&format!("{rel} has CRLF line ends: convert it to LF first")),
+        Err(_) => refusal(&format!("{rel} is not valid UTF-8")),
     }
 }
 
@@ -73,12 +74,12 @@ fn check_texts(
     }
     if [parent, child]
         .iter()
-        .any(|text| text.split('\n').any(|line| line.starts_with("##")))
+        .any(|text| !headings(&text.split('\n').collect::<Vec<_>>(), 0).is_empty())
     {
-        return defer_unported("a text with a heading");
+        return refusal("a part body holds a `## ` heading: a part is one heading and its text");
     }
     if !is_accepted(root, original) {
-        return defer_unported("an original part Python refuses");
+        return refusal("the part to split fails its checks: run mem check");
     }
     let texts = [heading, parent, child];
     let refused = || refusal("secret or forbidden term in proposal");
@@ -89,14 +90,14 @@ fn check_texts(
     let terms = match config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) {
         Some(list) => match read_terms(&list) {
             Ok(terms) => terms,
-            Err(_) => return defer_unported("a forbidden-terms list Python reads differently"),
+            Err(_) => return refusal("the forbidden-terms list cannot be read"),
         },
         None => Vec::new(),
     };
     match term_hits(&texts, &terms, Some("synthesis")) {
         Ok(hits) if hits.is_empty() => Ok(()),
         Ok(_) => refused(),
-        Err(_) => defer_unported("terms Python scans differently"),
+        Err(_) => refusal("the forbidden terms cannot be searched in the proposal"),
     }
 }
 
@@ -117,7 +118,7 @@ fn file_changes(
     let (syn, section) = (resolved.syn, resolved.section);
     let (old, text) = lf_text(root, &syn.rel)?;
     let Some(applied) = apply_part_text(&text, &section.handle, texts.parent) else {
-        return defer_unported("a file Python edits differently");
+        return refusal(&format!("{}: the part cannot be replaced", syn.rel));
     };
     let mut changes = vec![Change {
         rel: syn.rel.clone(),
@@ -128,15 +129,15 @@ fn file_changes(
     let (old, new) = if resolved.destination.is_some() {
         let (old, text) = lf_text(root, &resolved.path)?;
         let Some(new) = with_section(root, &text, (heading, child), today) else {
-            return defer_unported("a section Python refuses to add");
+            return refusal(&format!("{}: the section cannot be added", resolved.path));
         };
         (Some(old), new)
     } else {
         if heading.chars().any(char::is_control) {
-            return defer_unported("a control character in the heading");
+            return refusal("the child heading holds a control character: remove it");
         }
         let Ok(head) = render((heading, &[topic]), heading, today) else {
-            return defer_unported("a value the emitter refuses");
+            return refusal("the child heading cannot be written as YAML");
         };
         let head = head.trim_end_matches(py::is_space);
         (None, format!("{head}\n\n## {heading}\n\n{child}\n"))
@@ -157,24 +158,21 @@ fn note_changes(
     destination: &str,
     changes: &mut Vec<Change>,
 ) -> Result<(), Outcome> {
-    if plain_notes(root).is_err() {
-        return defer_unported("a note Python reads differently");
-    }
     let old = &resolved.section.text;
     let edits = member_edits(root, &resolved.candidate.part, (old, texts.parent))
-        .or_else(|_| defer_unported("a member note Python reads differently"))?;
+        .or_else(|why| refusal(&why.0))?;
     for edit in edits {
         let (rel, old, new) = (edit.rel, Some(edit.old), edit.new);
         upsert(changes, Change { rel, old, new });
     }
     for rel in &resolved.candidate.notes {
         if !no_links(root, &rel.split('/').collect::<Vec<_>>()) {
-            return defer_unported("a link on a note path");
+            return refusal(&format!("{rel} is a link or under one"));
         }
         let (old, text) = lf_text(root, rel)?;
         let stamp = note_fingerprint(texts.child, &format!("../{rel}"));
         let Some(new) = stamp.and_then(|stamp| set_part_of(&text, destination, &stamp)) else {
-            return defer_unported("a note Python refuses to join");
+            return refusal(&format!("{rel}: the note cannot be joined to the new part"));
         };
         let change = Change {
             rel: rel.clone(),
@@ -193,7 +191,7 @@ pub(super) fn prepare(
     today: &str,
     env: &Env,
 ) -> Result<Plan, Outcome> {
-    let ctx = context(root, &proposal.part)?;
+    let ctx = context(root, &proposal.part, &proposal.topic)?;
     let resolved = resolve(
         root,
         &ctx.library,
@@ -224,15 +222,15 @@ pub(super) fn prepare(
     );
     check_texts(root, env, &section.text, (&heading, parent, child))?;
     let moves = &resolved.candidate.notes;
-    if conserves(root, &section.text, (parent, child)) != Some(true) {
-        return defer_unported(
-            "a conservation problem Python words with paths and figures, or parts not judged",
-        );
+    match missing(root, &section.text, (parent, child)) {
+        Some(problems) if problems.is_empty() => {}
+        Some(problems) => return refusal(&problems.join("; ")),
+        None => return refusal("a source link of the two parts cannot be resolved; fix it"),
     }
     match supports(root, child, moves) {
         Some(true) => {}
         Some(false) => return refusal("child sources must support every moved note"),
-        None => return defer_unported("a source link this port does not resolve"),
+        None => return refusal("a source link of the child part cannot be resolved; fix it"),
     }
     let name_of = |rel: &str| rel.rsplit('/').next().unwrap_or("").to_owned();
     let (dest_name, syn_name) = (name_of(&resolved.path), name_of(&syn.rel));
@@ -242,7 +240,9 @@ pub(super) fn prepare(
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'#'))
     {
-        return defer_byte_exact("a destination name Python quotes differently");
+        return refusal(&format!(
+            "{dest_name}: a synthesis to link to must be named in ASCII letters, digits, - _ and ."
+        ));
     }
     let parent = with_see_also(parent, &heading, &format!("{dest_name}#{handle}"));
     let child = with_see_also(
@@ -251,7 +251,7 @@ pub(super) fn prepare(
         &format!("{syn_name}#{}", section.handle),
     );
     if !is_accepted(root, &parent) || !is_accepted(root, &child) {
-        return defer_unported("a part Python refuses");
+        return refusal("a part of the split fails its checks: fix the proposal");
     }
     let texts = Texts {
         heading: &heading,
@@ -268,5 +268,6 @@ pub(super) fn prepare(
         moves: moves.clone(),
         conflicts: resolved.conflicts.iter().map(|c| (*c).to_owned()).collect(),
         changes,
+        left_out: ctx.left_out,
     })
 }

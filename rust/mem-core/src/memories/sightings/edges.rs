@@ -3,7 +3,8 @@
 use super::sighting;
 use crate::config::Env;
 use crate::files::{resolve, store_hash};
-use crate::memories::command::{Outcome, defer_unported};
+use crate::memories::command::Outcome;
+use crate::memories::command::cannot_resolve;
 use crate::memories::search::Folders;
 use std::path::Path;
 use std::time::Duration;
@@ -21,12 +22,8 @@ pub(in crate::memories) struct Place<'a> {
 }
 
 /// `project_key`: the first 12 hex characters of the SHA-1 of the resolved path.
-fn project_key(path: &Path) -> Result<String, Outcome> {
-    let resolved = resolve(path);
-    let Some(text) = resolved.to_str() else {
-        return defer_unported("a project path that is not UTF-8");
-    };
-    Ok(store_hash(text))
+fn project_key(path: &Path) -> String {
+    store_hash(&resolve(path).to_string_lossy())
 }
 
 /// `parents.edge_entries`: for each project key the sightings name, the parents of its folder (found through the
@@ -45,12 +42,12 @@ pub(in crate::memories) fn edge_entries(
     if keys.len() < NESTED_MIN_KEYS || place.sandboxed {
         return Ok(Vec::new());
     }
-    let Ok(current) = folders.project_root(place.cwd, Some(GIT_TIMEOUT)) else {
-        return defer_unported("a project root Python resolves with side effects");
-    };
+    let current = folders
+        .project_root(place.cwd, Some(GIT_TIMEOUT))
+        .map_err(|why| cannot_resolve(&why))?;
     let mut known: Vec<(String, std::path::PathBuf)> = Vec::new();
     for path in folders.registered_paths().into_iter().chain(current) {
-        known.push((project_key(&path)?, path));
+        known.push((project_key(&path), path));
     }
     let mut out: Vec<String> = Vec::new();
     for key in &keys {
@@ -59,16 +56,15 @@ pub(in crate::memories) fn edge_entries(
             continue;
         };
         let Some(text) = folder.to_str() else {
-            return defer_unported("a project path that is not UTF-8");
+            continue;
         };
         let mut env: Env = place.env.clone();
         env.set("MEM_PROJECT", text);
-        let Ok(parents) = Folders::new(&env, place.sandboxed).and_then(|own| own.parents(folder))
-        else {
-            return defer_unported("parents Python reads differently");
-        };
+        let parents = Folders::new(&env, place.sandboxed)
+            .and_then(|own| own.parents(folder))
+            .map_err(|why| cannot_resolve(&why))?;
         for parent in parents {
-            let ancestor = project_key(&parent)?;
+            let ancestor = project_key(&parent);
             let entry = format!("project {key} under {ancestor}");
             if keys.contains(&ancestor)
                 && ancestor != *key

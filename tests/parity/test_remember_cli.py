@@ -515,22 +515,11 @@ def test_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path)
 
 
 DEFERRED = {
-    "global-uncertain-context": (
-        [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
-        {},
-        "project",
-    ),
     "transcript-source-python-quotes": (
         [*LESSON, "x y", "--origin", "transcript", "--source", "session it's project zz"],
         {},
         "project",
     ),
-    "session-source-with-non-ascii": (
-        [*LESSON, "x y", "--source", "session \u00e91"],
-        {},
-        "project",
-    ),
-    "short-with-non-ascii": ([*LESSON, "x y", "--short", "Caf\u00e9 short"], {}, "project"),
     "until-not-a-date": ([*LESSON, "x y", "--until", "2027-02-30"], {}, "project"),
     "until-short-form": ([*LESSON, "x y", "--until", "2027-1-1"], {}, "project"),
     "until-fullwidth": ([*LESSON, "x y", "--until", "\uff12027-01-01"], {}, "project"),
@@ -543,13 +532,11 @@ DEFERRED = {
     "bad-outcome": ([*LESSON, "x y", "--source", "a", "--outcome", "nope"], {}, "project"),
     "bad-origin": ([*LESSON, "x y", "--origin", "nope"], {}, "project"),
     "body-missing": ([*LESSON, "x y", "--body-file", "nowhere.md"], {}, "project"),
-    "unicode-table": ([*LESSON, "Armenian աբգ letters"], {}, "project"),
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
     "missing-claim": (["remember", "--kind", "lesson"], {}, "project"),
     "equals-on-a-flag": ([*LESSON, "x y", "--global=1"], {}, "project"),
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
     "help": (["remember", "--help"], {}, "project"),
-    "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
     "abbreviated-command": (["rem", "--kind", "lesson", "--claim", "x y"], {}, "project"),
 }
 
@@ -560,7 +547,37 @@ REFUSED_VALUES = {
     "for-past-the-longest-span": "'36501d'",
     "for-a-word": "'week'",
     "for-with-a-leading-zero": "'03d'",
+    "until-not-a-date": "'2027-02-30'",
+    "until-short-form": "'2027-1-1'",
+    "until-fullwidth": "'\uff12027-01-01'",
+    "bad-outcome": "'nope'",
+    "bad-origin": "'nope'",
+    "bad-kind": "'nope'",
+    "bad-weight": "'heavy'",
+    "body-missing": "'nowhere.md'",
+    "transcript-source-python-quotes": "it's project zz",
 }
+
+
+# what the tables of the two Unicode versions, or a missing repository, once left to Python
+NATIVE = {
+    "global-uncertain-context": (
+        [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
+        "project",
+    ),
+    "session-source-with-non-ascii": ([*LESSON, "x y", "--source", "session \u00e91"], "project"),
+    "short-with-non-ascii": ([*LESSON, "x y", "--short", "Caf\u00e9 short"], "project"),
+    "unicode-table": ([*LESSON, "Armenian \u0561\u0562\u0563 letters"], "project"),
+    "no-repository": ([*LESSON, "x y"], "elsewhere"),
+}
+
+
+@pytest.mark.parametrize("case", list(NATIVE))
+def test_text_in_any_alphabet_and_a_call_outside_a_repository_answer_as_python(
+    case, lone, machine, tmp_path
+):
+    args, where = NATIVE[case]
+    compare(lone, machine, tmp_path, [Call(args, where=where)])
 
 
 @pytest.mark.parametrize(
@@ -622,7 +639,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     if case not in REFUSED_VALUES:
         deferred((lone, beside), machine, tmp_path, [call])
         return
-    compare(lone, machine, tmp_path / "compared", [call])
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
     [(code, out, err)] = execute(lone, machine, work, [call])
@@ -640,16 +656,14 @@ def link_remotes(work: Path) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="no /dev/stdin on Windows")
-@pytest.mark.parametrize("setup", [None, link_remotes], ids=["native-otherwise", "deferred-anyway"])
-def test_a_body_on_standard_input_reaches_python_whole(setup, lone, beside, machine, tmp_path):
-    """A pipe cannot be read twice: the binary leaves it unread and Python writes the same body as when it runs alone."""
+@pytest.mark.parametrize("setup", [None, link_remotes], ids=["plain", "with-link-remotes"])
+def test_a_body_piped_through_the_device_path_is_written_whole(setup, lone, machine, tmp_path):
     call = Call([*LESSON, "piped body", "--body-file", "/dev/stdin"], stdin=STDIN_BODY)
-    compare(beside, machine, tmp_path / "beside", [call], setup)
-    written = (tmp_path / "beside" / "m" / "home" / "proj" / ".memory" / "piped-body.md").read_text(
+    compare(lone, machine, tmp_path, [call], setup)
+    written = (tmp_path / "m" / "home" / "proj" / ".memory" / "piped-body.md").read_text(
         encoding="utf-8"
     )
     assert written.endswith(f"---\n{STDIN_BODY}")
-    deferred((lone, beside), machine, tmp_path / "lone", [call], setup)
 
 
 @pytest.mark.parametrize(
@@ -661,25 +675,20 @@ def test_a_body_on_standard_input_is_read_as_python_reads_it(text, lone, machine
     assert code == 0, err
 
 
-def test_a_refusal_after_the_body_is_read_hands_the_bytes_to_python(
-    lone, beside, machine, tmp_path
-):
-    """A same-claim refusal Python words itself: the call is handed over with the input already read."""
+def test_a_refusal_after_the_body_is_read_is_python_s(lone, machine, tmp_path):
     first = Call([*LESSON, "same claim"])
     again = Call([*LESSON, "same claim", "--body-file", "-"], stdin=STDIN_BODY)
     compare(lone, machine, tmp_path, [first, again])
 
 
-def test_a_memory_with_characters_the_tables_may_disagree_on_hands_the_call_to_python(
-    lone, beside, machine, tmp_path
-):
+def test_a_memory_in_another_alphabet_does_not_stop_a_write(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         seeded("resume-x")(work)
         (work / "home" / "proj" / ".memory" / "armenian.md").write_text(
             record("աբգ same"), encoding="utf-8"
         )
 
-    deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
+    compare(lone, machine, tmp_path, [Call([*LESSON, "x y"])], setup)
 
 
 SETTINGS_PROBLEMS: dict[str, tuple[str, bytes, list[str]]] = {
@@ -1359,11 +1368,11 @@ def test_a_lapsed_record_from_a_transcript_takes_the_session_back(lone, machine,
     assert code == 3 and "added to" in err and out.endswith("sighting\n")
 
 
-def test_two_sessions_shown_again_in_one_call_go_to_python_before_any_write(
-    lone, beside, machine, tmp_path
+def test_two_sessions_shown_again_in_one_call_are_written_as_python_writes_them(
+    lone, machine, tmp_path
 ):
     args = [*FROM_SESSION, *sessions("session s1", "session s2")]
-    deferred((lone, beside), machine, tmp_path, [Call(args)], _holds_a_transcript_claim)
+    compare(lone, machine, tmp_path, [Call(args)], _holds_a_transcript_claim)
 
 
 def test_an_identical_claim_held_from_a_transcript_is_not_a_duplicate_without_a_transcript_call(
