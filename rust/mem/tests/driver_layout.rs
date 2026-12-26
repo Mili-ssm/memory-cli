@@ -281,6 +281,7 @@ fn the_check_names_a_breach_of_either_rule() {
         file("driver/settle/part.rs", "include!(\"part.rs\");"),
         file("driver/mem_child.rs", "Command::new(exe)"),
         file("driver.rs", "Command::new(a); Command::new(b);"),
+        file("driver/settle/named.rs", "e.name == \"KeyboardInterrupt\""),
     ]);
     assert_eq!(
         breaches,
@@ -300,6 +301,7 @@ fn the_check_names_a_breach_of_either_rule() {
             "driver/settle.rs: driver settle uses driver synthesize",
             "driver/settle/inc.rs: `include!` of a file that is not .rs is not read",
             "driver.rs: `Command::new` used 2 times, 1 allowed",
+            "driver/settle/named.rs: `\"KeyboardInterrupt\"` belongs in driver.rs",
         ]
     );
 }
