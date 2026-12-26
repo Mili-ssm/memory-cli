@@ -61,7 +61,7 @@ impl Job<'_> {
 
     /// `Job.log`.
     fn log(&self, line: &str) -> Step<()> {
-        jobs::append_log(&self.root, line)
+        kit::append_log(&self.root, line)
     }
 
     fn mem(&self) -> Mem<'_> {

@@ -315,7 +315,7 @@ fn log_left(data: &Path, session: &str, why: &str) {
         ("session".to_owned(), text(session.to_owned())),
         ("skipped".to_owned(), text(reason)),
     ]);
-    let _ = jobs::append_json_line(&state::capture_dir(data), &line);
+    let _ = kit::append_json_line(&state::capture_dir(data), &line);
 }
 
 /// Record what a sweep run settled; whether it started a model session.

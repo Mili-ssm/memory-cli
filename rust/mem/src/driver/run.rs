@@ -3,6 +3,7 @@
 //! was, a new one at the end. The installed plugin and `memory_cli` read it too.
 
 use super::{Step, jobs, os};
+use crate::driver::Stop;
 use mem_core::files::io_error;
 use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::{files, safe_io};
@@ -10,7 +11,7 @@ use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -240,6 +241,43 @@ pub(crate) fn ack(dir: &Path, now: f64, keep_null: bool) -> Step<()> {
         changes.push(("state", PyValue::Str("failed".to_owned())));
     }
     save_status(dir, changes, keep_null).map(|_| ())
+}
+
+/// `line` appended to a log, which is made private.
+fn append(path: &Path, line: &str) -> Step<()> {
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, PRIVATE_FILE_MODE);
+    let mut file = options.open(path).map_err(os(path))?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .map_err(os(path))
+        .map_err(Stop::from)
+}
+
+/// `_file_logger`: one `HH:MM:SS text` line of the log at `path`.
+///
+/// # Errors
+/// The clock cannot be formatted or the file cannot be written.
+pub(crate) fn append_timed(path: &Path, text: &str) -> Step<()> {
+    append(path, &format!("{} {text}", jobs::clock("%H:%M:%S")?))
+}
+
+/// `Job.log`: [`append_timed`] on `log.txt` of the run folder `root`.
+///
+/// # Errors
+/// As [`append_timed`].
+pub(crate) fn append_log(root: &Path, text: &str) -> Step<()> {
+    append_timed(&root.join("log.txt"), text)
+}
+
+/// `jobs.append_log`: `line` as one JSON line of `<dir>/log.jsonl`, the folder private.
+///
+/// # Errors
+/// The folder or the file cannot be written.
+pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
+    files::private_dir(dir).map_err(os(dir))?;
+    append(&dir.join("log.jsonl"), &line.dumps(Mode::Utf8))
 }
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ impl Run {
     }
 
     pub(super) fn log(&self, text: &str) -> Step<()> {
-        jobs::append_log(&self.folder, &shown(text))
+        kit::append_log(&self.folder, &shown(text))
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {

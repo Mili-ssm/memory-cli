@@ -148,7 +148,7 @@ fn execute(
     account.retry_only = only.is_some();
     let root = start(state, account, only.is_none())?;
     let phases = only.as_ref().map_or_else(|| "all".to_owned(), names);
-    jobs::append_log(
+    kit::append_log(
         &root,
         &format!("start: budget {budget:.2}, phases: {phases}"),
     )?;

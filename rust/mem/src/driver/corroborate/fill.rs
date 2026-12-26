@@ -8,7 +8,7 @@ mod dry_run;
 
 use super::ask::read_value;
 use super::journal::write_private;
-use super::shared::{DEFAULT_BUDGET, append_log, expanded};
+use super::shared::{DEFAULT_BUDGET, expanded};
 use crate::driver::Stop;
 use crate::driver::env::{self, child_env};
 use crate::driver::run as kit;
@@ -227,7 +227,7 @@ fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
             PyValue::Int(i128::try_from(start.elapsed().as_millis()).unwrap_or(i128::MAX)),
         ),
     ];
-    append_log(host.cdir, &line).map_err(crate::driver::os(host.cdir))?;
+    kit::append_json_line(host.cdir, &PyValue::Dict(line.into()))?;
     let name = run.file_name().unwrap_or_default().to_string_lossy();
     say(&format!(
         "{NAME}: fill: {} asked, {} written, {} dropped, {} failed; undo with: {NAME} undo {name}",

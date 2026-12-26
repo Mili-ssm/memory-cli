@@ -587,7 +587,7 @@ impl Auto<'_, '_> {
 
 /// A line in the run's log; one that cannot be written is let go, the status keeps the reason.
 fn log_to(run: &Path, text: &str) {
-    let _ = jobs::append_log(run, text);
+    let _ = kit::append_log(run, text);
 }
 
 /// `applied.json`: the handles of the lessons written.

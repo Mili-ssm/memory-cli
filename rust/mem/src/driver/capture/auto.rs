@@ -95,7 +95,7 @@ pub(super) fn log_unusable(data: &Path, trigger: &str, reason: &str) {
         ("trigger".to_owned(), text(trigger)),
         ("skipped".to_owned(), text(reason)),
     ]);
-    let _ = jobs::append_json_line(&state::capture_dir(data), &line);
+    let _ = kit::append_json_line(&state::capture_dir(data), &line);
 }
 
 /// The project of a session that worked in `cwd`, with everything a window will read of it.
@@ -203,7 +203,7 @@ pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, i32> {
 impl Job<'_> {
     fn finish_log(&mut self) -> Step<()> {
         self.line.ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        jobs::append_json_line(&self.cdir, &self.line.value())?;
+        kit::append_json_line(&self.cdir, &self.line.value())?;
         self.logged = true;
         Ok(())
     }
@@ -379,7 +379,7 @@ impl Job<'_> {
             // nothing can run: a skip, not a failure; `more` keeps the file open for a sweep
             self.line.skipped = Some(start::NO_CLAUDE.to_owned());
             self.line.more = true;
-            jobs::append_log(
+            kit::append_log(
                 run,
                 &format!("window {number}: skipped: {}", start::NO_CLAUDE),
             )?;
@@ -399,7 +399,7 @@ impl Job<'_> {
         if let Some(reason) = &reason {
             said = format!("{said}, failed: {reason}");
         }
-        jobs::append_log(run, &said)?;
+        kit::append_log(run, &said)?;
         let last = ran.last as u64;
         if let Some(reason) = reason {
             self.line.failed = Some(reason);

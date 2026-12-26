@@ -7,7 +7,7 @@
 use super::applier::{Applier, Setup};
 use super::ask::StopError;
 use super::journal::{Journal, write_private};
-use super::shared::{DEFAULT_BUDGET, append_log, expanded, repo_above};
+use super::shared::{DEFAULT_BUDGET, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
 use crate::driver::Stop;
@@ -127,7 +127,7 @@ pub(super) struct Run<'a> {
 
 fn append_line(folder: &Path, line: &str) {
     // a log that cannot be written never ends a run that is writing records
-    let _ = jobs::append_log(folder, line);
+    let _ = kit::append_log(folder, line);
 }
 
 impl<'a> Run<'a> {
@@ -177,8 +177,7 @@ impl<'a> Run<'a> {
         #[expect(clippy::cast_possible_truncation, reason = "a run's milliseconds")]
         let ms = ((jobs::now() - self.start) * 1000.0) as i64;
         self.line.ms = ms;
-        append_log(&self.cdir, &self.line.entries())
-            .map_err(|error| Fail::io(&self.cdir.join("log.jsonl"), &error))?;
+        kit::append_json_line(&self.cdir, &PyValue::Dict(self.line.entries()))?;
         self.logged = true;
         Ok(())
     }

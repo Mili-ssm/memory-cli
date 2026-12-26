@@ -8,8 +8,9 @@
 
 use crate::driver::Step;
 use crate::driver::Stop;
-use crate::driver::jobs::{append_log, truncate_failure};
+use crate::driver::jobs::truncate_failure;
 use crate::driver::mem_child::{Done, problem};
+use crate::driver::run::append_log;
 use mem_core::integrate::log::log_entries;
 use mem_core::integrate::state::{
     GroupRecord, INTENT_FILE, Intent, RunRecord, delete_intent, mark_done, read_intent,

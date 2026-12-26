@@ -5,7 +5,7 @@ use super::super::journal::{self, Journal, write_private};
 use super::{Host, Tool};
 use crate::driver::run as kit;
 use crate::driver::uninterrupted;
-use crate::driver::{Step, jobs, os};
+use crate::driver::{Step, os};
 use mem_core::memories::Memory;
 use mem_core::platform::files::private_dir;
 use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ impl<'a> Editor<'a> {
         let before = match journal::watch(&watched) {
             Ok(before) => before,
             Err(error) => {
-                jobs::append_log(run, &format!("not edited: {}", error.error().message))?;
+                kit::append_log(run, &format!("not edited: {}", error.error().message))?;
                 return Ok(Edit::Failed);
             }
         };

@@ -4,7 +4,7 @@ use super::SplitResult;
 use super::apply::write_private;
 use crate::driver::Stop;
 use crate::driver::env::Package;
-use crate::driver::jobs::{self, new_group, truncate_failure};
+use crate::driver::jobs::{new_group, truncate_failure};
 use crate::driver::mem_child::Done;
 use crate::driver::run as kit;
 use crate::driver::{Step, os};
@@ -80,7 +80,7 @@ impl<'a> Run<'a> {
     }
 
     pub(super) fn log(&self, text: &str) -> Step<()> {
-        jobs::append_log(&self.root, text)
+        kit::append_log(&self.root, text)
     }
 
     pub(super) fn fail(&mut self, text: &str) -> Step<()> {

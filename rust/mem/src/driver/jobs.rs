@@ -1,6 +1,6 @@
 //! The pieces the background commands share (`core/jobs.py`): the clock, the run lock and the values a status holds.
 
-use super::{Step, os};
+use super::Step;
 use crate::driver::Stop;
 use mem_core::config::local_time;
 use mem_core::platform::file_journal::take_run_lock;
@@ -9,7 +9,6 @@ use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::PyValue;
 use std::fs::{self, File};
-use std::io::Write as _;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -128,39 +127,6 @@ pub(crate) fn lock_possible(dir: &Path) -> bool {
                     .is_ok()
         }
     }
-}
-
-/// `Job.log`: one `HH:MM:SS line` line appended to `log.txt` of the run folder `root`.
-///
-/// # Errors
-/// The clock cannot be formatted or the file cannot be written.
-pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
-    let path = root.join("log.txt");
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&path).map_err(os(&path))?;
-    file.write_all(format!("{} {line}\n", clock("%H:%M:%S")?).as_bytes())
-        .map_err(os(&path))
-        .map_err(Stop::from)
-}
-
-/// `jobs.append_log`: `line` as one JSON line of `<dir>/log.jsonl` (private folder, file mode 0600).
-///
-/// # Errors
-/// The folder or the file cannot be written.
-pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
-    files::private_dir(dir).map_err(os(dir))?;
-    let path = dir.join("log.jsonl");
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&path).map_err(os(&path))?;
-    file.write_all(format!("{}\n", line.dumps(Mode::Utf8)).as_bytes())
-        .map_err(os(&path))
-        .map_err(Stop::from)
 }
 
 #[cfg(test)]
