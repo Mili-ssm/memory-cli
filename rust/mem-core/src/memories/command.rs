@@ -10,14 +10,13 @@ pub(super) mod lifetimes;
 pub(super) mod scope;
 pub(super) mod screen;
 
+use super::Scope;
 use super::lifetimes::STORE_MARKER;
 #[cfg(test)]
-use super::outcome::{Deferral, Kind};
+use super::outcome::{Deferral, Kind, defer};
 pub(super) use super::outcome::{
-    Outcome, cannot_resolve, defer, defer_byte_exact, defer_unported, done, refuse,
-    refuse_unreachable,
+    Outcome, cannot_resolve, defer_byte_exact, defer_unported, done, refuse, refuse_unreachable,
 };
-use super::{Scope, Unsupported};
 use crate::config::Env;
 use crate::files::{os_message, resolve};
 use crate::memories::locations::register;

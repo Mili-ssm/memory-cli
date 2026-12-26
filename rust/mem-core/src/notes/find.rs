@@ -5,7 +5,7 @@ use super::discover::{discover_notes, is_unworded, note_files};
 use super::meta::{get, in_fence, title};
 use super::resolve::handle;
 use super::show::{key_facts, summary_lines};
-use super::topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};
+use super::topics::{Topics, unknown_topic_message};
 use super::{Note, Stop};
 use crate::memories::tokenize;
 use crate::py;
