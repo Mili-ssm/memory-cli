@@ -218,12 +218,11 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(post_commands, tmp
     )
 
 
-def test_a_lone_surrogate_payload_is_python_s_with_nothing_written(post_commands, tmp_path):
-    expected = side(post_commands["python"], tmp_path / "python", LONE_SURROGATE)
-    assert side(post_commands["rust"], tmp_path / "rust", LONE_SURROGATE) == expected
+def test_a_lone_surrogate_payload_is_answered_natively(post_commands, tmp_path):
     code, out, err, files = side(post_commands["lone"], tmp_path / "lone", LONE_SURROGATE)
-    assert code != 0 and out == b"" and "mem-py" in err
-    assert files == untouched(tmp_path / "fresh")
+    assert (code, err) == (0, "")
+    assert out.startswith(b"The summary has no handoff block")
+    assert any(name.endswith("log.jsonl") for name in files)
 
 
 @POSIX

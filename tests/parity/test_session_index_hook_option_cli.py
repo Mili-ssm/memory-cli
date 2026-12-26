@@ -7,7 +7,7 @@ compares exit code, stdout, stderr and every file of the data folder, the hook l
 `ms`) masked.
 
 A binary with no `mem-py` beside it (`lone`) runs every case that must be native: a deferral there fails. The inputs
-the binary reads another way than Python (`HANDED_OVER`) run against the binary with `mem-py` beside it, which must
+the binary reads another way than Python (`ODD_INPUT`) run against the binary with `mem-py` beside it, which must
 print Python's text and write Python's files, and against the lone one, which must refuse and leave the data folder
 as it was. Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
@@ -334,7 +334,7 @@ def test_the_plugin_root_record_is_kept_when_current(commands, shared, tmp_path)
 
 # --- what is left to Python --------------------------------------------------------------------------------------
 
-HANDED_OVER = {
+ODD_INPUT = {
     "invalid-utf8-in-a-key": b'{"cwd\xff": 1, "source": "k"}',
     "invalid-utf8-after-a-backslash": b'{"source": "a\\\xffb"}',
     "lone-surrogate": b'{"source": "\\ud800"}',
@@ -369,13 +369,11 @@ def test_a_folder_python_spells_another_way_is_the_same_project(suffix, commands
 
 
 @ON_POSIX
-@pytest.mark.parametrize("name", HANDED_OVER)
-def test_an_input_python_reads_another_way_goes_to_python_with_its_bytes(
-    name, commands, shared, tmp_path
-):
-    stdin = HANDED_OVER[name]
-    out = handed_over(commands, shared, tmp_path, stdin, "--hook")
-    assert out[0] == 0
+@pytest.mark.parametrize("name", ODD_INPUT)
+def test_an_input_python_reads_another_way_is_answered_natively(name, commands, shared, tmp_path):
+    stdin = ODD_INPUT[name]
+    out = side(commands["lone"], shared, tmp_path / "run", ["--hook"], stdin=stdin)
+    assert (out[0], out[2]) == (0, "")
     assert len(log_lines(out)) == 1
 
 

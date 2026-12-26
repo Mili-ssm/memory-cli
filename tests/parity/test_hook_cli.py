@@ -493,8 +493,7 @@ def test_a_sandboxed_call_is_answered_natively(args, commands, tmp_path):
 
 
 # Bytes that are not text in the environment or the arguments (the surrogate `\udcff` is the raw byte `\xff` of a
-# POSIX environment or argument): the offload policy reads none of them, so the call is answered natively; one it does
-# read (`HOME`) or an event that is not text goes whole to Python.
+# POSIX environment or argument): the binary reads such a variable as unset.
 RAW_BYTES = {
     "environment-variable": ({"NOT_TEXT": "caf\udcff"}, []),
     "environment-name": ({"NOT\udcff_TEXT": "x"}, []),
@@ -510,7 +509,7 @@ def test_raw_bytes_the_hook_does_not_read_are_answered_natively(case, commands, 
     assert result[1] == POLICY
 
 
-# Every variable `READS` in `offload_policy.rs` names; keep the two lists equal.
+# the variables the offload policy reads
 READ_VARIABLES = [
     "MEM_PLUGIN_ROOT",
     "CLAUDE_PLUGIN_ROOT",
@@ -527,16 +526,21 @@ READ_VARIABLES = [
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a raw-byte environment is POSIX")
-@pytest.mark.parametrize(
-    ("args", "env"),
-    [(["offload-policy"], {name: "/h\udcff"}) for name in READ_VARIABLES] + [(["caf\udcff"], {})],
-    ids=[f"variable-{name}" for name in READ_VARIABLES] + ["event"],
-)
-def test_raw_bytes_the_hook_reads_go_whole_to_python(args, env, commands, tmp_path):
-    compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env)
-    lone = side(commands["lone"], tmp_path / "lone", args, env=env)
-    assert lone[0] != 0
-    assert "mem-py" in lone[2]
-    assert lone[1] == b""  # nothing written before the hand-over
+@pytest.mark.parametrize("name", READ_VARIABLES)
+def test_a_read_variable_that_is_not_text_is_answered_natively(name, commands, tmp_path):
+    code, out, err, after = side(
+        commands["lone"], tmp_path / "lone", ["offload-policy"], env={name: "/h\udcff"}
+    )
+    assert (code, err) == (0, "")
+    assert out in {b"", POLICY}
     machine(tmp_path / "before", {})
-    assert lone[3] == snapshot(tmp_path / "before")
+    assert after == snapshot(tmp_path / "before")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a raw-byte argument is POSIX")
+def test_an_event_that_is_not_text_is_refused_natively(commands, tmp_path):
+    code, out, err, after = side(commands["lone"], tmp_path / "lone", ["caf\udcff"])
+    assert (code, out) == (0, b"")
+    assert "unknown event" in err and "caf" in err
+    machine(tmp_path / "before", {})
+    assert after == snapshot(tmp_path / "before")

@@ -5,14 +5,10 @@
 //!
 //! A bad `--host` and an unknown or missing event are Python's usage refusals, answered here (`refusal`).
 //!
-//! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
-//! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
-//! there: an event word that is not text (other words are only compared), an `offload-policy` whose environment holds a
-//! variable it reads (`READS`) that is not text, `session-end`, `session-start-sync` or `pre-compact` with any variable
-//! that is not text, and what a module hands over. `session-env`, `session-index`, `subagent-start` and
-//! `post-compact` read a variable that is not text as unset. A hand-over decided AFTER the read (`hand_over`) keeps
-//! the bytes read with `stdin::keep`, and `main` gives them to `mem-py` on its standard input with the
-//! original argv.
+//! The binary chooses native or Python from the argv and the environment BEFORE it reads standard input: a call
+//! handed over (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Only what a module
+//! hands over is left, and a `post-compact` payload only Python reads, handed over after the read (`hand_over`). A
+//! variable that is not text reads as unset (`paths::hook_store` chooses no store for one of the store's).
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -153,10 +149,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if hook != "hook" {
         return cli::not_mine();
     }
-    // Python names the event in a refusal, so it must be text; the other words are only compared
-    if rest.first().is_some_and(|event| event.to_str().is_none()) {
-        return cli::unported("a hook event that is not text");
-    }
     let owned: Vec<String> = rest
         .iter()
         .map(|w| w.to_string_lossy().into_owned())
@@ -169,18 +161,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(0);
     }
     let native = plan(&words, &env).or_unported(cli::UNPARSED)?;
-    // an environment that is not text: Python reads it as bytes; only what the handler reads matters for a pure one
-    let unreadable = match native {
-        Native::OffloadPolicy { .. } => offload_policy::needs_python(&env),
-        Native::PreCompact
-        | Native::SessionEnd
-        | Native::SessionEndTail
-        | Native::SessionStartSync => !cli::environment_is_text(),
-        _ => false,
-    };
-    if unreadable {
-        return cli::unported("an environment that is not text");
-    }
     let codex = codex_host(&words, &env) == Some(true);
     let env = if codex && native.takes_options() {
         codex::applied(&env)

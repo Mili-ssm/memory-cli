@@ -9,14 +9,14 @@
 //! The related memories are those of the project of the hook's `cwd` and the global folder
 //! (`mem_core::session::signal`).
 //!
-//! Handed over to `mem-py` before standard input is read: a non-text environment, a store the port cannot resolve, a
-//! parse error or any option shape but the exact `--hook`, a current folder that is gone, and a terminal on standard
-//! input. After the read (`main` runs `mem-py` with the kept bytes on its standard input), before anything is logged or
-//! printed: bytes Python would decode differently; JSON only Python holds (an integer past 128 bits, a lone surrogate
-//! escape, nesting past the model's bound); a project whose memory folder this port cannot locate (a link found by
-//! remote, an unreachable linked folder); a non-ASCII character beside a memory handle in the brief whose `\w` class
-//! this port lacks; a memory handle that is not text; and, without `--hook` outside Windows, a block that is not ASCII
-//! (Python prints it in the encoding of its standard output). On Windows the input and the output are UTF-8.
+//! Handed over to `mem-py` before standard input is read: a store the port cannot resolve, a parse error or any option
+//! shape but the exact `--hook`, a current folder that is gone, and a terminal on standard input. After the read (`main`
+//! runs `mem-py` with the kept bytes on its standard input), before anything is logged or printed: a project whose
+//! memory folder this port cannot locate (a link found by remote, an unreachable linked folder); a non-ASCII character
+//! beside a memory handle in the brief whose `\w` class this port lacks; a memory handle that is not text; and,
+//! without `--hook` outside Windows, a block that is not ASCII (Python prints it in the encoding of its standard
+//! output). On Windows the input and the output are UTF-8. A variable that is not text reads as unset, and a payload
+//! this port cannot hold (a bad byte in a key or after a backslash) gets no signal.
 //!
 //! `--help` comes from clap.
 
@@ -249,26 +249,24 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Asked::Signal { hook } => hook,
     };
     let store = cli::resolve_store(root_arg, &env)?;
-    if !cli::environment_is_text() {
-        return cli::unported("an environment this port does not read"); // before standard input is read
-    }
     let started = Instant::now();
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
     let held = WINDOWS
         .then(|| input::windows_text(bytes).map(Held::Text))
         .flatten()
         .or_else(|| stdin::stream_held(bytes, &env))
-        .or_unported("standard input this port does not decode as Python does")?;
+        .unwrap_or_else(|| Held::Text(String::from_utf8_lossy(bytes).into_owned()));
     let text = match held {
         Held::Text(text) => text,
         Held::Undecodable => return Ok(0), // `sys.stdin` raises; the hook never fails and says nothing
-        Held::Escaped(points) if hook => {
-            stdin::json_text(&points).or_unported("a lone surrogate after a backslash")?
-        }
+        Held::Escaped(points) if hook => match stdin::json_text(&points) {
+            Some(text) => text,
+            None => return Ok(0), // a bad byte after a backslash is no JSON
+        },
         Held::Escaped(points) => stdin::lossy(&points),
     };
-    let given = given(hook, text).map_err(|why| Deferral::new(Kind::Unported, why))?;
-    let Some(given) = given else {
+    // a payload this port cannot hold (a bad byte in a key) gets no signal: a hook never fails the call
+    let Ok(Some(given)) = given(hook, text) else {
         return Ok(0);
     };
     let named = given.tool.as_ref().and_then(|tool| tool.cwd.as_deref());

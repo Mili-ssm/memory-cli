@@ -191,6 +191,10 @@ LISTS = [
     ["--list", "1", "--list", "2"],
     ["--list", "00005"],
     ["--list", "9223372036854775807"],
+    ["--list", "1_0"],
+    ["--list", " 3"],
+    ["--list", "\u0663"],
+    ["--list", "99999999999999999999"],
 ]
 
 
@@ -698,10 +702,6 @@ def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
 
 DEFERRED = {
     "text-limit": ["--list", "many"],
-    "underscore-limit": ["--list", "1_0"],
-    "spaced-limit": ["--list", " 3"],
-    "unicode-digits": ["--list", "٣"],
-    "huge-limit": ["--list", "99999999999999999999"],
     "missing-value": ["--list"],
     "stray-word": ["extra"],
     "dashes": ["--"],

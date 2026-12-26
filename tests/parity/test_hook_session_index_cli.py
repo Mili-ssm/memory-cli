@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.hooks.session_index import fallback
 from parity import matching_store, memory_search_store, search_store
-from parity.write_cli_world import MEM_NAME, place_launcher, write_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher
 
 if TYPE_CHECKING:
     from parity.memory_search_store import Machine
@@ -370,18 +370,20 @@ def test_a_missing_plugin_record_is_written_natively(commands, shared, tmp_path)
     assert out[3]["plugin-root"] == str(plugin).encode()
 
 
-SURROGATE = b'{"source": "\\ud800"}'  # JSON only Python reads
+ONLY_PYTHON = b'{"n": 1e999}'  # JSON only Python reads: a number out of the float range
 
 
-def test_json_only_python_reads_goes_to_the_child(commands, shared, tmp_path):
-    out = compared(commands, shared, tmp_path, SURROGATE)
+def test_a_lone_surrogate_in_the_input_is_answered_natively(commands, shared, tmp_path):
+    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=b'{"source": "\\ud800"}')
+    assert out[0] == 0
+    assert out[1].startswith(b"memory: the mem command")
     assert len(log_lines(out)) == 1
 
 
 def test_a_start_python_must_answer_prints_the_rules_when_there_is_no_python(
     commands, shared, tmp_path
 ):
-    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=SURROGATE, data_files=STATUS)
+    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=ONLY_PYTHON, data_files=STATUS)
     assert out[0] == 0
     assert out[1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"
     assert "hooks/log.jsonl" not in out[3]
@@ -415,7 +417,9 @@ def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a cas
         interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
         interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
         launcher = f"#!{shebang or interpreter}\n"
-    write_launcher(folder / "mem-py", launcher)
+    # a double that runs no Python, so it is laid out in `rust-only` too
+    (folder / "mem-py").write_text(launcher, encoding="utf-8", newline="\n")
+    (folder / "mem-py").chmod(0o755)
     if package:
         root = editable_source(folder) if editable else site_of(folder)
         resources = root / "memory_cli" / "core" / "resources.py"
@@ -442,7 +446,7 @@ def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp
     folder.mkdir(parents=True)
     command = fake_python(folder, mem_binary, "exec sleep 30", launcher_runs_body=True)
     began = time.monotonic()
-    out = side(command, shared, tmp_path / "run", [], stdin=SURROGATE, data_files=STATUS)
+    out = side(command, shared, tmp_path / "run", [], stdin=ONLY_PYTHON, data_files=STATUS)
     elapsed = time.monotonic() - began
     assert 3.5 < elapsed < 8
     assert out[:3] == (0, b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n", "")
@@ -453,7 +457,7 @@ def test_a_child_that_fails_gives_the_rules(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "failing-bin"
     folder.mkdir(parents=True)
     command = fake_python(folder, mem_binary, "echo partial; exit 3", launcher_runs_body=True)
-    out = side(command, shared, tmp_path / "run", [], stdin=SURROGATE)
+    out = side(command, shared, tmp_path / "run", [], stdin=ONLY_PYTHON)
     assert out[:3] == (0, fallback("claude").encode() + b"\n", "")
 
 

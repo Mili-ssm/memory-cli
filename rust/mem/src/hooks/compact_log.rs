@@ -6,12 +6,11 @@
 //! and checked as `mem hook post-compact` checks it (`post_compact`, one copy of the logic): the mismatch lines are
 //! printed and the log line is appended. The command never fails.
 //!
-//! Handed over to `mem-py` before standard input is read: a non-text
-//! environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
-//! a current folder that is gone, and a terminal on standard input. On Windows the input is UTF-8
-//! (`input::windows_text`). After the read, bytes Python would decode differently and the inputs `post_compact` forwards go to `mem-py` as a child with the bytes on its stdin
-//! (`main` does it with the kept input), before anything is written. Input that starts with a byte order mark is no
-//! JSON to Python's `json.load` of the text stream, so it is silent (`mem hook` drops the mark).
+//! Handed over to `mem-py` before standard input is read: a store the port cannot resolve, a parse error or any
+//! option shape but the exact `--hook`, a current folder that is gone, and a terminal on standard input. On Windows the
+//! input is UTF-8 (`input::windows_text`); input that does not decode as Python decodes it is read with replacement
+//! characters. A variable that is not text reads as unset. Input that starts with a byte order mark is no JSON to
+//! Python's `json.load` of the text stream, so it is silent (`mem hook` drops the mark).
 //!
 //! `--help` comes from clap.
 
@@ -21,6 +20,7 @@ use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::platform::WINDOWS;
+use mem_core::py::universal_newlines;
 use std::ffi::OsString;
 
 /// The UTF-8 byte order mark.
@@ -75,16 +75,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if !hook {
         return Ok(0);
     }
-    if !cli::environment_is_text() {
-        return cli::unported("an environment this port does not read"); // before standard input is read
-    }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
     let text = if WINDOWS {
         input::windows_text(bytes)
     } else {
         stdin::python_text(bytes, &env)
     };
-    let text = text.or_unported("standard input this port does not decode as Python does")?;
+    // input that is not the text `sys.stdin` expects is read as `mem hook` reads it
+    let text = text.unwrap_or_else(|| universal_newlines(&String::from_utf8_lossy(bytes)));
     if bytes.starts_with(BOM) {
         return Ok(0); // `json.load` refuses the BOM that `mem hook` drops: no input, nothing printed or logged
     }

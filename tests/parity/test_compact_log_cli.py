@@ -270,7 +270,7 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
     )
 
 
-# What the binary hands to Python: `before` is true when it decides before standard input is read.
+# What the binary leaves to Python: `before` is true when it decides before standard input is read.
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),
@@ -278,8 +278,14 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "equals-form": (hooks.summary("x"), {"args": ("compact-log", "--hook=1")}, True),
     "double-dash": (hooks.summary("x"), {"args": ("compact-log", "--")}, True),
     "root-is-an-option": (hooks.summary("x"), {"args": ("--root", "-x", *COMMAND)}, True),
-    "non-utf8-input": (None, {"raw": b'{"compact_summary": "\xff"}'}, False),
 }
+
+
+def test_input_that_is_not_utf8_is_read_with_replacement_characters(commands, tmp_path):
+    raw = b'{"compact_summary": "\xff"}'
+    code, out, err, _ = side(commands["lone"], tmp_path / "lone", None, raw=raw)
+    assert (code, err) == (0, "")
+    assert out.startswith(b"The summary has no handoff block")
 
 
 @POSIX

@@ -23,9 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.slow
-POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="a POSIX shell, locale or raw bytes"
-)
+POSIX = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell, locale or raw bytes")
 Result = world.Result
 HOOK = ("signal", "--hook")
 LONG = "long-handle-" + "a" * 28
@@ -170,7 +168,7 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
     proj = make_world(root)
     if raw is None:
         raw = (data if isinstance(data, str) else json.dumps(data)).encode()
-    raw = raw.replace(b"<proj>", str(proj).encode())
+    raw = raw.replace(b"<proj>", json.dumps(str(proj))[1:-1].encode())  # escaped for Windows paths
     full = [*command, *args]
     if gone_cwd:
         script = '/bin/mkdir "$0/home/gone" && cd "$0/home/gone" && /bin/rmdir ../gone && exec "$@"'
@@ -373,16 +371,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "equals-form": (HOOKS["strong-and-possible"], {"args": ("signal", "--hook=1")}, True),
     "double-dash": (HOOKS["strong-and-possible"], {"args": ("signal", "--")}, True),
     "root-is-an-option": (HOOKS["strong-and-possible"], {"args": ("--root", "-x", *HOOK)}, True),
-    "non-utf8-in-a-key": (
-        None,
-        {"raw": b'{"tool_name": "Agent", "tool_input": {"\xff": 1, "prompt": "x"}}'},
-        False,
-    ),
-    "bad-byte-after-a-backslash": (
-        None,
-        {"raw": b'{"tool_name": "Agent", "tool_input": {"prompt": "a\\\xff"}}'},
-        False,
-    ),
 }
 
 
@@ -488,6 +476,20 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     assert not any(name.endswith("log.jsonl") for name in files)
     make_world(tmp_path / "fresh")
     assert files == world.snapshot(tmp_path / "fresh")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"tool_name": "Agent", "tool_input": {"\xff": 1, "prompt": "x"}}',
+        b'{"tool_name": "Agent", "tool_input": {"prompt": "a\\\xff"}}',
+    ],
+    ids=["non-utf8-in-a-key", "bad-byte-after-a-backslash"],
+)
+def test_a_payload_the_binary_cannot_hold_gets_no_signal(raw, commands, tmp_path):
+    code, out, err, files = side(commands["lone"], tmp_path / "lone", None, raw=raw)
+    assert (code, out, err) == (0, b"", "")
+    assert "data/hooks/log.jsonl" not in files
 
 
 @POSIX
