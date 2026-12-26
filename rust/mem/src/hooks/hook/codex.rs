@@ -10,6 +10,7 @@ use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::platform::{WINDOWS, executables};
 use mem_core::py;
+use std::path::Path;
 
 /// `CODEX_OPTION_NAMES`: the plugin's options except `store` and `runner`, whose files the engine reads itself.
 const NAMES: [&str; 13] = [
@@ -81,17 +82,43 @@ pub(in crate::hooks) fn mem_note(env: &Env) -> String {
     )
 }
 
-/// The `mem` next to the interpreter of this installation (on Windows also in its `Scripts`).
+/// The `mem` next to the interpreter of this installation.
 fn beside_interpreter(env: &Env) -> Option<String> {
-    let python = installation::interpreter(env)?;
-    let folder = python.parent()?;
+    beside(installation::interpreter(env)?.parent()?)
+}
+
+/// `shell_mem`'s look beside the interpreter in `folder`: on Windows a program or script `mem` there or in its
+/// `Scripts`, elsewhere a file named `mem`.
+fn beside(folder: &Path) -> Option<String> {
     let found = if WINDOWS {
-        executables::find_in(folder, "mem", false)
-            .or_else(|| executables::find_in(&folder.join("Scripts"), "mem", false))
+        executables::find_in(folder, "mem", true)
+            .or_else(|| executables::find_in(&folder.join("Scripts"), "mem", true))
     } else {
         Some(folder.join("mem")).filter(|file| file.is_file())
     };
     found.map(|file| paths::spelled(&file))
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::{beside, paths};
+
+    #[test]
+    fn mem_beside_the_interpreter_is_a_program_or_a_script_here_then_in_scripts() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let scripts = dir.path().join("Scripts");
+        std::fs::create_dir(&scripts).expect("Scripts");
+        std::fs::write(dir.path().join("mem"), "not a program here").expect("write");
+        assert_eq!(beside(dir.path()), None);
+        for file in [
+            scripts.join("mem.cmd"),
+            scripts.join("mem.exe"),
+            dir.path().join("mem.bat"),
+        ] {
+            std::fs::write(&file, "").expect("write");
+            assert_eq!(beside(dir.path()), Some(paths::spelled(&file)));
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

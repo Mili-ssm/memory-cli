@@ -19,7 +19,7 @@ mod options;
 pub(in crate::hooks) mod record;
 mod sweep;
 
-use super::{codex, detached, input, status};
+use super::{codex, detached, input, paths, status};
 use mem_core::config::{self, Env};
 use mem_core::memories::locations::register;
 use mem_core::session::{Index, Started, fixed_rules, session_start};
@@ -121,22 +121,30 @@ pub(super) fn output(env: &Env, started: Instant, codex: bool) -> Vec<u8> {
         super::gone_folder("session-index");
         return Vec::new();
     }
-    let env = options::exported(env);
-    if env.get_exact(options::AUTO_CAPTURE) == Some("true")
-        && let Some(target) = detached::target(&env, Some(sweep::ENTRY))
+    let exported = options::exported(env);
+    if let Ok(env) = &exported
+        && env.get_exact(options::AUTO_CAPTURE) == Some("true")
+        && let Some(target) = detached::target(env, Some(sweep::ENTRY))
     {
         let runner = env.get_exact(options::RUNNER).unwrap_or_default();
-        sweep::start(&env, &target, &input, runner);
+        sweep::start(env, &target, &input, runner);
     }
-    check_cache::forget_failed(&env);
-    let mut text = session_text(&env, &input, started);
+    check_cache::forget_failed(env);
+    // without a store the hook knows, neither the sweep nor the session text may read or write one: the rules alone
+    let mut text = match &exported {
+        Ok(env) => session_text(env, &input, started),
+        Err(variable) => {
+            paths::say_no_store("session-index", variable);
+            Vec::new()
+        }
+    };
     while text.last() == Some(&b'\n') {
         text.pop();
     }
     if text.is_empty() {
         text = fixed_rules(codex).into_bytes(); // the host of the call, as Python's `fallback`
     }
-    let mut out = status::output(&env);
+    let mut out = status::output(env);
     out.extend_from_slice(&text);
     out.push(b'\n');
     out

@@ -19,7 +19,7 @@
 
 pub(in crate::hooks) mod codex;
 mod detached;
-mod input;
+pub(in crate::hooks) mod input;
 mod offload_policy;
 pub(in crate::hooks) mod paths;
 pub(in crate::hooks) mod payload;

@@ -2,7 +2,7 @@
 //! store paths that come from a config file or the default.
 
 use mem_core::config::{self, Env};
-use mem_core::platform::WINDOWS;
+use mem_core::platform::{WINDOWS, text_mode};
 use std::path::Path;
 
 /// `str(Path(path))`.
@@ -89,6 +89,66 @@ pub(in crate::hooks) fn is_remote(value: &str) -> bool {
     WINDOWS && (value.starts_with("\\\\") || value.starts_with("\\??\\"))
 }
 
+const OPTION_STORE: &str = "CLAUDE_PLUGIN_OPTION_STORE";
+
+/// Where a hook's store comes from, in the order of `store_env.store_env`: the option, else the `store` config file,
+/// else the marked default store (which may not exist).
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::hooks) enum Store {
+    Option(String),
+    Configured(String),
+    Default(Option<String>),
+}
+
+impl Store {
+    pub(in crate::hooks) fn path(self) -> Option<String> {
+        match self {
+            Self::Option(path) | Self::Configured(path) => Some(path),
+            Self::Default(path) => path,
+        }
+    }
+}
+
+/// The hook's store. `Err` names a variable of the chain that is set but is not text: the chain stops there, as the
+/// next source could name another store than the one the user set.
+pub(in crate::hooks) fn hook_store(env: &Env) -> Result<Store, &'static str> {
+    if env.is_unreadable(OPTION_STORE) {
+        return Err(OPTION_STORE);
+    }
+    if let Some(path) = env.get(OPTION_STORE) {
+        return Ok(Store::Option(path.to_owned()));
+    }
+    readable_folder(env, "XDG_CONFIG_HOME")?;
+    let configured = configured_store(env);
+    if !configured.is_empty() {
+        return Ok(Store::Configured(configured));
+    }
+    readable_folder(env, "XDG_DATA_HOME")?;
+    Ok(Store::Default(default_store(env)))
+}
+
+/// The variables that place a `config` or `data` folder (`xdg`, else `LOCALAPPDATA` on Windows, else `HOME`), up to
+/// the one that does.
+fn readable_folder(env: &Env, xdg: &'static str) -> Result<(), &'static str> {
+    let local = WINDOWS.then_some("LOCALAPPDATA");
+    for name in [Some(xdg), local, Some("HOME")].into_iter().flatten() {
+        if env.is_unreadable(name) {
+            return Err(name);
+        }
+        if env.get(name).is_some() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The line of a hook that chose no store because `variable` is not text.
+pub(in crate::hooks) fn say_no_store(event: &str, variable: &str) {
+    text_mode::write_stderr(&format!(
+        "memory: hook: {event}: {variable} is not text, so no store was chosen\n"
+    ));
+}
+
 /// The first line of the `store` config file; empty without one, and for a value no environment can hold (a NUL).
 pub(in crate::hooks) fn configured_store(env: &Env) -> String {
     let store = config::config_store(WINDOWS, env);
@@ -107,6 +167,32 @@ pub(in crate::hooks) fn default_store(env: &Env) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::spelled_for;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_variable_that_is_not_text_stops_the_chain() {
+        use super::{Store, hook_store};
+        use mem_core::config::Env;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let with = |pairs: &[(&str, &str)], bad: &str| {
+            let text = pairs
+                .iter()
+                .map(|(n, v)| (OsString::from(n), OsString::from(v)));
+            let raw = (OsString::from(bad), OsString::from_vec(vec![0xff]));
+            hook_store(&Env::from_vars(false, text.chain([raw])))
+        };
+        for name in [
+            "CLAUDE_PLUGIN_OPTION_STORE",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "HOME",
+        ] {
+            assert_eq!(with(&[], name), Err(name));
+        }
+        let option = [("CLAUDE_PLUGIN_OPTION_STORE", "/s")];
+        assert_eq!(with(&option, "HOME"), Ok(Store::Option("/s".to_owned())));
+    }
 
     /// Expected values are `str(PurePosixPath(text))` of Python 3.12.
     #[test]

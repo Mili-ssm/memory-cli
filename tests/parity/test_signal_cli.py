@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="the binary hands every Windows hook call to Python"
+    os.name == "nt", reason="a POSIX shell, locale or raw bytes"
 )
 Result = world.Result
 HOOK = ("signal", "--hook")
@@ -149,6 +149,8 @@ def environment(root: Path, extra: dict[str, str | None], scope: str) -> dict[st
         env["MEM_PROJECT"] = None
     if scope == "project-only":
         env["MEM_MEMORIES"] = str(root / "nowhere")
+    if os.name == "nt":
+        env["PYTHONUTF8"] = "1"  # Python reads the pipe in the console code page otherwise
     return world.environment(root, env | extra)
 
 
@@ -207,7 +209,6 @@ def log_lines(files: dict[str, bytes]) -> list[dict[str, Any]]:
     return [json.loads(line) for line in files["data/hooks/log.jsonl"].decode().splitlines()]
 
 
-@POSIX
 @pytest.mark.parametrize("scope", ["both", "project-only", "global-only"])
 @pytest.mark.parametrize("case", HOOKS, ids=list(HOOKS))
 def test_the_hook_is_native_and_byte_equal(case, scope, commands, tmp_path):
@@ -227,7 +228,6 @@ def test_the_hook_is_native_and_byte_equal(case, scope, commands, tmp_path):
         assert len(updated["prompt"]) - len(brief) - 2 <= 400 or case == "trim-floor"
 
 
-@POSIX
 def test_strong_matches_are_named_and_possible_ones_counted(commands, tmp_path):
     _, out, _, files = native(commands, tmp_path, HOOKS["strong-and-possible"])
     prompt = json.loads(out)["hookSpecificOutput"]["updatedInput"]["prompt"]
@@ -243,7 +243,6 @@ def test_strong_matches_are_named_and_possible_ones_counted(commands, tmp_path):
     assert line["words"] == len(STRONG_BRIEF.split())
 
 
-@POSIX
 def test_the_scopes_decide_which_memories_are_searched(commands, tmp_path):
     counts = {}
     for scope in ("both", "project-only", "global-only"):
@@ -252,13 +251,11 @@ def test_the_scopes_decide_which_memories_are_searched(commands, tmp_path):
     assert counts == {"both": 3, "project-only": 2, "global-only": 1}
 
 
-@POSIX
 def test_quarantined_global_memories_are_left_out(commands, tmp_path):
     _, out, _, files = native(commands, tmp_path, HOOKS["quarantined-only"])
     assert out == b"" and log_lines(files)[-1]["strong"] == 0
 
 
-@POSIX
 def test_long_names_are_trimmed_to_fit_the_limit(commands, tmp_path):
     _, out, _, files = native(commands, tmp_path, HOOKS["trim"])
     block = json.loads(out)["hookSpecificOutput"]["updatedInput"]["prompt"].split("\n\n", 1)[1]
@@ -266,14 +263,12 @@ def test_long_names_are_trimmed_to_fit_the_limit(commands, tmp_path):
     assert log_lines(files)[-1]["strong"] == 4
 
 
-@POSIX
 def test_a_single_name_stays_even_when_it_does_not_fit(commands, tmp_path):
     _, out, _, _ = native(commands, tmp_path, HOOKS["trim-floor"])
     block = json.loads(out)["hookSpecificOutput"]["updatedInput"]["prompt"].split("\n\n", 1)[1]
     assert len(block) > 400 and block.split("\n")[0].count(" m:") == 1
 
 
-@POSIX
 def test_a_project_found_by_git_is_searched(commands, tmp_path):
     def run(command: list[str], root: Path) -> Result:
         proj = make_world(root)
@@ -297,7 +292,6 @@ def test_a_project_found_by_git_is_searched(commands, tmp_path):
     assert log_lines(expected[3])[-1]["strong"] == 3
 
 
-@POSIX
 @pytest.mark.parametrize("name", RAW_HOOKS, ids=list(RAW_HOOKS))
 def test_raw_hook_input_is_read_as_python_reads_it(name, commands, tmp_path):
     _, out, _, files = native(commands, tmp_path, raw=RAW_HOOKS[name])
@@ -309,7 +303,6 @@ def test_raw_hook_input_is_read_as_python_reads_it(name, commands, tmp_path):
         assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
-@POSIX
 @pytest.mark.parametrize("scope", ["both", "project-only", "global-only"])
 @pytest.mark.parametrize("case", BRIEFS, ids=list(BRIEFS))
 def test_the_brief_on_standard_input_prints_the_signal(case, scope, commands, tmp_path):
@@ -318,7 +311,6 @@ def test_the_brief_on_standard_input_prints_the_signal(case, scope, commands, tm
     assert out == b"" or out.startswith(b"[memory] For information")
 
 
-@POSIX
 def test_the_signal_block_is_the_three_lines_python_prints(commands, tmp_path):
     out = native(commands, tmp_path, STRONG_BRIEF, args=("signal",))[1]
     lines = out.decode().split("\n")
@@ -330,7 +322,6 @@ def test_the_signal_block_is_the_three_lines_python_prints(commands, tmp_path):
     assert lines[3:] == [""]
 
 
-@POSIX
 @pytest.mark.parametrize(
     "args", [("signal", "--ho"), (*HOOK, *HOOK[1:])], ids=["abbreviated", "repeated"]
 )
@@ -339,18 +330,15 @@ def test_an_abbreviated_or_repeated_hook_flag_is_the_flag(args, commands, tmp_pa
     assert expected[1:3] == native(commands, tmp_path / "full", HOOKS["strong-and-possible"])[1:3]
 
 
-@POSIX
 def test_the_root_option_before_the_command_is_native(commands, tmp_path):
     native(commands, tmp_path, HOOKS["strong-and-possible"], args=("--root", "somewhere", *HOOK))
 
 
-@POSIX
 @pytest.mark.parametrize("value", ["", "1", "2"])
 def test_a_protocol_python_serves_runs_native(value, commands, tmp_path):
     native(commands, tmp_path, HOOKS["strong-and-possible"], env={"MEM_REQUIRE_PROTOCOL": value})
 
 
-@POSIX
 def test_a_sandboxed_call_is_answered_natively(commands, tmp_path):
     native(commands, tmp_path, HOOKS["strong-and-possible"], env={"MEM_SANDBOX": "1"})
 
@@ -396,18 +384,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
         False,
     ),
 }
-
-
-@pytest.mark.skipif(os.name != "nt", reason="only Windows hands every call to Python")
-@pytest.mark.parametrize("args", [HOOK, ("signal",)], ids=["hook", "plain"])
-def test_on_windows_every_call_is_python_s_with_nothing_written(args, commands, tmp_path):
-    kw = {"args": args}
-    data = hook_input(STRONG_BRIEF) if args == HOOK else STRONG_BRIEF
-    expected = side(commands["python"], tmp_path / "python", data, **kw)
-    assert side(commands["rust"], tmp_path / "rust", data, **kw) == expected
-    code, out, err, _ = side(commands["lone"], tmp_path / "lone", data, **kw)
-    assert code != 0 and out == b""
-    assert "mem-py" in err
 
 
 def _agent_call(prompt: bytes, tail: bytes = b"") -> bytes:
@@ -535,7 +511,6 @@ def test_a_gone_current_folder_and_no_project_in_the_payload_is_a_line_and_nothi
     assert lone[3] == python[3]
 
 
-@POSIX
 def test_a_non_ascii_handle_is_native_where_python_escapes_it(commands, tmp_path):
     out = native(commands, tmp_path, hook_input(UNICODE_BRIEF))[1]
     assert r"m:caf\u00e9-keys" in out.decode()

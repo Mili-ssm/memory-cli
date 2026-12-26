@@ -11,6 +11,7 @@ mod tail;
 
 use super::detached;
 use super::input;
+use super::paths;
 use super::session_start_sync::{NO_PROGRAM, exported};
 use mem_core::config::Env;
 use mem_core::platform::executables::find_claude;
@@ -49,7 +50,13 @@ fn tail_arguments<'a>(env: &'a Env, claude: &'a str) -> Vec<&'a str> {
 
 /// Runs the handler; an error is why Python must (nothing was read, started or written).
 pub(super) fn run(env: &Env) -> Result<(), &'static str> {
-    let exported = exported(env);
+    let exported = match exported(env) {
+        Ok(exported) => exported,
+        Err(variable) => {
+            paths::say_no_store("session-end", variable);
+            return Ok(());
+        }
+    };
     let capture = if is_true(&exported, AUTO_CAPTURE) {
         Some(detached::target(&exported, Some("mem-capture")).ok_or(NO_PROGRAM)?)
     } else {

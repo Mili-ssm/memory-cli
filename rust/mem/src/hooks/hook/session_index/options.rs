@@ -5,7 +5,6 @@
 use super::super::paths;
 use mem_core::config::Env;
 
-const OPTION_STORE: &str = "CLAUDE_PLUGIN_OPTION_STORE";
 const OPTION_MEMORIES: &str = "CLAUDE_PLUGIN_OPTION_MEMORIES";
 const LOADED_RULES: &str = "CLAUDE_PLUGIN_OPTION_LOADED_RULES";
 const RULES_LAYOUT: &str = "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT";
@@ -13,15 +12,11 @@ const RULES_LAYOUTS: [&str; 2] = ["grouped", "digest"];
 pub(super) const AUTO_CAPTURE: &str = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE";
 pub(super) const RUNNER: &str = "CLAUDE_PLUGIN_OPTION_RUNNER";
 
-/// `store_env.store_env` and the rest of `export_options`: `env` with what the hook exports added.
-pub(super) fn exported(env: &Env) -> Env {
+/// `store_env.store_env` and the rest of `export_options`: `env` with what the hook exports added; `Err` names a store
+/// variable that is not text (`paths::hook_store`).
+pub(super) fn exported(env: &Env) -> Result<Env, &'static str> {
     let mut out = env.clone();
-    let store = env
-        .get(OPTION_STORE)
-        .map(str::to_owned)
-        .or_else(|| Some(paths::configured_store(env)).filter(|s| !s.is_empty()))
-        .or_else(|| paths::default_store(env));
-    if let Some(store) = store {
+    if let Some(store) = paths::hook_store(env)?.path() {
         out.set("MEM_STORE", &store);
     }
     if let Some(memories) = env.get(OPTION_MEMORIES) {
@@ -36,7 +31,7 @@ pub(super) fn exported(env: &Env) -> Env {
     {
         out.set("MEM_RULES_LAYOUT", layout);
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -55,7 +50,8 @@ mod tests {
             ("CLAUDE_PLUGIN_OPTION_MEMORIES", "/m"),
             ("CLAUDE_PLUGIN_OPTION_LOADED_RULES", "false"),
             ("CLAUDE_PLUGIN_OPTION_RULES_LAYOUT", "digest"),
-        ]));
+        ]))
+        .expect("text");
         for (name, value) in [
             ("MEM_STORE", "/s"),
             ("MEM_MEMORIES", "/m"),
@@ -73,7 +69,8 @@ mod tests {
             ("CLAUDE_PLUGIN_OPTION_LOADED_RULES", "true"),
             ("CLAUDE_PLUGIN_OPTION_RULES_LAYOUT", "flat"),
             ("CLAUDE_PLUGIN_OPTION_MEMORIES", ""),
-        ]));
+        ]))
+        .expect("text");
         for name in [
             "MEM_STORE",
             "MEM_MEMORIES",

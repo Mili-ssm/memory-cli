@@ -11,7 +11,7 @@
 mod env_file;
 mod option_file;
 
-use super::{detached, paths};
+use super::{detached, paths, paths::Store};
 use mem_core::config::{self, Env};
 use mem_core::platform::{WINDOWS, executables, text_mode};
 use std::time::{Duration, Instant};
@@ -58,16 +58,19 @@ fn sync(env: &Env, name: &str, option: &str, variable: &str) {
 }
 
 fn export_store(env: &Env) {
-    sync(env, "store", OPTION_STORE, "MEM_STORE");
-    if env.get(OPTION_STORE).is_some() {
+    if let Err(variable) = paths::hook_store(env) {
+        paths::say_no_store("session-env", variable);
         return;
     }
-    // a `store` config file that names a store is `mem`'s to resolve: no default store is exported over it
-    let mut named = paths::configured_store(env);
-    if named.is_empty() {
-        named = made_default_store(env).unwrap_or_default();
-    }
-    if !named.is_empty() {
+    sync(env, "store", OPTION_STORE, "MEM_STORE");
+    // asked again: the sync removes the config file a cleared option had written. A `store` config file that names a
+    // store is `mem`'s to resolve: no default store is exported over it
+    let named = match paths::hook_store(env) {
+        Ok(Store::Configured(path)) => Some(path),
+        Ok(Store::Default(_)) => made_default_store(env),
+        Ok(Store::Option(_)) | Err(_) => None,
+    };
+    if let Some(named) = named {
         env_file::export(env, "MEM_STORE", &named);
     }
 }
@@ -94,11 +97,7 @@ fn settle(env: &Env, started: Instant, claude: &str) {
     if !claude.is_empty() {
         env_file::export(env, "MEM_SETTLE_CLAUDE", claude);
     }
-    let store = env
-        .get(OPTION_STORE)
-        .map(str::to_owned)
-        .or_else(|| Some(paths::configured_store(env)).filter(|s| !s.is_empty()))
-        .or_else(|| paths::default_store(env));
+    let store = paths::hook_store(env).ok().and_then(Store::path);
     let left = BUDGET.saturating_sub(started.elapsed().as_secs()); // whole seconds, as bash `SECONDS`
     if let Some(store) = store
         && left >= 1

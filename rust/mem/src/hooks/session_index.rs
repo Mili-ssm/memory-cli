@@ -11,7 +11,7 @@
 //! the project), then the plugin-root record and the hook log line follow the registry and the due-count cache. On
 //! Windows the input is UTF-8 whatever the console code page. A terminal on standard input goes to Python. After the
 //! read, with the bytes forwarded to `mem-py` as a child and before anything is written: bytes Python decodes another
-//! way (not on Windows) and JSON only Python reads.
+//! way (on Windows, any that are not UTF-8) and JSON only Python reads.
 //!
 //! Left to Python, by design: a parse error, an abbreviated option, a `--list` that is not a plain integer, and
 //! whatever `mem-core` returns `Unsupported` for, which names its own reason in the hand-over (Python would print what
@@ -21,8 +21,8 @@
 //! `--help` comes from clap.
 
 use super::hook::codex;
-use super::hook::payload;
 use super::hook::session_index::{log, record};
+use super::hook::{input, payload};
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin::{self, Held};
@@ -118,12 +118,12 @@ struct Payload {
 /// Whatever this port cannot read as Python does goes to `mem-py` with the bytes read, before anything is written.
 fn hook_payload(env: &Env) -> Result<Payload, Deferral> {
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    // Windows Python reads the pipe in the console code page, which only mangles the UTF-8 the hosts send
     let text = if WINDOWS {
-        String::from_utf8_lossy(bytes).into_owned()
-    } else if let Some(text) = stdin::python_text(bytes, env) {
-        text
+        input::windows_text(bytes)
     } else {
+        stdin::python_text(bytes, env)
+    };
+    let Some(text) = text else {
         return not_utf8_payload(bytes, env);
     };
     if bytes.starts_with(BOM) {

@@ -10,17 +10,17 @@
 //! (`mem_core::session::signal`).
 //!
 //! Handed over to `mem-py` before standard input is read: a non-text environment, a store the port cannot resolve, a
-//! parse error or any option shape but the exact `--hook`, Windows, a current folder that is gone, and a terminal on
-//! standard input. After the read (`main` runs `mem-py` with the kept bytes on its standard input), before anything is
-//! logged or printed: bytes Python would decode differently; JSON only Python holds (an integer past 128 bits, a lone
-//! surrogate escape, nesting past the model's bound); a `cwd` Python's `Path` would spell differently; a project
-//! whose memory folder this port cannot locate (a link found by remote, an unreachable linked folder); a non-ASCII
-//! character beside a memory handle in the brief whose `\w` class this port lacks; a memory handle that is not text;
-//! and, without `--hook`, a block that is not ASCII (Python prints it in the encoding of its standard output).
+//! parse error or any option shape but the exact `--hook`, a current folder that is gone, and a terminal on standard
+//! input. After the read (`main` runs `mem-py` with the kept bytes on its standard input), before anything is logged or
+//! printed: bytes Python would decode differently; JSON only Python holds (an integer past 128 bits, a lone surrogate
+//! escape, nesting past the model's bound); a project whose memory folder this port cannot locate (a link found by
+//! remote, an unreachable linked folder); a non-ASCII character beside a memory handle in the brief whose `\w` class
+//! this port lacks; a memory handle that is not text; and, without `--hook` outside Windows, a block that is not ASCII
+//! (Python prints it in the encoding of its standard output). On Windows the input and the output are UTF-8.
 //!
 //! `--help` comes from clap.
 
-use super::hook::{gone_folder, payload};
+use super::hook::{gone_folder, input, payload};
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin::{self, Held};
@@ -249,12 +249,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Asked::Signal { hook } => hook,
     };
     let store = cli::resolve_store(root_arg, &env)?;
-    if !cli::environment_is_text() || WINDOWS {
-        return cli::unported("an environment or platform this port does not read"); // before standard input is read
+    if !cli::environment_is_text() {
+        return cli::unported("an environment this port does not read"); // before standard input is read
     }
     let started = Instant::now();
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    let held = stdin::stream_held(bytes, &env)
+    let held = WINDOWS
+        .then(|| input::windows_text(bytes).map(Held::Text))
+        .flatten()
+        .or_else(|| stdin::stream_held(bytes, &env))
         .or_unported("standard input this port does not decode as Python does")?;
     let text = match held {
         Held::Text(text) => text,
@@ -291,7 +294,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     } else {
         printed(&given, &block)
     };
-    if held_differently(&given, &block, stdin::prints_utf8(&env)) {
+    // on Windows the output is UTF-8, as the input
+    if held_differently(&given, &block, WINDOWS || stdin::prints_utf8(&env)) {
         return cli::unported("text Python holds differently from this port");
     }
     if let Some(tool) = &given.tool {

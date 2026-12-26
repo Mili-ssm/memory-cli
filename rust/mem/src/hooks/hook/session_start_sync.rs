@@ -11,7 +11,6 @@ use super::{detached, paths};
 use mem_core::config::Env;
 use mem_core::platform::sandbox;
 
-const OPTION_STORE: &str = "CLAUDE_PLUGIN_OPTION_STORE";
 const OPTION_MEMORIES: &str = "CLAUDE_PLUGIN_OPTION_MEMORIES";
 const COMMAND: [&str; 6] = [
     "history",
@@ -25,21 +24,17 @@ const COMMAND: [&str; 6] = [
 /// Why a hook that starts something hands over.
 pub(super) const NO_PROGRAM: &str = "neither a native binary nor an interpreter to start";
 
-/// `env` with `MEM_STORE` / `MEM_MEMORIES` as `store_env.store_env` exports them.
-pub(super) fn exported(env: &Env) -> Env {
+/// `env` with `MEM_STORE` / `MEM_MEMORIES` as `store_env.store_env` exports them; `Err` names a store variable that is
+/// not text (`paths::hook_store`).
+pub(super) fn exported(env: &Env) -> Result<Env, &'static str> {
     let mut out = env.clone();
-    let store = env
-        .get(OPTION_STORE)
-        .map(str::to_owned)
-        .or_else(|| Some(paths::configured_store(env)).filter(|s| !s.is_empty()))
-        .or_else(|| paths::default_store(env));
-    if let Some(store) = store {
+    if let Some(store) = paths::hook_store(env)?.path() {
         out.set("MEM_STORE", &store);
     }
     if let Some(memories) = env.get(OPTION_MEMORIES) {
         out.set("MEM_MEMORIES", memories);
     }
-    out
+    Ok(out)
 }
 
 /// Runs the handler; an error is why Python must (nothing was started or written).
@@ -47,7 +42,13 @@ pub(super) fn run(env: &Env) -> Result<(), &'static str> {
     if sandbox::active(env) {
         return Ok(());
     }
-    let exported = exported(env);
+    let exported = match exported(env) {
+        Ok(exported) => exported,
+        Err(variable) => {
+            paths::say_no_store("session-start-sync", variable);
+            return Ok(());
+        }
+    };
     if exported.get_exact("MEM_STORE").is_none_or(str::is_empty) {
         return Ok(());
     }

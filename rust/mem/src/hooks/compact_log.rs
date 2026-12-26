@@ -8,14 +8,14 @@
 //!
 //! Handed over to `mem-py` before standard input is read: a non-text
 //! environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
-//! Windows, a current folder that is gone, and a terminal on standard input. After the read, bytes Python would decode
-//! differently and the inputs `post_compact` forwards go to `mem-py` as a child with the bytes on its stdin
+//! a current folder that is gone, and a terminal on standard input. On Windows the input is UTF-8
+//! (`input::windows_text`). After the read, bytes Python would decode differently and the inputs `post_compact` forwards go to `mem-py` as a child with the bytes on its stdin
 //! (`main` does it with the kept input), before anything is written. Input that starts with a byte order mark is no
 //! JSON to Python's `json.load` of the text stream, so it is silent (`mem hook` drops the mark).
 //!
 //! `--help` comes from clap.
 
-use super::hook::{payload, post_compact};
+use super::hook::{input, payload, post_compact};
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
@@ -75,12 +75,16 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if !hook {
         return Ok(0);
     }
-    if !cli::environment_is_text() || WINDOWS {
-        return cli::unported("an environment or platform this port does not read"); // before standard input is read
+    if !cli::environment_is_text() {
+        return cli::unported("an environment this port does not read"); // before standard input is read
     }
     let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    let text = stdin::python_text(bytes, &env)
-        .or_unported("standard input this port does not decode as Python does")?;
+    let text = if WINDOWS {
+        input::windows_text(bytes)
+    } else {
+        stdin::python_text(bytes, &env)
+    };
+    let text = text.or_unported("standard input this port does not decode as Python does")?;
     if bytes.starts_with(BOM) {
         return Ok(0); // `json.load` refuses the BOM that `mem hook` drops: no input, nothing printed or logged
     }
