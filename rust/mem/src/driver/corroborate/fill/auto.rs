@@ -10,7 +10,8 @@ use super::super::journal::Journal;
 use super::super::world::World;
 use super::apply::{SETTLE_VARS, apply_fill};
 use super::dry_run::runner_of;
-use super::{Host, Tool, claude_of, count, fill_run_folder, write_private};
+use super::{Host, Tool, count, fill_run_folder, write_private};
+use crate::driver::start;
 use crate::driver::{Step, jobs, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -111,7 +112,7 @@ pub fn fill_auto(
     claude: Option<&str>,
     budget: f64,
 ) -> Result<Report, PyError> {
-    let claude = claude_of(claude, host.env);
+    let claude = start::claude_of(claude, host.env);
     let binary = claude.clone().unwrap_or_default();
     let mut sessions = |call: Call<'_>, spend: &mut Spend| {
         ask(

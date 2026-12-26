@@ -586,7 +586,7 @@ def test_a_run_with_nothing_new_starts_no_session(tmp_path: Path, tools: dw.Inst
 
 def test_no_claude_binary_is_a_failure_line(tmp_path: Path, tools: dw.Install) -> None:
     pair = compare(tmp_path, tools, "run", "--claude", "")
-    assert "no claude binary" in pair.rs_out.out
+    assert "no claude binary" in pair.rs_out.out and "MEM_CLAUDE" in pair.rs_out.out
 
 
 SESSION_PID = "session.pid"

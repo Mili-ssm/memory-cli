@@ -21,6 +21,7 @@ mod text;
 mod verdict;
 mod web;
 
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, env, refuse};
 use crate::protocol::{self, Preflight};
 use cli::{Args, Parsed};
@@ -75,14 +76,6 @@ fn limits(depth: &str) -> Limits {
         seconds,
         pages,
     }
-}
-
-/// `jobs.budget_of`: a finite number above 0, else the default.
-fn budget_of(given: Option<&str>, default: f64) -> f64 {
-    given
-        .and_then(py::float)
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(default)
 }
 
 /// `mem_env`: the environment of the `mem` calls: aimed at `store`, a configured memories folder kept, no other
@@ -149,7 +142,7 @@ fn serve(args: &Args, env: &Env) -> i32 {
         return EXIT_USAGE;
     };
     let limits = limits(&args.depth);
-    let budget = budget_of(args.budget.as_deref(), limits.budget);
+    let budget = args.budget.unwrap_or(limits.budget);
     if args.dry_run {
         return dry_run::show(args, &limits, budget, &store, env);
     }
@@ -177,10 +170,7 @@ fn research(args: &Args, store: &Path, limits: &Limits, budget: f64, env: &Env) 
         Err(code) => return code,
     };
     let Some(claude) = args.claude.clone().filter(|claude| !claude.is_empty()) else {
-        return refuse(
-            NAME,
-            "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)",
-        );
+        return refuse(NAME, start::NO_CLAUDE);
     };
     let Some(mem) = env::sibling_mem() else {
         return refuse(NAME, "cannot find the mem binary beside this one");

@@ -74,13 +74,8 @@ def test_a_dry_run_says_what_would_start_for_each_depth(tmp_path, tools, depth, 
 
 
 def test_a_dry_run_reads_the_budget_the_way_python_reads_a_float(tmp_path, tools):
-    for budget, shown in [
-        ("1e1", "10.00"),
-        (" 0.3 ", "0.30"),
-        ("-1", "0.50"),
-        ("x", "0.50"),
-        ("nan", "0.50"),
-    ]:
+    # a value that is no positive number is refused by the binary (mem/tests/driver_budget.rs)
+    for budget, shown in [("1e1", "10.00"), (" 0.3 ", "0.30")]:
         pair = compare(
             tmp_path / budget.strip().replace(".", "_"),
             tools,

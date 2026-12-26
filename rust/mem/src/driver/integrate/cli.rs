@@ -1,10 +1,10 @@
 //! The command line of `mem-integrate` (`_parser`, `main`'s argument checks).
 
 use super::NAME;
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, refuse};
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction};
-use mem_core::py;
 use std::ffi::OsString;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,15 +13,14 @@ pub(super) enum Command {
     Status,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Args {
     pub command: Option<Command>,
     pub store: Option<String>,
     /// `--claude`: none given means the default the call computes.
     pub claude: Option<String>,
     pub undo: Option<String>,
-    /// The text given: [`budget_of`] reads it.
-    pub budget: Option<String>,
+    pub budget: Option<f64>,
     pub runner: Option<String>,
     pub dry_run: bool,
     pub self_check: bool,
@@ -31,14 +30,6 @@ pub(super) enum Parsed {
     Run(Args),
     /// The exit code of a call that ends here: help, a usage error.
     Exit(i32),
-}
-
-/// `_budget_arg`: the text when it is a finite number above 0.
-fn budget_arg(text: &str) -> Result<String, String> {
-    match py::float(text) {
-        Some(number) if number.is_finite() && number > 0.0 => Ok(text.to_owned()),
-        _ => Err(format!("{text:?} is not a finite number above 0")),
-    }
 }
 
 fn command() -> clap::Command {
@@ -56,10 +47,7 @@ fn command() -> clap::Command {
                 .help("undo the groups of run RUN, newest first"),
         )
         .arg(
-            Arg::new("budget")
-                .long("budget")
-                .allow_negative_numbers(true)
-                .value_parser(budget_arg)
+            start::budget_arg()
                 .help("USD per run (default 0.5)"),
         )
         .arg(
@@ -108,7 +96,7 @@ pub(super) fn parse(args: &[OsString]) -> Parsed {
         store: one("store"),
         claude: one("claude"),
         undo: one("undo").filter(|run| !run.is_empty()),
-        budget: one("budget"),
+        budget: found.get_one::<f64>("budget").copied(),
         runner: one("runner"),
         dry_run: found.get_flag("dry_run"),
         self_check: found.get_flag("self_check"),
@@ -142,7 +130,7 @@ mod tests {
         };
         assert_eq!(args.command, Some(Command::Run));
         assert!(args.dry_run);
-        assert_eq!(args.budget.as_deref(), Some("1_0"));
+        assert_eq!(args.budget, Some(10.0));
         let Parsed::Run(args) = parse(&argv(&["--undo", "r1"])) else {
             panic!("an undo")
         };

@@ -4,8 +4,8 @@ use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL};
 use super::super::ask_file::{AskJob, ask};
 use super::super::briefs::{DIGEST_BRIEF, DIGEST_CHECK_BRIEF};
 use super::super::journal::write_private;
-use super::super::shared::claude_of;
 use super::sheet;
+use crate::driver::start;
 use crate::driver::{Step, env::global_memories, env::process_vars, jobs, os};
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{FILL_FAILURES, SessionLimits, Spend};
@@ -260,7 +260,7 @@ impl Pass<'_> {
             result.stopped = Some("waiting for the lessons to change".to_owned());
             return Ok(());
         }
-        let Some(claude) = claude_of(self.params.claude.as_deref(), env) else {
+        let Some(claude) = start::claude_of(self.params.claude.as_deref(), env) else {
             result.stopped = Some("no claude binary".to_owned());
             return Ok(());
         };

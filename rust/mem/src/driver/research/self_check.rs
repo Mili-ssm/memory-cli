@@ -6,8 +6,9 @@
 
 use super::memory::file_cmd;
 use super::run::Context;
-use super::{budget_of, limits, web};
+use super::{limits, web};
 use crate::driver::env::{self, check_env};
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
 use mem_core::research::{
@@ -35,14 +36,20 @@ fn after<'a>(cmd: &'a [String], flag: &str, count: usize) -> &'a [String] {
         })
 }
 
-/// `LIMITS` of the three depths and `budget_of`: a bad or non-positive `--budget` is the depth's own.
+/// `LIMITS` of the three depths and the budget rule: a bad or non-positive `--budget` is the depth's own.
 fn limits_hold() -> Check {
     let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
     holds(
-        close(budget_of(Some("x"), limits("deep").budget), 2.0)
-            && close(budget_of(Some("0.3"), limits("deep").budget), 0.3)
-            && close(budget_of(Some("-1"), limits("contrast").budget), 0.5)
-            && close(budget_of(None, limits("memory").budget), 0.25),
+        close(start::setting_budget(Some("x"), limits("deep").budget), 2.0)
+            && close(
+                start::setting_budget(Some("0.3"), limits("deep").budget),
+                0.3,
+            )
+            && close(
+                start::setting_budget(Some("-1"), limits("contrast").budget),
+                0.5,
+            )
+            && close(start::setting_budget(None, limits("memory").budget), 0.25),
         "the budget of a run",
     )?;
     holds(

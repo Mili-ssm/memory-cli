@@ -1,13 +1,14 @@
 //! `mem-auto run`: the run lock, the gates, the status before the first phase and the one at the end.
 
-use super::cli::{Args, budget_of, threshold_of};
+use super::cli::{Args, DEFAULT_BUDGET, threshold_of};
 use super::phases::{self, Account, Phase, Run};
 use super::state::{State, Status, get, held, marked, names, window_start};
 use crate::driver::Step;
 use crate::driver::jobs::{self, truncate_failure};
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::text_mode::write_stderr;
-use mem_core::platform::{executables, interrupt, text_mode};
+use mem_core::platform::{interrupt, text_mode};
 use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use std::collections::{BTreeSet, HashMap};
@@ -21,7 +22,7 @@ const OVER: f64 = 1e-9;
 
 /// `cmd_run`: 0 whatever the run did (its status says it), or 128 plus the signal of an interrupt.
 pub(super) fn command(store: &Path, env: &Env, given: &Args) -> i32 {
-    let claude = claude_of(given, env);
+    let claude = start::claude_of(given.claude.as_deref(), env);
     // left over from the session that started this process
     let mut vars: HashMap<String, String> = env.vars().clone();
     crate::driver::env::without_session_vars(&mut vars);
@@ -47,20 +48,6 @@ pub(super) fn command(store: &Path, env: &Env, given: &Args) -> i32 {
             1
         }
     }
-}
-
-/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`; `None` when there is none.
-fn claude_of(given: &Args, env: &Env) -> Option<String> {
-    given
-        .claude
-        .clone()
-        .or_else(|| {
-            env.get("CLAUDE_CODE_EXECPATH")
-                .filter(|path| !path.is_empty())
-                .map(str::to_owned)
-        })
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-        .filter(|claude| !claude.is_empty())
 }
 
 /// The run under the store's run lock; a busy lock means a run is going.
@@ -95,7 +82,9 @@ fn gates(state: &State, env: &Env, given: &Args) -> Step<Gate> {
         return Ok(None);
     }
     let option = |name: &str| env.get_exact(name);
-    let budget = budget_of(given.budget.as_deref().or_else(|| option(BUDGET_OPTION)));
+    let budget = given
+        .budget
+        .unwrap_or_else(|| start::setting_budget(option(BUDGET_OPTION), DEFAULT_BUDGET));
     let threshold = threshold_of(
         given
             .threshold
@@ -169,9 +158,7 @@ fn execute(
         &format!("start: budget {budget:.2}, phases: {phases}"),
     )?;
     match claude {
-        None => account
-            .failures
-            .push("no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)".to_owned()),
+        None => account.failures.push(start::NO_CLAUDE.to_owned()),
         Some(claude) => phases::run_steps(
             &Run {
                 state,

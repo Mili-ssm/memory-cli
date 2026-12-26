@@ -8,6 +8,7 @@ use super::ask_file::filled;
 use super::briefs::{PROPOSE_BRIEF, VERIFY_BRIEF};
 use super::journal::write_private;
 use super::run::{Fail, Run};
+use crate::driver::start;
 use mem_core::corroborate::{
     Judged, Lesson, Pairs, SessionLimits, session_spec, validate_groups, validate_verdicts,
     verification_lines, without_refused,
@@ -172,7 +173,7 @@ pub(super) fn from_sessions(
     if run.spend.runner == Runner::Claude && run.claude.is_empty() {
         return Err(StopError {
             short: "no claude",
-            detail: "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)".to_owned(),
+            detail: start::NO_CLAUDE.to_owned(),
         }
         .into());
     }

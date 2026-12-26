@@ -595,7 +595,6 @@ def test_the_claude_of_the_environment_is_the_default(tmp_path, tools):
     "args",
     [
         ["--budget", "0.6"],
-        ["--budget", "0"],
         ["--minutes", "0"],
         ["--minutes", "5"],
     ],
@@ -619,7 +618,17 @@ def test_the_budget_and_the_minutes_reach_the_session_and_the_gate(tmp_path, too
         return
     (call,) = pair.shown["calls"]
     budget = call["argv"][call["argv"].index("--max-budget-usd") + 1]
-    assert budget == ("0.6000" if args[1] == "0.6" else "0.2500")
+    assert budget == "0.6000"
+
+
+@pytest.mark.parametrize("flags", [["--budget", "0"], ["--budget=-1"], ["--budget", "x"]])
+def test_a_budget_that_is_no_positive_number_is_refused(tmp_path, tools, flags):
+    world = rw.seeded(tmp_path, tools)[1]
+    before = dw.tree(world, world.root)
+    out = world.start(*flags)
+    assert out.code == 2 and repr(flags[-1].split("=")[-1])[1:-1] in out.err, out
+    assert not world.fake.calls and not world.deferred_to_python
+    assert dw.tree(world, world.root) == before
 
 
 def test_a_configured_memories_folder_is_kept_for_the_session(tmp_path, tools):
@@ -1071,11 +1080,8 @@ def test_a_dry_run_says_whether_a_run_would_start_and_changes_nothing(tmp_path, 
     [
         ["--minutes=0"],
         ["--min", "0"],
-        ["--budget", "-1"],
-        ["--budget", "1e3"],
         ["--runner=claude"],
         ["--minutes", "nan"],
-        ["--budget", "x"],
     ],
 )
 def test_an_argv_form_only_python_reads_is_left_to_it(tmp_path, tools, defers, flags):

@@ -5,6 +5,7 @@ use super::NAME;
 use super::apply::{self, Applier};
 use super::cli::Args;
 use crate::driver::env::{sibling_mem, without_session_vars};
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, paths, session};
 use mem_core::capture::context::{self, Places};
 use mem_core::capture::extract::{Extract, MARKER};
@@ -30,7 +31,6 @@ const MAX_CANDIDATES_BYTES: u64 = 1_000_000;
 const MIN_OWNER_LINES: usize = 3;
 /// A window this long is read with fewer owner lines: autonomous work (ADR 0049 of Agent-Skills).
 const MIN_TAIL_CHARS: usize = 10_000;
-pub(super) const NO_CLAUDE: &str = "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)";
 const EXIT_FAILED: i32 = 1;
 
 /// The resolved request of one window.
@@ -256,14 +256,6 @@ fn out_refusal(out: &Path, allow_in_repo: bool) -> Option<String> {
     is_link(out).then(|| "--out is a symlink; refusing to write through it".to_owned())
 }
 
-pub(super) fn claude_of(given: Option<&str>, env: &Env) -> Option<String> {
-    given
-        .map(str::to_owned)
-        .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
-        .or_else(|| executables::resolve("claude", env.get("PATH"), true))
-        .filter(|claude| !claude.is_empty())
-}
-
 /// Extract the window and run the session on it; the exit code.
 fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Result<i32, Stopped> {
     let failed = |report: &mut Report, why: String| {
@@ -296,8 +288,8 @@ fn read_window(trial: &Trial, env: &Env, report: &mut Report) -> Result<i32, Sto
         report.reason = Some("too short".to_owned());
         return Ok(0);
     }
-    let Some(claude) = claude_of(trial.args.claude.as_deref(), env) else {
-        return failed(report, NO_CLAUDE.to_owned());
+    let Some(claude) = start::claude_of(trial.args.claude.as_deref(), env) else {
+        return failed(report, start::NO_CLAUDE.to_owned());
     };
     let made = tempfile::Builder::new().prefix("mem-capture-").tempdir();
     let root = match made.and_then(|dir| files::private_dir(dir.path()).map(|()| dir)) {

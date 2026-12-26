@@ -7,13 +7,14 @@
 //!
 //! Its last line and exit code are Python's: `self-check passed` and 0, or `self-check failed: WHY` and 1, on stdout.
 
-use super::dry_run::budget_of;
+use super::dry_run::DEFAULT_BUDGET;
 use super::reconcile::{Job, reconcile};
 use super::run::{brief_text, check_input};
 use crate::driver::env::{self, Package};
 use crate::driver::jobs;
 use crate::driver::mem_child::Done;
 use crate::driver::session::session_spec;
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::headless;
 use mem_core::integrate::answers::answer_lines;
@@ -72,9 +73,11 @@ fn parser() -> Check {
     )
 }
 
-/// `budget_of`: a number above 0, else the default.
+/// The budget rules: a number above 0, else the default.
 fn budget() -> Check {
-    let near = |given: Option<&str>, wanted: f64| (budget_of(given) - wanted).abs() < f64::EPSILON;
+    let near = |given: Option<&str>, wanted: f64| {
+        (start::setting_budget(given, DEFAULT_BUDGET) - wanted).abs() < f64::EPSILON
+    };
     require(
         near(None, 0.5) && near(Some("0.6"), 0.6) && near(Some("0"), 0.5) && near(Some("inf"), 0.5),
         "the budget rules",

@@ -1,7 +1,8 @@
-//! The command line of `mem-auto` and the values of its options (`budget_of`, `threshold_of`).
+//! The command line of `mem-auto` and the values of its options (`threshold_of`).
 
 use super::NAME;
 use crate::driver::EXIT_USAGE;
+use crate::driver::start;
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction};
 use mem_core::py;
@@ -20,13 +21,12 @@ pub(super) enum Command {
     Due,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Args {
     pub command: Option<Command>,
     pub store: Option<String>,
     pub claude: Option<String>,
-    /// The text given: [`budget_of`] reads it.
-    pub budget: Option<String>,
+    pub budget: Option<f64>,
     /// The text given: [`threshold_of`] reads it.
     pub threshold: Option<String>,
     pub runner: Option<String>,
@@ -37,13 +37,6 @@ pub(super) enum Parsed {
     Run(Args),
     /// The exit code of a call that ends here: help, a usage error.
     Exit(i32),
-}
-
-/// `jobs.budget_of`: a finite number above 0, else the default.
-pub(super) fn budget_of(text: Option<&str>) -> f64 {
-    text.and_then(py::float)
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(DEFAULT_BUDGET)
 }
 
 /// `int(text)` when it is above 0, else the default. A number too large for this build counts as very large.
@@ -87,9 +80,7 @@ fn command() -> clap::Command {
                 .help("claude or codex; codex is refused for this pass"),
         )
         .arg(
-            Arg::new("budget")
-                .long("budget")
-                .allow_negative_numbers(true)
+            start::budget_arg()
                 .help("USD per run (default: the option auto_curation_budget, else 2)"),
         )
         .arg(
@@ -132,7 +123,7 @@ pub(super) fn parse(args: &[OsString]) -> Parsed {
             }),
         store: one("store"),
         claude: one("claude"),
-        budget: one("budget"),
+        budget: found.get_one::<f64>("budget").copied(),
         threshold: one("threshold"),
         runner: one("runner"),
         self_check: found.get_flag("self_check"),
@@ -141,25 +132,11 @@ pub(super) fn parse(args: &[OsString]) -> Parsed {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_BUDGET, DEFAULT_THRESHOLD, Parsed, budget_of, parse, threshold_of};
+    use super::{DEFAULT_THRESHOLD, Parsed, parse, threshold_of};
     use std::ffi::OsString;
 
     #[test]
-    fn a_value_that_is_no_positive_number_is_the_default() {
-        for text in [
-            None,
-            Some("x"),
-            Some("0"),
-            Some("-1"),
-            Some("inf"),
-            Some("nan"),
-        ] {
-            assert!(
-                (budget_of(text) - DEFAULT_BUDGET).abs() < f64::EPSILON,
-                "{text:?}"
-            );
-        }
-        assert!((budget_of(Some("0.6")) - 0.6).abs() < f64::EPSILON);
+    fn a_threshold_that_is_no_positive_number_is_the_default() {
         for text in [
             None,
             Some("x"),
