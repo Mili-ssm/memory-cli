@@ -10,8 +10,8 @@ use super::mover::{self, Report};
 use super::settings;
 use super::store::{self, Link};
 use super::{
-    NOT_IN_A_PROJECT, PROJECT_FILE, lock_free, refuse, report_lines, repository_remotes, run_is_busy, tree_of,
-    writable_store,
+    NOT_IN_A_PROJECT, PROJECT_FILE, lock_free, refuse, report_lines, repository_remotes,
+    run_is_busy, tree_of, writable_store,
 };
 use crate::config::{Env, data_dir};
 use crate::files::os_message;

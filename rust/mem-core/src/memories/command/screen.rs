@@ -83,7 +83,9 @@ fn scans(
         return Ok(Screened { list_to_make: None });
     }
     let Some(path) = config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) else {
-        return Err(Stop::Unjudged("the forbidden-terms list has no place: neither XDG_CONFIG_HOME nor HOME is set"));
+        return Err(Stop::Unjudged(
+            "the forbidden-terms list has no place: neither XDG_CONFIG_HOME nor HOME is set",
+        ));
     };
     let terms = match read_terms(&path) {
         Ok(terms) => terms,

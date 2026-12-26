@@ -297,11 +297,7 @@ fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Ou
         format!("{}\n", out.join("\n"))
     };
     places.record(call);
-    Ok(done(
-        stdout,
-        places.skipped(call, &loaded) + &unlisted,
-        0,
-    ))
+    Ok(done(stdout, places.skipped(call, &loaded) + &unlisted, 0))
 }
 
 /// A folder a pass covers: its scope, its resolved path and the decision keys of its queue.
@@ -440,8 +436,7 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
             counted(c.keys.len(), "item")
         );
     }
-    let stderr = places.skipped(call, &loaded)
-        + &commit_pass(git.as_ref(), call, commit, sync);
+    let stderr = places.skipped(call, &loaded) + &commit_pass(git.as_ref(), call, commit, sync);
     Ok(done(stdout, stderr, 0))
 }
 
