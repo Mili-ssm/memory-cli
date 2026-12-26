@@ -108,7 +108,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if matches!(words.form(), Some(Form::Rows(_)))
+    if matches!(words.form(), Some(Form::Rows(_) | Form::Recover))
         && let Err(done) = cli::listed_note_folders(&root)
     {
         return done;

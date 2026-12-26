@@ -1003,7 +1003,11 @@ LEFT_TO_PYTHON = {
 
 
 ANSWERED_CODE = {
-    "refs-in-a-part-with-code": (0, "added 1"),
+    "refs-in-a-part-with-code": (
+        0,
+        "added 1",
+        {"home/store/syntheses/units.md": f"Queues `order` the waiting work. [lru]({LRU})"},
+    ),
 }
 
 

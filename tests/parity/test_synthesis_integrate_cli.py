@@ -734,12 +734,12 @@ def defers(rig, setup, extra=(), args=None):
     assert handed_over(call.args, code, err), (code, err)
 
 
-def integrates(rig, setup, code: int, said: str, args=None) -> None:
+def integrates(rig, setup, code: int, said: str, args=None, wrote=None) -> None:
     """The binary alone answers an `integrate` of the rows file."""
     lone, _, machine, tmp_path = rig
     words = args or (lambda work: args_for(work, "--group", GROUP))
     call = Call(words(tmp_path / "answered"))
-    answered(lone, machine, tmp_path, call, setup, code, said)
+    answered(lone, machine, tmp_path, call, setup, code, said, wrote)
 
 
 def raw_crlf(rel: str = "knowledge/queue/n3.md") -> Callable[[Path], None]:
@@ -836,7 +836,14 @@ def test_a_part_of_a_crlf_synthesis_is_refused_as_python_refuses_it(lone, machin
 
 ANSWERED = {
     "claim-with-code": (0, "cannot be read"),
-    "crlf-member-of-the-changed-part": (0, "applied"),
+    "crlf-member-of-the-changed-part": (
+        0,
+        "applied",
+        {
+            "home/store/syntheses/queues.md": "Rust moves values by default.",
+            "home/store/knowledge/queue/n1.md": "queues#plain",
+        },
+    ),
     "rows-file-missing": (2, "rows.txt"),
     "rows-file-not-utf8": (2, "is not valid UTF-8"),
 }
@@ -845,7 +852,8 @@ ANSWERED = {
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
     if name in ANSWERED:
-        integrates(rig, DEFERRED[name], *ANSWERED[name])
+        code, said, *wrote = ANSWERED[name]
+        integrates(rig, DEFERRED[name], code, said, wrote=wrote[0] if wrote else None)
         return
     defers(rig, DEFERRED[name], ["--group", GROUP])
 

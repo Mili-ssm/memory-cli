@@ -54,7 +54,13 @@ CALLS = {
     "synthesis-new": ["synthesis", "new", "--title", "T", "--topics", "cache", "--slug", "t"],
     "synthesis-split": ["synthesis", "split", "--recover"],
     "synthesis-integrate": ["synthesis", "integrate", "rows.txt"],
+    "synthesis-add": ["synthesis", "add", "s:queues", "--section", "Hot path",
+                      "--body-file", "rows.txt"],
+    "synthesis-split-apply": ["synthesis", "split", "--apply", "rows.txt"],
+    "synthesis-integrate-recover": ["synthesis", "integrate", "--recover"],
     "import": ["import", "bundle"],
+    "import-recover": ["import-recover"],
+    "fetch-sources": ["fetch-sources"],
     "index": ["index"],
     "restore": ["restore", "s:queues"],
 }  # fmt: skip

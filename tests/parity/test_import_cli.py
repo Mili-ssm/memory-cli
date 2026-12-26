@@ -398,7 +398,11 @@ DEFERRED = {
 ANSWERED = {
     "a-home-folder": (2, "the source is not a folder: "),
     "a-journal-python-alone-words": (2, "is not a readable recovery journal"),
-    "topics-in-another-style": (0, "topics"),
+    "topics-in-another-style": (
+        0,
+        "topics",
+        {"home/store/topics.yaml": "cs:", f"home/store/{NOTE}": "claim:"},
+    ),
 }
 
 
