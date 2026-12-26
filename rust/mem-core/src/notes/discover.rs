@@ -115,7 +115,7 @@ fn candidates(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
 
 /// Why the notes below `root` cannot all be seen: the first folder that exists and cannot be listed. A command that
 /// writes refuses then, because a note it does not see is one it would not keep in step.
-pub(super) fn unlisted_folder(root: &Path) -> Option<String> {
+pub fn unlisted_folder(root: &Path) -> Option<String> {
     walk(root)
         .1
         .map(|(folder, error)| files::io_error(&folder, &error).message)
