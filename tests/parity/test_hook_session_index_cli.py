@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.hooks.session_index import fallback
 from parity import matching_store, memory_search_store, search_store
-from parity.write_cli_world import MEM_NAME, place_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher, write_launcher
 
 if TYPE_CHECKING:
     from parity.memory_search_store import Machine
@@ -417,9 +417,7 @@ def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a cas
         interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
         interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
         launcher = f"#!{shebang or interpreter}\n"
-    # a double that runs no Python, so it is laid out in `rust-only` too
-    (folder / "mem-py").write_text(launcher, encoding="utf-8", newline="\n")
-    (folder / "mem-py").chmod(0o755)
+    write_launcher(folder / "mem-py", launcher)
     if package:
         root = editable_source(folder) if editable else site_of(folder)
         resources = root / "memory_cli" / "core" / "resources.py"
