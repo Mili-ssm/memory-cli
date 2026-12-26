@@ -1,15 +1,15 @@
 //! `mem projects list`, `add` and `remove` (`commands/projects.py`: `_projects_list`, `_projects_add`,
 //! `_projects_remove`): the machine's registry of projects.
 //!
-//! Native where nothing is linked: a store with a link (any `projects/*/mem-project.yaml`) adds link, remote and
-//! leftover cells this port does not word, so `list` hands over there. Every decision comes before the first write;
-//! the registry file is replaced whole, as Python does (no lock: Python takes none).
+//! Every decision comes before the first write; the registry file is replaced whole, as Python does (no lock:
+//! Python takes none).
 
 use super::locations::register::{self, Edit};
-use super::locations::{Locations, Refusal};
-use super::{Outcome, Scope, Unsupported, load_memories};
+use super::locations::{Link, Locations, Refusal, git_remotes};
+use super::{Outcome, Scope, load_memories};
 use crate::config::{Env, data_dir, expand_user};
 use crate::files::{self, io_error, resolve};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -32,12 +32,25 @@ pub(super) fn done(stdout: String) -> Outcome {
     }
 }
 
-fn unsupported(why: &Unsupported) -> Outcome {
-    Outcome::deferred(&why.0)
+/// The refusal of a registry this build cannot write back.
+fn unwritable(env: &Env, why: &str) -> Outcome {
+    let file = register::registry_file(env).unwrap_or_else(|| PathBuf::from("projects.json"));
+    failed(format!(
+        "mem: the registry of projects {} cannot be written ({why}); nothing was written.\n",
+        file.display()
+    ))
 }
 
-/// A data folder that exists but is no folder: Python's `mkdir` and `write_text` fail with errors this port does not
-/// word.
+/// A location that cannot be resolved.
+pub(super) fn unresolved(why: &Refusal) -> Outcome {
+    let why = match why {
+        Refusal::Python(why) | Refusal::Unreachable(Some(why)) => why.clone(),
+        other => format!("{other:?}"),
+    };
+    failed(format!("mem: {why}\n"))
+}
+
+/// A data folder that exists but is no folder.
 fn data_in_the_way(env: &Env) -> bool {
     data_dir(env).is_some_and(|data| data.exists() && !files::is_dir(&data))
 }
@@ -66,29 +79,30 @@ pub fn projects_add(env: &Env, path: &str, name: Option<&str>, today: &str) -> O
     if data_dir(env).is_none() {
         return failed(NO_DATA.to_owned());
     }
-    if path.is_empty() {
-        return Outcome::unported("an empty project path");
-    }
+    // `Path("")` is the working folder
+    let path = if path.is_empty() { "." } else { path };
     let Ok(expanded) = expand_user(path, env) else {
-        return Outcome::unported("a ~user or homeless project path");
+        return failed(format!("mem: {path}: the home folder is not known.\n"));
     };
     let resolved = resolve(&expanded);
     let Some(text) = resolved.to_str() else {
-        return Outcome::unported("a project path that is not text");
+        return failed(format!(
+            "mem: {} is not a UTF-8 path; nothing was written.\n",
+            resolved.display()
+        ));
     };
     if !files::is_dir(&resolved) {
         return failed(format!("mem: {text} is not a folder.\n"));
     }
     if data_in_the_way(env) {
-        return Outcome::unported("a data folder that is no folder");
+        return unwritable(env, "the data folder is not a folder");
     }
     match register::add(env, text, today, name) {
-        Err(why) => unsupported(&why),
+        Err(why) => unwritable(env, &why.0),
         Ok(Edit::Taken { name, path }) => {
             failed(format!("mem: the name {name} is taken by {path}\n"))
         }
-        Ok(Edit::Unusable) => unusable_registry(env),
-        Ok(Edit::Unknown) => Outcome::unported("an edit that names nothing"),
+        Ok(Edit::Unusable | Edit::Unknown) => unusable_registry(env),
         Ok(Edit::Write { name, planned }) => match apply(env, &planned) {
             Ok(()) => done(format!("{name}\t{text}\n")),
             Err(outcome) => outcome,
@@ -103,7 +117,7 @@ pub fn projects_remove(env: &Env, name: &str) -> Outcome {
         return failed(NO_DATA.to_owned());
     }
     match register::remove(env, name) {
-        Err(why) => unsupported(&why),
+        Err(why) => unwritable(env, &why.0),
         Ok(Edit::Unknown) => failed(format!(
             "mem: no project named {name} (see mem projects list)\n"
         )),
@@ -111,8 +125,7 @@ pub fn projects_remove(env: &Env, name: &str) -> Outcome {
             Ok(()) => done(String::new()),
             Err(outcome) => outcome,
         },
-        Ok(Edit::Unusable) => unusable_registry(env),
-        Ok(Edit::Taken { .. }) => Outcome::unported("an edit that names nothing"),
+        Ok(Edit::Unusable | Edit::Taken { .. }) => unusable_registry(env),
     }
 }
 
@@ -124,11 +137,14 @@ pub struct ProjectsListCall<'a> {
     pub today: &'a str,
 }
 
-/// `str(Path(raw))` when it is `raw` itself: a path `pathlib` would print differently (a `.` part, a doubled or
-/// trailing separator) is not worded here.
-pub(super) fn printed(raw: &str) -> Option<&str> {
+/// `str(Path(raw))`.
+pub(super) fn printed(raw: &str) -> String {
     let rebuilt: PathBuf = Path::new(raw).components().collect();
-    (rebuilt.to_str() == Some(raw) && !raw.is_empty()).then_some(raw)
+    if rebuilt.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        rebuilt.display().to_string()
+    }
 }
 
 fn status(
@@ -140,7 +156,7 @@ fn status(
         Ok(folder) => folder,
         // `LinkUnreachableError` is the row's status, not a stop
         Err(Refusal::Unreachable(_)) => return Ok("unreachable".to_owned()),
-        Err(why) => return Err(Outcome::deferred(&format!("{why:?}"))),
+        Err(why) => return Err(unresolved(&why)),
     };
     let live = load_memories(&folder, Scope::Project)
         .iter()
@@ -151,6 +167,80 @@ fn status(
     } else {
         format!("{live} memories")
     })
+}
+
+/// `_entry_link`: the link a registered project belongs to: its registry flag, else its remotes against the store's
+/// links, a live one first.
+fn entry_link<'l>(
+    env: &Env,
+    places: &Locations<'_>,
+    path: &Path,
+    links: &'l [Link],
+) -> Option<&'l Link> {
+    if let Some(slug) = places.flagged_slug(path) {
+        return links.iter().find(|link| link.slug == slug);
+    }
+    if links.is_empty() || !files::is_dir(path) {
+        return None;
+    }
+    let remotes = git_remotes(path, env).ok().flatten().unwrap_or_default();
+    [true, false].into_iter().find_map(|live_only| {
+        remotes.iter().find_map(|remote| {
+            links
+                .iter()
+                .filter(|link| !(live_only && link.unlinked))
+                .find(|link| link.remotes.contains(remote))
+        })
+    })
+}
+
+/// `_link_cells`.
+fn link_cells(link: &Link, named: bool) -> String {
+    let mut state = if link.unlinked {
+        format!("unlinked {}", link.since)
+    } else {
+        format!("linked {}", link.slug)
+    };
+    if named && link.unlinked {
+        state.push(' ');
+        state.push_str(&link.slug);
+    }
+    format!("\t{state}\t{}", link.remotes.join(","))
+}
+
+/// `project_move.leftovers`: the files the project's `.memory/` still holds; links and temporary files do not count.
+fn leftovers(folder: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => leftovers(&entry.path()),
+            Ok(kind) if kind.is_file() => usize::from(
+                !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".mem-move.tmp"),
+            ),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// `_print_clashes`: a remote two live links claim.
+fn clashes(links: &[Link]) -> String {
+    let mut claims: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for link in links.iter().filter(|link| !link.unlinked) {
+        for remote in &link.remotes {
+            claims.entry(remote).or_default().push(&link.slug);
+        }
+    }
+    let mut out = String::new();
+    for (remote, slugs) in claims.into_iter().filter(|(_, slugs)| slugs.len() > 1) {
+        let _ = writeln!(out, "clash\t{remote}\t{}", slugs.join(","));
+    }
+    out
 }
 
 /// `mem projects list`.
@@ -167,31 +257,51 @@ fn list(call: &ProjectsListCall<'_>) -> Result<Outcome, Outcome> {
     }
     let linked_store =
         Locations::with_store(call.env, call.sandboxed, call.store.map(Path::to_owned));
-    if linked_store
-        .has_links()
-        .map_err(|why: Refusal| Outcome::deferred(&format!("{why:?}")))?
-    {
-        return Err(Outcome::unported("a store with linked projects"));
-    }
-    let places = Locations::new(call.env, call.sandboxed)
-        .map_err(|why| Outcome::deferred(&format!("{why:?}")))?;
+    let links = linked_store
+        .links()
+        .map_err(|why| unresolved(&why))?
+        .unwrap_or_default();
+    let places = Locations::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
     let mut entries = places
         .registry()
         .map_err(|_| unusable_registry(call.env))?
         .to_vec();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = String::new();
+    let mut shown = Vec::new();
     for entry in &entries {
-        let raw = entry.path.to_str().and_then(printed).ok_or_else(|| {
-            Outcome::unported("a registered path pathlib would print differently")
-        })?;
-        let cells = if files::is_dir(&entry.path) {
+        let raw = printed(&entry.path.to_string_lossy());
+        let link = entry_link(call.env, &places, &entry.path, links);
+        shown.extend(link.map(|link| link.slug.as_str()));
+        let folder = files::is_dir(&entry.path);
+        let cells = if folder {
             status(call, &places, &entry.path)?
         } else {
             "missing".to_owned()
         };
-        let _ = writeln!(out, "{}\t{cells}\t{raw}", entry.name);
+        let _ = write!(out, "{}\t{cells}\t{raw}", entry.name);
+        if let Some(link) = link {
+            out.push_str(&link_cells(link, true));
+            let left = if folder && !link.unlinked {
+                leftovers(&entry.path.join(super::PROJECT_DIR))
+            } else {
+                0
+            };
+            if left > 0 {
+                let _ = write!(out, "\tleftovers: {left} files in .memory/");
+            }
+        }
+        out.push('\n');
     }
+    for link in links.iter().filter(|l| !shown.contains(&l.slug.as_str())) {
+        let _ = writeln!(
+            out,
+            "{}\tno folder on this machine\t-{}",
+            link.slug,
+            link_cells(link, false)
+        );
+    }
+    out.push_str(&clashes(links));
     Ok(done(out))
 }
 

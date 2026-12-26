@@ -2,8 +2,8 @@
 //! per row the reason it is refused or the change it makes, then every file with its old and new bytes, as Python
 //! builds them. Nothing is written here.
 //!
-//! The reads happen as the rows ask for them (the note, the part, the forbidden terms); every answer this port
-//! cannot word or compute as Python does is [`Unjudged`], and the command hands the call to Python.
+//! The reads happen as the rows ask for them (the note, the part, the forbidden terms). A row that cannot be read is
+//! refused alone; what would make a write wrong stops the whole call with [`Unjudged`], before any write.
 
 use super::rows::{Action, Row};
 use super::{flat, handle_of, is_knowledge_rel};
@@ -11,7 +11,7 @@ use crate::config::{self, Env};
 use crate::files;
 use crate::frontmatter::set_field;
 use crate::memories::scan::{Term, read_terms, secret_in, term_hits};
-use crate::notes::discover::{note_files, read_text, split};
+use crate::notes::discover::{read_text, split};
 use crate::notes::discover_notes;
 use crate::notes::meta::get;
 use crate::notes::resolve::{Resolved, resolve_note};
@@ -24,9 +24,19 @@ use crate::yaml::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
-/// A case this port does not judge as Python does.
+/// Why nothing can be written: the file and what to do.
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::notes) struct Unjudged;
+pub(in crate::notes) struct Unjudged(pub String);
+
+impl Unjudged {
+    fn unreadable(rel: &str) -> Self {
+        Self(format!("{rel} cannot be read: run mem check"))
+    }
+
+    fn crlf(rel: &str) -> Self {
+        Self(format!("{rel} has CRLF line ends: convert it to LF first"))
+    }
+}
 
 /// One file the integration writes, with its bytes as they were read and as they will be.
 #[derive(Debug, PartialEq, Eq)]
@@ -51,7 +61,6 @@ const STATE_REFUSALS: [(&str, &str); 3] = [
     ("disputed", "disputed"),
 ];
 const FORBIDDEN_TERMS: &str = "forbidden-terms";
-const BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
 
 /// A part as it was read, and as the rows applied so far leave it (`_Part`).
 struct Part {
@@ -129,10 +138,12 @@ impl<'a> Build<'a> {
     /// The terms of the owner's forbidden-terms list, read when the first claim needs them.
     fn terms(&mut self) -> Result<&[Term], Unjudged> {
         if self.terms.is_none() {
-            let path = config::config_dir(self.env)
-                .map(|base| base.join(FORBIDDEN_TERMS))
-                .ok_or(Unjudged)?;
-            self.terms = Some(read_terms(&path).map_err(|_| Unjudged)?);
+            let terms = match config::config_dir(self.env).map(|base| base.join(FORBIDDEN_TERMS)) {
+                Some(path) => read_terms(&path)
+                    .map_err(|_| Unjudged(format!("{} cannot be read", path.display())))?,
+                None => Vec::new(),
+            };
+            self.terms = Some(terms);
         }
         Ok(self.terms.as_deref().unwrap_or_default())
     }
@@ -146,7 +157,11 @@ impl<'a> Build<'a> {
         if secret_in(&[text]).is_some() {
             return Ok(Some("secret in the claim"));
         }
-        let hits = term_hits(&[text], self.terms()?, None).map_err(|_| Unjudged)?;
+        let hits = term_hits(&[text], self.terms()?, None).map_err(|_| {
+            Unjudged(format!(
+                "the forbidden terms cannot be searched in the claim: {text}"
+            ))
+        })?;
         if hits.iter().any(|term| !term.soft) {
             return Ok(Some("forbidden term in the claim"));
         }
@@ -159,36 +174,41 @@ impl<'a> Build<'a> {
         match unit_texts(text) {
             Some(units) if units.len() == 1 => Ok(None),
             Some(_) => Ok(Some("claim is not one sentence")),
-            None => Err(Unjudged),
+            None => Ok(Some("claim cannot be read as a sentence")),
         }
     }
 
     /// `_note_of_row`: the path and frontmatter of the note a row names, or why it cannot join a part.
-    fn note_of_row(&mut self, row: &Row) -> Result<Result<(String, Value), String>, Unjudged> {
+    fn note_of_row(&mut self, row: &Row) -> Result<(String, Value), String> {
         let rel = match find_note(self.root, &row.note) {
             Ok(rel) => rel,
-            Err(why) => return Ok(Err(why.to_owned())),
+            Err(why) => return Err(why.to_owned()),
         };
         if !self.named.insert(rel.clone()) {
-            return Ok(Err("named twice in the file".to_owned()));
+            return Err("named twice in the file".to_owned());
         }
-        let text = read_text(&self.root.join(&rel)).map_err(|_| Unjudged)?;
-        let (meta, _, _) = split(&text).map_err(|_| Unjudged)?;
+        let unread = || format!("{rel} cannot be read: run mem check");
+        let Ok(text) = read_text(&self.root.join(&rel)) else {
+            return Err(unread());
+        };
+        let Ok((meta, _, _)) = split(&text) else {
+            return Err(unread());
+        };
         if !matches!(meta, Value::Map(_)) {
-            return Ok(Err("not a knowledge note".to_owned()));
+            return Err("not a knowledge note".to_owned());
         }
-        Ok(match state_refusal(&meta) {
+        match state_refusal(&meta) {
             Some(why) => Err(why.to_owned()),
             None => Ok((rel, meta)),
-        })
+        }
     }
 
     /// `_read_part`: the part `target` names as it was read, or why it cannot take a note.
     fn read_part(&mut self, target: &str) -> Result<Read, Unjudged> {
-        let (handle, section) = target
+        let named = target
             .strip_prefix("s:")
-            .and_then(|rest| rest.split_once('#'))
-            .ok_or(Unjudged)?;
+            .and_then(|rest| rest.split_once('#'));
+        let (handle, section) = named.unwrap_or_default();
         let missing = || {
             Ok(Read::Refused(format!(
                 "{target} must name an existing synthesis section: s:<handle>#<section handle>"
@@ -197,7 +217,12 @@ impl<'a> Build<'a> {
         if !is_handle(handle) {
             return missing();
         }
-        let Some((loaded, text)) = load_one(self.root, handle).map_err(|_| Unjudged)? else {
+        let Ok(found) = load_one(self.root, handle) else {
+            return Ok(Read::Refused(format!(
+                "{handle}.md does not load: run mem check"
+            )));
+        };
+        let Some((loaded, text)) = found else {
             return missing();
         };
         let mut named = loaded.sections.iter().filter(|s| s.handle == section);
@@ -261,9 +286,11 @@ impl<'a> Build<'a> {
                 return Ok(Err(why.to_owned()));
             }
             let added = format!("{claim} [{stem}]({target}){sources}");
-            return append_claim(self.root, &self.parts[index].text, &added).ok_or(Unjudged);
+            return append_claim(self.root, &self.parts[index].text, &added)
+                .ok_or_else(|| Unjudged::unreadable(&self.parts[index].rel));
         };
-        let count = unit_texts(&part.old).ok_or(Unjudged)?.len();
+        let unread = || Unjudged::unreadable(&part.rel);
+        let count = unit_texts(&part.old).ok_or_else(unread)?.len();
         let unit = match number.parse::<usize>() {
             Ok(unit) if unit <= count => unit,
             _ => return Ok(Err(format!("no such unit {number}"))),
@@ -272,12 +299,12 @@ impl<'a> Build<'a> {
         let listed = if sources.is_empty() {
             part.text.clone()
         } else {
-            match append_claim(self.root, &part.text, &sources).ok_or(Unjudged)? {
+            match append_claim(self.root, &part.text, &sources).ok_or_else(unread)? {
                 Ok(text) => text,
                 Err(why) => return Ok(Err(why)),
             }
         };
-        match with_reference(self.root, &listed, unit, &target).ok_or(Unjudged)? {
+        match with_reference(self.root, &listed, unit, &target).ok_or_else(unread)? {
             Added::Refused(why) => Ok(Err(why)),
             Added::Text(new) => Ok(Ok(new)),
         }
@@ -285,7 +312,7 @@ impl<'a> Build<'a> {
 
     /// `_apply_row`: the reason a row is refused, or `None` when it was applied.
     fn apply_row(&mut self, row: &Row) -> Result<Option<String>, Unjudged> {
-        let (rel, meta) = match self.note_of_row(row)? {
+        let (rel, meta) = match self.note_of_row(row) {
             Ok(found) => found,
             Err(why) => return Ok(Some(why)),
         };
@@ -294,7 +321,8 @@ impl<'a> Build<'a> {
             Err(why) => return Ok(Some(why)),
         };
         let old = &self.parts[index].old;
-        if old.is_empty() || fingerprint(old).ok_or(Unjudged)? != row.fingerprint {
+        let unread = || Unjudged::unreadable(&self.parts[index].rel);
+        if old.is_empty() || fingerprint(old).ok_or_else(unread)? != row.fingerprint {
             return Ok(Some("part changed since it was read".to_owned()));
         }
         let claim = claim_of(&meta);
@@ -305,7 +333,8 @@ impl<'a> Build<'a> {
             Ok(new) => self.parts[index].text = new,
             Err(why) => return Ok(Some(why)),
         }
-        let original = std::fs::read(self.root.join(&rel)).map_err(|_| Unjudged)?;
+        let original =
+            std::fs::read(self.root.join(&rel)).map_err(|_| Unjudged::unreadable(&rel))?;
         self.joined.push(Joined {
             rel,
             original,
@@ -360,12 +389,13 @@ impl<'a> Build<'a> {
             let at = if let Some(at) = files.iter().position(|(rel, ..)| *rel == part.rel) {
                 at
             } else {
-                let text = String::from_utf8(part.original.clone()).map_err(|_| Unjudged)?;
+                let text = String::from_utf8(part.original.clone())
+                    .map_err(|_| Unjudged::unreadable(&part.rel))?;
                 files.push((&part.rel, &part.original, text));
                 files.len() - 1
             };
-            files[at].2 =
-                apply_part_text(&files[at].2, &part.section, &part.text).ok_or(Unjudged)?;
+            files[at].2 = apply_part_text(&files[at].2, &part.section, &part.text)
+                .ok_or_else(|| Unjudged::unreadable(&part.rel))?;
         }
         let mut out: Vec<FileChange> = files
             .into_iter()
@@ -375,13 +405,6 @@ impl<'a> Build<'a> {
                 new: bumped(&text, today).into_bytes(),
             })
             .collect();
-        let names: Vec<String> = changed
-            .iter()
-            .map(|part| format!("{}#{}", part.handle, part.section))
-            .collect();
-        if !names.is_empty() {
-            readable_as_python_reads(self.root, &names)?;
-        }
         for part in &changed {
             for edit in self.member_edits(part)? {
                 upsert(&mut out, edit);
@@ -389,12 +412,13 @@ impl<'a> Build<'a> {
         }
         for item in &self.joined {
             let part = &self.parts[item.part];
-            let text = String::from_utf8(item.original.clone()).map_err(|_| Unjudged)?;
+            let unread = || Unjudged::unreadable(&item.rel);
+            let text = String::from_utf8(item.original.clone()).map_err(|_| unread())?;
             if text.contains('\r') {
-                return Err(Unjudged);
+                return Err(Unjudged::crlf(&item.rel));
             }
             let stamp =
-                note_fingerprint(&part.text, &format!("../{}", item.rel)).ok_or(Unjudged)?;
+                note_fingerprint(&part.text, &format!("../{}", item.rel)).ok_or_else(unread)?;
             let part_of = format!("{}#{}", part.handle, part.section);
             upsert(
                 &mut out,
@@ -402,7 +426,7 @@ impl<'a> Build<'a> {
                     rel: item.rel.clone(),
                     old: item.original.clone(),
                     new: set_part_of(&text, &part_of, &stamp)
-                        .ok_or(Unjudged)?
+                        .ok_or_else(unread)?
                         .into_bytes(),
                 },
             );
@@ -436,15 +460,20 @@ pub(in crate::notes) fn member_edits(
     members.sort_by(|a, b| files::path_order(&a.rel, &b.rel));
     let mut edits = Vec::new();
     for note in members {
-        let bytes = std::fs::read(root.join(&note.rel)).map_err(|_| Unjudged)?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| Unjudged)?;
+        let unread = || Unjudged::unreadable(&note.rel);
+        let bytes = std::fs::read(root.join(&note.rel)).map_err(|_| unread())?;
+        let text = String::from_utf8(bytes.clone()).map_err(|_| unread())?;
         let target = format!("../{}", note.rel);
         let stored = get(&note.meta, "part_of_hash");
-        let stamp = note_fingerprint(new, &target).ok_or(Unjudged)?;
-        let current = is_current(stored, old, &target).ok_or(Unjudged)?;
+        let stamp = note_fingerprint(new, &target).ok_or_else(unread)?;
+        let current = is_current(stored, old, &target).ok_or_else(unread)?;
         if current && stored != Some(&Value::Str(stamp.clone())) {
+            // `_lf`: Python edits no note with a carriage return
+            if text.contains('\r') {
+                return Err(Unjudged::crlf(&note.rel));
+            }
             let edited =
-                set_field(&text, "part_of_hash", Some(&Value::Str(stamp))).map_err(|_| Unjudged)?;
+                set_field(&text, "part_of_hash", Some(&Value::Str(stamp))).map_err(|_| unread())?;
             edits.push(FileChange {
                 rel: note.rel,
                 old: bytes,
@@ -461,38 +490,6 @@ pub(in crate::notes) fn upsert(changes: &mut Vec<FileChange>, change: FileChange
         Some(seen) => *seen = change,
         None => changes.push(change),
     }
-}
-
-/// Python reads a note for `_part_of_notes` as bytes, `discover_notes` as text with LF ends and no byte order
-/// mark: a store with a note that differs in either is Python's.
-pub(in crate::notes) fn plain_notes(root: &Path) -> Result<(), Unjudged> {
-    for (_, path, _) in note_files(root) {
-        let bytes = std::fs::read(&path).map_err(|_| Unjudged)?;
-        if bytes.contains(&b'\r') || bytes.starts_with(&BOM) {
-            return Err(Unjudged);
-        }
-    }
-    Ok(())
-}
-
-/// What [`plain_notes`] guards, for the parts a run changes: Python reads each note for `_part_of_notes` as bytes
-/// while `discover_notes` reads LF text; a note that starts with a byte order mark is not judged here (hands over). A note with a carriage
-/// return differs only when it could be a member of a changed part, whose `part_of` is then written in it:
-/// literally, or through an escape (a backslash), so a note with neither is no member for either reader.
-fn readable_as_python_reads(root: &Path, parts: &[String]) -> Result<(), Unjudged> {
-    for (_, path, _) in note_files(root) {
-        let bytes = std::fs::read(&path).map_err(|_| Unjudged)?;
-        if bytes.starts_with(&BOM) {
-            return Err(Unjudged);
-        }
-        if bytes.contains(&b'\r')
-            && let Ok(text) = std::str::from_utf8(&bytes)
-            && (text.contains('\\') || parts.iter().any(|part| text.contains(part.as_str())))
-        {
-            return Err(Unjudged);
-        }
-    }
-    Ok(())
 }
 
 /// `integrate_changes`: the plan, or [`Unjudged`].

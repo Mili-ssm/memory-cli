@@ -26,7 +26,7 @@ pub struct Parts {
 /// The block and the index lines of `choice` in the layout `--layout` names, else the environment's.
 ///
 /// # Errors
-/// [`Unsupported`] for a digest file Python's `json` reads and Rust does not, and for a handle the digest path cannot
+/// [`Unsupported`] for a handle the digest path cannot
 /// encode (Python raises there).
 pub fn parts(
     choice: &Choice,
@@ -35,7 +35,7 @@ pub fn parts(
     today: &str,
     env: &Env,
 ) -> Result<Parts, Unsupported> {
-    let digest = read_digest(data_dir(env).as_deref())?;
+    let digest = read_digest(data_dir(env).as_deref());
     let topics = topics_of(global, today);
     let speaking = (!digest.is_empty()).then_some(Speaking {
         digest: &digest,

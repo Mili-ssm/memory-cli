@@ -2,36 +2,18 @@
 //! rewrite is refused when it was written from the reader's form of the part, drops a reference of a sentence it
 //! keeps, or drops too much.
 //!
-//! A part with a `[` in it is read by the parser of `references.rs`, which judges ASCII text with no code (any other
-//! is [`Refused::Unjudged`]); a part without one has no reference, so no guard can find one lost.
+//! A part with a `[` in it is read by the parser of `references.rs`; a part without one has no reference, so no
+//! guard can find one lost.
 
 use super::references::{self, Found, RefSpan};
 use super::section::{Refused, sources_line};
 use super::sources::links;
 use super::units::{note_key, without_all_references, without_references};
-use super::verdict::judged;
 use crate::py;
 use crate::py::repr::repr_str;
 
 const MIN_SENTENCE_WORDS: usize = 6;
 const SHRINK_RATIO: f64 = 0.8;
-const UNJUDGED: &str = "a part with references this port does not judge";
-
-fn unjudged<T>() -> Result<T, Refused> {
-    Err(Refused::Unjudged(UNJUDGED))
-}
-
-/// The parse of a part with a `[` in it.
-fn parsed(text: &str) -> Result<Found, Refused> {
-    if !judged(text) {
-        return unjudged();
-    }
-    let found = references::parse(text);
-    if found.unjudged {
-        return unjudged();
-    }
-    Ok(found)
-}
 
 /// The references that belong to the unit `span`, by position (`Unit.refs`).
 fn owned(found: &Found, span: (usize, usize)) -> Vec<&RefSpan> {
@@ -42,14 +24,6 @@ fn owned(found: &Found, span: (usize, usize)) -> Vec<&RefSpan> {
         .collect();
     refs.sort_by_key(|r| r.start);
     refs
-}
-
-/// `units.without_references(text)` of a part (the text itself when it has no `[`).
-fn bare(text: &str) -> Result<String, Refused> {
-    if !text.contains('[') {
-        return Ok(text.to_owned());
-    }
-    without_all_references(text).map_or_else(unjudged, Ok)
 }
 
 /// `document.source_numbers`: the place (from 1) of each note on the part's `Sources:` line, by its key.
@@ -89,7 +63,7 @@ fn numbered_sources(unit: &str, numbers: &[String]) -> Option<(String, usize)> {
 
 /// `document.shown(unit, numbers)`: the unit as a reader gets it.
 fn shown(unit: &str, numbers: &[String]) -> Result<String, Refused> {
-    let found = parsed(unit)?;
+    let found = references::parse(unit);
     let mut every: Vec<&RefSpan> = found.refs.iter().collect();
     every.sort_by_key(|r| r.start);
     // each note on the `Sources:` line carries its number; Python cuts the references at their places in the text as
@@ -138,7 +112,7 @@ fn guard_shown(old: &str, new: &str) -> Result<(), Refused> {
     if !old.contains('[') {
         return Ok(());
     }
-    let found = parsed(old)?;
+    let found = references::parse(old);
     let numbers = source_numbers(old);
     let flat = py::squash(new);
     for (n, &(a, b)) in found.units.iter().enumerate() {
@@ -165,12 +139,12 @@ fn guard_references(old: &str, new: &str) -> Result<(), Refused> {
     if !old.contains('[') {
         return Ok(());
     }
-    let old_found = parsed(old)?;
+    let old_found = references::parse(old);
     if old_found.refs.is_empty() {
         return Ok(());
     }
     let mut kept: Vec<(String, Vec<String>)> = Vec::new();
-    let found = parsed(new)?;
+    let found = references::parse(new);
     for &(a, b) in &found.units {
         let refs = owned(&found, (a, b));
         let key = py::squash(&without_references(new, (a, b), refs.clone()));
@@ -259,12 +233,9 @@ fn shrink_verdict(old: &str, new: &str, gone: usize, lost: &[&str]) -> Result<()
 fn guard_shrink(old: &str, new: &str, drop_references: bool) -> Result<(), Refused> {
     let mut lost = lost_links(old, new);
     if drop_references {
-        if lost.iter().any(|t| t.contains('%')) {
-            return Err(Refused::Unjudged("a link with a % escape"));
-        }
         lost.retain(|t| !references::is_ref(t));
     }
-    let (old_plain, new_plain) = (bare(old)?, bare(new)?);
+    let (old_plain, new_plain) = (without_all_references(old), without_all_references(new));
     let kept = sentences(&new_plain);
     let gone = unique(
         sentences(&old_plain)

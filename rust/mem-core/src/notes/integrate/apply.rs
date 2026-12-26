@@ -2,28 +2,26 @@
 //! first (the rows, the store, the plan), then the effects under the journal lock in Python's order (the lock, the
 //! pending journal, the group, the rows, the files and the log through the journal), then the usage line.
 //!
-//! The native-or-Python decision is made from a read before the lock; the command reads again under the lock as
-//! Python does, and hands the call over if that read gives something this port does not judge: the folder and the
-//! lock file it leaves are the ones Python takes itself. A refusal of Python's that is worded here is printed with
-//! its exit code 2; everything else is [`Outcome::Defer`].
+//! Every decision is made under the lock, before the first write; a refusal has exit code 2.
 
 use super::plan::{FileChange, Plan, Unjudged, find_note, plan};
 use super::rows::{Row, parse_rows};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer_unported, done, group_line, writable_store};
+use crate::memories::{Outcome, done, group_line, writable_store};
 use crate::notes::recover::INTEGRATE_FOLDER;
 use crate::notes::synthesis::short_digest;
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use crate::py;
-use crate::py::json::syntax::{self, Check};
 use crate::usage::{self, Json};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use crate::platform::store_write::CURATION_LOG;
-const BUSY: &str = "another file operation or recovery is running";
+fn refused(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 2)
+}
 
 /// What the call asks.
 pub struct Request<'a> {
@@ -57,7 +55,6 @@ enum Step {
         stderr: String,
         code: i32,
     },
-    Defer(&'static str),
     Planned {
         plan: Plan,
         group: String,
@@ -72,41 +69,19 @@ fn refusal(message: &str) -> Step {
     }
 }
 
-/// The text of a file as Python's `read_text(encoding="utf-8")` gives it; `None` for any read error.
-fn read_lines_file(path: &str) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    Some(py::universal_newlines(&String::from_utf8(bytes).ok()?))
-}
-
-/// `json.loads(Path(file).read_text(encoding="utf-8"))`: the value, or Python's refusal text (an `OSError` or a
-/// `JSONDecodeError`); `Err` when this port cannot word what Python answers.
-fn expected_digests(file: &str) -> Result<Result<serde_json::Value, String>, Unjudged> {
+/// `json.loads(Path(file).read_text(encoding="utf-8"))`: the value, or the refusal.
+fn expected_digests(file: &str) -> Result<serde_json::Value, String> {
     let path = Path::new(file);
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let shown = files::path_text(path).ok_or(Unjudged)?;
-            return Ok(Err(files::io_error(Path::new(&shown), &error).message));
-        }
-    };
-    let text = py::universal_newlines(&String::from_utf8(bytes).map_err(|_| Unjudged)?);
-    match serde_json::from_str(&text) {
-        Ok(value) => Ok(Ok(value)),
-        Err(_) => match syntax::check(&text) {
-            Check::Refused(message) => Ok(Err(message)),
-            Check::Valid | Check::Beyond(_) => Err(Unjudged),
-        },
-    }
+    let bytes = std::fs::read(path).map_err(|error| files::io_error(path, &error).message)?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{file} is not valid UTF-8"))?;
+    serde_json::from_str(&py::universal_newlines(&text))
+        .map_err(|error| format!("{file} is not valid JSON: {error}"))
 }
 
 /// `_check_notes`: `Err(message)` for the first note that changed or has no expected digest.
-fn check_notes(root: &Path, rows: &[Row], file: &str) -> Result<Result<(), String>, Unjudged> {
-    let expected = match expected_digests(file)? {
-        Ok(expected) => expected,
-        Err(message) => return Ok(Err(message)),
-    };
-    let serde_json::Value::Object(expected) = expected else {
-        return Ok(Err("expected notes must be a JSON object".to_owned()));
+fn check_notes(root: &Path, rows: &[Row], file: &str) -> Result<(), String> {
+    let serde_json::Value::Object(expected) = expected_digests(file)? else {
+        return Err("expected notes must be a JSON object".to_owned());
     };
     for row in rows {
         let digest = expected.get(&row.note).and_then(serde_json::Value::as_str);
@@ -117,51 +92,49 @@ fn check_notes(root: &Path, rows: &[Row], file: &str) -> Result<Result<(), Strin
         });
         let matches = match (valid, find_note(root, &row.note)) {
             (Some(digest), Ok(rel)) => {
-                let bytes = std::fs::read(root.join(rel)).map_err(|_| Unjudged)?;
-                short_digest(&bytes) == digest
+                std::fs::read(root.join(rel)).is_ok_and(|bytes| short_digest(&bytes) == digest)
             }
             _ => false,
         };
         if !matches {
-            return Ok(Err(format!(
+            return Err(format!(
                 "note changed or missing expected digest: {}",
                 row.note
-            )));
+            ));
         }
     }
-    Ok(Ok(()))
+    Ok(())
 }
 
-/// `_check_group`: the refusal for a group that is not valid or was committed already; `Err` when the log cannot be
-/// judged.
-fn check_group(root: &Path, group: &str) -> Result<Option<&'static str>, Unjudged> {
+/// `_check_group`: the refusal for a group that is not valid or was committed already, or a log that is a link.
+fn check_group(root: &Path, group: &str) -> Option<&'static str> {
     let valid = group.len() == 32
         && group
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     if !valid {
-        return Ok(Some("invalid integration group"));
+        return Some("invalid integration group");
     }
     let log = root.join(CURATION_LOG);
-    safe_io::refuse_symlink_chain(root, &log).map_err(|_| Unjudged)?;
-    // `log_entries`: an unreadable log is empty; text that is not UTF-8 is an error Python words itself
-    let Ok(bytes) = std::fs::read(&log) else {
-        return Ok(None);
-    };
-    let text = py::universal_newlines(&String::from_utf8(bytes).map_err(|_| Unjudged)?);
-    for line in text.split('\n').filter(|line| line.contains(group)) {
-        let entry: serde_json::Value = serde_json::from_str(line).map_err(|_| Unjudged)?;
-        let named = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
-        if named("handle").is_some() && named("group") == Some(group) {
-            return Ok(Some("integration group already committed"));
-        }
+    if safe_io::refuse_symlink_chain(root, &log).is_err() {
+        return Some("the curation log is a link: replace it with a regular file");
     }
-    Ok(None)
+    // `log_entries`: an unreadable log is empty, and a line that is no entry names no group
+    let bytes = std::fs::read(&log).ok()?;
+    let committed = String::from_utf8_lossy(&bytes)
+        .split(['\r', '\n'])
+        .filter(|line| line.contains(group))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .any(|entry| {
+            let named = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
+            named("handle").is_some() && named("group") == Some(group)
+        });
+    committed.then_some("integration group already committed")
 }
 
 /// `_synthesis_require_writable` and `_logged_changes_unchanged`: the refusal for a file that cannot be written or
 /// changed since it was read.
-fn unwritable(root: &Path, changes: &[FileChange]) -> Result<Option<String>, Unjudged> {
+fn unwritable(root: &Path, changes: &[FileChange]) -> Option<String> {
     let locked: Vec<&str> = changes
         .iter()
         .filter(|c| {
@@ -172,18 +145,17 @@ fn unwritable(root: &Path, changes: &[FileChange]) -> Result<Option<String>, Unj
         .map(|c| c.rel.rsplit('/').next().unwrap_or(""))
         .collect();
     if !locked.is_empty() {
-        return Ok(Some(format!("not writable: {}", locked.join(", "))));
+        return Some(format!("not writable: {}", locked.join(", ")));
     }
     for change in changes {
-        let now = std::fs::read(root.join(&change.rel)).map_err(|_| Unjudged)?;
-        if now != change.old {
+        if !std::fs::read(root.join(&change.rel)).is_ok_and(|now| now == change.old) {
             let name = change.rel.rsplit('/').next().unwrap_or("");
-            return Ok(Some(format!(
+            return Some(format!(
                 "{name} changed since it was read, so nothing was written: run the command again"
-            )));
+            ));
         }
     }
-    Ok(None)
+    None
 }
 
 /// The journal's `publish` list: the files, then the log with the group's entries added.
@@ -200,7 +172,7 @@ fn writes(
     let mut entries = String::new();
     for change in changes {
         let before = String::from_utf8(change.old.clone())
-            .map_err(|_| Step::Defer("a file that is not UTF-8"))?;
+            .map_err(|_| refusal(&format!("{} is not valid UTF-8", change.rel)))?;
         entries.push_str(&group_line(
             now,
             "integrate",
@@ -238,22 +210,17 @@ fn write(
     (group, now): (&str, &str),
     replace: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
 ) -> Result<(), Step> {
-    if let Some(why) =
-        unwritable(root, changes).map_err(|_| Step::Defer("a file Python reads differently"))?
-    {
+    if let Some(why) = unwritable(root, changes) {
         return Err(refusal(&why));
     }
     let all = writes(root, journal, changes, (group, now))?;
     journal.publish(&all).map_err(|e| refusal(&e.message))?;
-    // a race fallback: `decide` refused a symlink chain already; this one rolls back and clears first, so Python
-    // re-runs on the original state
     let failure = all.iter().find_map(|change| {
         let after = change.after.as_deref().unwrap_or_default();
         safe_io::refuse_symlink_chain(root, &change.path)
-            .map_err(|_| None)
+            .map_err(|_| format!("{} is a link or under one", change.path.display()))
             .and_then(|()| {
-                replace(&change.path, after)
-                    .map_err(|e| Some(files::io_error(&change.path, &e).message))
+                replace(&change.path, after).map_err(|e| files::io_error(&change.path, &e).message)
             })
             .err()
     });
@@ -261,10 +228,9 @@ fn write(
         let undone = journal
             .rollback()
             .and_then(|()| journal.clear().map_err(JournalError::from));
-        return Err(match (undone, message) {
-            (Err(_), _) => refusal("integration recovery pending after rollback failure"),
-            (Ok(()), Some(message)) => refusal(&message),
-            (Ok(()), None) => Step::Defer("a path Python refuses with its own text"),
+        return Err(match undone {
+            Err(_) => refusal("integration recovery pending after rollback failure"),
+            Ok(()) => refusal(&message),
         });
     }
     journal.clear().map_err(|e| refusal(&e.message))
@@ -273,14 +239,12 @@ fn write(
 /// The work under the lock: the pending journal, the group, the rows, the plan and the writes.
 fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row], group: &str) -> Step {
     match journal.pending() {
-        Err(_) => return Step::Defer("a journal path Python refuses"),
+        Err(error) => return refusal(&error.message),
         Ok(true) => return refusal("integration recovery is pending"),
         Ok(false) => {}
     }
-    match check_group(root, group) {
-        Err(Unjudged) => return Step::Defer("a curation log this port reads differently"),
-        Ok(Some(why)) => return refusal(why),
-        Ok(None) => {}
+    if let Some(why) = check_group(root, group) {
+        return refusal(why);
     }
     if rows.is_empty() {
         return Step::Stop {
@@ -289,15 +253,14 @@ fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row], group
             code: 0,
         };
     }
-    if let Some(file) = req.expected_file() {
-        match check_notes(root, rows, file) {
-            Err(Unjudged) => return Step::Defer("digests this port reads differently"),
-            Ok(Err(why)) => return refusal(&why),
-            Ok(Ok(())) => {}
-        }
+    if let Some(file) = req.expected_file()
+        && let Err(why) = check_notes(root, rows, file)
+    {
+        return refusal(&why);
     }
-    let Ok(planned) = plan(root, rows, req.env, req.today) else {
-        return Step::Defer("a store Python reads differently");
+    let planned = match plan(root, rows, req.env, req.today) {
+        Ok(planned) => planned,
+        Err(Unjudged(why)) => return refusal(&why),
     };
     if planned.applied > 0 {
         let now = usage::utc_stamp(req.env);
@@ -317,24 +280,14 @@ fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row], group
     }
 }
 
-/// A write target with a symlink in its path: Python raises there at write time, so it answers the call.
-fn write_path_is_unsafe(root: &Path, plan: &Plan) -> bool {
-    plan.applied > 0
-        && plan
-            .changes
-            .iter()
-            .map(|c| root.join(&c.rel))
-            .chain([root.join(CURATION_LOG)])
-            .any(|path| safe_io::refuse_symlink_chain(root, &path).is_err())
-}
-
-/// The rows of the file and the plan Python would make, read before any side effect; `Err` is the answer when the
-/// call stops there.
-fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
-    let Some(text) = read_lines_file(req.file) else {
-        return defer_unported("a rows file Python reads or refuses in its own words");
-    };
-    let (rows, bad) = parse_rows(&text);
+/// The rows of the file, read before any side effect; `Err` is the answer when the call stops there.
+fn decide(req: &Request) -> Result<Vec<Row>, Outcome> {
+    let refused = |message: String| done(String::new(), format!("mem: {message}\n"), 2);
+    let bytes = std::fs::read(req.file)
+        .map_err(|error| refused(files::io_error(Path::new(req.file), &error).message))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| refused(format!("{} is not valid UTF-8", req.file)))?;
+    let (rows, bad) = parse_rows(&py::universal_newlines(&text));
     if !bad.is_empty() {
         let lines = bad.iter().fold(String::new(), |mut all, m| {
             let _ = writeln!(all, "mem: {m}");
@@ -342,25 +295,10 @@ fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
         });
         return Err(done(String::new(), lines, 2));
     }
-    if req
-        .expected_file()
-        .is_some_and(|f| expected_digests(f).is_err())
-    {
-        return defer_unported("digests this port reads differently");
-    }
-    if !rows.is_empty() {
-        match plan(root, &rows, req.env, req.today) {
-            Err(Unjudged) => return defer_unported("a store Python reads differently"),
-            Ok(planned) if write_path_is_unsafe(root, &planned) => {
-                return defer_unported("a symlink in a path Python refuses at write time");
-            }
-            Ok(_) => {}
-        }
-    }
     Ok(rows)
 }
 
-/// Runs `mem synthesis integrate FILE`: the answer, or `Defer` before the lock for a call Python must answer.
+/// Runs `mem synthesis integrate FILE`.
 #[must_use]
 pub fn integrate_rows(req: &Request) -> Outcome {
     let store = match writable_store(req.store) {
@@ -369,9 +307,9 @@ pub fn integrate_rows(req: &Request) -> Outcome {
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {
-        return Outcome::unported("a store path that is not UTF-8");
+        return refused("the store path is not UTF-8");
     }
-    let rows = match decide(req, &root) {
+    let rows = match decide(req) {
         Ok(rows) => rows,
         Err(outcome) => return outcome,
     };
@@ -382,22 +320,17 @@ pub fn integrate_rows(req: &Request) -> Outcome {
         .map(str::to_owned)
         .or_else(req.new_group)
     else {
-        return Outcome::unported("no source of randomness");
+        return refused("no source of randomness");
     };
-    let Ok(journal) = FileJournal::new(&root, INTEGRATE_FOLDER, SPLIT_VERSION) else {
-        return Outcome::unported("a journal Python refuses");
+    let journal = match FileJournal::new(&root, INTEGRATE_FOLDER, SPLIT_VERSION) {
+        Ok(journal) => journal,
+        Err(error) => return refused(&error.message),
     };
-    // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
-    if journal.pending().is_err() {
-        return Outcome::unported("a journal path Python refuses");
-    }
     let step = match journal.locked(|| locked(req, &root, &journal, &rows, &group)) {
         Ok(step) => step,
-        Err(error) if error.message == BUSY => refusal(BUSY),
-        Err(_) => Step::Defer("a lock Python words itself"),
+        Err(error) => refusal(&error.message),
     };
     match step {
-        Step::Defer(why) => Outcome::unported(why),
         Step::Stop {
             stdout,
             stderr,

@@ -43,8 +43,8 @@ pub(super) struct Interrupted {
 pub(super) enum Unsafe {
     /// Python refuses with this line (`UnsafePathError`): a symlink or a special file.
     Refuse(String),
-    /// Python reads what this port does not: a name that is not text, an unreadable folder.
-    Defer,
+    /// A name that is not UTF-8 or a folder that cannot be read: the line that says which.
+    Unreadable(String),
 }
 
 /// `_files` and `refuse_unsafe`: the regular files under `root`, sorted, and whether a temporary file of a killed
@@ -55,10 +55,18 @@ pub(super) fn tree(root: &Path) -> Result<(Vec<Rel>, bool), Unsafe> {
     let mut temporaries = false;
     let mut stack: Vec<(PathBuf, Rel)> = vec![(root.to_owned(), Vec::new())];
     while let Some((folder, rel)) = stack.pop() {
-        for entry in std::fs::read_dir(&folder).map_err(|_| Unsafe::Defer)? {
-            let entry = entry.map_err(|_| Unsafe::Defer)?;
-            let kind = entry.file_type().map_err(|_| Unsafe::Defer)?;
-            let name = entry.file_name().into_string().map_err(|_| Unsafe::Defer)?;
+        let unreadable = |why: &str| {
+            Unsafe::Unreadable(format!("{} {why}; nothing was moved.", folder.display()))
+        };
+        for entry in std::fs::read_dir(&folder).map_err(|_| unreadable("cannot be read"))? {
+            let entry = entry.map_err(|_| unreadable("cannot be read"))?;
+            let kind = entry
+                .file_type()
+                .map_err(|_| unreadable("cannot be read"))?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| unreadable("holds a name that is not UTF-8"))?;
             if kind.is_symlink() {
                 return Err(Unsafe::Refuse(format!(
                     "{} is a symlink",

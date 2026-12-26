@@ -108,6 +108,11 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
+    if matches!(words.form(), Some(Form::Rows(_) | Form::Recover))
+        && let Err(done) = cli::listed_note_folders(&root)
+    {
+        return done;
+    }
     let outcome = match words.form() {
         None => return Ok(cli::refuse("give a rows file or --candidates, not both")),
         Some(Form::Recover) => recover_journal(Some(&root), INTEGRATE_FOLDER),

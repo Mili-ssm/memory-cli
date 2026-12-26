@@ -215,14 +215,14 @@ def test_a_yaml_error_in_a_memory_file_is_left_to_python(commands, yaml_machine,
     assert (code != 0, "mem-py" in err) == (True, True)
 
 
-def test_a_synthesis_that_does_not_load_is_left_to_python(
+def test_a_synthesis_that_does_not_load_is_searched_natively(
     commands, bad_synthesis_machine, tmp_path
 ):
     args = ["retry queue", "--deep"]
     agree(commands, bad_synthesis_machine, tmp_path / "handed", args, names=("handed", "python"))
     code, _, err, _ = run(commands["rust"], tmp_path / "lone", args, bad_synthesis_machine)
-    assert (code != 0, "mem-py" in err) == (True, True)
-    # without --deep the same store answers natively
+    assert code == 0 and "mem-py" not in err, err
+    # without --deep
     agree(commands, bad_synthesis_machine, tmp_path / "plain", ["retry queue"])
 
 

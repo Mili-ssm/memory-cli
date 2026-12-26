@@ -233,9 +233,10 @@ def test_the_stores_hold_what_the_comparison_needs(rules):
     "text",
     ['{"topics": {}, "x": NaN}', '{"topics": {}, "x": "\\ud800"}', '{"topics": {}, "x": 1e999}'],
 )
-def test_a_digest_only_python_reads_is_left_to_python(rules, text):
+def test_a_digest_only_python_reads_is_answered_here(rules, text):
     m = rules.machine("layouts", None)
     (m.data / "rules-digest.json").write_text(text, encoding="utf-8")
     env = environment(m, "digest", False, os.environ["PATH"])
-    assert python_rules(m, env, rules.monkeypatch)["lines"]  # Python reads it
-    assert rust_rules(rules.binary, m, env)["unsupported"]
+    expected = python_rules(m, env, rules.monkeypatch)
+    found = rust_rules(rules.binary, m, env)
+    assert found["unsupported"] is None and found == expected, found

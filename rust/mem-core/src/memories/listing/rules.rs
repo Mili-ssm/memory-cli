@@ -4,10 +4,11 @@ use super::super::command::scope;
 use super::super::curation::{Attempts, Fill, project_key};
 use super::super::rules::{Choice, choose, failed_after_load, more_lines, parts};
 use super::super::search::marks_at_start;
-use super::super::{Memory, Outcome, PROJECT_DIR, Scope, defer_unported, done};
-use super::no_read_errors;
+use super::super::{Memory, Outcome, PROJECT_DIR, Scope, done};
+use super::skipped;
 use crate::config::{Env, data_dir};
 use crate::files::resolve;
+use crate::memories::command::refuse;
 use std::path::{Path, PathBuf};
 
 const RULES_OFF_NOTICE: &str = "Loaded rules are switched off (plugin option loaded_rules): nothing below loads at session start.";
@@ -82,13 +83,21 @@ struct Loaded {
     project: Vec<Memory>,
     global: Vec<Memory>,
     root: Option<PathBuf>,
+    /// The memory files that cannot be read.
+    warnings: String,
 }
 
 fn load(call: &Call<'_>) -> Result<Loaded, Outcome> {
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
-    no_read_errors(&scopes.project)?;
-    no_read_errors(&scopes.global)?;
+    let warnings = skipped(
+        call.env,
+        scopes.root.as_deref(),
+        scopes.project.iter().chain(&scopes.global),
+    );
     let mut project = scopes.project;
+    let mut global = scopes.global;
+    project.retain(|m| m.error.is_none());
+    global.retain(|m| m.error.is_none());
     if let (Some(root), Some(folder)) = (&scopes.root, &scopes.project_folder) {
         let marks = marks_at_start(root, *folder == root.join(PROJECT_DIR));
         for memory in project.iter_mut().filter(|m| marks.marks(&m.handle)) {
@@ -97,8 +106,9 @@ fn load(call: &Call<'_>) -> Result<Loaded, Outcome> {
     }
     Ok(Loaded {
         project,
-        global: scopes.global,
+        global,
         root: scopes.root,
+        warnings,
     })
 }
 
@@ -113,9 +123,7 @@ fn stuck(
     if off || choice.unready == 0 {
         return Ok(0);
     }
-    let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
-        return defer_unported("a fill attempts file only Python's json reads");
-    };
+    let attempts = Attempts::read(data_dir(call.env).as_deref()).unwrap_or_default();
     let key = match root {
         Some(root)
             if choice
@@ -123,10 +131,12 @@ fn stuck(
                 .iter()
                 .any(|m| m.scope == Scope::Project) =>
         {
-            match project_key(&resolve(root)) {
-                Some(key) => Some(key),
-                None => return defer_unported("a project path that is not UTF-8"),
-            }
+            Some(project_key(&resolve(root)).ok_or_else(|| {
+                refuse(&format!(
+                    "the project path {} is not UTF-8: rename it",
+                    root.display()
+                ))
+            })?)
         }
         _ => None,
     };
@@ -146,10 +156,8 @@ fn stuck(
                 tracked: None,
             },
         };
-        match fill.wont_write(memory, call.today) {
-            Ok(true) => count += 1,
-            Ok(false) => {}
-            Err(_) => return defer_unported("a fill attempt count beyond 64 bits"),
+        if fill.wont_write(memory, call.today).unwrap_or(false) {
+            count += 1;
         }
     }
     Ok(count)
@@ -162,6 +170,7 @@ pub fn rules(call: &Call<'_>) -> Outcome {
         project,
         global,
         root,
+        warnings,
     } = match load(call) {
         Ok(loaded) => loaded,
         Err(outcome) => return outcome,
@@ -180,8 +189,9 @@ pub fn rules(call: &Call<'_>) -> Outcome {
     }
     match call.more {
         More::No => {
-            let Ok(parts) = parts(&choice, &global, call.layout, call.today, call.env) else {
-                return Outcome::unported("a digest Python reads differently");
+            let parts = match parts(&choice, &global, call.layout, call.today, call.env) {
+                Ok(parts) => parts,
+                Err(why) => return refuse(&why.0),
             };
             if parts.block.is_empty() {
                 out.push_str("No rules loaded.\n");
@@ -211,7 +221,7 @@ pub fn rules(call: &Call<'_>) -> Outcome {
             }
         }
     }
-    done(out, String::new(), 0)
+    done(out, warnings, 0)
 }
 
 #[cfg(test)]

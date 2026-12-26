@@ -20,6 +20,7 @@ import zoneinfo
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
@@ -673,6 +674,11 @@ ENVIRONMENTS = {
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
+    if case == "log-lone-surrogate":
+        lone, _, machine, tmp_path = rig
+        calls = [Call(args)]
+        refused_natively(lone, machine, tmp_path, calls, [".settle-log"], setup, code=None)
+        return
     if case not in REFUSED:
         defers(rig, args, setup)
         return
@@ -688,9 +694,10 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
 
 
 @pytest.mark.parametrize("case", list(CRASHES))
-def test_what_makes_python_fail_is_left_to_python_before_any_write(case, rig):
+def test_what_makes_python_fail_is_refused_before_any_write(case, rig):
     args, setup = CRASHES[case]
-    defers(rig, args, setup, crashes=True)
+    lone, _, machine, tmp_path = rig
+    refused_natively(lone, machine, tmp_path, [Call(args)], [".settle-"], setup, code=None)
 
 
 @pytest.mark.parametrize("args", [LOG_ARGS, DUE_ARGS], ids=["log", "due"])

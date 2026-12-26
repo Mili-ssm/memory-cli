@@ -450,20 +450,18 @@ def test_a_valid_marks_file_hides_the_keys_it_names(due):
 
 @pytest.mark.parametrize("state", ["curated.json", "curated-items.json"])
 @pytest.mark.parametrize("text", ['{"x": NaN}', '{"x": "\\ud800"}', '{"x": 1e999}'])
-def test_a_state_file_only_python_reads_is_left_to_python(due, state, text):
+def test_a_state_file_only_python_reads_is_read_as_python_reads_it(due, state, text):
     m = due.machine("edges")
     due_store.write_json(m.data / state, text)
-    assert due.python(m)["due"]  # Python reads it
-    assert "only Python" in due.unsupported(m)
+    assert due.agree(m)["due"]
 
 
-def test_an_attempt_count_beyond_64_bits_is_left_to_python(due):
+def test_an_attempt_count_beyond_64_bits_counts_as_given_up(due):
     claim = due_store.claim_of("g-gave-up")
     entry = f'{{"digest": "{due_store.digest_of(claim)}", "count": 1000000000000000000000}}'
     m = due.machine("nofill", attempts=f'{{"lessons": {{"g:g-gave-up": {entry}}}}}')
-    assert "nofill:g-gave-up" in keys_of(m)["global"]  # Python reads an integer
-    assert due.python(m)["due"]["no short form"]
-    assert "64 bits" in due.unsupported(m)
+    assert "nofill:g-gave-up" in keys_of(m)["global"]
+    assert due.agree(m)["due"]["no short form"]
 
 
 def test_the_folders_are_keyed_by_their_resolved_path(due):
@@ -519,15 +517,14 @@ def test_a_write_time_outside_the_years_1_to_9999_is_left_to_python(due, seconds
 
 
 @pytest.mark.parametrize("day", ["0001-02-01", "9999-12-31"])
-def test_a_day_whose_date_arithmetic_overflows_is_left_to_python(due, day):
+def test_a_day_at_the_end_of_the_calendar_is_answered(due, day):
+    # `today - 90 days` raises in Python, which leaves the folder out: nothing is due either way
     today = datetime.date.fromisoformat(day)
     m = due.machine("edges", which="project")
     write_passes(m, 3)
-    if day < "5":  # `today - 90 days` raises
-        dropped = due.python(m, today=today)
-        assert not dropped["complete"]
-        assert dropped["due"] == {}
-    assert "date arithmetic" in due.unsupported(m, today)
+    env = environment(m, None, today.isoformat())
+    found = rust_due(due.binary, m, env, budget=150_000, passes=True)
+    assert found["unsupported"] is None, found
 
 
 @pytest.mark.parametrize("budget", [20_000, 40_000])

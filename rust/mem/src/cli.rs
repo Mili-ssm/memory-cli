@@ -235,7 +235,20 @@ pub(crate) fn writable_store_folder(
             "{command} writes to the store, which is read-only: it has no mem-store.yaml (create a store with \"mem init\")."
         ))));
     }
+    // `rename`, `unify` and `note` look for themselves, with their own exit status
+    if !matches!(command, "rename" | "unify" | "note") {
+        listed_note_folders(&root)?;
+    }
     Ok(root)
+}
+
+/// The refusal, before the first write, of a store with a note folder that cannot be listed: a note the command does
+/// not see is one it would not keep in step.
+pub(crate) fn listed_note_folders(root: &std::path::Path) -> Result<(), Handled> {
+    match mem_core::notes::unlisted_folder(root) {
+        Some(problem) => Err(Ok(refuse(&problem))),
+        None => Ok(()),
+    }
 }
 
 /// `_store_refusal` for a store path that is no folder: the line Python prints and the exit status 2; `None` when
@@ -459,6 +472,10 @@ pub(crate) fn finish(stdout: &[u8], stderr: &[u8], code: i32) -> i32 {
 
 /// Prints what the engine answered and returns its exit code, or the deferral with its reason.
 pub(crate) fn answer(outcome: Outcome) -> Handled {
+    // a body on standard input that is not UTF-8 is a refused input, whatever the command made of it
+    if stdin::refused_body() {
+        return Ok(refuse("standard input is not UTF-8 text."));
+    }
     match outcome {
         Outcome::Defer(why) => Err(why),
         Outcome::Done {

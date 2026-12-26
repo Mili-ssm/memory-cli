@@ -25,13 +25,10 @@ use std::path::Path;
 /// Claim comparisons the session start line may spend on pair searches, both folders together.
 pub const PAIR_WORK: i64 = 150_000;
 
-fn read_state(data: Option<&Path>, name: &str) -> Result<Option<Value>, Unsupported> {
-    let Some(text) = data.and_then(|dir| json::read_text(&dir.join(name))) else {
-        return Ok(None);
-    };
-    json::parse(&text).map_err(|json::OnlyPython| {
-        Unsupported::new("a curation state file only Python's json reads")
-    })
+/// The state file `name` of the data folder; a missing, unreadable or malformed one reads as none.
+fn read_state(data: Option<&Path>, name: &str) -> Option<Value> {
+    let text = json::read_text(&data?.join(name))?;
+    json::parse_wide(&text).ok().flatten()
 }
 
 /// The date of the last curation pass per resolved memory folder (`read_passes`); anything unreadable reads as none.
@@ -42,9 +39,9 @@ impl Passes {
     /// `read_passes` on `curated.json` in the data folder.
     ///
     /// # Errors
-    /// [`Unsupported`] for text Python's `json` reads and Rust does not.
+    /// Never: an unreadable file reads as empty.
     pub fn read(env: &Env) -> Result<Self, Unsupported> {
-        let Some(Value::Object(raw)) = read_state(data_dir(env).as_deref(), "curated.json")? else {
+        let Some(Value::Object(raw)) = read_state(data_dir(env).as_deref(), "curated.json") else {
             return Ok(Self::default());
         };
         let dates: Option<HashMap<String, String>> = raw
@@ -82,9 +79,9 @@ impl Marks {
     /// `read_marks` on `curated-items.json` in the data folder; an entry that is not a list of text is skipped.
     ///
     /// # Errors
-    /// [`Unsupported`] for text Python's `json` reads and Rust does not.
+    /// Never: an unreadable file reads as empty.
     pub fn read(env: &Env) -> Result<Self, Unsupported> {
-        let Some(Value::Object(raw)) = read_state(data_dir(env).as_deref(), "curated-items.json")?
+        let Some(Value::Object(raw)) = read_state(data_dir(env).as_deref(), "curated-items.json")
         else {
             return Ok(Self::default());
         };
@@ -207,7 +204,7 @@ fn add(
 /// `_index_due_counts`: the project folder first, then the global one, spending one budget; empty without passes.
 ///
 /// # Errors
-/// [`Unsupported`] for a folder path Python hashes and Rust cannot read as text.
+/// Never: a folder that cannot be counted is left out.
 pub fn due_counts(
     project: Option<Folder<'_>>,
     global: Option<Folder<'_>>,
@@ -227,10 +224,11 @@ pub fn due_counts(
                 p
             }
         });
-        complete = add(&mut counts, folder, Some(parent), scan, budget)? && complete;
+        // a folder that cannot be counted is left out, as Python's `except` drops it
+        complete = add(&mut counts, folder, Some(parent), scan, budget).unwrap_or(true) && complete;
     }
     if let Some(folder) = global {
-        complete = add(&mut counts, folder, None, scan, budget)? && complete;
+        complete = add(&mut counts, folder, None, scan, budget).unwrap_or(true) && complete;
     }
     Ok(Due { counts, complete })
 }

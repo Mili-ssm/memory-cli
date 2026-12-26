@@ -20,7 +20,7 @@ use super::found::{self, Found, pair_key, pending, sides, unjudged};
 use super::state::{State, Stored, read_state_wide, sorted_unique_points, strings};
 use super::{Request, lock};
 use crate::files::code_points;
-use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
+use crate::memories::{Outcome, Scope, done, load_memories};
 use crate::py::int::int_text;
 use crate::py::json::value::PyValue;
 use std::collections::HashSet;
@@ -33,13 +33,8 @@ struct Plan {
     stdout: String,
 }
 
-/// Runs the command in the memories `folder`. A deferral leaves no file or folder behind, except when the
-/// memories changed under the lock (then the lock file).
+/// Runs the command in the memories `folder`.
 pub(super) fn run(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
-    // a refusal is answered under the lock, which Python takes first; only a hand-over is decided here
-    if let Err(deferral @ Outcome::Defer(_)) = plan(folder, request, json) {
-        return Err(deferral);
-    }
     lock::held(folder, || under_lock(folder, request, json))
 }
 
@@ -54,7 +49,7 @@ fn write(folder: &Path, plan: &Plan) -> Result<(), Outcome> {
     if let Some(init) = &plan.init {
         init.write(folder)?;
     }
-    replace_state(folder, &plan.state, plan.init.is_some())
+    replace_state(folder, &plan.state)
 }
 
 /// The decision from what is on disk: the writes in Python's order and the answer.
@@ -69,9 +64,7 @@ fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
     };
     if !state.judged_hashable() {
         // `set(state["judged"])` raises `TypeError`
-        return Err(Outcome::byte_exact(
-            "a judged value Python cannot put in a set",
-        ));
+        return Err(damaged("a judged handle is not a text"));
     }
     let handles = state.judged_handles();
     let judged: HashSet<&str> = handles.iter().map(String::as_str).collect();
@@ -93,6 +86,15 @@ fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
     })
 }
 
+/// The refusal of a settle state with a value of a shape no version writes.
+fn damaged(why: &str) -> Outcome {
+    done(
+        String::new(),
+        format!("mem: the settle state cannot be used ({why}): repair or remove it by hand\n"),
+        2,
+    )
+}
+
 /// `offer`: the keys the look at the queue sets, in Python's order.
 fn offer(
     state: &State,
@@ -103,7 +105,7 @@ fn offer(
     if found.is_empty() {
         if !state.judged_all_texts() {
             // `sorted(judged | set(unjudged))` over values that are no texts: raises, or sorts by their type
-            return defer_unported("a judged list of values that are no texts, sorted");
+            return Err(damaged("its judged handles are not all texts"));
         }
         let mut all = state.judged_points();
         all.extend(unjudged.iter().map(|stem| code_points(stem).collect()));
@@ -120,7 +122,7 @@ fn offer(
         None => &[][..],
         Some(PyValue::Dict(pairs)) => pairs.as_slice(),
         Some(other) if !other.truthy() => &[][..],
-        Some(_) => return defer_unported("offers that are not a table of counts"),
+        Some(_) => return Err(damaged("its offers are not a table of counts")),
     };
     let mut offers = Vec::new();
     for pair in found {
@@ -129,12 +131,10 @@ fn offer(
             None => 0,
             Some((_, count)) => match as_count(count) {
                 Some(count) => count,
-                None => return defer_unported("an offer count `int()` does not read here"),
+                None => return Err(damaged("an offer count is not a number")),
             },
         };
-        let Some(next) = count.checked_add(1) else {
-            return defer_unported("an offer count too large");
-        };
+        let next = count.saturating_add(1);
         offers.push((key, PyValue::Int(next)));
     }
     let pairs = found.iter().map(|pair| {

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import memory_cli
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -341,9 +342,11 @@ def test_a_note_folder_that_is_a_file_is_left_to_python(lone, beside, machine, t
     defers((lone, beside, machine, tmp_path), with_note(), setup=folder_is_a_file)
 
 
-def test_a_section_with_a_backslash_link_target_is_left_to_python(lone, beside, machine, tmp_path):
+def test_a_section_with_a_backslash_link_target_is_refused_without_a_write(lone, machine, tmp_path):
     section = part(sources=r"Sources: [x](..\knowledge\cache\lru.md)")
-    defers((lone, beside, machine, tmp_path), with_note(), section)
+    setup = files(section, NOTE_BODY)
+    _, err = answered(lone, machine, tmp_path, Call(with_note()), setup, 1, "link target")
+    assert "backslash" in err, err
 
 
 def test_the_reason_is_not_a_missing_feature_any_more(lone, machine, tmp_path):

@@ -1052,6 +1052,10 @@ REFUSED = {
     "outcome-unknown": "'lost'",
     "seen-on-not-a-day": "'2026-02-30'",
     "seen-on-week-form": "'2026-W49-1'",
+    "until-not-a-date": "'soon'",
+    "until-not-a-real-day": "'2027-02-30'",
+    "until-padded": "' 2027-01-01'",
+    "huge-count": "big-observed",
 }
 
 
@@ -1074,7 +1078,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 ):
     args, env = DEFERRED[case]
     calls = [Call(args, env=env)]
-    compare(beside, machine, tmp_path / "beside", calls)
+    if case not in REFUSED:
+        compare(beside, machine, tmp_path / "beside", calls)
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
     locks = sorted(work.rglob("memory-write.lock"))
@@ -1088,14 +1093,14 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 
 
 @pytest.mark.parametrize("args", [["--for", "3d"], ["--for", "default"]])
-def test_an_end_past_the_year_9999_goes_to_python_before_the_lock(args, lone, machine, tmp_path):
+def test_an_end_past_the_year_9999_is_refused_before_the_lock(args, lone, machine, tmp_path):
     # Python raises an OverflowError there: only the binary's half is checked
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
     locks = sorted(work.rglob("memory-write.lock"))
     calls = [Call(["confirm", "finding-soon", *args], env={"MEM_TODAY": "9999-12-30"})]
     [(code, _, err)] = execute(lone, machine, work, calls)
-    assert "mem-py" in err and code != 0
+    assert code == 2 and "past the year 9999" in err and "mem-py" not in err, err
     assert snapshot(work) == before and sorted(work.rglob("memory-write.lock")) == locks
 
 

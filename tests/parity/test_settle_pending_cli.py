@@ -588,7 +588,17 @@ def test_a_state_nested_past_the_bound_is_refused_with_nothing_written(lone, mac
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
-    defers(rig, args, setup, crashes=case == "offers-a-list")
+    if case == "offers-a-list":
+        lone, _, machine, tmp_path = rig
+        work = reset(machine, tmp_path / "lone")
+        setup(work)
+        state = work / "home" / "store" / "memories" / ".settle-state.json"
+        before = state.read_bytes()
+        [(code, _, err)] = execute(lone, machine, work, [Call(args)])
+        assert code != 0 and err.startswith("mem: ") and "mem-py" not in err, (code, err)
+        assert state.read_bytes() == before
+        return
+    defers(rig, args, setup)
 
 
 @pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])

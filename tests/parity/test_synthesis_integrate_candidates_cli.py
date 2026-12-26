@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 from integrate.integrate_store import EXISTING, PART
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -533,11 +534,21 @@ def test_a_store_python_reads_or_refuses_is_answered_as_python_answers(
     run_one(lone, machine, tmp_path, args, setup=setup)
 
 
+ANSWERED = {
+    "a-rows-file-that-is-not-there": (2, "rows.txt"),
+    "a-topic-file-with-bad-yaml": (0, '"synthesis"'),
+    "a-topic-file-with-odd-keys": (0, '"synthesis"'),
+}
+
+
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup = DEFERRED[case]
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, setup=setup)
 
 

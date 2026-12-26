@@ -1,5 +1,6 @@
 //! How a message names a memory file that could not be read (`common.shown_path`, `common.shown_error`).
 
+use crate::config::{self, Env};
 use crate::files::resolve;
 use std::path::Path;
 
@@ -44,6 +45,18 @@ pub fn shown_path(path: &Path, bases: &Bases) -> String {
         return format!("{prefix}{relative}");
     }
     path.display().to_string()
+}
+
+/// [`shown_path`] with the store and the home `env` names.
+pub(in crate::memories) fn shown_from(path: &Path, project: Option<&Path>, env: &Env) -> String {
+    let store = config::resolve_store(None, env).ok().flatten();
+    let home = config::expand_user("~", env).ok();
+    let bases = Bases {
+        project,
+        store: store.as_deref(),
+        home: home.as_deref(),
+    };
+    shown_path(path, &bases)
 }
 
 /// The message of a `Memory.error` (`ClassName: message`) without the class name.

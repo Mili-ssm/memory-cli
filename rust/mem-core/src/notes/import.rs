@@ -3,15 +3,10 @@
 //!
 //! Python's order is kept: the source (a folder, apart from the store), the lock of `.import-recovery` for a real
 //! run, the pending journal, the plan, the flagged files, then the effects: the journal of everything about to be
-//! written, the files in order (copies, curation log, topics), the index, the journal cleared. The decisions that
-//! hand the call over (a source or store shape this port does not judge, a scratch copy of the store it cannot
-//! judge) are made from a read before the lock, and again under it; the writes only start after both.
+//! written, the files in order (copies, curation log, topics), the index, the journal cleared. Every refusal is
+//! `mem: import failed: REASON`, exit 2; a failure while writing rolls the journal back first.
 //!
 //! `journal.json` follows `platform::file_journal` (same keys, not the same bytes as Python's).
-//!
-//! Handed over, among others: a source that starts with `~` or is empty, a topics entry that is not plain words,
-//! a store or source this port cannot copy or read as Python does, a failure while writing (the journal is rolled
-//! back first, so the store is as it was).
 //!
 //! `import-recover` is [`recover::recover_import`].
 
@@ -21,10 +16,10 @@ mod recover;
 mod topics;
 mod write;
 
-use crate::config::Env;
+use crate::config::{self, Env};
 use crate::files;
-use crate::memories::{Outcome, defer_unported, done};
-use crate::notes::{Problem, apply_index, check};
+use crate::memories::{Outcome, done};
+use crate::notes::{Problem, apply_index};
 use crate::platform::file_journal::FileJournal;
 use crate::py::PyError;
 use crate::usage::{self, Json};
@@ -35,7 +30,6 @@ use std::path::{Path, PathBuf};
 pub use recover::recover_import;
 
 const JOURNAL_FOLDER: &str = ".import-recovery";
-const BUSY: &str = "another import or recovery is running";
 
 /// What the call asks.
 #[expect(
@@ -67,19 +61,31 @@ fn failed(message: &str) -> Outcome {
     refused(&format!("import failed: {message}"))
 }
 
-/// `Path(text).is_dir()` and `.resolve()`, or the refusal; a text this port cannot word is handed over.
+/// A path as `str(Path(..))` prints it, lossy only for a form pathlib words differently.
+fn shown(path: &Path) -> String {
+    files::path_text(path).unwrap_or_else(|| path.display().to_string())
+}
+
+/// `Path(text).expanduser()`, `.is_dir()` and `.resolve()`, or the refusal.
 fn source_folder(call: &Request) -> Result<PathBuf, Outcome> {
-    if call.source.is_empty() || call.source.starts_with('~') {
-        return defer_unported("a source that is empty or names a home folder");
-    }
-    let given = Path::new(call.source);
+    // `Path("")` is `.`
+    let text = if call.source.is_empty() {
+        "."
+    } else {
+        call.source
+    };
+    let Ok(given) = config::expand_user(text, call.env) else {
+        return Err(failed(&format!(
+            "cannot expand `~` in {text}: give the full path of the source"
+        )));
+    };
     if !given.is_dir() {
-        let Some(shown) = files::path_text(given) else {
-            return defer_unported("a source path Python words differently");
-        };
-        return Err(refused(&format!("the source is not a folder: {shown}")));
+        return Err(refused(&format!(
+            "the source is not a folder: {}",
+            shown(&given)
+        )));
     }
-    let src = files::resolve(given);
+    let src = files::resolve(&given);
     let inside = |inner: &Path, outer: &Path| {
         if cfg!(windows) {
             let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
@@ -103,10 +109,10 @@ struct Ready {
     problems: Vec<Problem>,
 }
 
-/// The reads of `_run_import` up to the effects. `Done` is a refusal Python words, `Defer` a hand-over.
+/// The reads of `_run_import` up to the effects; `Err` is a refusal.
 fn prepare(call: &Request, src: &Path, journal: &FileJournal) -> Result<Ready, Outcome> {
     match journal.pending() {
-        Err(_) => return defer_unported("a journal path Python refuses"),
+        Err(error) => return Err(failed(&error.message)),
         Ok(true) => {
             return Err(failed(
                 "an import was interrupted. Run mem import-recover before retrying",
@@ -120,7 +126,7 @@ fn prepare(call: &Request, src: &Path, journal: &FileJournal) -> Result<Ready, O
         research_data: call.research_data,
     };
     let plan = plan((src, call.store), (&options, call.overwrite), union)?;
-    let flagged = flagged(src, &plan.files, call.env)?;
+    let flagged = flagged(src, &plan.files, call.env);
     let problems = write::scratch_problems(&plan, call.scratch_parent)?;
     Ok(Ready {
         plan,
@@ -138,11 +144,8 @@ fn counted(n: usize, noun: &str) -> String {
 }
 
 /// `_import_report`.
-fn report(plan: &Plan, problems: &[Problem], flagged: &[String]) -> Result<String, Outcome> {
-    let (Some(src), Some(dest)) = (files::path_text(&plan.src), files::path_text(&plan.dest))
-    else {
-        return defer_unported("a path Python words differently");
-    };
+fn report(plan: &Plan, problems: &[Problem], flagged: &[String]) -> String {
+    let (src, dest) = (shown(&plan.src), shown(&plan.dest));
     let [literature, knowledge, research] = plan.kinds;
     let mut out = String::new();
     let _ = write!(
@@ -175,7 +178,7 @@ fn report(plan: &Plan, problems: &[Problem], flagged: &[String]) -> Result<Strin
             }
         }
     }
-    Ok(out)
+    out
 }
 
 fn log_import(call: &Request, plan: &Plan) {
@@ -199,80 +202,71 @@ fn answered(call: &Request, plan: &Plan, text: String) -> Outcome {
     done(text, String::new(), 0)
 }
 
-fn finish(call: &Request, plan: &Plan, problems: &[Problem], flagged: &[String]) -> Outcome {
-    match report(plan, problems, flagged) {
-        Ok(text) => answered(call, plan, text),
-        Err(outcome) => outcome,
-    }
-}
-
 /// A real run under the lock: the journal, the files, the index, the check and the report text, and only then
-/// the journal cleared. Every hand-over after the first write rolls the files back first, so Python never runs
-/// the import again over notes already imported. The index files are not journaled (as in Python: they are
-/// derived from the notes); whether the store can be indexed and checked is decided on the scratch copy before the
-/// first write, and a rollback rebuilds them from the restored notes, as `import-recover` does.
+/// the journal cleared. A failure after the first write rolls the files back. The index files are not journaled (as
+/// in Python: they are derived from the notes); whether the store can be indexed and checked is decided on the
+/// scratch copy before the first write, and a rollback rebuilds them from the restored notes, as `import-recover`
+/// does.
 fn apply(call: &Request, ready: &Ready, journal: &FileJournal) -> Outcome {
     let group = call.new_group;
     let planned = match write::payloads(&ready.plan, call.store, Some(group)) {
         Ok(planned) => planned,
         Err(outcome) => return outcome,
     };
-    let rolled_back = |outcome: Outcome| {
+    let rolled_back = |why: &str| {
         if journal.rollback().is_ok() && journal.clear().is_ok() {
             let _ = apply_index(call.store);
+            failed(&format!("{why}; the store is as it was"))
+        } else {
+            failed(&format!("{why}; run mem import-recover"))
         }
-        outcome
     };
     if !planned.is_empty() {
         let published = write::changes(journal, &planned).and_then(|changes| {
             journal
                 .publish(&changes)
-                .or_else(|_| defer_unported("a journal this port cannot publish"))
+                .map_err(|error| failed(&error.message))
         });
         if let Err(outcome) = published {
             return outcome;
         }
     }
-    if write::write_all(call.store, &planned).is_err() {
-        return rolled_back(Outcome::unported("a write that failed"));
+    if let Err(error) = write::write_all(call.store, &planned) {
+        return rolled_back(&error.to_string());
     }
-    if apply_index(call.store).is_err() {
-        return rolled_back(Outcome::unported("an index this port cannot rebuild"));
-    }
-    let Ok(problems) = check(call.store) else {
-        return rolled_back(Outcome::unported(
-            "a store this port does not judge once the notes are imported",
-        ));
+    let problems = match write::judged(call.store) {
+        Ok(problems) => problems,
+        Err(why) => return rolled_back(&why),
     };
-    let text = match report(&ready.plan, &problems, &ready.flagged) {
-        Ok(text) => text,
-        Err(outcome) => return rolled_back(outcome),
-    };
-    if !planned.is_empty() && journal.clear().is_err() {
-        return Outcome::unported("a journal this port cannot clear");
+    let text = report(&ready.plan, &problems, &ready.flagged);
+    if !planned.is_empty()
+        && let Err(error) = journal.clear()
+    {
+        return failed(&format!("{}; run mem import-recover", error.message));
     }
     answered(call, &ready.plan, text)
 }
 
-/// Runs `mem import`: the answer, or `Defer` before anything was written.
+/// Runs `mem import`.
 #[must_use]
 pub fn import_notes(call: &Request) -> Outcome {
     let src = match source_folder(call) {
         Ok(src) => src,
         Err(outcome) => return outcome,
     };
-    let Ok(journal) = FileJournal::new(call.store, JOURNAL_FOLDER, 1) else {
-        return Outcome::unported("a journal Python refuses");
+    let journal = match FileJournal::new(call.store, JOURNAL_FOLDER, 1) {
+        Ok(journal) => journal,
+        Err(error) => return failed(&error.message),
     };
     if call.dry_run {
         return match prepare(call, &src, &journal) {
-            Ok(ready) => finish(call, &ready.plan, &ready.problems, &ready.flagged),
+            Ok(ready) => answered(
+                call,
+                &ready.plan,
+                report(&ready.plan, &ready.problems, &ready.flagged),
+            ),
             Err(outcome) => outcome,
         };
-    }
-    // the decision before the lock; a refusal waits for the lock, which Python takes first
-    if let Err(Outcome::Defer(why)) = prepare(call, &src, &journal) {
-        return Outcome::Defer(why);
     }
     let answer: Result<Outcome, PyError> = journal.locked(|| match prepare(call, &src, &journal) {
         Ok(ready) => apply(call, &ready, &journal),
@@ -280,10 +274,6 @@ pub fn import_notes(call: &Request) -> Outcome {
     });
     match answer {
         Ok(outcome) => outcome,
-        Err(error) if error.message == BUSY => failed(BUSY),
-        Err(_) => Outcome::unported("a lock Python words itself"),
+        Err(error) => failed(&error.message),
     }
 }
-
-#[cfg(test)]
-mod tests;

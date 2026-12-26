@@ -2,32 +2,31 @@
 //! (`commands/curate.py`: `cmd_curate`, `_curate_report`, `_curate_project_syntheses`).
 //!
 //! Read, decide, print: the memories of the asked scopes, their decision items and the lines of the queue (`queue`).
-//! Everything Python words in another way, or reads further than this port does, is the [`Outcome::Defer`] of the call,
-//! settled before anything is printed: a memory file that cannot be read (Python names it on stderr), a location Python
-//! resolves with side effects, a project synthesis this port does not read. A lesson whose balance got worse is printed
-//! with its tallies, after the rules block's cap has been counted over both scopes. Nothing is written.
+//! A memory file or project synthesis that cannot be read is left out with a warning on stderr; folders that cannot
+//! be resolved are a refusal. A lesson whose balance got worse is printed with its tallies, after the rules block's cap
+//! has been counted over both scopes. Nothing is written.
 //!
 //! `--done` (`curate_done`) records the pass over the same folders: the decision keys and the day, in the two state
 //! files of the data folder, one after the other as Python writes them. A store that is a git repository is then
 //! committed and synced, and its curation logs trimmed (`_curate_commit_pass`): the caller passes the validator
-//! (`mem check` sits above this module). What the commit point or the trim leave to Python (`point::decide`,
-//! `sync::start`, `trim::unread`) is a deferral settled before the first write.
+//! (`mem check` sits above this module). What the commit point or the trim cannot do (`point::decide`,
+//! `sync::start`, `trim::unread`) is a refusal settled before the first write.
 
 mod apply;
 mod done;
 mod new_since;
 mod queue;
 
-use super::command::{defer_shape, read_only_refusal, refuse_unreachable};
+use super::command::{read_only_refusal, refuse_unreachable};
 use super::curation::{Marks, Options, Passes, decisions, project_key};
+use super::listing::skipped;
 use super::locations::Resolved;
-use super::search::{Folders, forget_after_of, marks_at_start};
+use super::search::{Folders, forget_after_of, marks_at_start, unresolved};
 use super::{
-    Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer_byte_exact, defer_unported, done,
-    in_read_only_store, load_memories,
+    Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, done, in_read_only_store, load_memories,
 };
 use crate::config::{Env, data_dir};
-use crate::files::{self, is_dir, is_link, resolve};
+use crate::files::{self, is_dir, resolve};
 use crate::platform::safe_io::replace_file;
 use crate::store_history::auto_state::run_lock_held;
 use crate::store_history::git_run::Process;
@@ -39,8 +38,6 @@ pub use new_since::{MemoryFiles, memory_files};
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-
-const SYNTHESES_DIR: &str = "syntheses";
 
 /// Which scopes `mem curate` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,26 +74,30 @@ impl Places {
             resolved.record(call.env, call.today);
         }
     }
+
+    /// The warnings for the files of `loaded` that cannot be read.
+    fn skipped(&self, call: &Call<'_>, loaded: &[Loaded]) -> String {
+        let root = self.project.as_ref().map(|(root, _)| root.as_path());
+        skipped(call.env, root, loaded.iter().flat_map(|l| &l.memories))
+    }
 }
 
 fn places(call: &Call<'_>) -> Result<Places, Outcome> {
-    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
-    let Ok(root) = folders.project_root(call.cwd, None) else {
-        return defer_unported("a project root Python resolves with side effects");
-    };
+    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
+    let root = folders
+        .project_root(call.cwd, None)
+        .map_err(|why| unresolved(&why))?;
     let (project, resolved) = match root {
         Some(root) => match folders.resolved_or_stop(&root) {
             Ok(Ok(resolved)) => (Some((root, resolved.folder.clone())), Some(resolved)),
             Ok(Err(message)) => return Err(refuse_unreachable(&message)),
-            Err(shape) => return defer_shape(shape),
+            Err(why) => return Err(unresolved(&why)),
         },
         None => (None, None),
     };
-    let Ok(global) = folders.memories_root(call.store) else {
-        return defer_unported("a global folder Python resolves differently");
-    };
+    let global = folders
+        .memories_root(call.store)
+        .map_err(|why| unresolved(&why))?;
     Ok(Places {
         project,
         global,
@@ -115,25 +116,28 @@ pub struct SynthesisBlock {
 /// Python must answer for what it cannot read exactly. Passed in by the caller: the syntheses sit above this module.
 pub type SynthesisReader<'a> = &'a dyn Fn(&Path, &Path) -> Result<SynthesisBlock, &'static str>;
 
-/// The synthesis block of the project when the scopes asked include it; a linked folder of syntheses is Python's.
+/// The synthesis block of the project when the scopes asked include it, and the warning for one that cannot be read.
 fn synthesis_block(
     places: &Places,
     only: Only,
     read: SynthesisReader<'_>,
-) -> Result<SynthesisBlock, Outcome> {
+) -> (SynthesisBlock, String) {
     let empty = SynthesisBlock {
         lines: Vec::new(),
         none: false,
     };
     let (Some((root, folder)), Only::Project | Only::Both) = (&places.project, only) else {
-        return Ok(empty);
+        return (empty, String::new());
     };
-    if is_link(&folder.join(SYNTHESES_DIR)) {
-        return defer_unported("a linked folder of project syntheses");
-    }
     match read(root, folder) {
-        Ok(block) => Ok(block),
-        Err(why) => defer_unported(why),
+        Ok(block) => (block, String::new()),
+        Err(why) => (
+            empty,
+            format!(
+                "mem: the project syntheses of {} are not listed: {why}\n",
+                folder.display()
+            ),
+        ),
     }
 }
 
@@ -146,7 +150,7 @@ struct Loaded {
     folder: Option<PathBuf>,
 }
 
-fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
+fn load(call: &Call<'_>, places: &Places) -> Vec<Loaded> {
     let mut loaded = Vec::new();
     if call.only != Only::Global {
         let (root, folder, memories) = match &places.project {
@@ -176,14 +180,7 @@ fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
             folder: None,
         });
     }
-    if loaded
-        .iter()
-        .flat_map(|l| &l.memories)
-        .any(|m| m.error.is_some())
-    {
-        return defer_byte_exact("a memory file Python names on stderr");
-    }
-    Ok(loaded)
+    loaded
 }
 
 fn scope_words(only: Only) -> &'static str {
@@ -221,10 +218,12 @@ fn found<'a>(
     let mut scopes = Vec::new();
     for each in loaded {
         let key = match &each.root {
-            Some(root) => match project_key(&resolve(root)) {
-                Some(key) => Some(key),
-                None => return defer_unported("a project path that is not UTF-8"),
-            },
+            Some(root) => Some(project_key(&resolve(root)).ok_or_else(|| {
+                refuse_unreachable(&format!(
+                    "the project path {} is not UTF-8: rename it",
+                    root.display()
+                ))
+            })?),
             None => None,
         };
         // a linked project marks nothing (`tracked_memories`: its memories are not in the repository)
@@ -244,9 +243,7 @@ fn found<'a>(
                 ..Options::default()
             },
         );
-        let Ok(items) = items else {
-            return defer_unported("a day Python's date arithmetic overflows on");
-        };
+        let items = items.map_err(|why| refuse_unreachable(&why.0))?;
         scopes.push(Scoped {
             scope: each.scope,
             memories: each
@@ -270,13 +267,11 @@ pub fn curate(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Outcome {
 
 fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
-    let loaded = load(call, &places)?;
-    let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
-        return defer_unported("a fill attempts file only Python's json reads");
-    };
-    // every hand-over is settled before the synthesis reader runs git (`git status` may refresh `.git/index`)
+    let loaded = load(call, &places);
+    let attempts = Attempts::read(data_dir(call.env).as_deref()).unwrap_or_default();
+    // every refusal is settled before the synthesis reader runs git (`git status` may refresh `.git/index`)
     let scopes = found(&loaded, &attempts, call.today)?;
-    let block = synthesis_block(&places, call.only, synthesis)?;
+    let (block, unlisted) = synthesis_block(&places, call.only, synthesis);
     let unasked = unasked_memories(call, &places);
     let raw_of = |scope: Scope| -> &[Memory] {
         loaded
@@ -295,16 +290,14 @@ fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Ou
         raw_global: raw_of(Scope::Global),
         rules_off: call.env.get_exact("MEM_LOADED_RULES") == Some("off"),
     };
-    let Ok(out) = lines(&scopes, &settings) else {
-        return defer_unported("a day Python's date arithmetic overflows on");
-    };
+    let out = lines(&scopes, &settings).map_err(|why| refuse_unreachable(&why.0))?;
     let stdout = if out.is_empty() {
         String::new()
     } else {
         format!("{}\n", out.join("\n"))
     };
     places.record(call);
-    Ok(done(stdout, String::new(), 0))
+    Ok(done(stdout, places.skipped(call, &loaded) + &unlisted, 0))
 }
 
 /// A folder a pass covers: its scope, its resolved path and the decision keys of its queue.
@@ -329,11 +322,13 @@ fn covered(
             continue;
         };
         let Some(path) = resolve(folder).to_str().map(str::to_owned) else {
-            return defer_unported("a folder path that is not UTF-8");
+            return Err(refuse_unreachable(&format!(
+                "the memory folder {} is not UTF-8: rename it",
+                folder.display()
+            )));
         };
-        if out.iter().any(|c| c.path == path) {
-            return defer_unported("two scopes in one folder");
-        }
+        // two scopes in one folder: recorded once, as the later scope
+        out.retain(|c| c.path != path);
         let keys = scoped.found.keys().into_keys().collect();
         out.push(Covered {
             scope: each.scope,
@@ -344,31 +339,17 @@ fn covered(
     Ok(out)
 }
 
-/// The state file `name` of the data folder as Python's `_write_*` finds it: its path, and an `Err` for what only
-/// Python words (it exists and cannot be read, or the file or its folder is a link).
+/// The state file `name` of the data folder; refused when it exists and cannot be read, so no record is dropped.
 fn state_file(dir: &Path, name: &str) -> Result<PathBuf, Outcome> {
     let path = dir.join(name);
-    if is_link(&path) || is_link(dir) {
-        return defer_unported("a linked state file");
-    }
     match std::fs::read(&path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return defer_unported("a state file that cannot be read"),
-    }
-    Ok(path)
-}
-
-/// Python words a failed write with the random name of its temporary file (`[Errno 13] ...: '.x.json.k3j.tmp'`), which
-/// no port can repeat: a data folder (or the nearest one that exists) that takes no file is Python's, decided before
-/// the first write.
-fn takes_files(dir: &Path) -> Result<(), Outcome> {
-    let nearest = dir
-        .ancestors()
-        .find(|p| std::fs::symlink_metadata(p).is_ok());
-    match nearest {
-        Some(folder) if folder.is_dir() && tempfile::tempfile_in(folder).is_ok() => Ok(()),
-        _ => defer_unported("a data folder that takes no new file"),
+        Ok(_) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
+        Err(error) => Err(done(
+            String::new(),
+            format!("mem: {}\n", files::io_error(&path, &error).message),
+            2,
+        )),
     }
 }
 
@@ -397,10 +378,8 @@ pub fn curate_done(call: &Call<'_>, commit: &Commit<'_>) -> Outcome {
 
 fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
-    let loaded = load(call, &places)?;
-    let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
-        return defer_unported("a fill attempts file only Python's json reads");
-    };
+    let loaded = load(call, &places);
+    let attempts = Attempts::read(data_dir(call.env).as_deref()).unwrap_or_default();
     let scopes = found(&loaded, &attempts, call.today)?;
     let covered = covered(&places, &loaded, &scopes)?;
     // `_curate_pass_of`: the first covered folder inside a read-only store is refused, before anything is recorded
@@ -421,14 +400,16 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
         ));
     }
     let Some(dir) = data_dir(call.env) else {
-        return defer_unported("no data folder");
+        return Err(done(
+            String::new(),
+            "mem: no data folder: set MEM_DATA or HOME\n".to_owned(),
+            2,
+        ));
     };
-    takes_files(&dir)?;
     let marks_path = state_file(&dir, "curated-items.json")?;
     let passes_path = state_file(&dir, "curated.json")?;
-    let (Ok(marks), Ok(passes)) = (Marks::read(call.env), Passes::read(call.env)) else {
-        return defer_unported("a state file only Python's json reads");
-    };
+    let marks = Marks::read(call.env).unwrap_or_default();
+    let passes = Passes::read(call.env).unwrap_or_default();
     let keys: Vec<(&str, Vec<String>)> = covered
         .iter()
         .map(|c| (c.path.as_str(), c.keys.clone()))
@@ -455,11 +436,8 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
             counted(c.keys.len(), "item")
         );
     }
-    Ok(done(
-        stdout,
-        commit_pass(git.as_ref(), call, commit, sync),
-        0,
-    ))
+    let stderr = places.skipped(call, &loaded) + &commit_pass(git.as_ref(), call, commit, sync);
+    Ok(done(stdout, stderr, 0))
 }
 
 /// The store when it is a git repository (`is_repo`), with what the commit after the pass needs.
@@ -476,17 +454,23 @@ impl<'a> Repository<'a> {
         };
         let git = store.join(".git");
         if files::stat_raises(&git) {
-            return defer_unported("a store path Python cannot stat");
+            return Err(refuse_unreachable(&format!(
+                "cannot look at {}: check the store path",
+                git.display()
+            )));
         }
         if !git.exists() {
-            if std::fs::symlink_metadata(&git).is_ok() {
-                return defer_unported("a .git that is a link to nothing");
-            }
             return Ok(None);
         }
-        let runner = point::decide(store, call.env, commit.judge).or_else(defer_unported)?;
+        let uncommittable = |why: &str| {
+            refuse_unreachable(&format!(
+                "the store {} cannot be committed: {why}",
+                store.display()
+            ))
+        };
+        let runner = point::decide(store, call.env, commit.judge).map_err(uncommittable)?;
         if let Some(why) = trim::unread(store, commit.now) {
-            return defer_unported(why);
+            return Err(uncommittable(why));
         }
         Ok(Some(Self { store, runner }))
     }
@@ -501,7 +485,12 @@ fn start_sync<'a>(
     let Some(git) = git else {
         return Ok(None);
     };
-    point::start_sync(git.store, call.env, &git.runner, commit.started).or_else(defer_unported)
+    point::start_sync(git.store, call.env, &git.runner, commit.started).map_err(|why| {
+        refuse_unreachable(&format!(
+            "the store {} cannot be synced: {why}",
+            git.store.display()
+        ))
+    })
 }
 
 /// `_curate_commit_pass`: commit the store (and sync it), then trim its logs unless a run holds the store; what it

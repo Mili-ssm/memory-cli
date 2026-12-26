@@ -8,6 +8,7 @@ fails) with Python on a read command, a write command, a memory write that logs 
 from __future__ import annotations
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -76,7 +77,5 @@ def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
 
 
 def test_an_empty_value_python_refuses_is_refused_natively(lone, machine, tmp_path):
-    [(code, _, err)] = compare(
-        lone, machine, tmp_path, [Call(["confirm", "live-lesson", "--for="])]
-    )
-    assert code == 2 and "--for" in err
+    calls = [Call(["confirm", "live-lesson", "--for="])]
+    refused_natively(lone, machine, tmp_path, calls, ["--for: ''"])

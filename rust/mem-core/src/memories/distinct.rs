@@ -12,7 +12,9 @@
 
 use super::command::act::Call;
 use super::command::{Outcome, decided_then_locked, defer_unported};
-use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
+use super::pair::{
+    Pair, PairFailure, finish, locate, of_py, of_update, unwritable, writable_records,
+};
 use super::{Memory, log_before, update, writable};
 use crate::usage;
 use crate::yaml::Value;
@@ -55,8 +57,8 @@ pub fn distinct_deferral(
 }
 
 fn rewritable(both: [&Memory; 2]) -> Result<(), Outcome> {
-    if both.iter().any(|memory| writable(memory).is_err()) {
-        return defer_unported("a record whose YAML this port does not write back");
+    if let Some(memory) = both.iter().find(|memory| writable(memory).is_err()) {
+        return Err(unwritable(memory));
     }
     Ok(())
 }

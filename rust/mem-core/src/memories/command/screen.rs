@@ -1,13 +1,13 @@
 //! What a text must clear before a write (`remember._remember_check_text`, `marks._reason_allowed`, `common._refuse_secret`,
 //! `common._check_terms`): no secret in any text, no forbidden term in the list of the owner's configuration.
 //!
-//! [`screen_refusing`] words a hit as Python does; an unreadable list or a text the scans cannot vouch for goes to
-//! Python. The one thing Python does on the way is to make the list
-//! when there is none; [`Screened::make_list`] says so and the command does it after its last decision to defer.
+//! [`screen_refusing`] words a hit as Python does; an unreadable list or a text the scans cannot vouch for is
+//! refused. The one thing Python does on the way is to make the list when there is none; [`Screened::make_list`]
+//! says so and the command does it after its last refusal.
 
-use super::{Outcome, defer_unported, done};
+use super::{Outcome, done, refuse};
 use crate::config::{self, Env};
-use crate::files::path_text;
+use crate::files::{os_message, path_text};
 use crate::memories::scan::{ListError, read_terms, secret_in, term_hits};
 use std::path::PathBuf;
 
@@ -39,20 +39,21 @@ pub struct Screened {
 
 impl Screened {
     /// Makes the list with its header, as `ensure_terms_file` does before it reads it. `Err` when it cannot be
-    /// made: nothing has been written then, and Python tells the owner why.
+    /// made: nothing has been written then.
     ///
     /// # Errors
-    /// [`Outcome::Defer`] when the list cannot be made.
+    /// The refusal when the list cannot be made.
     pub fn make_list(&self) -> Result<(), Outcome> {
         let Some(path) = &self.list_to_make else {
             return Ok(());
         };
-        let made = make_terms_list(path).is_ok();
-        if made {
-            Ok(())
-        } else {
-            defer_unported("a forbidden-terms list that cannot be made")
-        }
+        make_terms_list(path).map_err(|error| {
+            refuse(&format!(
+                "the forbidden-terms list cannot be made ({}: {}); nothing was written.",
+                path.display(),
+                os_message(&error)
+            ))
+        })
     }
 }
 
@@ -82,7 +83,9 @@ fn scans(
         return Ok(Screened { list_to_make: None });
     }
     let Some(path) = config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) else {
-        return Err(Stop::Unjudged("no place for the forbidden-terms list"));
+        return Err(Stop::Unjudged(
+            "the forbidden-terms list has no place: neither XDG_CONFIG_HOME nor HOME is set",
+        ));
     };
     let terms = match read_terms(&path) {
         Ok(terms) => terms,
@@ -135,10 +138,10 @@ fn scans(
 /// The scans of a call: the secret scan of `secret_texts` for both scopes, the terms of the list over
 /// `term_texts` for a global one. A soft term passes when the owner approved the write. A refusal is answered as
 /// Python words it (`common._refuse_secret`, `common._check_terms`): the message and the exit code 4 (a secret, a
-/// hard term) or 5 (a soft term the owner has not approved). What the scans cannot judge is still a `Defer`.
+/// hard term) or 5 (a soft term the owner has not approved); what the scans cannot judge is exit 2.
 ///
 /// # Errors
-/// The refusal as [`Outcome::Done`], or [`Outcome::Defer`] for what this port cannot judge.
+/// The refusal as [`Outcome::Done`].
 pub fn screen_refusing(
     env: &Env,
     texts: (&[&str], &[&str]),
@@ -148,6 +151,6 @@ pub fn screen_refusing(
 ) -> Result<Screened, Outcome> {
     scans(env, texts, kind, global, approved).map_err(|stop| match stop {
         Stop::Refused { message, code } => done(String::new(), message, code),
-        Stop::Unjudged(why) => Outcome::unported(why),
+        Stop::Unjudged(why) => refuse(&format!("{why}; nothing was written.")),
     })
 }

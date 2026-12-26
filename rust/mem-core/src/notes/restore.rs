@@ -11,6 +11,7 @@
 //! around the decision and the writes.
 
 use super::Stop;
+use super::discover::unlisted_folder;
 use super::index::{apply_index, check_index_after};
 use super::rename::rename_message;
 use super::resolve::{Resolved, handle as note_handle, resolve_note};
@@ -326,6 +327,9 @@ fn decide(req: &Request) -> Result<Plan, Outcome> {
             "",
             "restore writes to the store, which is read-only: it has no mem-store.yaml (create a store with \"mem init\").",
         ));
+    }
+    if let Some(problem) = unlisted_folder(req.store) {
+        return Err(refusal("", &problem));
     }
     let plan = match &req.named {
         Named::Synthesis => plan_synthesis(req.store, req.handle),

@@ -2,15 +2,15 @@
 //! (`commands/memory/shared.py::_act`): the memory of the chosen scope, the refusals, the scan of the reason, the
 //! effects in Python's order, the registry refresh of the project and the usage line.
 //!
-//! Everything the port cannot answer the way Python does is decided before the lock is taken and returns
-//! [`Outcome::Defer`], so no lock file or state folder exists; the decision is made again under the lock, as the
-//! record may have changed meanwhile, and a refusal is answered there, as Python does.
+//! Every refusal comes before the first write; one made before the lock leaves no lock file or state folder. The
+//! decision is made again under the lock, as the record may have changed meanwhile.
 
 use super::scope::{self, Naming, Scopes};
 use super::screen::{Screened, screen_refusing};
+use super::unwritable;
 use super::{
-    Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
-    read_only_refusal, refresh_registry,
+    Outcome, decided_then_locked, done, in_read_only_store, log_usage_line, read_only_refusal,
+    refresh_registry,
 };
 use crate::config::Env;
 use crate::files::{io_error, oserror_text};
@@ -196,8 +196,8 @@ where
             .effects
             .iter()
             .any(|effect| matches!(effect, Effect::Update(_) | Effect::Worded { .. }));
-        if rewrites_yaml && writable(memory).is_err() {
-            return defer_unported("a record whose YAML this port does not write back");
+        if rewrites_yaml {
+            writable(memory).map_err(|why| unwritable(memory, &why))?;
         }
         registry = scope::registry(
             call.env,

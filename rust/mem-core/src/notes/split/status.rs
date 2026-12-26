@@ -1,8 +1,8 @@
 //! `split_status`: whether a split is pending recovery and which groups can be undone.
 //!
 //! Python takes a shared lock on `.split-recovery/run.lock` when that file exists and reads, never makes, anything.
-//! A held lock and a receipt that does not check are refused; a link on the recovery path and a lock that cannot be
-//! opened go to Python.
+//! A held lock, a receipt that does not check, a link on the recovery path and a lock that cannot be opened are
+//! refused.
 
 use super::candidate::json_list;
 use super::receipt::{self, HISTORY};
@@ -66,19 +66,21 @@ pub fn status(store: &Path) -> Outcome {
     let links_free =
         no_links(root, &[RECOVERY, "run.lock"]) && no_links(root, &[RECOVERY, "journal.json"]);
     if !links_free {
-        return Outcome::unported("a link on the recovery path");
+        return refused(&format!(
+            "{RECOVERY} or a file in it is a link: replace it with a regular one"
+        ));
     }
     let lock = match open_nofollow(&root.join(RECOVERY).join("run.lock"), OpenFlags::READ) {
         Ok(lock) => lock,
         Err(error) if error.kind() == ErrorKind::NotFound => return state(false, &[]),
-        Err(_) => return Outcome::unported("a lock Python words itself"),
+        Err(error) => return refused(&format!("cannot open {RECOVERY}/run.lock: {error}")),
     };
     if let Err(error) = locks::try_lock(&lock, true) {
         locks::release(lock);
         return if error.kind() == ErrorKind::WouldBlock {
             refused("another file operation or recovery is running")
         } else {
-            Outcome::unported("a lock refused")
+            refused(&format!("cannot lock {RECOVERY}/run.lock: {error}"))
         };
     }
     let answer = if root.join(RECOVERY).join("journal.json").exists() {

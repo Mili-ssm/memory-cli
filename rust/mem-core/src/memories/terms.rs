@@ -7,7 +7,7 @@
 //! look up, a list or folder it cannot make.
 
 use super::command::screen::make_terms_list;
-use super::command::{Outcome, defer_unported, done};
+use super::command::{Outcome, done};
 use super::scan::{ListError, Term, parse_term, read_terms};
 use crate::config::{self, Env};
 use crate::files::os_message;
@@ -91,7 +91,7 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
         .write_all(format!("{separator}{line}\n").as_bytes())
 }
 
-/// Runs the subcommand. Nothing is written when the answer is [`Outcome::Defer`].
+/// Runs the subcommand.
 #[must_use]
 pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
     let Some(path) = config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) else {
@@ -105,7 +105,9 @@ pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
                 path.display()
             ));
         }
-        Err(ListError::Uncertain(why)) => return Outcome::unported(why.0),
+        Err(ListError::Uncertain(why)) => {
+            return refuse(&format!("{}: {}.", path.display(), why.0));
+        }
     };
     match request {
         Request::List => {
@@ -121,16 +123,13 @@ pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
             Add::Listed => done("already listed\n".to_owned(), String::new(), 0),
             Add::Append(line, new) => {
                 if !path.exists()
-                    && let Err(Outcome::Defer(why)) = make_list(&path)
+                    && let Err(error) = make_terms_list(&path)
                 {
-                    return Outcome::Defer(why);
+                    return unusable(&path, &error);
                 }
                 match append(&path, &line) {
                     Ok(()) => done(format!("{}\t{}\n", class(&new), new.text), String::new(), 0),
-                    Err(error) => refuse(&format!(
-                        "the forbidden-terms list cannot be used ({}).",
-                        os_message(&error)
-                    )),
+                    Err(error) => unusable(&path, &error),
                 }
             }
         },
@@ -141,15 +140,17 @@ pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
 /// after each line and no byte order mark.
 fn remove(path: &Path, term: &str) -> Outcome {
     let text = squash(term);
-    // `read_terms` read the list a moment ago; a list that changed since is Python's to read
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(_) => return Outcome::unported("a forbidden-terms list that cannot be read twice"),
+        Err(error) => return unusable(path, &error),
     };
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     let Ok(content) = std::str::from_utf8(bytes) else {
-        return Outcome::unported("a forbidden-terms list that cannot be read twice");
+        return refuse(&format!(
+            "the forbidden-terms list {} is not UTF-8; nothing was written.",
+            path.display()
+        ));
     };
     let lines = py::splitlines(content);
     let kept: Vec<&str> = lines
@@ -165,15 +166,10 @@ fn remove(path: &Path, term: &str) -> Outcome {
         all.push('\n');
         all
     });
-    // opening for writing empties the list: a list that cannot be opened is Python's before anything changes
-    let Ok(mut file) = std::fs::File::create(path) else {
-        return Outcome::unported("a forbidden-terms list that cannot be written");
-    };
-    if let Err(error) = file.write_all(written.as_bytes()) {
-        return refuse(&format!(
-            "the forbidden-terms list cannot be used ({}).",
-            os_message(&error)
-        ));
+    let written_back =
+        std::fs::File::create(path).and_then(|mut file| file.write_all(written.as_bytes()));
+    if let Err(error) = written_back {
+        return unusable(path, &error);
     }
     done(
         format!("removed {}\n", lines.len() - kept.len()),
@@ -182,8 +178,12 @@ fn remove(path: &Path, term: &str) -> Outcome {
     )
 }
 
-fn make_list(path: &Path) -> Result<(), Outcome> {
-    make_terms_list(path).or_else(|_| defer_unported("a forbidden-terms list that cannot be made"))
+fn unusable(path: &Path, error: &std::io::Error) -> Outcome {
+    refuse(&format!(
+        "the forbidden-terms list {} cannot be used ({}).",
+        path.display(),
+        os_message(error)
+    ))
 }
 
 #[cfg(test)]

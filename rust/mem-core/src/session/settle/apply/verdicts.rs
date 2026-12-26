@@ -7,7 +7,7 @@
 //! words by its version is [`Outcome::Defer`].
 
 use crate::files::{decode_utf8, io_error};
-use crate::memories::{Outcome, defer_unported, done};
+use crate::memories::{Outcome, done};
 use crate::py::json::syntax::{self, Check};
 use crate::py::json::value::{self, Beyond, PyValue};
 use crate::py::universal_newlines;
@@ -19,16 +19,6 @@ pub(super) enum Read {
     Rows(PyValue),
     /// The answer Python gives for a file it cannot read.
     Unreadable(Outcome),
-}
-
-/// A path whose `repr` and normal form Python and this port print alike: plain characters (a `\\` too, which
-/// `repr` doubles in both), and no start Python's `Path` keeps as two separators (`//x`, UNC `\\x`).
-fn plain(arg: &str) -> bool {
-    (!arg.starts_with("//") || arg.starts_with("///"))
-        && !arg.starts_with("\\\\")
-        && arg
-            .chars()
-            .all(|c| (c.is_ascii_graphic() || c == ' ') && !matches!(c, '\'' | '"'))
 }
 
 /// `Path(arg)` as Python prints and opens it: the components joined, `.` and empty parts and a trailing `/`
@@ -55,41 +45,30 @@ fn cannot_read(why: &str) -> Read {
 }
 
 /// Reads the verdicts named by `arg`.
-///
-/// # Errors
-/// [`Outcome::Defer`] for a file the port does not read exactly as Python does.
-pub(super) fn read(arg: &str) -> Result<Read, Outcome> {
+pub(super) fn read(arg: &str) -> Read {
     let path = normal(arg);
-    let plain = plain(arg);
-    // Python opens `Path(arg)`: another form of a path with unusual characters is not normalized here.
-    if !plain && path.as_os_str() != arg {
-        return defer_unported("a verdicts path Python words with its own repr or normal form");
-    }
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if plain => return Ok(cannot_read(&io_error(&path, &error).message)),
-        Err(_) => {
-            return defer_unported("a verdicts path whose failure Python words with its own repr");
-        }
+        Err(error) => return cannot_read(&io_error(&path, &error).message),
     };
     let text = match decode_utf8(bytes) {
         Ok(text) => universal_newlines(&text),
-        Err(error) => return Ok(cannot_read(&error.message)),
+        Err(error) => return cannot_read(&error.message),
     };
     match syntax::check(&text) {
-        Check::Refused(why) => return Ok(cannot_read(&why)),
-        Check::Beyond(why) => return defer_unported(why),
+        Check::Refused(why) => return cannot_read(&why),
+        Check::Beyond(why) => return cannot_read(why),
         Check::Valid => {}
     }
     match value::build(&text) {
-        Ok(rows) => Ok(Read::Rows(rows)),
-        Err(Beyond(why)) => defer_unported(why),
+        Ok(rows) => Read::Rows(rows),
+        Err(Beyond(why)) => cannot_read(why),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Read, plain, read};
+    use super::{Read, read};
     use crate::memories::Outcome;
 
     fn file(text: &str) -> (tempfile::TempDir, String) {
@@ -109,19 +88,19 @@ mod tests {
             "[1e999]",
         ] {
             let (_folder, arg) = file(text);
-            assert!(matches!(read(&arg), Ok(Read::Rows(_))), "{text:?}");
+            assert!(matches!(read(&arg), Read::Rows(_)), "{text:?}");
         }
     }
 
     #[test]
     fn a_list_of_rows_is_read() {
         let (_folder, arg) = file("[{\"a\": \"x\", \"n\": 1}]\n");
-        assert!(matches!(read(&arg), Ok(Read::Rows(_))));
+        assert!(matches!(read(&arg), Read::Rows(_)));
     }
 
     fn refusal(text: &str) -> String {
         let (_folder, arg) = file(text);
-        let Ok(Read::Unreadable(Outcome::Done { stderr, code, .. })) = read(&arg) else {
+        let Read::Unreadable(Outcome::Done { stderr, code, .. }) = read(&arg) else {
             panic!("not answered: {text:?}");
         };
         assert_eq!(code, 2);
@@ -129,14 +108,16 @@ mod tests {
     }
 
     #[test]
-    fn what_only_pythons_value_model_holds_is_deferred() {
+    fn what_cannot_be_held_is_refused() {
         for text in [
             "[\"\\ud800\"]",
             "[99999999999999999999999999999999999999999]",
             "[1,]",
         ] {
-            let (_folder, arg) = file(text);
-            assert!(matches!(read(&arg), Err(Outcome::Defer(_))), "{text:?}");
+            assert!(
+                refusal(text).starts_with("mem: cannot read the verdicts: "),
+                "{text:?}"
+            );
         }
     }
 
@@ -166,8 +147,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("tempdir");
         let path = folder.path().join("raw.json");
         std::fs::write(&path, [b'[', 0xff]).expect("written");
-        let Ok(Read::Unreadable(Outcome::Done { stderr, .. })) =
-            read(path.to_str().expect("utf-8"))
+        let Read::Unreadable(Outcome::Done { stderr, .. }) = read(path.to_str().expect("utf-8"))
         else {
             panic!("not answered");
         };
@@ -177,7 +157,7 @@ mod tests {
         );
         #[cfg(unix)]
         {
-            let Ok(Read::Unreadable(Outcome::Done { stderr, .. })) =
+            let Read::Unreadable(Outcome::Done { stderr, .. }) =
                 read(folder.path().to_str().expect("utf-8"))
             else {
                 panic!("not answered");
@@ -189,8 +169,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_missing_file_is_answered_with_pythons_text() {
-        let Ok(Read::Unreadable(Outcome::Done { stderr, code, .. })) =
-            read("no-such-verdicts.json")
+        let Read::Unreadable(Outcome::Done { stderr, code, .. }) = read("no-such-verdicts.json")
         else {
             panic!("not answered");
         };
@@ -211,7 +190,7 @@ mod tests {
             ("./", "'.'"),
             ("", "'.'"),
         ] {
-            let Ok(Read::Unreadable(Outcome::Done { stderr, .. })) = read(arg) else {
+            let Read::Unreadable(Outcome::Done { stderr, .. }) = read(arg) else {
                 panic!("not answered: {arg:?}");
             };
             assert!(
@@ -219,23 +198,9 @@ mod tests {
                 "{arg:?}: {stderr}"
             );
         }
-        for arg in ["//x.json", "é/../x/"] {
-            assert!(matches!(read(arg), Err(Outcome::Defer(_))), "{arg:?}");
-        }
         let (_folder, arg) = file("[]");
-        assert!(matches!(read(&format!("{arg}/")), Ok(Read::Rows(_))));
+        assert!(matches!(read(&format!("{arg}/")), Read::Rows(_)));
         let dotted = arg.replace("/v.json", "/./v.json");
-        assert!(matches!(read(&dotted), Ok(Read::Rows(_))));
-    }
-
-    #[test]
-    fn only_plain_paths_are_worded_here() {
-        assert!(plain("a/b c.json"));
-        assert!(plain("C:\\a\\b.json"));
-        assert!(plain("./a.json"));
-        assert!(!plain("//a.json"));
-        assert!(plain("///a.json"));
-        assert!(!plain("it's.json"));
-        assert!(!plain("é.json"));
+        assert!(matches!(read(&dotted), Read::Rows(_)));
     }
 }

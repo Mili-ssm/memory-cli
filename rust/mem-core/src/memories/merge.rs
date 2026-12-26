@@ -12,19 +12,19 @@
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::Naming;
-use super::command::{Outcome, decided_then_locked, defer_unported};
+use super::command::{Outcome, decided_then_locked, defer_unported, refuse};
 use super::mark::with_note;
 use super::matching::flagged_words;
 use super::pair::{
-    Located, Pair, PairFailure, finish, locate, locate_named, of_py, of_update, writable_records,
+    Located, Pair, PairFailure, finish, locate, locate_named, of_py, of_update, unwritable,
+    writable_records,
 };
-use super::search::Folders;
+use super::search::{Folders, unresolved};
 use super::sightings::{
     Place, edge_entries, merged_log, merged_versions, normalized_sources, sessions, standing,
     standing_changes,
 };
 use super::{Memory, Scope, log_before, update, writable};
-use crate::config::Env;
 use crate::py::strip;
 use crate::usage;
 use crate::yaml::Value;
@@ -43,10 +43,12 @@ struct Decision {
 type Change = (String, Option<Value>);
 
 fn count(memory: &Memory) -> Result<u64, Outcome> {
-    memory
-        .observed
-        .parse()
-        .or_else(|_| defer_unported("an observed count that is not a number"))
+    memory.observed.parse().map_err(|_| {
+        refuse(&format!(
+            "m:{}: its observed count `{}` is not a number that can be added; fix it",
+            memory.handle, memory.observed
+        ))
+    })
 }
 
 fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
@@ -88,9 +90,7 @@ fn session_changes(
     if keep.origin != Some("transcript") {
         return Ok(vec![("sources".to_owned(), list(&sources))]);
     }
-    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer_unported("a location Python resolves with side effects");
-    };
+    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
     let place = Place {
         env: call.env,
         sandboxed: call.sandboxed,
@@ -116,12 +116,12 @@ fn session_changes(
 
 /// The sum of both counts, when this port can write both records back.
 fn rewritable(keep: &Memory, drop: &Memory) -> Result<u64, Outcome> {
-    if [keep, drop].iter().any(|memory| writable(memory).is_err()) {
-        return defer_unported("a record whose YAML this port does not write back");
+    if let Some(memory) = [keep, drop].iter().find(|memory| writable(memory).is_err()) {
+        return Err(unwritable(memory));
     }
-    count(keep)?
-        .checked_add(count(drop)?)
-        .map_or_else(|| defer_unported("an observed count too large"), Ok)
+    count(keep)?.checked_add(count(drop)?).ok_or_else(|| {
+        refuse("the observed counts of the two memories are too large to add; fix them")
+    })
 }
 
 /// Whether `_merge_pair` of these two records is one this port writes, decided before any lock: the observed
@@ -135,29 +135,22 @@ pub fn pair_deferral(store: Option<&Path>, keep: &Memory, drop: &Memory) -> Resu
     rewritable(keep, drop)
 }
 
-/// Whether the global lifetimes (`lifetimes_for(args, "global")`) load without a problem Python would print.
-#[must_use]
-pub fn global_lifetimes_native(env: &Env, store: Option<&Path>) -> bool {
-    load_for(env, store, None, Scope::Global).is_some_and(|lifetimes| lifetimes.is_clean())
-}
-
 /// `lifetimes_for(args, keep.scope)`: the settings of the kept record's scope (a project's folder for a project
 /// record).
 fn lifetimes_of(call: &Call, located: &Located) -> Result<Lifetimes, Outcome> {
     let keep = &located.first;
     let folder = match (keep.scope, located.root()) {
         (Scope::Project, Some(root)) => {
-            let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-                return defer_unported("a location Python resolves with side effects");
-            };
+            let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
             folders.memory_folder(root).ok()
         }
         _ => None,
     };
-    load_for(call.env, call.store, folder.as_deref(), keep.scope).map_or_else(
-        || defer_unported("a settings problem only Python can word"),
-        Ok,
-    )
+    load_for(call.env, call.store, folder.as_deref(), keep.scope).ok_or_else(|| {
+        refuse(
+            "a lifetimes setting cannot be read: check the lifetimes table of the mem.toml files",
+        )
+    })
 }
 
 /// Everything `cmd_merge` decides before its first write; `Err` is a deferral, or the refusal Python gives.

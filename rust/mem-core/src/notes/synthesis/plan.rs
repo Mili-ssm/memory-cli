@@ -125,10 +125,12 @@ pub(super) fn plan(options: &Options, listed: &[&str]) -> Result<Plan, Stop> {
             py::repr::repr(slug)
         )));
     }
-    // Python dumps a control character escaped; this emitter's escapes are not proven the same
+    // a line break or other control character in a title or topic would not read back as written
     if title.chars().any(char::is_control) || listed.iter().any(|t| t.chars().any(char::is_control))
     {
-        return Err(Stop::Unjudged("a control character in a text"));
+        return Err(Stop::Unjudged(
+            "a control character in the title or a topic: remove it",
+        ));
     }
     let rendered = render((title, listed), summary, today)
         .map_err(|_| Stop::Unjudged("a value the emitter refuses"))?;

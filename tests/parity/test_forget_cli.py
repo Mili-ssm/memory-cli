@@ -18,6 +18,7 @@ import subprocess
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     TODAY,
@@ -996,8 +997,9 @@ def test_a_log_python_reads_differently_goes_to_python(case, lone, beside, machi
     )
 
 
-def test_a_log_that_is_not_utf8_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_log_that_is_not_utf8_is_refused(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "proj" / ".memory" / ".curation-log").write_bytes(b"\xff\xfe\n")
 
-    defers((lone, beside, machine, tmp_path), ["restore", "live-lesson"], setup=setup)
+    calls = [Call(["restore", "live-lesson"])]
+    refused_natively(lone, machine, tmp_path, calls, [".curation-log", "UTF-8"], setup)

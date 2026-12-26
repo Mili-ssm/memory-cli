@@ -45,7 +45,7 @@ mod units;
 mod verdict;
 
 pub(in crate::notes) use self::change::Added;
-pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
+pub(in crate::notes) use self::conserve::{missing, supports, with_see_also};
 pub use self::covered::Unjudged;
 pub(crate) use self::covered::{broken_reason, frontmatter_refused};
 pub use self::detach::{DetachRequest, detach_note};
@@ -74,7 +74,7 @@ pub use self::structure::{Action as SectionAction, SectionRequest, restructure_s
 pub(in crate::notes) use self::units::{fingerprint, is_current, note_fingerprint, unit_texts};
 pub(crate) use self::units::{short_digest, without_references};
 pub(in crate::notes) use self::verdict::{
-    Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
+    Entry, Loaded, Part as Section, entries, is_summary, load, load_one, topics_of_broken,
 };
 
 use self::covered::covered_by;
@@ -84,7 +84,7 @@ use super::topics::{Topics, TopicsError};
 use crate::config::Env;
 use crate::files;
 pub(in crate::notes) use crate::files::body::{Unread, body_text};
-use crate::memories::{Outcome, Screened, defer_unported, done, screen_refusing, writable_store};
+use crate::memories::{Outcome, Screened, done, screen_refusing, writable_store};
 use crate::usage::{self, Json};
 use std::io::Write;
 use std::path::Path;
@@ -108,21 +108,24 @@ pub struct Request<'a> {
     pub today: &'a str,
 }
 
+/// The refusal of a `topics.yaml` that cannot be listed.
+const UNUSABLE_TOPICS: &str =
+    "topics.yaml cannot be used: it is not valid YAML or holds a topic id that is not text";
+const UNREADABLE_SYNTHESES: &str = "a file in syntheses/ cannot be read; run mem check";
+
 /// An answer of Python's: its message on standard error and exit code 1 (`cmd_synthesis`).
 fn failed(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 1)
 }
 
-/// `_synthesis_new_topics`: the topics of the call, or the refusal. `Defer` for a store this port reads
-/// differently.
+/// `_synthesis_new_topics`: the topics of the call, or the refusal.
 fn topics_of<'a>(call: &Request<'a>, root: &Path) -> Result<Vec<&'a str>, Outcome> {
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(message)) => return Err(failed(&message)),
-        Err(TopicsError::Unsupported) => return defer_unported("topics Python words itself"),
+        Err(TopicsError::Unsupported) => return Err(failed(UNUSABLE_TOPICS)),
     };
-    let covered = covered_by(&root.join(FOLDER))
-        .or_else(|_| defer_unported("a synthesis Python reads differently"))?;
+    let covered = covered_by(&root.join(FOLDER)).map_err(|_| failed(UNREADABLE_SYNTHESES))?;
     checked_topics(call.topics, &known, &covered).map_err(|message| failed(&message))
 }
 
@@ -132,7 +135,9 @@ fn summary_of(call: &Request) -> Result<String, Outcome> {
         None | Some("") => Ok(String::new()),
         Some(source) => body_text(source, call.stdin).map_err(|why| match why {
             Unread::Refused(message) => failed(&message),
-            Unread::Unjudged => Outcome::unported("a summary Python reads differently"),
+            Unread::Unjudged => {
+                failed("cannot read the summary from standard input: it is not UTF-8 text")
+            }
         }),
     }
 }
@@ -207,7 +212,7 @@ pub fn new_synthesis(call: &Request) -> Outcome {
     let planned = match plan(&options, &listed) {
         Ok(planned) => planned,
         Err(Stop::Refused(message)) => return refusal(&screened, &message),
-        Err(Stop::Unjudged(why)) => return Outcome::unported(why),
+        Err(Stop::Unjudged(why)) => return failed(why),
     };
     if let Err(outcome) = screened.make_list() {
         return outcome;

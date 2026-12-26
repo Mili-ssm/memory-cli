@@ -2,7 +2,7 @@
 //! (`commands/memory/shared.py::_End`, `_end_choice`, `_end_of_span`; `commands/parser_args.py::for_arg`).
 
 use super::lifetimes::Lifetimes;
-use super::{Outcome, defer_byte_exact, defer_unported, plus_days, refuse};
+use super::{Outcome, bad_value, plus_days, refuse};
 use crate::memories::MANUAL;
 use crate::py::dates::iso_date;
 use crate::yaml::Value;
@@ -19,6 +19,9 @@ fn span_days(span: &str) -> Option<i64> {
         .flatten()
         .filter(|days| *days <= MAX_DAYS)
 }
+
+/// What `--for` takes, for a refusal.
+pub(in crate::memories) const SPANS: &str = "Nd (1d to 36500d), none or default";
 
 /// Whether the parser of Python takes `--for SPAN` (`for_arg`): `none`, `default` or `<N>d`.
 #[must_use]
@@ -71,8 +74,7 @@ pub(in crate::memories) struct EndFlags<'a> {
     pub(in crate::memories) span: Option<&'a str>,
 }
 
-/// `_end_choice`: the end the flags ask for. `Err` is the refusal of Python (two flags) or the deferral for a date
-/// Python words with its own repr.
+/// `_end_choice`: the end the flags ask for. `Err` is the refusal (two flags, a value that is no date).
 pub(in crate::memories) fn end_choice(
     flags: EndFlags,
     kind: &str,
@@ -91,13 +93,13 @@ pub(in crate::memories) fn end_choice(
             "--until and --valid-until are one flag: give only one",
         )),
         ([(flag, _)], Some(_)) => Err(refuse(&format!("{flag} and --for cannot be used together"))),
-        ([(_, until)], None) => match iso_date(until) {
+        ([(flag, until)], None) => match iso_date(until) {
             Ok(date) => Ok(End {
                 chosen: true,
                 date: Some(date),
                 mark: Some(MANUAL),
             }),
-            Err(_) => defer_unported("a date Python reads in its own way"),
+            Err(_) => Err(bad_value(flag, until, "YYYY-MM-DD")),
         },
         (_, span) => end_of_span(span, kind, today, lifetimes),
     }
@@ -124,7 +126,7 @@ fn end_of_span(
         }),
         Some(span) => {
             let Some(days) = span_days(span) else {
-                return defer_byte_exact("a value the parser refuses");
+                return Err(refuse(&format!("{span} is not a value of --for.")));
             };
             match plus_days(today, days) {
                 Some(date) => Ok(End {
@@ -132,7 +134,7 @@ fn end_of_span(
                     date: Some(date),
                     mark: Some(MANUAL),
                 }),
-                None => defer_unported("an end date past the year 9999"),
+                None => Err(refuse("the end date would be past the year 9999")),
             }
         }
     }

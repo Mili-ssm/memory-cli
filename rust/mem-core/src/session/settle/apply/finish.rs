@@ -6,7 +6,7 @@
 
 use super::log::{Settling, code_point_order, line};
 use super::run::{Run, sorted_pair};
-use crate::memories::{Memory, Outcome, Scope, defer_unported, done, load_memories};
+use crate::memories::{Memory, Outcome, Scope, done, load_memories};
 use crate::platform::safe_io;
 use crate::py::json::value::PyValue;
 use crate::session::settle::STATE_NAME;
@@ -19,11 +19,19 @@ const OFFERS_BEFORE_LEFT: i128 = 2;
 
 type Pair = (String, String);
 
+fn damaged(why: &str) -> Outcome {
+    done(
+        String::new(),
+        format!("mem: the settle state cannot be used ({why}): repair or remove it by hand\n"),
+        2,
+    )
+}
+
 /// The shapes of the state `finish` reads, as Python reads them without raising: the pairs offered and the handles
 /// covered are lists of texts, the offer counts whole numbers.
 ///
 /// # Errors
-/// [`Outcome::Defer`] for a state this port does not read like Python.
+/// The refusal of a state with a value of a shape no version writes.
 pub(super) fn check(state: &State) -> Result<(), Outcome> {
     let texts = |items: &[PyValue]| items.iter().all(|item| item.as_text().is_some());
     if let Some(PyValue::List(pairs)) = state.get("offered_pairs") {
@@ -31,20 +39,20 @@ pub(super) fn check(state: &State) -> Result<(), Outcome> {
             if let PyValue::List(items) = pair
                 && !texts(items)
             {
-                return defer_unported("offered pairs that are not texts");
+                return Err(damaged("offered pairs that are not texts"));
             }
         }
     }
     if let Some(PyValue::List(items)) = state.get("offered")
         && !texts(items)
     {
-        return defer_unported("offered handles that are not texts");
+        return Err(damaged("offered handles that are not texts"));
     }
     match state.get("offers") {
         None => Ok(()),
         Some(PyValue::Dict(counts)) if counts.iter().all(|(_, n)| n.as_int().is_some()) => Ok(()),
         Some(other) if !other.truthy() => Ok(()),
-        Some(_) => defer_unported("offers that are not a table of whole numbers"),
+        Some(_) => Err(damaged("its offers are not a table of whole numbers")),
     }
 }
 

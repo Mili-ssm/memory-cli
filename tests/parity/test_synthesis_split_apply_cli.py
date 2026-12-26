@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -578,11 +579,29 @@ def test_a_child_heading_with_an_accent_is_split_as_python_splits_it(lone, machi
     run_both(lone, machine, tmp_path, preview(), deferral_setup(machine, "heading-with-accent"))
 
 
+ANSWERED = {
+    "a-child-heading-the-pythons-disagree-on": (0, '"original"'),
+    "a-heading-in-the-text": (2, "holds a `## ` heading"),
+    "a-json-python-reads-more-of": (2, "is not valid JSON"),
+    "a-link-for-the-history": (2, ".split-history or a receipt in it is a link"),
+    "a-lost-figure": (2, "missing figure: 3"),
+    "a-lost-reference": (2, "knowledge/queue/n0.md"),
+    "a-note-with-a-byte-order-mark": (0, '"original"'),
+    "a-part-with-an-accent": (0, '"original"'),
+    "a-synthesis-with-crlf": (2, "syntheses/queues.md has CRLF line ends"),
+    "an-unreadable-json": (2, "is not valid JSON"),
+    "sources-that-miss-a-moved-note": (2, "knowledge/queue/n5.md"),
+}
+
+
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, machine, tmp_path):
     args, setup = DEFERRED[case]
     if isinstance(setup, str):
         setup = deferral_setup(machine, setup)
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[case])
+        return
     defers((lone, machine, tmp_path), args, setup)
 
 
@@ -630,14 +649,14 @@ def parent_with(parent: str, child: str) -> dict[str, str]:
 FIGURES = {
     "kept": ({}, "answered"),
     "a-figure-twice": (child_with("in turn", "in turn 3"), "answered"),
-    "a-figure-lost": (child_with("across 4 nodes", "across all nodes"), "deferred"),
+    "a-figure-lost": (child_with("across 4 nodes", "across all nodes"), "answered"),
     "a-figure-turned-into-a-percentage": (
         child_with("across 4 nodes", "across 4% nodes"),
-        "deferred",
+        "answered",
     ),
     "a-figure-moved-to-a-url": (
         child_with("across 4 nodes", "across https://example.org/4 nodes"),
-        "deferred",
+        "answered",
     ),
     "a-figure-in-a-label": (
         child_with(f"nodes {LINKS[2]}", f"nodes [4]({LINKS[2].split('(')[1]}"),
@@ -657,8 +676,8 @@ FIGURES = {
         ),
         "answered",
     ),
-    "a-reference-lost": (child_with(f" {LINKS[1]}", ""), "deferred"),
-    "a-source-lost": (child_with(f", {LINKS[3]}", ""), "deferred"),
+    "a-reference-lost": (child_with(f" {LINKS[1]}", ""), "answered"),
+    "a-source-lost": (child_with(f", {LINKS[3]}", ""), "answered"),
     "a-signed-figure": (child_with("3 attempts", "3 attempts and -2 errors"), "answered"),
 }
 

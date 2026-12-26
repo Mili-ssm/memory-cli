@@ -4,12 +4,13 @@
 //! gives it. The sightings of an identical claim from another session are Python's (see `remember::run`).
 
 use super::{Call, End, refused};
+use crate::memories::command::Outcome;
 use crate::memories::command::lifetimes::Lifetimes;
-use crate::memories::command::{Outcome, defer_unported};
 use crate::memories::sightings::{
     session_like, sighting, standing as standing_of, standing_changes,
 };
 use crate::memories::{Memory, Scope, WEIGHTS};
+use crate::py::repr::repr_str;
 use crate::yaml::Value;
 
 /// Whether the call is a record from a transcript.
@@ -38,23 +39,18 @@ pub(super) fn with_lapsed<'a>(
     all
 }
 
-/// `_remember_check_sessions`: a source that starts like a session entry must be one. The message quotes the
-/// source as Python's `repr` does, which this port writes only for plain printable text.
+/// `_remember_check_sessions`: a source that starts like a session entry must be one.
 pub(super) fn check_sessions(call: &Call) -> Result<(), Outcome> {
     if !is_from(call) {
         return Ok(());
     }
     for source in call.sources {
         if session_like(source) && sighting(source).is_none() {
-            if !source
-                .bytes()
-                .all(|b| (0x20..0x7f).contains(&b) && b != b'\'' && b != b'\\')
-            {
-                return defer_unported("a source whose Python repr this port does not write");
-            }
+            let mut shown = String::new();
+            repr_str(&mut shown, source);
             return Err(refused(
                 &format!(
-                    "mem: --source '{source}' is not a session entry: write 'session <id>' or 'session <id> project <12 hex characters>'."
+                    "mem: --source {shown} is not a session entry: write 'session <id>' or 'session <id> project <12 hex characters>'.",
                 ),
                 2,
             ));
@@ -89,19 +85,19 @@ pub(super) fn end_refusal(
     scope: Scope,
     sources: &[String],
     lifetimes: &Lifetimes,
-) -> Result<Option<Outcome>, Outcome> {
+) -> Option<Outcome> {
     if standing_of(&draft(call, scope, sources)) == Some("established") {
-        return Ok(None);
+        return None;
     }
-    let Some(days) = lifetimes.of("unconfirmed") else {
-        return defer_unported("a record from a transcript with no life without a session");
-    };
-    Ok(Some(refused(
+    let days = lifetimes
+        .of("unconfirmed")
+        .map_or_else(|| "unlimited".to_owned(), |days| days.to_string());
+    Some(refused(
         &format!(
             "mem: an end date (--until, --valid-until, --for) is refused: the life of a record from a transcript is {days} days from the last session that showed it."
         ),
         2,
-    )))
+    ))
 }
 
 /// `write._standing_fields` for a record written by `remember`: its end date follows its standing, unless the call

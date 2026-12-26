@@ -1,8 +1,7 @@
 use super::{parse_line, proposals};
 
 fn line(text: &str) -> Option<(String, usize, bool, String)> {
-    let found = parse_line(text).ok().expect("judged");
-    found.map(|(name, item)| (name, item.unit, item.add, item.target))
+    parse_line(text).map(|(name, item)| (name, item.unit, item.add, item.target))
 }
 
 #[test]
@@ -30,18 +29,15 @@ fn a_proposal_line_has_three_cells_and_two_action_words() {
 }
 
 #[test]
-fn a_number_of_another_script_is_left_to_python() {
-    assert!(parse_line("facts | \u{b2} | add y").is_err());
-    assert!(parse_line("facts | 1234567890123456789012 | add y").is_err());
+fn a_number_no_part_can_have_makes_the_line_malformed() {
+    assert!(parse_line("facts | \u{b2} | add y").is_none());
+    assert!(parse_line("facts | 1234567890123456789012 | add y").is_none());
 }
 
 #[test]
 fn blank_and_comment_lines_are_skipped_and_the_rest_is_grouped_in_order() {
-    let Ok((parts, malformed)) =
-        proposals("# c\n\nb | 1 | add x\na | 2 | add y\nbad\nb | 3 | remove z\n")
-    else {
-        panic!("unported");
-    };
+    let (parts, malformed) =
+        proposals("# c\n\nb | 1 | add x\na | 2 | add y\nbad\nb | 3 | remove z\n");
     let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["b", "a"]);
     assert_eq!(parts[0].1.len(), 2);

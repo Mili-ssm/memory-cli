@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -294,10 +295,6 @@ REFUSED_NATIVELY = {
         candidate("s:broken#x"),
         store_file("syntheses/broken.md", "no frontmatter\n"),
     ),
-    "another-synthesis-without-a-summary": (
-        candidate(),
-        store_file("syntheses/broken.md", QUEUES.replace("## Summary", "## Intro")),
-    ),
     "an-unknown-topic-with-spaces": (candidate(topic="Loose Topic"), None),
     "a-proposal-that-is-a-folder": (["synthesis", "split", "--preview", "home"], None),
     "a-proposal-that-is-not-utf8": (
@@ -313,7 +310,6 @@ REFUSED_NATIVELY = {
     "too-few-notes": (candidate("s:queues#last"), None),
     "an-occupied-destination": (candidate(), store_file("syntheses/queue.md", SHARDS)),
     "two-destinations": (candidate(topic="shard"), a_shared_destination),
-    "a-broken-synthesis": (candidate(), store_file("syntheses/broken.md", "no frontmatter\n")),
     "a-reference-that-is-no-handle": (candidate("s:Queues#basics"), None),
     "preview-of-a-file-that-is-not-there": (["synthesis", "split", "--preview", "p.json"], None),
     "apply": (["synthesis", "split", "--apply", "p.json"], None),
@@ -329,6 +325,24 @@ def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machin
     assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
 
 
+def test_a_broken_synthesis_of_another_topic_is_named_and_left_out(lone, machine, tmp_path):
+    setup = store_file("syntheses/broken.md", QUEUES.replace("## Summary", "## Intro"))
+    _, err = answered(lone, machine, tmp_path, Call(candidate()), setup, 0, '"proposal"')
+    assert "syntheses/broken.md" in err and "left out" in err, err
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [SHARDS.replace("[shard]", "[queue]").replace("## Summary", "## Intro"), "no frontmatter\n"],
+    ids=["declares-the-topic", "topics-unreadable"],
+)
+def test_a_broken_synthesis_that_may_be_the_destination_refuses_the_split(
+    broken, lone, machine, tmp_path
+):
+    setup = store_file("syntheses/broken.md", broken)
+    answered(lone, machine, tmp_path, Call(candidate()), setup, 2, "syntheses/broken.md")
+
+
 def test_an_abbreviated_status_answers_as_the_whole_option_does(lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "split", "--stat"])
     assert (code, err) == (0, "")
@@ -341,11 +355,20 @@ def test_a_synthesis_with_crlf_line_ends_is_split_as_python_splits_it(lone, mach
     assert "hand-over" not in err
 
 
+ANSWERED = {
+    "a-lone-cr-in-a-bystander": (2, "knowledge/cache/other.md has a carriage return"),
+    "a-lone-cr-in-a-member": (2, "literature/x/a.md has a carriage return"),
+}
+
+
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup = DEFERRED[case]
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(args), setup, *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), args, setup=setup)
 
 
@@ -452,7 +475,6 @@ def test_recover_with_a_busy_lock_changes_nothing(lone, machine, tmp_path):
     assert rust[0] == [(2, "", "mem: another file operation or recovery is running\n")]
 
 
-def test_a_journal_that_is_not_json_is_left_to_python_before_any_write(
-    lone, beside, machine, tmp_path
-):
-    defers((lone, beside, machine, tmp_path), RECOVER, setup=pending_journal("not json"))
+def test_a_journal_that_is_not_json_is_refused_before_any_write(lone, machine, tmp_path):
+    said = "journal.json is not a readable recovery journal"
+    answered(lone, machine, tmp_path, Call(RECOVER), pending_journal("not json"), 2, said)

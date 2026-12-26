@@ -15,7 +15,7 @@ use super::STATE_NAME;
 use super::found::unjudged;
 use super::state::{State, refusal};
 use crate::files::{decode_utf8, io_error, oserror_text};
-use crate::memories::{Memory, Outcome, defer_byte_exact};
+use crate::memories::{Memory, Outcome};
 use crate::platform::safe_io;
 use crate::platform::store_write::SETTLE_STATE;
 use crate::py::{splitlines, universal_newlines};
@@ -39,11 +39,6 @@ pub(super) struct Init {
 /// The refusal Python prints for a `.gitignore` it cannot read, or the hand-over for a stat it raises on.
 pub(super) fn plan(folder: &Path, memories: &[Memory]) -> Result<Init, Outcome> {
     let judged = unjudged(memories, &HashSet::new());
-    if tempfile::tempfile_in(folder).is_err() {
-        return defer_byte_exact(
-            "a state write whose failure Python words with a temporary file's name",
-        );
-    }
     Ok(Init {
         ignore: ignore_append(folder)?,
         state: State::first_use(&judged),
@@ -61,25 +56,17 @@ impl Init {
             safe_io::append_text(path, text)
                 .map_err(|error| refusal(&io_error(path, &error).message))?;
         }
-        replace_state(folder, &self.state.dumps(), true)
+        replace_state(folder, &self.state.dumps())
     }
 }
 
-/// `write_json` of the state text. `wrote` says an earlier write of this call is on disk.
+/// `write_json` of the state text.
 ///
 /// # Errors
-/// Python words a failure with the random name of its temporary file: the hand-over while nothing was written, the
-/// refusal (exit 2) with the text the OS error gives once something was.
-pub(super) fn replace_state(folder: &Path, text: &str, wrote: bool) -> Result<(), Outcome> {
-    safe_io::replace_file(&folder.join(STATE_NAME), text.as_bytes(), Some(0o600)).or_else(|error| {
-        if wrote {
-            Err(refusal(&oserror_text(&error)))
-        } else {
-            defer_byte_exact(
-                "a state write whose failure Python words with a temporary file's name",
-            )
-        }
-    })
+/// The refusal (exit 2) with the text the OS error gives.
+pub(super) fn replace_state(folder: &Path, text: &str) -> Result<(), Outcome> {
+    safe_io::replace_file(&folder.join(STATE_NAME), text.as_bytes(), Some(0o600))
+        .map_err(|error| refusal(&oserror_text(&error)))
 }
 
 /// The `.gitignore` append of `_ensure_ignored`: the store (the memories folder or its parent) that holds a
@@ -103,7 +90,7 @@ fn ignore_append(folder: &Path) -> Result<Option<(PathBuf, String)>, Outcome> {
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             String::new()
         }
-        Err(_) => return defer_byte_exact("a stat Python raises on"),
+        Err(error) => return Err(refusal(&io_error(&path, &error).message)),
     };
     let have = splitlines(&text);
     let missing: Vec<&str> = IGNORED

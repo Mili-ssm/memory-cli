@@ -16,7 +16,7 @@
 
 use super::STATE_NAME;
 use crate::files::{code_points, decode_utf8, io_error};
-use crate::memories::{Outcome, defer_byte_exact, done};
+use crate::memories::{Outcome, done};
 use crate::py::json::Mode;
 use crate::py::json::syntax::{self, Check, TOO_DEEP};
 use crate::py::json::value::{Beyond, PyValue, build, parse_value, parse_value_state};
@@ -195,7 +195,7 @@ pub(in crate::session::settle) fn read_text(folder: &Path) -> Result<Option<Stri
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             return Ok(None);
         }
-        Err(_) => return defer_byte_exact("a stat Python raises on"),
+        Err(error) => return Err(cannot_be_read(&io_error(&path, &error).message)),
         Ok(_) => {}
     }
     let bytes =
@@ -204,28 +204,25 @@ pub(in crate::session::settle) fn read_text(folder: &Path) -> Result<Option<Stri
     Ok(Some(universal_newlines(&text)))
 }
 
-/// What Python does with a state text that is not held as a [`State`]: the refusal it prints, or the hand-over.
-///
-/// The refusals are the ones with fixed words: a JSON syntax error (`syntax::check` words it as `JSONDecodeError`
-/// does), a JSON value that is no state.
+/// The refusal of a state text that is not held as a [`State`].
 pub(in crate::session::settle) fn bad_text(text: &str) -> Outcome {
     match syntax::check(text) {
         Check::Refused(why) => return cannot_be_read(&why),
-        // a state nested past the bound is corrupt: refused, nothing is written
+        // a state nested past the bound is corrupt
         Check::Beyond(TOO_DEEP) => {
-            return cannot_be_read("it is nested deeper than this port reads");
+            return cannot_be_read("it is nested deeper than this program reads");
         }
-        Check::Beyond(why) => return Outcome::unported(why),
+        Check::Beyond(why) => return cannot_be_read(why),
         Check::Valid => {}
     }
     match build(text) {
         Ok(state @ PyValue::Dict(_)) if matches!(state.get("judged"), Some(PyValue::List(_))) => {
-            Outcome::unported("a settle state whose judged handles are not all texts")
+            cannot_be_read("its judged handles are not all texts")
         }
         Ok(_) => refusal(&format!(
             "{STATE_NAME} has no list of judged memories: nothing was changed; repair or remove it by hand"
         )),
-        Err(Beyond(why)) => Outcome::unported(why),
+        Err(Beyond(why)) => cannot_be_read(why),
     }
 }
 

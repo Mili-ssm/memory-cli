@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from memory_cli.syntheses import units
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -189,6 +190,9 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     files, setup = DEFERRED[case]
     machine = build(tmp_path_factory.mktemp(f"curate-notes-{case[:12]}"), files)
     calls = [Call(NOTES)]
+    if case == "a-synthesis-that-does-not-load":
+        answered(lone, machine, tmp_path, calls[0], setup, 0, "notes disputed")
+        return
     compare(beside, machine, tmp_path / "beside", calls, setup)
     work = reset(machine, tmp_path / "lone")
     setup(work)

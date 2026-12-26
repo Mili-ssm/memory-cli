@@ -9,7 +9,7 @@
 use super::first_use::{self, replace_state};
 use super::state::{Stored, read_state};
 use super::{acked, deferred, integer, read_log, undone_dates};
-use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
+use crate::memories::{Outcome, Scope, done, load_memories};
 use crate::py::json::value::PyValue;
 use std::path::Path;
 
@@ -24,16 +24,12 @@ pub(super) fn run(folder: &Path) -> Result<Outcome, Outcome> {
         }
     };
     let counted = count(folder, &state);
-    // everything that hands the call over comes before the first write; a refusal comes after the first use
-    if let Err(deferral @ Outcome::Defer(_)) = counted {
-        return Err(deferral);
-    }
     if let Some(init) = &init {
         init.write(folder)?;
     }
     let (top, fresh) = counted?;
     state.set("acked", PyValue::Int(top));
-    replace_state(folder, &state.dumps(), init.is_some())?;
+    replace_state(folder, &state.dumps())?;
     Ok(done(format!("acknowledged {fresh}\n"), String::new(), 0))
 }
 
@@ -43,15 +39,8 @@ fn count(folder: &Path, state: &super::state::State) -> Result<(i128, usize), Ou
     let undone = undone_dates(&log);
     let mut seqs = Vec::new();
     for entry in &log {
-        match entry.get("seq") {
-            Some(PyValue::Bool(_)) => {
-                return defer_unported("a settling numbered by a truth value");
-            }
-            seq => {
-                if let Some(seq) = integer(seq) {
-                    seqs.push(seq);
-                }
-            }
+        if let Some(seq) = integer(entry.get("seq")) {
+            seqs.push(seq);
         }
     }
     let top = seqs.iter().copied().max().unwrap_or(0);

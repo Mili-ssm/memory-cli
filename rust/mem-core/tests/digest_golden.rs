@@ -69,7 +69,7 @@ fn value(raw: &Value) -> PyValue {
 fn digest(raw: &str) -> Digest {
     let folder = tempfile::tempdir().expect("a folder");
     std::fs::write(folder.path().join("rules-digest.json"), raw).expect("written");
-    read_digest(Some(folder.path())).expect("read")
+    read_digest(Some(folder.path()))
 }
 
 fn handles(lessons: &[&Memory]) -> Value {

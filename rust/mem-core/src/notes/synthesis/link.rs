@@ -1,19 +1,16 @@
 //! `mem synthesis attach NOTE s:HANDLE#SECTION` (`commands/edit.py` `_attach`) and the section a note is linked to
 //! (`commands/common.py` `_section_ref`, shared with `mem new --part-of`).
 //!
-//! Native for a knowledge note this port reads as Python does (UTF-8) and a synthesis it
-//! loads or knows for certain that Python does not (`covered::broken_reason`). The decisions (the note, the
-//! section, the new text, the log) come first and any of them can hand the call to Python; every refusal of
-//! Python's is answered with exit code 2 and its words (no note, ambiguous, not a knowledge note, a synthesis that
-//! does not load, no such section) and, for a note with no frontmatter, after the log line Python writes first.
-//! A synthesis with carriage returns is read as Python reads it (its section's text keeps them). A note with carriage returns or a byte order mark is linked as `_read_text` gives it (LF, no mark) with the log line holding its bytes. Left to Python: a synthesis whose error is not one this
-//! port can tell, a log Python cannot append to (its message carries the system's error text), and the argparse
-//! answers (clap's own text comes later, owner ruling). The writes follow in Python's order: the log
-//! line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches no
-//! index for this command.
+//! Every answer is made before the first write; every refusal has exit code 2 (no note, ambiguous, not a knowledge
+//! note, a synthesis that does not load, no such section, a log that cannot be appended to) and, for a note with no
+//! frontmatter, comes after the log line Python writes first. A synthesis with carriage returns is read as Python
+//! reads it (its section's text keeps them). A note with carriage returns or a byte order mark is linked as
+//! `_read_text` gives it (LF, no mark) with the log line holding its bytes. The writes follow in Python's order: the
+//! log line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches
+//! no index for this command.
 
 use super::covered::broken_reason;
-use super::part::{linked_log_refusal, log_is_usable, split_ref};
+use super::part::{linked_log_refusal, log_is_usable, split_ref, unusable_log};
 use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
@@ -50,7 +47,7 @@ fn failed_to_load(root: &Path, name: &str) -> Unlinked {
         .and_then(|text| broken_reason(&text).ok().flatten());
     match reason {
         Some(reason) => Unlinked::Refused(format!("{file}: {reason}")),
-        None => Unlinked::Defer("a synthesis Python reads differently"),
+        None => Unlinked::Defer("the synthesis does not load; run mem check"),
     }
 }
 
@@ -80,7 +77,9 @@ pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Link
         )));
     };
     if !is_handle(&part.handle) {
-        return Err(Unlinked::Defer("a section handle this port does not word"));
+        return Err(Unlinked::Defer(
+            "the handle of the section cannot be written; rename its heading",
+        ));
     }
     Ok(Linked {
         part_of: format!("{name}#{}", part.handle),
@@ -157,21 +156,26 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
     let linked = match section_ref(root, call.target) {
         Ok(linked) => linked,
         Err(Unlinked::Refused(message)) => return refused(&message),
-        Err(Unlinked::Defer(why)) => return Outcome::unported(why),
+        Err(Unlinked::Defer(why)) => return refused(why),
     };
     let read = read_note(&path, &rel, &linked);
+    let unread = || {
+        refused(&format!(
+            "{rel} or a link of the section cannot be read; nothing was written"
+        ))
+    };
     if matches!(read, Read::Unjudged) {
-        return Outcome::unported("a note Python reads or words differently");
+        return unread();
     }
     let log = root.join(CURATION_LOG);
     if let Some(refusal) = linked_log_refusal(&log, 2) {
         return refusal;
     }
     if !log_is_usable(&log) {
-        return Outcome::unported("a curation log Python cannot append to");
+        return refused(&unusable_log(&log));
     }
     let (Read::Linked { before, .. } | Read::NoFrontmatter { before }) = &read else {
-        return Outcome::unported("a note Python reads or words differently");
+        return unread();
     };
     // `edit._log_note` stamps with the real clock, which no test pin changes (the usage line below does honor it).
     if let Err(error) = log_text_before(&log, (&rel, "attach"), before, &usage::utc_now()) {

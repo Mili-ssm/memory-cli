@@ -171,6 +171,14 @@ pub(in crate::notes) fn log_is_usable(log: &Path) -> bool {
     }
 }
 
+/// What to say of a log [`log_is_usable`] rejects.
+pub(super) fn unusable_log(log: &Path) -> String {
+    format!(
+        "{} is not a regular file; move it away, nothing was written",
+        log.display()
+    )
+}
+
 /// A log that is a link is refused before any write, where Python writes the note and then fails on the log: a
 /// store file is a plain file on every system (a link needs privileges on Windows and may point outside the store).
 pub(in crate::notes) fn linked_log_refusal(log: &Path, code: i32) -> Option<Outcome> {
@@ -186,6 +194,8 @@ pub(in crate::notes) fn linked_log_refusal(log: &Path, code: i32) -> Option<Outc
         )
     })
 }
+
+const NOT_UTF8_STDIN: &str = "cannot read the body from standard input: it is not UTF-8 text";
 
 fn failed(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 1)
@@ -272,14 +282,17 @@ fn note_text(call: &PartRequest) -> Result<Option<String>, Outcome> {
     let Some(note) = &call.note else {
         return Ok(None);
     };
-    if note.body_file == "-" {
-        // Python reads standard input a second time for the note and finds it empty.
-        return Err(Outcome::unported("a note body on standard input"));
-    }
-    match body_text(note.body_file, call.stdin) {
+    // Python reads standard input once: a note that names it after the section did finds it empty
+    let spent = || Some(String::new());
+    let stdin: &dyn Fn() -> Option<String> = if call.body_file == "-" && note.body_file == "-" {
+        &spent
+    } else {
+        call.stdin
+    };
+    match body_text(note.body_file, stdin) {
         Ok(text) => Ok(Some(text)),
         Err(Unread::Refused(message)) => Err(failed(&message)),
-        Err(Unread::Unjudged) => Err(Outcome::unported("a text Python reads differently")),
+        Err(Unread::Unjudged) => Err(failed(NOT_UTF8_STDIN)),
     }
 }
 
@@ -332,12 +345,12 @@ fn prepared_note(
         return Ok(None);
     };
     let text = cleaned(body);
-    let held = |why: &'static str| Held::Outcome(Outcome::unported(why));
+    let held = |why: &str| Held::Refused(format!("{handle}.md: {why}"));
     let origin = match note.origin {
         Some(origin) => origin,
-        None => {
-            note_origin(&text).ok_or_else(|| held("a Sources line Python reads differently"))?
-        }
+        None => note_origin(&text).ok_or_else(|| {
+            held("the origin cannot be told from the `Sources:` line; pass --origin")
+        })?,
     };
     let topics = topics_of(file).map_err(|_| held(section::UNREAD))?;
     let fields = NoteFields {
@@ -403,20 +416,20 @@ fn write_all(
         .map_err(|outcome| after_failed_note(&written, outcome))
 }
 
-/// The answer once a write of the synthesis or its note failed: both files are put back first. A hand-over is only
-/// safe after a rollback that worked (Python would add the section a second time); one that failed is a failure
-/// naming what was left changed.
+/// The answer once a write of the synthesis or its note failed: both files are put back first, and one that cannot
+/// be is named.
 fn after_failed_note(written: &Written, outcome: Outcome) -> Outcome {
+    let why = reason(&outcome);
     match written.put_back() {
-        Ok(()) => outcome,
-        Err(left) => failed(&format!(
-            "{}; the synthesis could not be put back: {left}",
-            reason(&outcome)
-        )),
+        Ok(()) => match outcome {
+            Outcome::Defer(_) => failed(&format!("{why}; nothing was written")),
+            done @ Outcome::Done { .. } => done,
+        },
+        Err(left) => failed(&format!("{why}; could not put back: {left}")),
     }
 }
 
-/// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
+/// Runs `mem synthesis add` or `append`: the answer, or a refusal.
 #[must_use]
 pub fn write_part(call: &PartRequest) -> Outcome {
     let root = match writable_store(call.store) {
@@ -430,9 +443,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     let body = match text_of(call) {
         Ok(body) => body,
         Err(Unread::Refused(message)) => return failed(&message),
-        Err(Unread::Unjudged) => {
-            return Outcome::unported("a text Python reads differently");
-        }
+        Err(Unread::Unjudged) => return failed(NOT_UTF8_STDIN),
     };
     let note_body = match note_text(call) {
         Ok(text) => text,
@@ -451,19 +462,21 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
-        return Outcome::unported("a synthesis that cannot be read");
+        return failed(&format!("{handle}.md cannot be read as UTF-8 text"));
     };
     let edited = edited_file(call, (root, handle, section), (&file, &body));
     let edited = match edited {
         Ok(edited) => edited,
-        Err(Refused::Unjudged(section::UNREAD)) => match broken_reason(&file) {
-            // `load_one` records the error and the command words it with the file's name
-            Ok(Some(reason)) => return refusal(&screened, &format!("{handle}.md: {reason}")),
-            _ => return Outcome::unported(section::UNREAD),
-        },
+        // `load_one` records why a file does not load, and the command words it with the file's name
+        Err(Refused::Unjudged(why)) => {
+            let reason = (why == section::UNREAD)
+                .then(|| broken_reason(&file).ok().flatten())
+                .flatten();
+            let reason = reason.as_deref().unwrap_or(why);
+            return refusal(&screened, &format!("{handle}.md: {reason}"));
+        }
         Err(Refused::Message(message)) => return refusal(&screened, &message),
         Err(Refused::Crash(message)) => return failed(message),
-        Err(Refused::Unjudged(why)) => return Outcome::unported(why),
     };
     let prepared = match prepared_note(
         call,
@@ -479,7 +492,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         return refusal;
     }
     if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
-        return Outcome::unported("a curation log Python cannot append to");
+        return failed(&unusable_log(&path.with_file_name(CURATION_LOG)));
     }
     if let Err(outcome) = screened.make_list() {
         return outcome;

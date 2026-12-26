@@ -2,11 +2,13 @@
 //! the copied files, the curation log lines for the files it replaces, the appended topics; a dry run does the same
 //! on a scratch copy of the store.
 
+use super::failed;
 use super::plan::Plan;
-use crate::memories::{Outcome, defer_unported, group_line};
+use crate::memories::{Outcome, group_line};
 use crate::notes::{Problem, Stop, apply_index, check};
 use crate::platform::file_journal::{Change, FileJournal};
 use crate::platform::safe_io::{self, refuse_symlink_chain};
+use crate::py;
 use crate::usage;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +30,7 @@ fn log_bytes(
         let before = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return defer_unported("a store file that cannot be read"),
+            Err(error) => return Err(cannot_read(path, &error)),
         };
         let Ok(before) = String::from_utf8(before) else {
             continue;
@@ -45,16 +47,19 @@ fn log_bytes(
     let log = root.join(CURATION_LOG);
     let mut current = match fs::symlink_metadata(&log) {
         Err(_) => Vec::new(),
-        Ok(meta) if meta.is_file() => {
-            fs::read(&log).or_else(|_| defer_unported("a curation log that cannot be read"))?
+        Ok(meta) if meta.is_file() => fs::read(&log).map_err(|error| cannot_read(&log, &error))?,
+        Ok(_) => {
+            return Err(failed(&format!(
+                "{} is not a regular file; move it away",
+                log.display()
+            )));
         }
-        Ok(_) => return defer_unported("a curation log Python cannot append to"),
     };
     if !current.is_empty() && !current.ends_with(b"\n") {
         current.push(b'\n');
     }
     let Some(group) = group() else {
-        return defer_unported("no random id for the log group");
+        return Err(failed("no source of randomness"));
     };
     // Python stamps the log with the real clock, whatever the test pin says
     let now = usage::utc_now();
@@ -65,7 +70,10 @@ fn log_bytes(
             .and_then(Path::to_str)
             .map(|rel| rel.replace(std::path::MAIN_SEPARATOR, "/"));
         let Some(handle) = handle else {
-            return defer_unported("a store path that is not text");
+            return Err(failed(&format!(
+                "{} is not a path in UTF-8",
+                path.display()
+            )));
         };
         current.extend_from_slice(
             group_line(&now, "import", (&handle, &group), (&before, &after)).as_bytes(),
@@ -74,23 +82,25 @@ fn log_bytes(
     Ok(Some(current))
 }
 
-/// `_import_topics_bytes`.
+/// `_import_topics_bytes`: the store's text, its line ends as Python reads them, then the new lines.
 fn topics_bytes(root: &Path, text: &str) -> Result<Vec<u8>, Outcome> {
     let path = root.join("topics.yaml");
-    let current = refuse_symlink_chain(root, &path)
-        .ok()
-        .and_then(|()| fs::read(&path).ok())
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .filter(|held| !held.contains('\r'));
-    let Some(current) = current else {
-        return defer_unported("a topics.yaml this port does not append to");
-    };
+    refuse_symlink_chain(root, &path)
+        .map_err(|_| failed("topics.yaml of the store is a link or under one"))?;
+    let bytes = fs::read(&path).map_err(|error| cannot_read(&path, &error))?;
+    let current = String::from_utf8(bytes)
+        .map_err(|_| failed("topics.yaml of the store is not valid UTF-8"))?;
+    let current = py::universal_newlines(&current);
     let separator = if current.ends_with('\n') || current.is_empty() {
         ""
     } else {
         "\n"
     };
     Ok(format!("{current}{separator}{text}").into_bytes())
+}
+
+fn cannot_read(path: &Path, error: &std::io::Error) -> Outcome {
+    failed(&format!("cannot read {}: {error}", path.display()))
 }
 
 /// `_import_payloads` for the store at `root`; `log` is a real run (it copies `.sources` and logs what it replaces).
@@ -108,11 +118,11 @@ pub(super) fn payloads(
         if refuse_symlink_chain(root, &target).is_err()
             || refuse_symlink_chain(&plan.src, &source).is_err()
         {
-            return defer_unported("a link that appeared during the import");
+            return Err(failed(&format!(
+                "a link appeared on the way to {rel} during the import"
+            )));
         }
-        let Ok(data) = fs::read(&source) else {
-            return defer_unported("a source file that cannot be read");
-        };
+        let data = fs::read(&source).map_err(|error| cannot_read(&source, &error))?;
         planned.push((target, data));
     }
     if let Some(log) = log
@@ -155,61 +165,59 @@ pub(super) fn changes(journal: &FileJournal, planned: &Payloads) -> Result<Vec<C
                     original,
                     after: Some(after.clone()),
                 })
-                .or_else(|_| defer_unported("a store file the journal cannot read"))
+                .map_err(|error| failed(&error.message))
         })
         .collect()
 }
 
-/// `shutil.copytree(store, scratch, ignore=ignore_patterns(".*"))`; a link is followed and a special file handed over.
-fn copy_store(from: &Path, to: &Path) -> Result<(), Outcome> {
-    let copied = (|| -> Result<bool, std::io::Error> {
-        fs::create_dir_all(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let meta = fs::metadata(entry.path())?;
-            let target = to.join(entry.file_name());
-            if meta.is_dir() {
-                if copy_store(&entry.path(), &target).is_err() {
-                    return Ok(false);
-                }
-            } else if meta.is_file() {
-                fs::copy(entry.path(), &target)?;
-            } else {
-                return Ok(false);
-            }
+/// `shutil.copytree(store, scratch, ignore=ignore_patterns(".*"))`; a link is followed, a special file refused.
+fn copy_store(from: &Path, to: &Path) -> Result<(), String> {
+    let cannot =
+        |path: &Path, error: std::io::Error| format!("cannot copy {}: {error}", path.display());
+    fs::create_dir_all(to).map_err(|error| cannot(to, error))?;
+    for entry in fs::read_dir(from).map_err(|error| cannot(from, error))? {
+        let entry = entry.map_err(|error| cannot(from, error))?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
         }
-        Ok(true)
-    })();
-    match copied {
-        Ok(true) => Ok(()),
-        _ => defer_unported("a store this port cannot copy as Python does"),
+        let path = entry.path();
+        let meta = fs::metadata(&path).map_err(|error| cannot(&path, error))?;
+        let target = to.join(entry.file_name());
+        if meta.is_dir() {
+            copy_store(&path, &target)?;
+        } else if meta.is_file() {
+            fs::copy(&path, &target).map_err(|error| cannot(&path, error))?;
+        } else {
+            return Err(format!("{} is not a regular file", path.display()));
+        }
     }
+    Ok(())
 }
 
 /// The problems `check` finds after the plan is applied to a scratch copy of the store (a dry run, and the
 /// decision of a real one: nothing is written to the store when the copy cannot be judged).
 pub(super) fn scratch_problems(plan: &Plan, parent: &Path) -> Result<Vec<Problem>, Outcome> {
-    let Ok(dir) = tempfile::tempdir_in(parent) else {
-        return defer_unported("a scratch folder this port cannot make");
-    };
+    let dir = tempfile::tempdir_in(parent).map_err(|error| {
+        failed(&format!(
+            "cannot make a scratch folder in {}: {error}",
+            parent.display()
+        ))
+    })?;
     let scratch = dir.path().join("store");
-    copy_store(&plan.dest, &scratch)?;
+    copy_store(&plan.dest, &scratch).map_err(|why| failed(&why))?;
     let planned = payloads(plan, &scratch, None)?;
-    if write_all(&scratch, &planned).is_err() {
-        return defer_unported("a copy that fails in the scratch store");
-    }
-    judged(&scratch)
+    write_all(&scratch, &planned).map_err(|error| failed(&error.to_string()))?;
+    judged(&scratch).map_err(|why| failed(&why))
 }
 
-/// `apply_index` then `check` of the store at `root`; a store this port does not judge is handed over.
-pub(super) fn judged(root: &Path) -> Result<Vec<Problem>, Outcome> {
+/// `apply_index` then `check` of the store at `root`, or why it cannot be judged.
+pub(super) fn judged(root: &Path) -> Result<Vec<Problem>, String> {
     match apply_index(root).map(|_| ()).and_then(|()| check(root)) {
         Ok(problems) => Ok(problems),
-        Err(Stop::Message(_) | Stop::Unsupported) => {
-            defer_unported("a store this port does not judge once the notes are imported")
-        }
+        Err(Stop::Message(message)) => Err(message),
+        Err(Stop::Unsupported) => Err(
+            "the store would hold a note or synthesis that cannot be indexed or checked; run mem check"
+                .to_owned(),
+        ),
     }
 }

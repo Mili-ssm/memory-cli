@@ -86,7 +86,9 @@ fn import(root_arg: Option<&str>, rest: &[OsString]) -> Handled {
 
 fn recover(root_arg: Option<&str>) -> Handled {
     let env = Env::from_process();
-    match cli::store_folder_refusing(root_arg, &env) {
+    let store = cli::store_folder_refusing(root_arg, &env)
+        .and_then(|store| cli::listed_note_folders(&store).map(|()| store));
+    match store {
         Ok(store) => cli::answer(recover_import(Path::new(&store))),
         Err(done) => done,
     }

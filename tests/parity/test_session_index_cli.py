@@ -417,22 +417,20 @@ def test_rules_off_prints_no_lessons(lone_commands, tmp_path):
     assert "Triage: " in out
 
 
-def test_a_digest_python_reads_and_rust_does_not_is_left_to_python(
-    commands, lone_commands, tmp_path
-):
+def test_a_digest_with_a_value_only_python_reads_still_prints_the_rules(lone_commands, tmp_path):
     machine = build(tmp_path / "machine", global_lessons)
 
     def digest(data: Path) -> None:
         (data / digest_lessons.FILE).write_text('{"topics": {}, "x": NaN}', encoding="utf-8")
 
-    handed_over(
-        commands,
+    out = native(
         lone_commands,
         machine,
         tmp_path / "run",
         env={"MEM_RULES_LAYOUT": "digest"},
         mutate=digest,
     )
+    assert "lessons learned" in out
 
 
 def test_a_curation_count_that_ran_out_of_budget_has_a_plus(lone_commands, tmp_path):

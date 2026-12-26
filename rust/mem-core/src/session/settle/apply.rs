@@ -23,10 +23,7 @@ use super::first_use::{self, Init};
 use super::found::{Found, pending};
 use super::state::{State, Stored, read_state};
 use super::{Request, lock, read_log};
-use crate::memories::{
-    Memory, Outcome, Scope, defer_unported, done, global_lifetimes_native, load_memories,
-    run_locked, screen_refusing,
-};
+use crate::memories::{Memory, Outcome, Scope, done, load_memories, run_locked, screen_refusing};
 use crate::py::json::value::PyValue;
 use rows::Judge;
 use run::{Run, sorted_pair};
@@ -55,7 +52,7 @@ struct Loaded<'r> {
 
 /// Runs the command in the memories `folder` for the verdicts file `path`.
 pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcome, Outcome> {
-    let rows = match verdicts::read(path)? {
+    let rows = match verdicts::read(path) {
         Read::Unreadable(outcome) => return Ok(outcome),
         Read::Rows(rows) => rows,
     };
@@ -163,9 +160,6 @@ fn listing(memories: &[Memory], state: &State, request: &Request) -> Vec<Found> 
 
 /// The reads, and every decision to defer, made without a write.
 fn load<'r>(folder: &Path, request: &Request, rows: &'r PyValue) -> Result<Loaded<'r>, Outcome> {
-    if !global_lifetimes_native(request.env, request.store) {
-        return defer_unported("lifetimes settings Python prints problems of");
-    }
     let memories = load_memories(folder, Scope::Global);
     let (state, init) = match read_state(folder)? {
         Stored::Existing(state) => (state, None),
@@ -224,12 +218,16 @@ fn scanned(request: &Request, reason: &str) -> Result<Option<String>, Outcome> {
 fn last_seq(folder: &Path) -> Result<i64, Outcome> {
     let mut top: Option<i64> = None;
     for entry in read_log(folder)? {
-        if matches!(entry.get("seq"), Some(PyValue::Bool(_))) {
-            return defer_unported("a settling numbered by a truth value");
-        }
         match super::integer(entry.get("seq")).map(i64::try_from) {
             Some(Ok(seq)) => top = top.max(Some(seq)),
-            Some(Err(_)) => return defer_unported("a settling number past 64 bits"),
+            Some(Err(_)) => {
+                return Err(done(
+                    String::new(),
+                    "mem: the settling log holds a number past 64 bits: repair that line\n"
+                        .to_owned(),
+                    2,
+                ));
+            }
             None => {}
         }
     }

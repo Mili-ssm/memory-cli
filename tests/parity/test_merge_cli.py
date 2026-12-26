@@ -15,6 +15,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     TODAY,
@@ -447,6 +448,10 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env = DEFERRED[case]
+    if case.startswith("same-handle"):
+        calls = [Call(args, env=env)]
+        refused_natively(lone, machine, tmp_path, calls, ["is named twice", "two different"])
+        return
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 

@@ -155,7 +155,10 @@ def test_only_the_value_1_sandboxes(name, beside, machine):
     for value in ("0", "", "true"):
         extra = {"MEM_SANDBOX": value} | LINK
         expected = python(machine, CALLS[name], extra)
-        assert run(beside, machine, CALLS[name], extra) == expected
+        code, out, err = run(beside, machine, CALLS[name], extra)
+        assert (code, out) == expected[:2], err
+        # the binary names a skipped file by a shorter path
+        assert ("probe-9-broken.md" in err) == ("probe-9-broken.md" in expected[2]), err
         assert expected != python(machine, CALLS[name], SANDBOX | LINK)
 
 

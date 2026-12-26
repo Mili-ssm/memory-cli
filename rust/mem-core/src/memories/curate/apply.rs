@@ -18,6 +18,7 @@
 
 use super::Call;
 use crate::memories::command::act::Call as HandleCall;
+use crate::memories::command::refuse_unreachable;
 use crate::memories::merge::{curate_pair, merge, merge_decided};
 use crate::memories::{Memory, Outcome, done};
 use crate::platform::write_lock::{self, LockError};
@@ -149,9 +150,9 @@ fn decide_merge(call: &Call, keep: &str, drop: &str) -> Result<Verdict, Outcome>
 fn lock_probe(call: &Call) -> Result<(), Outcome> {
     match write_lock::held_in_state(call.env, Some(Duration::ZERO), || ()) {
         Ok(()) | Err(LockError::Busy(_)) => Ok(()),
-        Err(LockError::Io(_) | LockError::NoStateFolder) => {
-            Err(Outcome::unported("the write lock cannot be taken"))
-        }
+        Err(LockError::Io(_) | LockError::NoStateFolder) => Err(refuse_unreachable(
+            "the write lock cannot be taken: check that the state folder can be written",
+        )),
     }
 }
 

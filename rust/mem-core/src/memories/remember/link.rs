@@ -3,13 +3,13 @@
 //! project links it to the store first, and the memory goes to the linked folder.
 //!
 //! Decided before the first write ([`decide`]); carried out by [`carry_out`], which is the native `mem projects
-//! link`. A call this port cannot answer the way Python does is [`Outcome::Defer`] from `decide`, before the link
-//! or the memory is written. The lines a link prints (`announced` and the linker's notices) are returned to the
-//! caller of `remember::run`, which prints them before anything else (see `Remembered`).
+//! link`. The lines a link prints (`announced` and the linker's notices) are returned to the caller of
+//! `remember::run`, which prints them before anything else (see `Remembered`).
 
 use super::{Call, Target};
 use crate::config::{is_store, resolve_store};
-use crate::memories::command::{Outcome, defer_unported};
+use crate::memories::command::Outcome;
+use crate::memories::command::refuse;
 use crate::memories::locations::link_candidate;
 use crate::memories::{ProjectLinkRequest, link_project};
 use std::path::Path;
@@ -36,9 +36,11 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
     {
         return Ok(Decision::Stay);
     }
-    let Ok(found) = link_candidate(call.env, call.sandboxed, project, call.store) else {
-        return defer_unported("a link-remotes consent this port cannot read as Python does");
-    };
+    let found = link_candidate(call.env, call.sandboxed, project, call.store).map_err(|why| {
+        refuse(&format!(
+            "cannot read the link-remotes consent ({why:?}); nothing was written."
+        ))
+    })?;
     let (Some(slug), Some(store)) = (found, call.store) else {
         return Ok(Decision::Stay);
     };
@@ -51,10 +53,6 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
     if !is_store(store) {
         return Ok(Decision::Stay);
     }
-    // the native link works on the store the environment names; `--root` may name another
-    if resolve_store(None, call.env).ok().flatten().as_deref() != Some(store) {
-        return defer_unported("a store named by --root that the link would not use");
-    }
     // Python recomputes the target after the link and refuses a folder of a read-only store: not this one, which
     // has its marker (`is_store` above)
     Ok(Decision::Link(slug))
@@ -64,11 +62,16 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
 /// `None` when the linker refuses (Python keeps the local `.memory/`).
 ///
 /// # Errors
-/// [`Outcome::Defer`] when the linker leaves the call to Python before it writes.
+/// The answer of a linker that stops on a busy store.
 pub(super) fn carry_out(call: &Call, cwd: &Path) -> Result<Option<String>, Outcome> {
+    // `--root` may name a store the environment does not
+    let root = call
+        .store
+        .filter(|store| resolve_store(None, call.env).ok().flatten().as_deref() != Some(*store))
+        .and_then(Path::to_str);
     match link_project(&ProjectLinkRequest {
         env: call.env,
-        root: None,
+        root,
         cwd: Some(cwd),
         name: None,
         aliases: &[],
@@ -80,7 +83,7 @@ pub(super) fn carry_out(call: &Call, cwd: &Path) -> Result<Option<String>, Outco
         } => Ok(Some(stderr)),
         // a refusal: `link_here` raises ValueError or OSError and Python goes on in `.memory/`
         Outcome::Done { code: 2, .. } => Ok(None),
-        Outcome::Done { .. } => defer_unported("a link that stops on a busy store"),
+        stopped @ Outcome::Done { .. } => Err(stopped),
         defer @ Outcome::Defer(_) => Err(defer),
     }
 }

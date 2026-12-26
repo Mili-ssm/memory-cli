@@ -3,7 +3,7 @@
 //!
 //! Native when every part of a synthesis that lists notes reads as Python reads it (`synthesis/units.rs`); a note or
 //! synthesis that does not load is skipped as Python skips it, and a `topics` value that cannot be iterated is the
-//! refusal Python dies of (exit 2). Any other store is [`Outcome::Defer`], decided before anything is printed.
+//! refusal Python dies of (exit 2).
 
 mod apply;
 mod plan;
@@ -11,13 +11,13 @@ pub(crate) mod rows;
 mod stamps;
 
 pub use self::apply::{Request as IntegrateRowsRequest, integrate_rows};
-pub(in crate::notes) use self::plan::{member_edits, plain_notes};
+pub(in crate::notes) use self::plan::member_edits;
 pub use self::stamps::{BadLog, Stamps, integrate_stamps};
 use super::meta::get;
 use super::synthesis::{Entry, Loaded, entries, fingerprint, is_summary, short_digest, unit_texts};
-use super::topics::{Topics, TopicsError};
+use super::topics::Topics;
 use super::{Note, discover_notes};
-use crate::memories::{Outcome, defer_unported, done};
+use crate::memories::{Outcome, done};
 use crate::py;
 use crate::yaml::Value;
 use std::fmt::Write;
@@ -127,15 +127,15 @@ fn string(text: &str) -> String {
     serde_json::to_string(text).expect("a string serializes")
 }
 
-/// The first ten hex digits of the SHA-256 of the note's file.
-fn digest(root: &Path, note: &Note) -> Result<String, Outcome> {
-    let bytes = std::fs::read(root.join(&note.rel))
-        .or_else(|_| defer_unported("a note that cannot be read"))?;
-    Ok(short_digest(&bytes))
+/// The first ten hex digits of the SHA-256 of the note's file; `None` for one that cannot be read.
+fn digest(root: &Path, note: &Note) -> Option<String> {
+    std::fs::read(root.join(&note.rel))
+        .ok()
+        .map(|bytes| short_digest(&bytes))
 }
 
 /// `_candidate_parts` as JSON: the parts that are not the summary and whose handle is unique.
-fn parts_json(syn: &Loaded) -> Result<String, Outcome> {
+fn parts_json(syn: &Loaded) -> String {
     let mut parts = Vec::new();
     for section in &syn.sections {
         let unique = syn
@@ -149,7 +149,7 @@ fn parts_json(syn: &Loaded) -> Result<String, Outcome> {
         }
         let (Some(print), Some(units)) = (fingerprint(&section.text), unit_texts(&section.text))
         else {
-            return defer_unported("a part the units parser does not read as Python does");
+            continue; // a part that cannot be read takes no note
         };
         let units: Vec<String> = units
             .iter()
@@ -163,19 +163,15 @@ fn parts_json(syn: &Loaded) -> Result<String, Outcome> {
             units.join(", ")
         ));
     }
-    Ok(format!("[{}]", parts.join(", ")))
+    format!("[{}]", parts.join(", "))
 }
 
 fn candidates_json(root: &Path) -> Result<String, Outcome> {
-    let known = match Topics::load(root) {
-        Ok(known) => known,
-        Err(TopicsError::Message(_)) => Topics::default(),
-        Err(TopicsError::Unsupported) => return defer_unported("topics Python words itself"),
-    };
+    let known = Topics::load(root).unwrap_or_default();
     let notes = discover_notes(root);
     let loose = loose_notes(&notes, &known)?;
     let syntheses: Vec<Loaded> = entries(root)
-        .or_else(|_| defer_unported("a synthesis that does not load as Python reads it"))?
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|entry| match entry {
             Entry::Loaded(loaded) => Some(loaded),
@@ -198,11 +194,15 @@ fn candidates_json(root: &Path) -> Result<String, Outcome> {
         }
         let mut listed = Vec::new();
         for l in mine {
+            // a note that cannot be read is left out
+            let Some(digest) = digest(root, l.note) else {
+                continue;
+            };
             listed.push(format!(
                 "{{\"handle\": {}, \"claim\": {}, \"digest\": {}}}",
                 string(l.handle),
                 string(&l.claim),
-                string(&digest(root, l.note)?)
+                string(&digest)
             ));
         }
         let mut item = String::new();
@@ -211,7 +211,7 @@ fn candidates_json(root: &Path) -> Result<String, Outcome> {
             "{{\"synthesis\": {}, \"notes\": [{}], \"parts\": {}}}",
             string(&syn.handle),
             listed.join(", "),
-            parts_json(syn)?
+            parts_json(syn)
         );
         out.push(item);
     }

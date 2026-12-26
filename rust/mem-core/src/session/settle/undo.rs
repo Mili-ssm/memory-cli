@@ -11,7 +11,7 @@
 
 use super::{integer, lock, read_log};
 use crate::files::{io_error, is_file};
-use crate::memories::{Logged, Outcome, defer_unported, done, last_logged, put_back, run_locked};
+use crate::memories::{Logged, Outcome, done, last_logged, put_back, run_locked};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
 use crate::py::json::value::PyValue;
@@ -42,10 +42,6 @@ fn refuse(code: i32, message: &str) -> Planned {
 
 /// Runs the command in the memories `folder`.
 pub(super) fn run(folder: &Path, request: &Request, number: &str) -> Result<Outcome, Outcome> {
-    // a refusal is answered under the locks, which Python takes first; only a hand-over is decided here
-    if let Err(deferral @ Outcome::Defer(_)) = plan(folder, number) {
-        return Err(deferral);
-    }
     lock::held(folder, || {
         Ok(run_locked(request.env, || {
             under_lock(folder, request, number)
@@ -102,10 +98,6 @@ fn plan(folder: &Path, number: &str) -> Result<Planned, Outcome> {
     let Some(entry) = found else {
         return Ok(refuse(2, &format!("no settling {number}")));
     };
-    // Python words the refusals of a record with the number as the log holds it: `True`, not `1`
-    if matches!(entry.get("seq"), Some(PyValue::Bool(_))) {
-        return defer_unported("a settling numbered by a truth value");
-    }
     if let Some(date) = wanted
         .and_then(|wanted| undone.get(&wanted))
         .filter(|date| date.truthy())
@@ -119,7 +111,14 @@ fn plan(folder: &Path, number: &str) -> Result<Planned, Outcome> {
         None => return Ok(nothing(number)),
         Some(files) if !files.truthy() => return Ok(nothing(number)),
         Some(PyValue::Dict(files)) => files,
-        Some(_) => return defer_unported("a settling whose files are not a table"),
+        Some(_) => {
+            return Ok(refuse(
+                2,
+                &format!(
+                    "settling {number}: its files in the log are not a table: repair the line"
+                ),
+            ));
+        }
     };
     // a decision that is no text or no settling of ours matches no log entry: each record is refused as changed or unlogged
     let decision = entry
@@ -159,7 +158,10 @@ fn checked(
         shas.get("before").and_then(PyValue::as_text),
         shas.get("after").and_then(PyValue::as_text),
     ) else {
-        return defer_unported("a settling whose hashes are not text");
+        return Ok(Err(refuse(
+            2,
+            &format!("settling {number}: the log holds no hashes for {handle}: nothing was undone"),
+        )));
     };
     if !plain(handle) {
         return Ok(Err(refuse(
@@ -172,7 +174,10 @@ fn checked(
     let path = folder.join(format!("{handle}.md"));
     let bytes = if is_file(&path) {
         let Ok(bytes) = std::fs::read(&path) else {
-            return defer_unported("a record this port cannot read");
+            return Ok(Err(refuse(
+                2,
+                &format!("{} cannot be read: nothing was undone", path.display()),
+            )));
         };
         Some(bytes)
     } else {

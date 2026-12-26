@@ -49,13 +49,6 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// [`short_problems`] for ASCII texts only; `None` for a text with a character outside ASCII: the commands that
-/// compare bytes with Python hand those over.
-#[must_use]
-pub(in crate::memories) fn ascii_short_problems(claim: &str, short: &str) -> Option<Vec<String>> {
-    (claim.is_ascii() && short.is_ascii()).then(|| short_problems(claim, short))
-}
-
 /// `model.short_problems(claim, short)`: the reasons the short form is stronger than its claim, in Python's order.
 #[must_use]
 pub(crate) fn short_problems(claim: &str, short: &str) -> Vec<String> {
@@ -105,41 +98,43 @@ pub(in crate::memories) fn short_refusal(reasons: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ascii_short_problems, short_refusal};
+    use super::{short_problems, short_refusal};
 
-    fn problems(claim: &str, short: &str) -> Option<Vec<String>> {
-        ascii_short_problems(claim, short)
+    fn problems(claim: &str, short: &str) -> Vec<String> {
+        short_problems(claim, short)
     }
 
     #[test]
     fn a_short_form_must_not_be_stronger_than_its_claim() {
-        assert_eq!(problems("It may help", "It may help"), Some(vec![]));
-        assert_eq!(problems("Always do it", "Always do it"), Some(vec![]));
+        assert_eq!(problems("It may help", "It may help"), Vec::<String>::new());
+        assert_eq!(
+            problems("Always do it", "Always do it"),
+            Vec::<String>::new()
+        );
         assert_eq!(
             problems("It may help", "It helps"),
-            Some(vec![
-                "the claim is hedged and the short form is not".to_owned()
-            ])
+            vec!["the claim is hedged and the short form is not".to_owned()]
         );
         assert_eq!(
             problems("It helps", "It always helps always"),
-            Some(vec![
-                "the short form says \"always\" and the claim does not".to_owned()
-            ])
+            vec!["the short form says \"always\" and the claim does not".to_owned()]
         );
         assert_eq!(
             problems("It helps", "See HTTPS://a.b"),
-            Some(vec!["the short form holds a link".to_owned()])
+            vec!["the short form holds a link".to_owned()]
         );
         assert_eq!(
             problems("It helps", "The owner's view, always www.x"),
-            Some(vec![
+            vec![
                 "the short form says \"always\" and the claim does not".to_owned(),
                 "the short form holds a link".to_owned(),
                 "the short form says \"owner\": say \"the user\"".to_owned(),
-            ])
+            ]
         );
-        assert_eq!(problems("Caf\u{e9} helps", "Caf\u{e9} helps"), None);
+        assert_eq!(
+            problems("Caf\u{e9} helps", "Caf\u{e9} helps"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

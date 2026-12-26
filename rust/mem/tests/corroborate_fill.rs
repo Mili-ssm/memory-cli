@@ -240,7 +240,7 @@ fn a_short_form_the_owner_wrote_during_the_run_stays() {
 }
 
 #[test]
-fn an_attempt_count_past_64_bits_ends_the_run_and_writes_no_record() {
+fn an_attempt_count_past_64_bits_counts_as_given_up() {
     let w = World::new();
     fs::create_dir_all(&w.cdir).expect("folder");
     let digest = mem_core::memories::claim_digest(CLAIM);
@@ -250,16 +250,8 @@ fn an_attempt_count_past_64_bits_ends_the_run_and_writes_no_record() {
     fs::write(w.cdir.join("fill-attempts.json"), &held).expect("state");
     let (report, asked) = w.run(answers(GOOD, true));
     assert_eq!(asked, Vec::<String>::new());
-    assert!(
-        report
-            .stopped
-            .expect("why")
-            .starts_with("the attempts cannot be read")
-    );
-    assert_eq!(
-        fs::read_to_string(w.cdir.join("fill-attempts.json")).expect("state"),
-        held
-    );
+    assert_eq!(report.written, 0);
+    assert!(!w.record_text().contains("short:"));
 }
 
 #[test]

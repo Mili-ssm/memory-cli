@@ -2,23 +2,16 @@
 //! sources (`parser_args.date_arg`, `sightings.normalized_sources`). Each says what Python
 //! says for the texts it can vouch for and says so when it cannot, so the command hands the call over.
 
-use crate::memories::sightings::{case_entry, normalized_sources, session_keys, session_like};
+use crate::memories::sightings::{case_entry, normalized_sources, session_keys};
 
 /// The sources of the call as stored and the log its outcome makes (`write_memory` for an origin that is not a
-/// transcript): `None` when a source is session-like and holds a character outside ASCII, where Python's
-/// lower-casing decides what it is.
+/// transcript).
 #[must_use]
 pub(super) fn stored_sources(
     sources: &[&str],
     outcome: Option<&str>,
     on: &str,
-) -> Option<(Vec<String>, Vec<String>)> {
-    if sources
-        .iter()
-        .any(|source| session_like(source) && !source.is_ascii())
-    {
-        return None;
-    }
+) -> (Vec<String>, Vec<String>) {
     let stored = normalized_sources(sources);
     let log = match outcome {
         Some(outcome) => session_keys(&stored)
@@ -27,7 +20,7 @@ pub(super) fn stored_sources(
             .collect(),
         None => Vec::new(),
     };
-    Some((stored, log))
+    (stored, log)
 }
 
 #[cfg(test)]
@@ -46,8 +39,7 @@ mod tests {
             ],
             Some("worked"),
             "2026-12-02",
-        )
-        .expect("ascii");
+        );
         assert_eq!(
             stored,
             ["a.md", "session s1 project 0123456789ab", "session s2"]
@@ -62,6 +54,5 @@ mod tests {
             ]
             .map(String::from)
         );
-        assert!(stored_sources(&["session \u{e9}1"], None, "2026-12-02").is_none());
     }
 }

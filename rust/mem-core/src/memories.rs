@@ -76,7 +76,7 @@ pub use matching::{
     differing_words, is_stopword, pairs, pairs_by, refuted_pairs, related_records, terms,
     token_set, tokenize, without_stopwords,
 };
-pub use merge::{global_lifetimes_native, merge, merge_pair, pair_deferral};
+pub use merge::{merge, merge_pair, pair_deferral};
 pub use merge3::{Merge, merge_texts};
 pub use pair::PairFailure;
 

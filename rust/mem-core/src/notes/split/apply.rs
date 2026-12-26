@@ -3,26 +3,28 @@
 //! the effects under the journal lock in Python's order (the pending journal, the plan again, the conflicts, the
 //! group's receipt, the journal, the files and the receipt).
 //!
-//! The native-or-Python decision is made from a read before the lock; the command reads again under the lock as
-//! Python does, and hands the call over if that read gives something this port does not judge: the folder and the
-//! lock file it leaves are the ones Python takes itself. A refusal Python words and this port words is printed with
-//! its exit code 2; everything else is [`Outcome::Defer`].
+//! Every decision is made under the lock, before the first write; a refusal has exit code 2.
 
 use super::candidate::{json, json_list};
 use super::prepare::{Change as Planned, Plan, prepare};
 use super::proposal::{Proposal, read};
 use super::receipt::{self, HISTORY, is_group};
-use super::{no_links, reply};
+use super::{no_links, reply, warned};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Deferral, Outcome, defer_unported, done, writable_store};
+use crate::memories::{Outcome, done, writable_store};
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 
 use crate::platform::store_write::SPLIT_FOLDER as JOURNAL_FOLDER;
-const BUSY: &str = "another file operation or recovery is running";
+const LINKED_RECEIPT: &str =
+    ".split-history or a receipt in it is a link: replace it with a regular one";
+
+fn refused(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 2)
+}
 
 /// What the call asks.
 pub struct Request<'a> {
@@ -41,9 +43,6 @@ pub struct Request<'a> {
 pub(super) enum Step {
     /// Python's exit 2 (`mem: MESSAGE`).
     Stop(String),
-    Defer(&'static str),
-    /// A deferral decided by `prepare`, with its own kind and reason.
-    Handed(Deferral),
     Written,
 }
 
@@ -169,11 +168,9 @@ pub(super) fn write(root: &Path, journal: &FileJournal, all: &[Change], replace:
     if let Err(error) = journal.publish(all) {
         return Step::stop(&error.message);
     }
-    // a race fallback: `apply` decided every chain before the lock; a link made since rolls back and clears
-    // first, so Python re-runs on the original state
     let failure = all.iter().find_map(|change| {
         safe_io::refuse_symlink_chain(root, &change.path)
-            .map_err(|_| None)
+            .map_err(|_| format!("{} is a link or under one", change.path.display()))
             .and_then(|()| {
                 match &change.after {
                     Some(after) => replace(&change.path, after),
@@ -182,7 +179,7 @@ pub(super) fn write(root: &Path, journal: &FileJournal, all: &[Change], replace:
                         error,
                     }),
                 }
-                .map_err(|e| Some(files::io_error(&e.path, &e.error).message))
+                .map_err(|e| files::io_error(&e.path, &e.error).message)
             })
             .err()
     });
@@ -190,10 +187,9 @@ pub(super) fn write(root: &Path, journal: &FileJournal, all: &[Change], replace:
         let undone = journal
             .rollback()
             .and_then(|()| journal.clear().map_err(JournalError::from));
-        return match (undone, message) {
-            (Err(_), _) => Step::stop("split recovery pending after rollback failure"),
-            (Ok(()), Some(message)) => Step::stop(&message),
-            (Ok(()), None) => Step::Defer("a path Python refuses with its own text"),
+        return match undone {
+            Err(_) => Step::stop("split recovery pending after rollback failure"),
+            Ok(()) => Step::stop(&message),
         };
     }
     match journal.clear() {
@@ -208,41 +204,35 @@ fn locked(
     root: &Path,
     journal: &FileJournal,
     (proposal, group): (&Proposal, &str),
+    left_out: &mut String,
 ) -> Step {
     match journal.pending() {
-        Err(_) => return Step::Defer("a journal path Python refuses"),
+        Err(error) => return Step::stop(&error.message),
         Ok(true) => return Step::stop("split recovery is pending"),
         Ok(false) => {}
     }
     let plan = match prepare(root, proposal, req.today, req.env) {
         Ok(plan) => plan,
         Err(Outcome::Done { stderr, .. }) => return Step::Stop(stderr),
-        Err(Outcome::Defer(why)) => return Step::Handed(why),
+        Err(Outcome::Defer(why)) => return Step::stop(&why.why),
     };
+    left_out.clone_from(&plan.left_out);
     if !plan.conflicts.is_empty() {
         return Step::stop("split has conflicts");
     }
     if !plan.changes.iter().all(|c| is_member(root, &c.rel)) {
-        return Step::Defer("a member path Python refuses with its own text");
+        return Step::stop(
+            "a file the split would write is a link, hidden or has a name outside ASCII letters, digits, - _ and .",
+        );
     }
     let Some(receipt) = receipt_path(root, group) else {
-        return Step::Defer("a link on the receipt path");
+        return Step::stop(LINKED_RECEIPT);
     };
     if std::fs::symlink_metadata(&receipt).is_ok() {
         return Step::stop(&format!("split group already used: {group}"));
     }
     let all = journal_changes(root, &plan, &receipt, group);
     write(root, journal, &all, &|path, data| put(root, path, data))
-}
-
-/// No component of any file the apply writes (each change, the receipt) is a link: Python raises there at write
-/// time, so it answers the call.
-fn write_targets_are_clear(root: &Path, plan: &Plan, group: &str) -> bool {
-    plan.changes
-        .iter()
-        .map(|c| root.join(&c.rel))
-        .chain(receipt_path(root, group))
-        .all(|path| safe_io::refuse_symlink_chain(root, &path).is_ok())
 }
 
 /// The answer of `--preview FILE` for the store at `store`.
@@ -252,16 +242,19 @@ pub fn preview(store: &Path, env: &Env, file: &str, today: &str) -> Outcome {
     let planned = read(file).and_then(|proposal| prepare(&root, &proposal, today, env));
     match planned {
         Err(outcome) => outcome,
-        Ok(plan) => reply(&format!(
-            "{{\"original\": {}, \"retained\": {}, \"moved\": {}, \"destination\": {}, \"moves\": {}, \
+        Ok(plan) => warned(
+            reply(&format!(
+                "{{\"original\": {}, \"retained\": {}, \"moved\": {}, \"destination\": {}, \"moves\": {}, \
              \"conflicts\": {}}}",
-            json(&plan.original),
-            json(&plan.parent_text),
-            json(&plan.child_text),
-            json(&plan.destination),
-            json_list(plan.moves.iter().map(String::as_str)),
-            json_list(plan.conflicts.iter().map(String::as_str)),
-        )),
+                json(&plan.original),
+                json(&plan.parent_text),
+                json(&plan.child_text),
+                json(&plan.destination),
+                json_list(plan.moves.iter().map(String::as_str)),
+                json_list(plan.conflicts.iter().map(String::as_str)),
+            )),
+            &plan.left_out,
+        ),
     }
 }
 
@@ -277,15 +270,15 @@ fn group_of(req: &Request, root: &Path) -> Result<String, Outcome> {
             ));
         }
         Some(group) => group.to_owned(),
-        None => (req.new_group)().ok_or_else(|| Outcome::unported("no source of randomness"))?,
+        None => (req.new_group)().ok_or_else(|| refused("no source of randomness"))?,
     };
     match receipt_path(root, &group) {
         Some(_) => Ok(group),
-        None => defer_unported("a link on the receipt path"),
+        None => Err(refused(LINKED_RECEIPT)),
     }
 }
 
-/// Runs `mem synthesis split --apply FILE`: the answer, or `Defer` before the lock for a call Python must answer.
+/// Runs `mem synthesis split --apply FILE`.
 #[must_use]
 pub fn apply(req: &Request) -> Outcome {
     let store = match writable_store(req.store) {
@@ -294,7 +287,7 @@ pub fn apply(req: &Request) -> Outcome {
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {
-        return Outcome::unported("a store path that is not UTF-8");
+        return refused("the store path is not UTF-8");
     }
     let proposal = match read(req.file) {
         Ok(proposal) => proposal,
@@ -304,20 +297,11 @@ pub fn apply(req: &Request) -> Outcome {
         Ok(group) => group,
         Err(outcome) => return outcome,
     };
-    // the plan read before the lock: only a deferral stops the call here, a refusal is worded under the lock
-    match prepare(&root, &proposal, req.today, req.env) {
-        Err(Outcome::Defer(why)) => return Outcome::Defer(why),
-        Ok(plan) if !plan.changes.iter().all(|c| is_member(&root, &c.rel)) => {
-            return Outcome::byte_exact("a member path Python refuses with its own text");
-        }
-        Ok(plan) if !write_targets_are_clear(&root, &plan, &group) => {
-            return Outcome::byte_exact("a link on a path Python refuses at write time");
-        }
-        _ => {}
-    }
-    finish(&root, &group, |journal| {
-        locked(req, &root, journal, (&proposal, &group))
-    })
+    let mut left_out = String::new();
+    let outcome = finish(&root, &group, |journal| {
+        locked(req, &root, journal, (&proposal, &group), &mut left_out)
+    });
+    warned(outcome, &left_out)
 }
 
 /// Runs `under_lock` with the split journal's lock held and answers: `written` on standard output when it wrote.
@@ -327,23 +311,17 @@ pub(super) fn finish(
     under_lock: impl FnOnce(&FileJournal) -> Step,
 ) -> Outcome {
     if root.to_str().is_none() {
-        return Outcome::unported("a store path that is not UTF-8");
+        return refused("the store path is not UTF-8");
     }
-    let Ok(journal) = FileJournal::new(root, JOURNAL_FOLDER, SPLIT_VERSION) else {
-        return Outcome::unported("a journal Python refuses");
+    let journal = match FileJournal::new(root, JOURNAL_FOLDER, SPLIT_VERSION) {
+        Ok(journal) => journal,
+        Err(error) => return refused(&error.message),
     };
-    // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
-    if journal.pending().is_err() {
-        return Outcome::unported("a journal path Python refuses");
-    }
     let step = match journal.locked(|| under_lock(&journal)) {
         Ok(step) => step,
-        Err(error) if error.message == BUSY => Step::stop(BUSY),
-        Err(_) => Step::Defer("a lock Python words itself"),
+        Err(error) => Step::stop(&error.message),
     };
     match step {
-        Step::Defer(why) => Outcome::unported(why),
-        Step::Handed(why) => Outcome::Defer(why),
         Step::Stop(stderr) => done(String::new(), stderr, 2),
         Step::Written => done(format!("{written}\n"), String::new(), 0),
     }

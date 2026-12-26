@@ -10,7 +10,7 @@
 
 use super::covered::{broken_reason, covered_by};
 use super::logged::{Change, require_writable, write_logged};
-use super::part::{log_is_usable, split_ref};
+use super::part::{log_is_usable, split_ref, unusable_log};
 use super::plan::is_handle;
 use super::section::bumped;
 use crate::config::Env;
@@ -60,7 +60,9 @@ fn checked(call: &TopicsRequest, root: &Path) -> Result<Vec<String>, Outcome> {
         Ok(known) => known,
         Err(TopicsError::Message(message)) => return Err(refused(&message)),
         Err(TopicsError::Unsupported) => {
-            return Err(Outcome::unported("topics Python words itself"));
+            return Err(refused(
+                "topics.yaml cannot be used: it is not valid YAML or holds a topic id that is not text",
+            ));
         }
     };
     if listed.is_empty() {
@@ -77,7 +79,9 @@ fn checked(call: &TopicsRequest, root: &Path) -> Result<Vec<String>, Outcome> {
 /// `_structure_topic_clash`: another synthesis that covers one of the ids.
 fn clash(root: &Path, handle: &str, listed: &[String]) -> Result<(), Outcome> {
     let Ok(covered) = covered_by(&root.join(FOLDER)) else {
-        return Err(Outcome::unported("a synthesis Python reads differently"));
+        return Err(refused(
+            "a file in syntheses/ cannot be read; run mem check",
+        ));
     };
     for other in covered.iter().filter(|other| other.handle != handle) {
         if let Some(id) = listed.iter().find(|id| other.topics.contains(id)) {
@@ -107,10 +111,14 @@ fn rewritten((name, old): (&str, &str), listed: &[String], today: &str) -> Resul
     match broken_reason(old) {
         Ok(None) => {}
         Ok(Some(reason)) => return Err(refused(&format!("{name}: {reason}"))),
-        Err(_) => return Err(Outcome::unported("a synthesis Python reads differently")),
+        Err(_) => {
+            return Err(refused(&format!(
+                "{name}: its frontmatter is not valid YAML"
+            )));
+        }
     }
     let Some(parts) = frontmatter::split(old) else {
-        return Err(Outcome::unported("a synthesis Python reads differently"));
+        return Err(refused(&format!("{name}: no frontmatter")));
     };
     if old[..parts.end()].contains('\r') {
         return Err(refused(&format!(
@@ -123,13 +131,11 @@ fn rewritten((name, old): (&str, &str), listed: &[String], today: &str) -> Resul
     let Some((start, end)) = field_range(&lines) else {
         return Err(refused(&format!("{name} has no topics field")));
     };
-    // Python dumps a control character escaped; this emitter's escapes are not proven the same
-    if listed.iter().any(|id| id.chars().any(char::is_control)) {
-        return Err(Outcome::unported("a control character in a topic"));
-    }
     let value = Value::List(listed.iter().cloned().map(Value::Str).collect());
     let Ok(dumped) = dump(&value, Layout::Flow) else {
-        return Err(Outcome::unported("a value the emitter refuses"));
+        return Err(refused(&format!(
+            "{name}: a topic cannot be written as YAML"
+        )));
     };
     let field = format!("topics: {}", dumped.split('\n').next().unwrap_or(""));
     lines.splice(start..end, [field.as_str()]);
@@ -154,7 +160,9 @@ fn rewritten((name, old): (&str, &str), listed: &[String], today: &str) -> Resul
     if reads_back {
         Ok(new)
     } else {
-        Err(Outcome::unported("a topics field Python words itself"))
+        Err(refused(&format!(
+            "{name}: the topics field cannot be rewritten; edit it by hand"
+        )))
     }
 }
 
@@ -167,7 +175,7 @@ fn change_of(path: &Path, (old, new): (&str, &str)) -> Change {
     }
 }
 
-/// Runs `mem synthesis topics`: the answer, or `Defer` before anything was written.
+/// Runs `mem synthesis topics`: the answer, or a refusal.
 #[must_use]
 pub fn replace_topics(call: &TopicsRequest) -> Outcome {
     let root = match writable_store(call.store) {
@@ -193,7 +201,7 @@ pub fn replace_topics(call: &TopicsRequest) -> Outcome {
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
-        return Outcome::unported("a synthesis that cannot be read");
+        return refused(&format!("{handle}.md cannot be read as UTF-8 text"));
     };
     let name = format!("{handle}.md");
     let new = match rewritten((&name, &old), &listed, call.today) {
@@ -201,7 +209,7 @@ pub fn replace_topics(call: &TopicsRequest) -> Outcome {
         Err(outcome) => return outcome,
     };
     if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
-        return Outcome::unported("a curation log Python cannot append to");
+        return refused(&unusable_log(&path.with_file_name(CURATION_LOG)));
     }
     let changes = [change_of(&path, (&old, &new))];
     if let Err(message) = require_writable(&changes) {

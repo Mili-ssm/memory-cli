@@ -99,6 +99,23 @@ pub(crate) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
     Ok((!summary_first).then(|| "ValueError: the first section must be `## Summary`".to_owned()))
 }
 
+/// The topics the frontmatter of a synthesis lists, whatever else is wrong with the file; `None` when they cannot be
+/// read.
+pub(super) fn declared_topics(text: &str) -> Option<Vec<String>> {
+    let head = yaml_text(&frontmatter::split(text)?.head());
+    let meta = yaml::load(&head, Profile::Safe).ok()?;
+    let Some(Value::List(listed)) = get(&meta, "topics") else {
+        return None;
+    };
+    listed
+        .iter()
+        .map(|topic| match topic {
+            Value::Str(topic) => Some(topic.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Whether `document.load_one` certainly records an error for the text because its frontmatter is YAML that
 /// `yaml.safe_load` refuses (whatever its words): a loader error on anything but a tag PyYAML builds a value from.
 pub(crate) fn frontmatter_refused(text: &str) -> bool {

@@ -33,3 +33,12 @@ fn the_link_goes_before_the_sources_line() {
         "Body.\n\nSee also: [H](x.md#h)"
     );
 }
+
+#[test]
+fn a_figure_next_to_an_accented_letter_is_counted() {
+    let found = super::figures("café 4 ítems https://example.org/é9 y más");
+    assert_eq!(
+        found,
+        std::collections::HashMap::from([("4".to_owned(), 1)])
+    );
+}

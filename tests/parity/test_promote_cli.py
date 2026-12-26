@@ -409,4 +409,10 @@ DEFERRED = {
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
+    if case.startswith("same-handle"):
+        work = reset(machine, tmp_path / "lone")
+        [(code, out, err)] = execute(lone, machine, work, [Call(DEFERRED[case])])
+        # one memory is marked once, however often it is named
+        assert (code, out) == (0, "m:live-lesson\tnot to be promoted\n"), (out, err)
+        return
     defers((lone, beside, machine, tmp_path), DEFERRED[case])

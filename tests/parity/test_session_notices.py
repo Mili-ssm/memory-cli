@@ -190,8 +190,14 @@ def python_notices(
         return {"unsupported": None, "notice": found, "store": lines}
 
 
-def rust_notices(
-    binary: Path, env: dict[str, str], cwd: Path, store: Path | None, day: datetime.date
+def rust_notices(  # ruff: ignore[too-many-arguments]
+    binary: Path,
+    env: dict[str, str],
+    cwd: Path,
+    store: Path | None,
+    day: datetime.date,
+    *,
+    records_a_link: bool = False,
 ) -> dict[str, Any]:
     args = ["__session-notices", "--today", day.isoformat()]
     if store is not None:
@@ -213,7 +219,7 @@ def rust_notices(
         timeout=120,
     )
     assert done.returncode == 0, done.stderr.decode()
-    if home:
+    if home and not records_a_link:
         assert snapshot(Path(home).parent) == before  # Rust writes nothing
     return json.loads(done.stdout)
 
@@ -828,12 +834,18 @@ def test_an_unreachable_link_leaves_the_project_out_of_the_lines(mem_binary, tmp
     assert found["notice"].startswith("Child projects")  # no parents, no leftovers
 
 
-def test_a_link_found_by_remote_is_left_to_python_which_records_it(
-    mem_binary, tmp_path, monkeypatch
-):
+def test_a_link_found_by_remote_is_recorded(mem_binary, tmp_path, monkeypatch):
     machine = alone(tmp_path)
     memory_search_store.link_folder(machine.store, "demo", [REMOTE])
     memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
-    left_to_python(mem_binary, monkeypatch, machine, cwd=machine.project)
+    found = rust_notices(
+        mem_binary,
+        environment(machine, None),
+        machine.project,
+        machine.store,
+        TODAY,
+        records_a_link=True,
+    )
+    assert found["unsupported"] is None, found
     registry = json.loads((data_of(machine) / "projects.json").read_text("utf-8"))
     assert registry["itself"]["link"] == "demo"

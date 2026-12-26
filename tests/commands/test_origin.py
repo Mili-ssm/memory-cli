@@ -5,6 +5,7 @@ import time
 import pytest
 from memory_cli import mem
 from memory_cli.memories import records
+from support.exits import exit_code
 
 
 @pytest.fixture
@@ -33,8 +34,8 @@ def test_origin_is_stored_and_a_session_write_has_none(gfolder):
 
 
 def test_an_unknown_origin_is_refused(gfolder, capsys):
-    with pytest.raises(SystemExit):
-        remember("--origin", "dream")
+    assert exit_code(lambda: remember("--origin", "dream")) == 2
+    assert "--origin" in capsys.readouterr().err and not list(gfolder.glob("*.md"))
 
 
 def test_a_web_memory_is_marked_unconfirmed_in_search_and_memories(gfolder, hub_root, capsys):

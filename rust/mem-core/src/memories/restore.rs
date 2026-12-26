@@ -13,7 +13,7 @@ pub(crate) use log::{Undone, entry_keys};
 
 use super::command::act::{Call, Command, Effect, Plan, refusal, run as act};
 use super::command::scope::Naming;
-use super::command::{Outcome, done};
+use super::command::{Outcome, done, refuse};
 use super::{Memory, write};
 use crate::platform::safe_io::{self, SafeIoError};
 use crate::py::PyError;
@@ -37,10 +37,18 @@ fn read_log(folder: &Path) -> Result<Option<String>, Outcome> {
     match safe_io::read_tail(&folder.join(LOG_FILE), LOG_TAIL_BYTES) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| Outcome::unported("a log that is not UTF-8")),
+            .map_err(|_| unreadable_log(folder, "it is not UTF-8")),
         Err(SafeIoError::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(Outcome::unported("a log this port cannot read")),
+        Err(error) => Err(unreadable_log(folder, &error.to_string())),
     }
+}
+
+/// The refusal of a log that cannot be read: nothing is written.
+fn unreadable_log(folder: &Path, why: &str) -> Outcome {
+    refuse(&format!(
+        "{} cannot be read ({why}): repair it by hand",
+        folder.join(LOG_FILE).display()
+    ))
 }
 
 /// The answer for a log reading that stopped: a hand-over to Python, or, for a lone surrogate (Python fails with a
@@ -174,7 +182,7 @@ fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
     }
     let handle = &memory.handle;
     let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {
-        return Err(Outcome::unported("a memory with no file"));
+        return Err(refuse(&format!("m:{handle} has no file to restore")));
     };
     let found = last_entry(folder, handle)?;
     let Some(found) = found else {

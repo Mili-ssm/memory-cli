@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.curate_world import build, record
+from parity.write_cli_answers import answered
 from parity.write_cli_world import Call, compare, execute, reset, snapshot
 
 if TYPE_CHECKING:
@@ -320,18 +321,26 @@ HANDED_OVER = {
 }
 
 
+ANSWERED = {
+    "invalid-utf8": (0, "a synthesis that cannot be read"),
+    "linked-folder": (0, "none yet"),
+    "lone-carriage-return-in-the-frontmatter": (0, "a lone carriage return"),
+}
+
+
 @pytest.mark.parametrize("case", list(HANDED_OVER))
 def test_what_the_binary_does_not_read_as_python_does_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     if case == "linked-folder" and sys.platform == "win32":
         pytest.skip("a symbolic link needs a privilege on Windows")
+    if case in ANSWERED:
+        answered(lone, machine, tmp_path, Call(["curate"]), HANDED_OVER[case], *ANSWERED[case])
+        return
     defers((lone, beside, machine, tmp_path), HANDED_OVER[case])
 
 
-def test_a_day_the_decisions_cannot_judge_is_left_before_git_runs(
-    lone, beside, machine, head, tmp_path
-):
-    """A stale part makes the reader run git; the day Python's arithmetic overflows on is settled before it."""
+def test_a_day_too_close_to_the_first_or_last_year_is_refused(lone, machine, head, tmp_path):
     setup = both(put("organization", synthesis_text(("Where it lives", stamp(head)))), change)
-    defers((lone, beside, machine, tmp_path), setup, {"MEM_TODAY": "9999-12-31"})
+    call = Call(["curate"], env={"MEM_TODAY": "9999-12-31"})
+    answered(lone, machine, tmp_path, call, setup, 1, "the day 9999-12-31 is too close")
