@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Background runs no longer take a state file they cannot read, or one that is broken, for a missing one: the attempts files, `seen.json`, `status.json`, the integration's done list and records, the capture offset, the daily sweep count and the rules digest are left as they are, the run says which file, and no paid session starts. A session start says when the capture status file cannot be read. Delete the named file if the message does not go away.
 - A corroboration pass or capture sweep that fails now leaves a log line with the reason.
+- A write that fails partway through `mem rename`, `mem unify`, `mem note confirm|dispute|edit` or a `mem synthesis` edit puts back every file the command had changed and says what it could not put back, instead of leaving the store half written or handing the call to Python. A note folder that cannot be listed now stops these commands before they write, where it read as empty.
 - `mem-capture --write` records a lesson from a transcript dated later than today (clock skew, a synced file): the day passed to `mem` is at most today, where `mem` refused every lesson before.
 - A settling run starts when the installation of the `mem-py` beside it cannot be read, as with the copy `uv tool install` puts in `~/.local/bin` on Windows; before, that run was handed to Python and never happened.
 

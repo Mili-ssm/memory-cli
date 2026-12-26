@@ -292,36 +292,44 @@ pub fn path_order(left: &str, right: &str) -> std::cmp::Ordering {
 }
 
 /// The entries of `dir` whose name ends with `suffix` (`dir.glob("*<suffix>")`; hidden names match too), with their
-/// names. A name that is not UTF-8 is skipped. An unreadable folder has none.
-#[must_use]
-pub fn glob_suffix(dir: &Path, suffix: &str) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(Result::ok)
+/// names. A name that is not UTF-8 is skipped.
+///
+/// # Errors
+/// A folder that exists and cannot be listed. A missing one, or a file, has no entries.
+pub fn glob_suffix(dir: &Path, suffix: &str) -> std::io::Result<Vec<(String, PathBuf)>> {
+    Ok(entries(dir)?
+        .into_iter()
         .filter_map(|entry| {
             let name = name_text(&entry.file_name())?;
             let tail = name.get(name.len().checked_sub(suffix.len())?..)?;
             same_name(tail, suffix).then(|| (name, entry.path()))
         })
-        .collect()
+        .collect())
+}
+
+/// The entries of `dir` that can be read; none for a missing folder or a file.
+fn entries(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match fs::read_dir(dir) {
+        Ok(found) => Ok(found.filter_map(Result::ok).collect()),
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
 }
 
 /// The subfolders of `dir` (`dir.glob("*/")`, symlinks followed), with their names.
-#[must_use]
-pub fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(Result::ok)
+///
+/// # Errors
+/// As [`glob_suffix`].
+pub fn subfolders(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+    Ok(entries(dir)?
+        .into_iter()
         .filter_map(|entry| {
             let name = name_text(&entry.file_name())?;
             let path = entry.path();
             is_dir(&path).then_some((name, path))
         })
-        .collect()
+        .collect())
 }
 
 /// Whether a file or folder name equals `wanted` as `pathlib` compares it on this platform.
@@ -519,6 +527,24 @@ mod tests {
     use super::{path_order, resolve, without_verbatim};
     use std::cmp::Ordering;
     use std::path::{Path, PathBuf};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_an_error_and_a_missing_one_is_empty() {
+        use std::fs::Permissions;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("dir");
+        let closed = dir.path().join("closed");
+        std::fs::create_dir(&closed).expect("folder");
+        assert!(super::glob_suffix(&dir.path().join("none"), ".md").is_ok_and(|f| f.is_empty()));
+        std::fs::set_permissions(&closed, Permissions::from_mode(0o000)).expect("mode");
+        // a process that may read anyway (root) cannot show the failure
+        if std::fs::read_dir(&closed).is_err() {
+            assert!(super::glob_suffix(&closed, ".md").is_err());
+            assert!(super::subfolders(&closed).is_err());
+        }
+        std::fs::set_permissions(&closed, Permissions::from_mode(0o700)).expect("mode");
+    }
 
     #[cfg(unix)]
     #[test]

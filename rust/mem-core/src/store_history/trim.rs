@@ -24,7 +24,7 @@ use std::time::Duration;
 const TRIM_DAYS: i128 = 30;
 /// `_LOG_FOLDERS`: the store's own curation logs (the empty name is the store itself).
 const LOG_FOLDERS: [&str; 3] = ["", "syntheses", "memories"];
-const LOG_NAME: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG as LOG_NAME;
 const PROJECTS_DIR: &str = "projects";
 const MICROS_A_DAY: i128 = 86_400_000_000;
 

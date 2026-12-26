@@ -36,6 +36,7 @@ pub mod resolver;
 pub mod safe_io;
 pub mod sandbox;
 pub mod state_file;
+pub mod store_write;
 pub mod text_mode;
 pub mod write_lock;
 

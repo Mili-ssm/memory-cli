@@ -11,6 +11,7 @@ mod plan;
 use super::git_run::{self, GitError, Runner};
 use super::merge_apply::Ctx;
 use crate::files;
+use crate::platform::store_write::CURATION_LOG;
 use crate::platform::{files as platform_files, locks};
 use crate::py;
 use plan::{exclude_args, failing, held_list, is_ignored_tmp, rename_sources};
@@ -131,7 +132,7 @@ fn walk(store: &Path, dir: &Path, found: &mut Vec<String>) -> Option<()> {
             if !skipped && !is_link {
                 walk(store, &path, found)?;
             }
-        } else if name != ".curation-log" && !is_ignored_tmp(&name, cfg!(windows)) {
+        } else if name != CURATION_LOG && !is_ignored_tmp(&name, cfg!(windows)) {
             let big = fs::symlink_metadata(&path).is_ok_and(|meta| meta.len() > MAX_FILE_BYTES);
             if big {
                 let rel = path.strip_prefix(store).ok()?;

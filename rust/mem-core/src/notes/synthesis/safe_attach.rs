@@ -16,6 +16,7 @@ use crate::memories::Outcome;
 use crate::notes::discover::split;
 use crate::notes::meta;
 use crate::notes::resolve::{Resolved, resolve_note};
+use crate::platform::store_write::CURATION_LOG;
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
 
@@ -83,7 +84,7 @@ pub fn judge_attach(
         ));
     }
     if note_fingerprint(&linked.text, &format!("../{rel}")).is_none()
-        || !log_is_usable(&root.join(".curation-log"))
+        || !log_is_usable(&root.join(CURATION_LOG))
     {
         return Err(unjudged());
     }

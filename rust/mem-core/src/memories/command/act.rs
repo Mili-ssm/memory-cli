@@ -18,7 +18,7 @@ use crate::memories::locations::register;
 use crate::memories::move_memory::target::Scrub;
 use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
-use crate::platform::safe_io;
+use crate::platform::store_write::{Written, read_before};
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
@@ -291,9 +291,9 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
                 .map_err(|error| failure.word(&error)),
         };
         if let Err(message) = result {
-            let message = match undo {
-                Some(undo) => undo.put_back().err().unwrap_or(message),
-                None => message,
+            let message = match undo.map(Undo::put_back) {
+                Some(Err(left)) => format!("{message}; could not put back: {left}"),
+                _ => message,
             };
             return failed(&message);
         }
@@ -331,14 +331,9 @@ impl Undo {
     fn capture(memory: &Memory) -> Result<Self, String> {
         let path = memory.path.clone().unwrap_or_default();
         let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-        let read = |file: &Path| std::fs::read(file).map_err(|e| io_error(file, &e).message);
         Ok(Self {
-            original: read(&path)?,
-            log_before: if log.exists() {
-                Some(read(&log)?)
-            } else {
-                None
-            },
+            original: std::fs::read(&path).map_err(|e| io_error(&path, &e).message)?,
+            log_before: read_before(&log).map_err(|e| io_error(&log, &e).message)?,
             path,
             log,
             updating: false,
@@ -357,24 +352,15 @@ impl Undo {
         ))
     }
 
-    /// `_undo_failed_edit`: the file when it was rewritten, and the log either way. `Err` is why that failed.
+    /// `_undo_failed_edit`: the file when it was rewritten, and the log either way. `Err` names what could not be
+    /// put back.
     fn put_back(self) -> Result<(), String> {
-        let fail = |file: &Path, e: std::io::Error| io_error(file, &e).message;
-        if self.updating
-            && std::fs::read(&self.path).map_err(|e| fail(&self.path, e))? != self.original
-        {
-            safe_io::replace_file(&self.path, &self.original, None)
-                .map_err(|e| fail(&self.path, e))?;
+        let mut written = Written::default();
+        written.file(&self.log, self.log_before);
+        if self.updating {
+            written.file(&self.path, Some(self.original));
         }
-        match &self.log_before {
-            None => match std::fs::remove_file(&self.log) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(fail(&self.log, e)),
-                _ => Ok(()),
-            },
-            Some(bytes) => {
-                safe_io::replace_file(&self.log, bytes, None).map_err(|e| fail(&self.log, e))
-            }
-        }
+        written.put_back()
     }
 }
 

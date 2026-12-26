@@ -35,7 +35,7 @@ use state::refusal;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub(super) const STATE_NAME: &str = ".settle-state.json";
+pub(super) use crate::platform::store_write::SETTLE_STATE as STATE_NAME;
 pub(super) const LOG_NAME: &str = ".settle-log";
 const TRACEBACK: &str = "a settle value of another type, where Python ends in a traceback";
 const BEYOND: &str = "a settle value whose Python text or number this port does not hold";

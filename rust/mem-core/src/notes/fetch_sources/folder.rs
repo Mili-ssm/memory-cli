@@ -61,7 +61,9 @@ impl<'a> Folder<'a> {
     /// The regular files (no symlinks) matching `*<suffix>`, with their sizes.
     fn copies(&self, suffix: &str) -> Result<Vec<(String, u64)>, Outcome> {
         let mut found = Vec::new();
-        for (name, path) in files::glob_suffix(self.path, suffix) {
+        let listed = files::glob_suffix(self.path, suffix)
+            .or_else(|_| defer_unported("a source folder that cannot be listed"))?;
+        for (name, path) in listed {
             if files::stat_raises(&path) {
                 return defer_unported("a source copy Python cannot stat");
             }

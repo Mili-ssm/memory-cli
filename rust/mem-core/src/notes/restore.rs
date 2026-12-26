@@ -28,7 +28,7 @@ use crate::usage::{self, Json};
 use std::path::{Component, Path, PathBuf};
 
 const SYNTHESES_DIR: &str = "syntheses";
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 const SOURCES_DIR: &str = ".sources";
 
 /// What the command needs: the store (a folder), the handle as typed.

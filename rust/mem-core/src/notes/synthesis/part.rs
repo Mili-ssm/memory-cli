@@ -36,11 +36,12 @@ use crate::notes::new::{
     Held, NoteFields, Prepared, Section as NoteSection, prepare, reason, write_section_note,
 };
 use crate::platform::safe_io;
+use crate::platform::store_write::{Written, read_before};
 use crate::py;
 use crate::usage::{self, Json};
 use std::path::{Path, PathBuf};
 
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 const NOTE_FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
 /// `document.LONG_SECTION_WORDS`.
 const LONG_SECTION_WORDS: usize = 800;
@@ -350,56 +351,18 @@ fn prepared_note(
     prepare((root, today), &topics, (&fields, note_body), &linked).map(Some)
 }
 
-/// What `add` reads of the synthesis and its log before it writes, to put them back when the note fails.
-struct Snapshot {
-    path: PathBuf,
-    before: Vec<u8>,
-    log_before: Option<Vec<u8>>,
-}
+/// The synthesis and its log as they were before the writes, to put them back.
+struct Snapshot(Written);
 
 impl Snapshot {
     /// `synthesis_edit.snapshot`; `None` for a file or log that cannot be read.
     fn take(path: &Path) -> Option<Self> {
         let log = path.with_file_name(CURATION_LOG);
-        let log_before = match std::fs::read(&log) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return None,
-        };
-        Some(Self {
-            path: path.to_owned(),
-            before: std::fs::read(path).ok()?,
-            log_before,
-        })
-    }
-
-    /// `undo`: the synthesis and its log as they were. Both are attempted; `Err` names every file left changed.
-    fn restore(&self) -> Result<(), String> {
-        let log = self.path.with_file_name(CURATION_LOG);
-        let mut left = Vec::new();
-        let mut note = |result: std::io::Result<()>, path: &Path| {
-            if let Err(error) = result {
-                left.push(files::io_error(path, &error).message);
-            }
-        };
-        note(
-            safe_io::replace_file(&self.path, &self.before, None),
-            &self.path,
-        );
-        match &self.log_before {
-            None => match std::fs::remove_file(&log) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    note(Err(error), &log);
-                }
-                _ => {}
-            },
-            Some(bytes) => note(safe_io::replace_file(&log, bytes, None), &log),
-        }
-        if left.is_empty() {
-            Ok(())
-        } else {
-            Err(left.join("; "))
-        }
+        let log_before = read_before(&log).ok()?;
+        let mut written = Written::default();
+        written.file(&log, log_before);
+        written.file(path, Some(std::fs::read(path).ok()?));
+        Some(Self(written))
     }
 }
 
@@ -443,7 +406,8 @@ fn write_all(
     let Some(snapshot) = Snapshot::take(path) else {
         return Err(Outcome::unported("a synthesis or log Python cannot read"));
     };
-    write(path, (handle, action), (before, after), now)?;
+    write(path, (handle, action), (before, after), now)
+        .map_err(|outcome| after_failed_note(&snapshot, outcome))?;
     let Some(prepared) = prepared else {
         return Ok(None);
     };
@@ -452,11 +416,11 @@ fn write_all(
         .map_err(|outcome| after_failed_note(&snapshot, outcome))
 }
 
-/// The answer once the note failed: the synthesis and its log are put back first. A hand-over is only safe after
-/// a rollback that worked (Python would add the section a second time); one that failed is a failure naming what
-/// was left changed.
+/// The answer once a write of the synthesis or its note failed: both files are put back first. A hand-over is only
+/// safe after a rollback that worked (Python would add the section a second time); one that failed is a failure
+/// naming what was left changed.
 fn after_failed_note(snapshot: &Snapshot, outcome: Outcome) -> Outcome {
-    match snapshot.restore() {
+    match snapshot.0.put_back() {
         Ok(()) => outcome,
         Err(left) => failed(&format!(
             "{}; the synthesis could not be put back: {left}",

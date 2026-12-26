@@ -21,7 +21,7 @@ use crate::platform::{files as platform_files, safe_io};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 
-const JOURNAL_FOLDER: &str = ".split-recovery";
+use crate::platform::store_write::SPLIT_FOLDER as JOURNAL_FOLDER;
 const BUSY: &str = "another file operation or recovery is running";
 
 /// What the call asks.

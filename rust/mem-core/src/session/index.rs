@@ -127,16 +127,17 @@ fn is_superseded(path: &Path) -> bool {
 fn count_notes(store: &Path) -> usize {
     let mut found: Vec<PathBuf> = Vec::new();
     for kind in ["literature", "knowledge"] {
-        for (_, folder) in subfolders(&store.join(kind)) {
+        for (_, folder) in subfolders(&store.join(kind)).unwrap_or_default() {
             found.extend(
                 files::glob_suffix(&folder, ".md")
+                    .unwrap_or_default()
                     .into_iter()
                     .filter(|(name, _)| name != "README.md")
                     .map(|(_, path)| path),
             );
         }
     }
-    for (_, folder) in subfolders(&store.join("research")) {
+    for (_, folder) in subfolders(&store.join("research")).unwrap_or_default() {
         let readme = folder.join("README.md");
         if std::fs::metadata(&readme).is_ok() {
             found.push(readme);

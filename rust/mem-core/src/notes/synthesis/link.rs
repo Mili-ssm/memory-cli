@@ -21,6 +21,7 @@ use crate::memories::{Outcome, done, log_text_before, writable_store};
 use crate::notes::discover::normalized;
 use crate::notes::resolve::{Resolved, ambiguous_text, handle, resolve_note};
 use crate::platform::safe_io;
+use crate::platform::store_write::CURATION_LOG;
 use crate::usage::{self, Json};
 use std::path::Path;
 
@@ -162,7 +163,7 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
     if matches!(read, Read::Unjudged) {
         return Outcome::unported("a note Python reads or words differently");
     }
-    let log = root.join(".curation-log");
+    let log = root.join(CURATION_LOG);
     if let Some(refusal) = linked_log_refusal(&log, 2) {
         return refusal;
     }

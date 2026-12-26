@@ -110,26 +110,47 @@ fn note_from(kind: &'static str, rel: String, read: Result<String, String>) -> N
 
 /// `(kind, path, rel)` of what the note globs match, before Python's `is_file` and hidden checks.
 fn candidates(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
+    walk(root).0
+}
+
+/// Why the notes below `root` cannot all be seen: the first folder that exists and cannot be listed. A command that
+/// writes refuses then, because a note it does not see is one it would not keep in step.
+pub(super) fn unlisted_folder(root: &Path) -> Option<String> {
+    walk(root)
+        .1
+        .map(|(folder, error)| files::io_error(&folder, &error).message)
+}
+
+type Candidates = Vec<(&'static str, PathBuf, String)>;
+
+/// The candidates, and the first folder that could not be listed.
+fn walk(root: &Path) -> (Candidates, Option<(PathBuf, std::io::Error)>) {
     let mut found = Vec::new();
+    let mut unlisted = None;
     for kind in ["literature", "knowledge", "research"] {
-        for (folder, dir) in files::subfolders(&root.join(kind)) {
-            let matches = if kind == "research" {
-                files::glob_suffix(&dir, "README.md")
-                    .into_iter()
-                    .filter(|(name, _)| files::is_named(name, "README.md"))
-                    .collect()
+        let kind_dir = root.join(kind);
+        let folders = files::subfolders(&kind_dir).unwrap_or_else(|error| {
+            unlisted.get_or_insert((kind_dir, error));
+            Vec::new()
+        });
+        for (folder, dir) in folders {
+            let suffix = if kind == "research" {
+                "README.md"
             } else {
-                files::glob_suffix(&dir, ".md")
-                    .into_iter()
-                    .filter(|(name, _)| !files::is_named(name, "README.md"))
-                    .collect::<Vec<_>>()
+                ".md"
             };
+            let matches = files::glob_suffix(&dir, suffix).unwrap_or_else(|error| {
+                unlisted.get_or_insert((dir.clone(), error));
+                Vec::new()
+            });
             for (name, path) in matches {
-                found.push((kind, path, format!("{kind}/{folder}/{name}")));
+                if files::is_named(&name, "README.md") == (kind == "research") {
+                    found.push((kind, path, format!("{kind}/{folder}/{name}")));
+                }
             }
         }
     }
-    found
+    (found, unlisted)
 }
 
 /// `(kind, path, rel)` of the typed notes: `literature/*/*.md` and `knowledge/*/*.md` (not `README.md`),

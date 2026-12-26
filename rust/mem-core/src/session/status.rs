@@ -19,7 +19,7 @@ const STATUS_NAME: &str = "status.json";
 const STALE_RUNNING_SECONDS: f64 = 3600.0;
 pub(super) const REASON_CAP: usize = 200;
 const SETTLE_LOG: &str = ".settle-log";
-const SETTLE_STATE: &str = ".settle-state.json";
+use crate::platform::store_write::SETTLE_STATE;
 /// The settlings that changed a record, in the order the line lists them.
 const SETTLE_WORDS: [(&str, &str); 2] = [("merge", "merged"), ("supersede", "superseded")];
 /// Past this many seconds the local day may fall in year 10000, where Python raises.
