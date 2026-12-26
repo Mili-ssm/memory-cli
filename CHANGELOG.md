@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `mem-capture --write` records a lesson from a transcript dated later than today (clock skew, a synced file): the day passed to `mem` is at most today, where `mem` refused every lesson before.
+- A settling run starts when the installation of the `mem-py` beside it cannot be read, as with the copy `uv tool install` puts in `~/.local/bin` on Windows; before, that run was handed to Python and never happened.
 
 ### Changed
 
@@ -14,7 +15,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `mem-corroborate undo` no longer can delete a record the run did not create: an action whose files are there but cannot be read is not run (that record waits for the next run), where before the unreadable file was journaled as created by the run.
 - Rust port: commands that load the whole store read memory and note files on up to four threads, so they answer sooner on a large store; output is unchanged.
 - Rust port: a global `mem remember` or `mem memory edit` made while settling is on (`MEM_SETTLE_AUTO=1`) is now answered by the binary, which starts `mem-settle run` itself when one is due; behavior is unchanged.
-- Rust port: a settling run starts beside a `mem-py` launcher that names no Python, such as the copy `uv tool install` puts in `~/.local/bin` on Windows; before, that run was handed to Python and never happened.
 - Rust port: the hooks start the native sibling binaries (the interpreter only when a binary is missing), `mem hook session-end --tail` runs natively, and the Codex forms of every hook (`--host codex` or `MEM_HOST=codex`, options read from the `agent-memory/<name>` config files) are answered by the binary without Python. It still hands over, before reading anything, for: Windows (`session-env`, `session-index`, `subagent-start`, `post-compact`), an environment or option file that no process environment can hold as text, a Codex session without a `mem` command whose absolute path the binary cannot tell, a store it would spell another way than Python, and a start with neither binary nor interpreter.
 - Rust port, step 1: the wheel ships a native `mem` binary, built with Rust 1.99 when you build from source. It runs every command through the Python engine of the same installation, so behavior is unchanged. The Python entry point is also installed as `mem-py`. The wheel is now platform-specific (one per OS and architecture).
 - Rust port: `mem-settle` is now a native binary (a console script before) that runs the Python `mem-settle` of the same installation; behavior is unchanged. `python -m memory_cli --bin mem-settle` hands over to the binary beside its interpreter, and `MEM_IMPL=python` runs the Python entry directly. An editable install has no binary and keeps running Python.
