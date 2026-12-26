@@ -24,7 +24,6 @@ use mem_core::corroborate::{
 use mem_core::memories::{claim_digest, fill_key};
 use mem_core::platform::safe_io;
 use mem_core::platform::state_file::{self, StateFile};
-use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::runner::Runner;

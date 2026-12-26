@@ -3,8 +3,7 @@
 
 use crate::driver::Step;
 use crate::driver::mem_child::Mem;
-use mem_core::platform::interrupt;
-use mem_core::py::{self, PyError};
+use mem_core::py;
 use mem_core::synthesize::sections::{changed_outside, section_handle, split_parts};
 
 /// What the guard found.

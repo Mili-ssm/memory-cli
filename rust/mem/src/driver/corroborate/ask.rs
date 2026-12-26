@@ -10,8 +10,6 @@ use crate::driver::uninterrupted;
 use crate::driver::{Step, codex, session};
 use mem_core::corroborate::{CODEX_IO_ADDENDUM, Spend};
 use mem_core::headless::{self, Session};
-use mem_core::platform::interrupt;
-use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value, parse_value_state};
 use mem_core::runner::{self, NO_CODEX, Runner};
 use std::collections::HashMap;

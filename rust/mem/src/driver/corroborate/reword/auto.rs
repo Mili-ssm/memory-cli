@@ -26,7 +26,6 @@ use mem_core::files::{resolve, store_hash};
 use mem_core::memories::Memory;
 use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::{interrupt, safe_io};
-use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value};
 use std::collections::HashMap;
 use std::io;

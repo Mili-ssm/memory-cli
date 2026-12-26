@@ -3,7 +3,6 @@
 //! (environment, files) and writes nothing; `None` hands the call to Python.
 
 use super::cli::Args;
-use crate::driver::Step;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs;
 use crate::driver::start;

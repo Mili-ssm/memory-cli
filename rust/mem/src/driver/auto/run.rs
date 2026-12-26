@@ -9,7 +9,6 @@ use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::text_mode::write_stderr;
 use mem_core::platform::{interrupt, text_mode};
-use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;

@@ -9,6 +9,7 @@ mod dry_run;
 use super::ask::read_value;
 use super::journal::write_private;
 use super::shared::{DEFAULT_BUDGET, append_log, expanded};
+use crate::driver::Stop;
 use crate::driver::env::{self, child_env};
 use crate::driver::start;
 use crate::driver::uninterrupted;
@@ -174,7 +175,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
 
 /// `resolve_runner` for the other passes.
 pub(super) fn runner_for(host: &Host<'_>) -> Step<mem_core::runner::Runner> {
-    dry_run::runner_of(host)
+    dry_run::runner_of(host).map_err(Stop::from)
 }
 
 /// `fill --items FILE`.

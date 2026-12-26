@@ -5,11 +5,10 @@ use crate::driver::env::Package;
 use crate::driver::session::{EPSILON, MAX_INPUT_BYTES, answer_line, python_bool, session_spec};
 use crate::driver::{Step, os};
 use mem_core::headless::{self, NO_COST, Parsed, Session};
-use mem_core::platform::interrupt;
+use mem_core::py;
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::PyValue;
-use mem_core::py::{self, PyError};
 use std::time::Instant;
 
 /// The briefs of `memory_cli/split/briefs`, embedded for an install with no Python package beside this binary.

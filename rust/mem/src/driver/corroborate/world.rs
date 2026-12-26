@@ -1,7 +1,6 @@
 //! What the passes look at (`run.py::_read_world`, `_fill_world`): the counted projects, the global memories folder and
 //! the registry's name of each project. Memories are read when asked, so a caller sees what it wrote.
 
-use crate::driver::Step;
 use crate::driver::env::global_memories;
 use mem_core::config::Env;
 use mem_core::corroborate::{Lesson, Project, ProjectMemories, collect, counted_projects};

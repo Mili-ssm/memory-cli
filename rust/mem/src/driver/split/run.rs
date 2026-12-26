@@ -8,7 +8,7 @@ use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::Done;
 use crate::driver::{Step, os};
 use mem_core::headless::Parsed;
-use mem_core::platform::{files, interrupt};
+use mem_core::platform::files;
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
 use mem_core::split_auto::{

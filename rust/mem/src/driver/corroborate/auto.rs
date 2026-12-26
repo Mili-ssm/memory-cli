@@ -14,7 +14,6 @@ use crate::driver::env;
 use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
-use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use mem_core::usage;
 use std::collections::HashMap;

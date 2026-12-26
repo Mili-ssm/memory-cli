@@ -7,7 +7,6 @@ use crate::driver::Stop;
 use mem_core::config::{self, Env};
 use mem_core::files::{io_error, spawn_error};
 use mem_core::platform::text_mode;
-use mem_core::py::PyError;
 use mem_core::runner::{self, NO_CODEX, Runner, auth, parse_codex};
 use std::collections::HashMap;
 use std::fs;

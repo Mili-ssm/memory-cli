@@ -6,7 +6,6 @@ use super::os;
 use crate::driver::Stop;
 use mem_core::files::spawn_error;
 use mem_core::headless::{self, Errors, ParseError, Parsed, RunError, Session};
-use mem_core::platform::interrupt;
 use mem_core::py::{self, PyError};
 use serde_json::Value;
 use std::collections::HashMap;

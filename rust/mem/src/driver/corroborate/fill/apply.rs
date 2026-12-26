@@ -14,7 +14,6 @@ use mem_core::corroborate::{
 };
 use mem_core::memories::{Memory, Scope, load_memories};
 use mem_core::platform::files::private_dir;
-use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
