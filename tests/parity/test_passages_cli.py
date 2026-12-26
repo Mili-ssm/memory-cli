@@ -275,7 +275,7 @@ def test_a_number_beyond_64_bits_is_the_largest_one(option, value, lone, store, 
     python = run([str(LAUNCHER)], store, args, tmp_path / "python")
     rust = run(lone, store, args, tmp_path / "rust")
     assert rust[:3] == python[:3]
-    assert rust[0] == 0 and str(2**63 - 1) in rust[3]
+    assert rust[0] == 0 and str(2**63 - 1) in (rust[3] or "")
 
 
 @pytest.mark.parametrize("args", DEFERRED, ids=[" ".join(a) or "none" for a in DEFERRED])
