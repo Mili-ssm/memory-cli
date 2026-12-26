@@ -10,9 +10,10 @@ use super::briefs::{
     VERIFY_BRIEF,
 };
 use super::journal::{Journal, watch};
-use super::shared::{DEFAULT_BUDGET, budget_of};
+use super::shared::DEFAULT_BUDGET;
 use super::undo::undo_and_forget;
 use crate::driver::jobs;
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::corroborate::{SessionLimits, session_spec};
 use mem_core::headless;
@@ -32,7 +33,9 @@ fn said(error: impl std::fmt::Display) -> String {
 }
 
 fn budget() -> Check {
-    let near = |given: &str, wanted: f64| (budget_of(Some(given)) - wanted).abs() < f64::EPSILON;
+    let near = |given: &str, wanted: f64| {
+        (start::setting_budget(Some(given), DEFAULT_BUDGET) - wanted).abs() < f64::EPSILON
+    };
     require(
         near("x", DEFAULT_BUDGET) && near("0.6", 0.6) && near("0", DEFAULT_BUDGET),
         "the budget rules",

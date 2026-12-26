@@ -1,23 +1,8 @@
-use super::super::shared::{budget_of, sheet_of};
+use super::super::shared::sheet_of;
 use super::pass::Outcome;
 use mem_core::config::Env;
 use mem_core::memories::rules::Counts;
 use std::ffi::OsString;
-
-#[test]
-fn a_budget_that_is_no_positive_number_is_the_default() {
-    for (given, want) in [
-        (None, 0.25),
-        (Some("x"), 0.25),
-        (Some("0"), 0.25),
-        (Some("-1"), 0.25),
-        (Some("inf"), 0.25),
-        (Some("nan"), 0.25),
-        (Some(" 0.6 "), 0.6),
-    ] {
-        assert!((budget_of(given) - want).abs() < 1e-9, "{given:?}");
-    }
-}
 
 #[test]
 fn a_sheet_inside_a_repository_is_refused() {

@@ -5,7 +5,7 @@ use super::super::ask_file::filled;
 use super::super::briefs::FILL_BRIEF;
 use super::super::world::World;
 use super::{
-    Args, Host, NAME, budget_of, claude_of, complain, expanded, say, stopped, write_private,
+    Args, DEFAULT_BUDGET, Host, NAME, claude_of, complain, expanded, say, stopped, write_private,
 };
 use crate::driver::{Step, os};
 use mem_core::config;
@@ -172,7 +172,7 @@ fn asked(
             cost: 0.0,
         }
     } else {
-        let budget = budget_of(args.budget.as_deref());
+        let budget = args.budget.unwrap_or(DEFAULT_BUDGET);
         match propose(host, claude, budget, &candidates, spend)? {
             Some(proposed) => proposed,
             None => return Ok(1),

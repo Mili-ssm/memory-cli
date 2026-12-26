@@ -128,7 +128,7 @@ fn dispatch(given: &cli::Args, store: &Path, env: &Env) -> i32 {
     }
     match given.command {
         Some(Command::Status) => status::command(&places),
-        _ if given.dry_run => dry_run::command(&places, env, given.budget.as_deref()),
+        _ if given.dry_run => dry_run::command(&places, env, given.budget),
         _ => run::command(&places, env, given),
     }
 }

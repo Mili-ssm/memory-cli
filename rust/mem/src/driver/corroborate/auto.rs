@@ -8,8 +8,9 @@ use super::fill::auto::fill_auto;
 use super::fill::{Host, Tool};
 use super::reword::auto::{Options, reword_auto};
 use super::run;
-use super::shared::{append_log, budget_of, claude_of};
+use super::shared::{DEFAULT_BUDGET, append_log, claude_of};
 use crate::driver::env;
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
 use mem_core::py::PyError;
@@ -74,7 +75,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
         cdir,
         claude: claude_of(args.claude.as_deref(), env),
         runner: args.runner.clone(),
-        budget: budget_of(env.get_exact(BUDGET_OPTION)),
+        budget: start::setting_budget(env.get_exact(BUDGET_OPTION), DEFAULT_BUDGET),
     };
     interrupt::install();
     run::execute(

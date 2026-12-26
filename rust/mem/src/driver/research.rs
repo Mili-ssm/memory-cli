@@ -77,14 +77,6 @@ fn limits(depth: &str) -> Limits {
     }
 }
 
-/// `jobs.budget_of`: a finite number above 0, else the default.
-fn budget_of(given: Option<&str>, default: f64) -> f64 {
-    given
-        .and_then(py::float)
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(default)
-}
-
 /// `mem_env`: the environment of the `mem` calls: aimed at `store`, a configured memories folder kept, no other
 /// project's memories, and no plugin folder of an installed plugin on `PATH`.
 fn mem_env(vars: &HashMap<String, String>, store: &Path) -> HashMap<String, String> {
@@ -149,7 +141,7 @@ fn serve(args: &Args, env: &Env) -> i32 {
         return EXIT_USAGE;
     };
     let limits = limits(&args.depth);
-    let budget = budget_of(args.budget.as_deref(), limits.budget);
+    let budget = args.budget.unwrap_or(limits.budget);
     if args.dry_run {
         return dry_run::show(args, &limits, budget, &store, env);
     }

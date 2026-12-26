@@ -23,6 +23,7 @@ mod status;
 mod undo;
 pub mod world;
 
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, refuse};
 use crate::protocol::{self, Preflight};
 use clap::error::ErrorKind;
@@ -51,7 +52,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum Call {
     Run(Box<run::Options>),
     Undo(OsString),
@@ -102,7 +103,7 @@ fn run_command() -> clap::Command {
         .infer_long_args(true)
         .arg(text("claude"))
         .arg(text("runner").value_parser(["claude", "codex"]))
-        .arg(text("budget").help("USD per session (default 0.25)"))
+        .arg(start::budget_arg().help("USD per session (default 0.25)"))
         .arg(
             Arg::new("dry_run")
                 .long("dry-run")
@@ -124,7 +125,7 @@ fn run_options(given: &clap::ArgMatches) -> run::Options {
     run::Options {
         claude: text("claude"),
         runner: text("runner"),
-        budget: text("budget"),
+        budget: given.get_one::<f64>("budget").copied(),
         groups: path("groups"),
         dry_run: given.get_flag("dry_run"),
         out: path("out"),

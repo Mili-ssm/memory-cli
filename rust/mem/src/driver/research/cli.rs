@@ -3,6 +3,7 @@
 
 use super::NAME;
 use crate::driver::EXIT_USAGE;
+use crate::driver::start;
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches};
 use mem_core::config::Env;
@@ -20,7 +21,7 @@ pub(super) struct Args {
     pub contrast: Vec<String>,
     pub store: Option<String>,
     pub claude: Option<String>,
-    pub budget: Option<String>,
+    pub budget: Option<f64>,
     /// `--allow-host`: a host fetched although it resolves to a non-public address; the second half uses them.
     pub allow_hosts: Vec<String>,
     pub runner: Option<String>,
@@ -58,9 +59,7 @@ fn command() -> clap::Command {
         .arg(Arg::new("store").long("store").help("default: MEM_STORE, else the default store"))
         .arg(Arg::new("claude").long("claude"))
         .arg(
-            Arg::new("budget")
-                .long("budget")
-                .allow_negative_numbers(true)
+            start::budget_arg()
                 .help("USD for the whole run (default: contrast 0.50, deep 2, memory 0.25)"),
         )
         .arg(
@@ -132,7 +131,7 @@ fn read(found: &ArgMatches, env: &Env) -> Args {
             .unwrap_or_default(),
         store: one("store"),
         claude: one("claude").or_else(|| default_claude(env)),
-        budget: one("budget"),
+        budget: found.get_one::<f64>("budget").copied(),
         allow_hosts: many("allow_host"),
         runner: one("runner"),
         dry_run: found.get_flag("dry_run"),
@@ -190,7 +189,7 @@ mod tests {
                 "--allow-host",
                 "i",
                 "--budget",
-                "-1",
+                "1",
                 "--dry-run",
             ],
             &env,
@@ -201,8 +200,8 @@ mod tests {
             (vec!["c".to_owned()], vec!["h".to_owned(), "i".to_owned()])
         );
         assert_eq!(
-            (args.budget.as_deref(), args.claude.as_deref(), args.dry_run),
-            (Some("-1"), Some("/c"), true)
+            (args.budget, args.claude.as_deref(), args.dry_run),
+            (Some(1.0), Some("/c"), true)
         );
     }
 

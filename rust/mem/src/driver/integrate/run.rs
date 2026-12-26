@@ -701,7 +701,7 @@ pub(super) fn command(places: &Places, env: &Env, given: &cli::Args) -> i32 {
         }
         Err(error) => return crashed(&error),
     };
-    let budget = super::dry_run::budget_of(given.budget.as_deref());
+    let budget = given.budget.unwrap_or(super::dry_run::DEFAULT_BUDGET);
     let code = locked(places, &child, &claude, budget);
     drop(lock);
     code

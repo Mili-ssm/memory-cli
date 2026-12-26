@@ -21,6 +21,7 @@ pub mod research;
 mod session;
 pub mod settle;
 pub mod split;
+mod start;
 pub mod synthesize;
 
 use crate::{fallback, installation};

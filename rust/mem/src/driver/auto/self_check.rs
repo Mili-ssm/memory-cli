@@ -1,9 +1,10 @@
 //! `mem-auto --self-check`: no model. The option values, the lock, the folder mode and a run under its gates, in a
 //! temporary folder. The environment is built here and passed on, never set in the process.
 
-use super::cli::{Args, DEFAULT_BUDGET, DEFAULT_THRESHOLD, budget_of, threshold_of};
+use super::cli::{Args, DEFAULT_BUDGET, DEFAULT_THRESHOLD, threshold_of};
 use super::state::State;
 use crate::driver::env::{self, check_env};
+use crate::driver::start;
 use crate::driver::{jobs, mem_child};
 use mem_core::config::Env;
 use mem_core::platform::{modes, text_mode};
@@ -20,8 +21,8 @@ fn holds(ok: bool, what: &'static str) -> Check {
 
 fn values_hold() -> Check {
     holds(
-        (budget_of(Some("x")) - DEFAULT_BUDGET).abs() < 1e-9
-            && (budget_of(Some("0.6")) - 0.6).abs() < 1e-9,
+        (start::setting_budget(Some("x"), DEFAULT_BUDGET) - DEFAULT_BUDGET).abs() < 1e-9
+            && (start::setting_budget(Some("0.6"), DEFAULT_BUDGET) - 0.6).abs() < 1e-9,
         "the budget",
     )?;
     holds(
@@ -44,7 +45,7 @@ fn env_of(vars: &std::collections::HashMap<String, String>) -> Env {
 fn starts_nothing(env: &Env, store: &Path, threshold: &str) -> Check {
     let given = Args {
         claude: Some("/nonexistent".to_owned()),
-        budget: Some("2".to_owned()),
+        budget: Some(2.0),
         threshold: Some(threshold.to_owned()),
         ..Args::default()
     };

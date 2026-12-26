@@ -1,7 +1,8 @@
-//! The command line of `mem-capture` (`main`, `budget_arg`).
+//! The command line of `mem-capture` (`main`).
 
 use super::NAME;
 use crate::driver::EXIT_USAGE;
+use crate::driver::start;
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, value_parser};
 use std::ffi::OsString;
@@ -52,19 +53,6 @@ pub(super) enum Parsed {
     Exit(i32),
 }
 
-/// A finite number above zero.
-fn budget_arg(value: &str) -> Result<f64, String> {
-    let number: f64 = value
-        .trim()
-        .parse()
-        .map_err(|_| format!("not a number: '{value}'"))?;
-    if number.is_finite() && number > 0.0 {
-        Ok(number)
-    } else {
-        Err(format!("must be a positive number: '{value}'"))
-    }
-}
-
 fn run_command() -> clap::Command {
     let text = |name: &'static str| Arg::new(name).long(name);
     let flag = |name: &'static str| Arg::new(name).long(name).action(ArgAction::SetTrue);
@@ -90,9 +78,7 @@ fn run_command() -> clap::Command {
         .arg(flag("forward").help("read a window from --since-line forward, not the newest lines"))
         .arg(text("model").help("model of the session (default haiku)"))
         .arg(
-            text("budget")
-                .value_parser(budget_arg)
-                .allow_negative_numbers(true)
+            start::budget_arg()
                 .help("USD for the session (default 0.25)"),
         )
         .arg(text("claude"))

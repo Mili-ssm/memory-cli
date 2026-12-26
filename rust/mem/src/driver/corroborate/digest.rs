@@ -7,7 +7,8 @@ mod pass;
 mod sheet;
 
 use super::NAME;
-use super::shared::{budget_of, sheet_of};
+use super::shared::{DEFAULT_BUDGET, sheet_of};
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, refuse};
 use clap::{Arg, ArgAction, ArgMatches, value_parser};
 use mem_core::config::Env;
@@ -19,11 +20,11 @@ use std::path::Path;
 pub(super) use pass::{Params, digest_auto};
 
 /// The options as given.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Args {
     claude: Option<OsString>,
     runner: Option<String>,
-    budget: Option<String>,
+    budget: Option<f64>,
     dry_run: bool,
     sheet: Option<OsString>,
 }
@@ -43,9 +44,7 @@ pub(super) fn command() -> clap::Command {
                 .help("claude or codex; outranks MEM_RUNNER, the runner config file and the plugin option (default claude)"),
         )
         .arg(
-            Arg::new("budget")
-                .long("budget")
-                .allow_negative_numbers(true)
+            start::budget_arg()
                 .help("USD per session (default 0.25)"),
         )
         .arg(
@@ -69,7 +68,7 @@ impl Args {
         Self {
             claude: path("claude"),
             runner: text("runner"),
-            budget: text("budget"),
+            budget: found.get_one::<f64>("budget").copied(),
             dry_run: found.get_flag("dry_run"),
             sheet: path("sheet"),
         }
@@ -92,7 +91,7 @@ pub(super) fn command_run(args: &Args, folder: &Path, env: &Env) -> i32 {
             .as_ref()
             .map(|c| c.to_string_lossy().into_owned()),
         runner: args.runner.clone(),
-        budget: budget_of(args.budget.as_deref()),
+        budget: args.budget.unwrap_or(DEFAULT_BUDGET),
         apply: !args.dry_run,
         sheet,
     };

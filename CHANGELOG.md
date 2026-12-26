@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Every `mem-*` command refuses a `--budget` that is not a finite number above 0 (exit 2, naming the value) and starts nothing; before, most of them silently used the default. A bad budget in a plugin setting still means the default.
 - A `mem` command started by a background run is stopped, with every process it started, after 10 minutes (sooner where it already had a limit), so a stuck one no longer holds the run for good.
 - Rust port: a forbidden-terms list no longer refuses a text for its alphabet, `mem memories --project` finds a linked project although another one's link file is broken, `--pretty --full` wraps every long claim, and a refused option value, or `mem remember` outside a repository, says what to change.
 - A note folder that cannot be listed now also stops `mem new`, `mem import`, `mem index`, `mem restore` and the `mem synthesis` writers before they write.

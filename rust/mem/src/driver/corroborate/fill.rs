@@ -8,8 +8,9 @@ mod dry_run;
 
 use super::ask::{interrupted, read_value};
 use super::journal::write_private;
-use super::shared::{append_log, budget_of, claude_of, expanded};
+use super::shared::{DEFAULT_BUDGET, append_log, claude_of, expanded};
 use crate::driver::env::{self, child_env};
+use crate::driver::start;
 use crate::driver::{Step, jobs};
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
@@ -25,11 +26,11 @@ const NAME: &str = "mem-corroborate";
 const USAGE: &str = "usage: mem-corroborate fill --dry-run --out FILE [--claude PATH] [--budget USD] | fill --items FILE";
 
 /// The argv of `fill`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Args {
     pub claude: Option<String>,
     pub runner: Option<String>,
-    pub budget: Option<String>,
+    pub budget: Option<f64>,
     pub dry_run: bool,
     pub out: Option<OsString>,
     pub items: Option<OsString>,
@@ -51,7 +52,7 @@ pub(super) fn subcommand() -> clap::Command {
         .args_override_self(true)
         .arg(value("claude").value_parser(clap::value_parser!(String)))
         .arg(value("runner").value_parser(["claude", "codex"]))
-        .arg(value("budget").value_parser(clap::value_parser!(String)))
+        .arg(start::budget_arg())
         .arg(
             clap::Arg::new("dry-run")
                 .long("dry-run")
@@ -72,7 +73,7 @@ pub(super) fn args_of(found: &clap::ArgMatches) -> Args {
     Args {
         claude: text("claude"),
         runner: text("runner"),
-        budget: text("budget"),
+        budget: found.get_one::<f64>("budget").copied(),
         dry_run: found.get_flag("dry-run"),
         out: path("out"),
         items: path("items"),
@@ -250,26 +251,12 @@ fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{budget_of, subcommand};
-
-    #[test]
-    fn a_budget_that_is_no_positive_number_is_the_default() {
-        for (given, held) in [
-            (None, 0.25),
-            (Some(" 0.5 "), 0.5),
-            (Some("0"), 0.25),
-            (Some("-1"), 0.25),
-            (Some("nan"), 0.25),
-            (Some("x"), 0.25),
-        ] {
-            assert!((budget_of(given) - held).abs() < 1e-9, "{given:?}");
-        }
-    }
+    use super::subcommand;
 
     #[test]
     fn the_last_of_a_repeated_option_holds_and_a_runner_is_one_of_two() {
         let read = |args: &[&str]| subcommand().try_get_matches_from(args);
-        let found = read(&["fill", "--budget", "-1", "--dry", "--out", "a", "--out=b"]);
+        let found = read(&["fill", "--budget", "1", "--dry", "--out", "a", "--out=b"]);
         let args = super::args_of(&found.expect("read"));
         assert_eq!(args.out, Some("b".into()));
         assert!(args.dry_run);

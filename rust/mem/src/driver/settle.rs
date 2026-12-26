@@ -38,6 +38,10 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     }
     match cli::parse(args)? {
         Parsed::SelfCheck => self_check::answer(env, crate::driver::env::process_vars()?),
+        Parsed::Refused(why) => {
+            text_mode::write_stderr(&format!("mem-settle: error: {why}\n"));
+            Some(2)
+        }
         Parsed::Command(command, given) => on_store(command, &given, env),
     }
 }

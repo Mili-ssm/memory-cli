@@ -1,10 +1,11 @@
 //! `mem-auto run`: the run lock, the gates, the status before the first phase and the one at the end.
 
-use super::cli::{Args, budget_of, threshold_of};
+use super::cli::{Args, DEFAULT_BUDGET, threshold_of};
 use super::phases::{self, Account, Phase, Run};
 use super::state::{State, Status, get, held, marked, names, window_start};
 use crate::driver::Step;
 use crate::driver::jobs::{self, truncate_failure};
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::text_mode::write_stderr;
 use mem_core::platform::{executables, interrupt, text_mode};
@@ -95,7 +96,9 @@ fn gates(state: &State, env: &Env, given: &Args) -> Step<Gate> {
         return Ok(None);
     }
     let option = |name: &str| env.get_exact(name);
-    let budget = budget_of(given.budget.as_deref().or_else(|| option(BUDGET_OPTION)));
+    let budget = given
+        .budget
+        .unwrap_or_else(|| start::setting_budget(option(BUDGET_OPTION), DEFAULT_BUDGET));
     let threshold = threshold_of(
         given
             .threshold
