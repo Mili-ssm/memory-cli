@@ -321,12 +321,6 @@ pub(crate) fn refuse(reason: &str) -> i32 {
     2
 }
 
-/// Whether every variable of the environment is text: `Env` reads one that is not as unset, where Python keeps its
-/// bytes.
-pub(crate) fn environment_is_text() -> bool {
-    std::env::vars_os().all(|(name, value)| name.to_str().is_some() && value.to_str().is_some())
-}
-
 /// The variables a command reads to find its files and settings.
 const NEEDED: [&str; 15] = [
     "HOME",
