@@ -93,7 +93,7 @@ fn command() -> clap::Command {
             Arg::new("self_check")
                 .long("self-check")
                 .action(ArgAction::SetTrue)
-                .help("no model: prove the lock, the folder mode and the gates"),
+                .help("no model: check that this installation works here"),
         )
 }
 

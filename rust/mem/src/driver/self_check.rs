@@ -96,8 +96,9 @@ fn settings_work(path: &Path) -> Check {
 
 /// `git` is on `path` and starts.
 fn git_works(path: &str, vars: &HashMap<String, String>, tmp: &Path) -> Check {
-    let git = executables::resolve("git", Some(path), false)
-        .ok_or("git is not on PATH: install git, the background runs commit with it")?;
+    let git = executables::resolve("git", Some(path), false).ok_or(
+        "git is not in an absolute PATH entry: install git, the background runs commit with it",
+    )?;
     let printed = output_of(Path::new(&git), &["--version"], vars, tmp)
         .map_err(|why| format!("git does not start: {why}"))?;
     Ok(printed.trim().to_owned())
@@ -113,15 +114,15 @@ fn claude_line(env: &Env) -> String {
             .or_else(|| env.get("USERPROFILE"))
             .map(Path::new),
     };
-    start::claude_of(None, env).map_or_else(
-        || format!("claude: not found, {}", start::NO_CLAUDE),
-        |claude| {
-            format!(
-                "claude: found at {}",
-                shown_path(Path::new(&claude), &bases)
-            )
-        },
-    )
+    let Some(claude) = start::claude_of(None, env) else {
+        return format!("claude: not found, {}", start::NO_CLAUDE);
+    };
+    let shown = shown_path(Path::new(&claude), &bases);
+    if executables::is_executable(Path::new(&claude)) {
+        format!("claude: found at {shown}")
+    } else {
+        format!("claude: {shown} is not a program here; check MEM_CLAUDE and CLAUDE_CODE_EXECPATH")
+    }
 }
 
 fn say(line: &str) {
@@ -162,8 +163,20 @@ pub(crate) fn command(env: &Env) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{git_works, lock_works, mem_works, same_version, settings_work};
+    use super::{claude_line, git_works, lock_works, mem_works, same_version, settings_work};
+    use mem_core::config::Env;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_claude_that_is_set_and_missing_is_not_called_found() {
+        let line = claude_line(&Env::from_pairs([("MEM_CLAUDE", "/nonexistent/claude")]));
+        assert!(
+            line.contains("not a program") && !line.contains("found"),
+            "{line}"
+        );
+        let line = claude_line(&Env::from_pairs([("PATH", "")]));
+        assert!(line.contains("not found"), "{line}");
+    }
 
     #[test]
     fn each_check_fails_when_what_it_asks_for_is_missing() {

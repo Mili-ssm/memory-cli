@@ -22,7 +22,7 @@ pub(crate) enum Command {
 /// What an argv asks for.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Parsed {
-    /// `--self-check`: Python answers it before reading any command, so it wins over the rest of the argv.
+    /// `--self-check` wins over the rest of the argv.
     SelfCheck,
     Command(Command, Args),
     /// A `--budget` that is no budget: the call ends with this message.
