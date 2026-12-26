@@ -3,7 +3,7 @@
 //!
 //! Only a file Python loads without error and this port reads as Python does is given back; any other (a parse
 //! error Python words itself, a name or text that is not UTF-8) is
-//! [`Stop::Unsupported`], and the command that asked goes to Python.
+//! A file that does not load is [`Stop::Message`].
 
 use super::covered::{broken_reason, front_of, is_markdown, updated_of};
 use super::section::{self, SUMMARY};
@@ -34,20 +34,22 @@ pub(in crate::notes) struct Loaded {
     pub(in crate::notes) sections: Vec<Part>,
 }
 
-fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
-    read_text(path).and_then(|text| parse_text(name, &text))
-}
-
 fn read_text(path: &Path) -> Result<String, Stop> {
-    let bytes = std::fs::read(path).map_err(|_| Stop::Unsupported)?;
-    String::from_utf8(bytes).map_err(|_| Stop::Unsupported)
+    let unread = |why: &str| Stop::Message(format!("{} {why}", path.display()));
+    let bytes = std::fs::read(path).map_err(|error| unread(&format!("cannot be read: {error}")))?;
+    String::from_utf8(bytes).map_err(|_| unread("is not valid UTF-8"))
 }
 
 /// The synthesis of a file that loads.
 fn parse_text(name: &str, text: &str) -> Result<Loaded, Stop> {
-    let (title, topics) = front_of(text).map_err(|_| Stop::Unsupported)?;
-    let updated = updated_of(text).ok_or(Stop::Unsupported)?;
-    let doc = section::parse(text).map_err(|_| Stop::Unsupported)?;
+    let broken = || {
+        Stop::Message(format!(
+            "syntheses/{name} does not load as a synthesis: run mem check"
+        ))
+    };
+    let (title, topics) = front_of(text).map_err(|_| broken())?;
+    let updated = updated_of(text).ok_or_else(broken)?;
+    let doc = section::parse(text).map_err(|_| broken())?;
     let sections = doc
         .sections
         .into_iter()
@@ -72,7 +74,7 @@ fn parse_text(name: &str, text: &str) -> Result<Loaded, Stop> {
 /// `document.load_one(path_of(root / "syntheses", handle))` and the text it read: `None` for a handle with no file.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a file that does not load cleanly or that this port reads differently.
+/// [`Stop::Message`] naming a file that does not load.
 pub(in crate::notes) fn load_one(
     root: &Path,
     handle: &str,
@@ -86,26 +88,19 @@ pub(in crate::notes) fn load_one(
     Ok(Some((parse_text(&name, &text)?, text)))
 }
 
-/// `document.load(root / "syntheses")`: the syntheses sorted by handle; none for a folder that is not there.
+/// `document.load(root / "syntheses")`: the syntheses that load, sorted by handle; none for a folder that is not
+/// there.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a file that does not load cleanly or that this port reads differently.
+/// None at present.
 pub(in crate::notes) fn load(root: &Path) -> Result<Vec<Loaded>, Stop> {
-    let folder = root.join("syntheses");
-    if !files::is_dir(&folder) {
-        return Ok(Vec::new());
-    }
-    let mut loaded = Vec::new();
-    for entry in std::fs::read_dir(&folder).map_err(|_| Stop::Unsupported)? {
-        let entry = entry.map_err(|_| Stop::Unsupported)?;
-        let name = entry.file_name();
-        let name = name.to_str().ok_or(Stop::Unsupported)?;
-        if is_markdown(name) && files::is_file(&entry.path()) {
-            loaded.push(read_one(name, &entry.path())?);
-        }
-    }
-    loaded.sort_by(|a, b| a.handle.cmp(&b.handle));
-    Ok(loaded)
+    Ok(entries(root)?
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Loaded(found) => Some(found),
+            Entry::Broken { .. } => None,
+        })
+        .collect())
 }
 
 /// What `document.load` gives for one file of the folder: the synthesis, or the error it records for a file that
@@ -125,34 +120,40 @@ pub(in crate::notes) enum Entry {
 /// as stored, so a caller must not judge it.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a file this port cannot judge the way Python loads it (a YAML error it cannot word, a
-/// byte order mark, a name or text that is not UTF-8) or a path pathlib prints in a form this port does not word.
+/// None at present.
+#[expect(clippy::unnecessary_wraps, reason = "one signature with `load_one`")]
 pub(in crate::notes) fn entries(root: &Path) -> Result<Vec<Entry>, Stop> {
     let folder = root.join("syntheses");
-    if !files::is_dir(&folder) {
+    // Python lists nothing for a folder it cannot read
+    let Ok(listing) = std::fs::read_dir(&folder) else {
         return Ok(Vec::new());
-    }
+    };
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(&folder).map_err(|_| Stop::Unsupported)? {
-        let entry = entry.map_err(|_| Stop::Unsupported)?;
+    for entry in listing.flatten() {
         let name = entry.file_name();
-        let name = name.to_str().ok_or(Stop::Unsupported)?;
-        if is_markdown(name) && files::is_file(&entry.path()) {
-            let text = read_text(&entry.path())?;
-            let handle = name[..name.len() - ".md".len()].to_owned();
-            let loaded = match broken_reason(&text).map_err(|_| Stop::Unsupported)? {
-                Some(error) => {
-                    let path = files::path_text(&entry.path()).ok_or(Stop::Unsupported)?;
-                    Entry::Broken {
-                        rel: format!("syntheses/{name}"),
-                        path,
-                        error,
-                    }
-                }
-                None => Entry::Loaded(parse_text(name, &text)?),
-            };
-            found.push((handle, loaded));
+        let name = name.to_string_lossy();
+        if !is_markdown(&name) || !files::is_file(&entry.path()) {
+            continue;
         }
+        let handle = name[..name.len() - ".md".len()].to_owned();
+        let broken = |error: String| Entry::Broken {
+            rel: format!("syntheses/{name}"),
+            path: entry.path().display().to_string(),
+            error,
+        };
+        let loaded = match std::fs::read(entry.path()).map(String::from_utf8) {
+            Err(error) => broken(format!("OSError: {error}")),
+            Ok(Err(_)) => broken("UnicodeDecodeError: the file is not valid UTF-8".to_owned()),
+            Ok(Ok(text)) => match broken_reason(&text) {
+                Ok(None) => parse_text(&name, &text).map_or_else(
+                    |_| broken("ValueError: the file does not load".to_owned()),
+                    Entry::Loaded,
+                ),
+                Ok(Some(error)) => broken(error),
+                Err(_) => broken("YAMLError: the frontmatter is not valid YAML".to_owned()),
+            },
+        };
+        found.push((handle, loaded));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(found.into_iter().map(|(_, entry)| entry).collect())
@@ -178,11 +179,6 @@ pub(in crate::notes) fn has_invalid(root: &Path) -> bool {
         broken |= matches!(broken_reason(&text), Ok(Some(_)));
     }
     broken
-}
-
-/// Whether text with no code, no carriage return and only ASCII is one this port judges as Python does.
-pub(super) fn judged(text: &str) -> bool {
-    text.is_ascii() && !text.contains(['`', '\r']) && !text.contains("~~~")
 }
 
 /// Whether the section is the summary.

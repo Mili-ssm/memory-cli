@@ -8,7 +8,6 @@ use super::references::{self, is_ref};
 use super::section::sources_line;
 use super::sources::{is_relative, links};
 use super::units::without_references;
-use super::verdict::judged;
 use crate::files;
 use crate::py;
 use std::collections::{HashMap, HashSet};
@@ -16,23 +15,9 @@ use std::path::{Path, PathBuf};
 
 const FOLDER: &str = "syntheses";
 
-/// The parts this port reads: ASCII, no code, no carriage return, no control character but a tab.
-fn readable(text: &str) -> bool {
-    judged(text)
-        && text
-            .chars()
-            .all(|c| matches!(c, '\n' | '\t') || !c.is_control())
-}
-
 /// `_references`: the files the references of the body and the notes on the `Sources:` line name.
 fn references_of(base: &Path, text: &str) -> Option<HashSet<PathBuf>> {
-    if !readable(text) {
-        return None;
-    }
     let found = references::parse(text);
-    if found.unjudged {
-        return None;
-    }
     let mut files = HashSet::new();
     for r in &found.refs {
         files.insert(resolved(base, &text[r.label_end + 2..r.end - 1])?);
@@ -78,13 +63,18 @@ fn groups(bytes: &[u8], at: usize) -> Option<usize> {
     percent(bytes, at)
 }
 
-/// `_FIGURE.findall`: `(?<![\w.])[+-]?\d+(?:[.,]\d+)*%?(?!\w)` over ASCII text.
+/// `_FIGURE.findall`: `(?<![\w.])[+-]?\d+(?:[.,]\d+)*%?(?!\w)` (ASCII digits).
 fn find_figures(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        let clear = at == 0 || !(is_word(bytes[at - 1]) || bytes[at - 1] == b'.');
+        let clear = text.get(..at).is_some_and(|before| {
+            before
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(crate::py::chars::is_word(c) || c == '.'))
+        });
         let digits = at + usize::from(matches!(bytes[at], b'+' | b'-'));
         let end = (clear && bytes.get(digits).is_some_and(u8::is_ascii_digit))
             .then(|| {
@@ -134,14 +124,8 @@ fn without_urls(line: &str) -> String {
 }
 
 /// `_figures`: how often each figure appears in the body, links reduced to their labels, URLs dropped.
-fn figures(text: &str) -> Option<HashMap<String, usize>> {
-    if !readable(text) {
-        return None;
-    }
+fn figures(text: &str) -> HashMap<String, usize> {
     let found = references::parse(text);
-    if found.unjudged {
-        return None;
-    }
     let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
     let lines: Vec<String> = body
         .split('\n')
@@ -161,7 +145,7 @@ fn figures(text: &str) -> Option<HashMap<String, usize>> {
     for figure in find_figures(&lines.join("\n")) {
         *count.entry(figure.to_owned()).or_insert(0) += 1;
     }
-    Some(count)
+    count
 }
 
 /// `check_conservation` finds no problem: every note the original names is named by a part still, and no figure
@@ -175,8 +159,8 @@ pub(in crate::notes) fn conserves(
     let mut kept = references_of(&base, retained)?;
     kept.extend(references_of(&base, moved)?);
     let refs_hold = references_of(&base, original)?.is_subset(&kept);
-    let (kept_figures, moved_figures) = (figures(retained)?, figures(moved)?);
-    let figures_hold = figures(original)?.iter().all(|(figure, n)| {
+    let (kept_figures, moved_figures) = (figures(retained), figures(moved));
+    let figures_hold = figures(original).iter().all(|(figure, n)| {
         *n <= kept_figures.get(figure).unwrap_or(&0) + moved_figures.get(figure).unwrap_or(&0)
     });
     Some(refs_hold && figures_hold)

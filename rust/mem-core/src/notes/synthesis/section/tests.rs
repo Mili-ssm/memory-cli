@@ -77,7 +77,7 @@ fn a_section_goes_at_the_end_and_the_date_moves() {
 }
 
 #[test]
-fn an_add_python_refuses_is_worded_and_one_this_port_does_not_judge_is_not() {
+fn an_add_python_refuses_is_worded_and_a_heading_in_code_is_text() {
     let bad = |_: &str| message("p1; p2");
     assert_eq!(
         add(FILE, ("H", "T\n"), TODAY, &bad).unwrap_err(),
@@ -126,10 +126,8 @@ fn an_add_python_refuses_is_worded_and_one_this_port_does_not_judge_is_not() {
     for text in ["### Inner\n", "##Inner\n"] {
         assert!(add(FILE, ("H", text), TODAY, &yes).is_ok(), "{text}");
     }
-    assert!(matches!(
-        add(FILE, ("H", "```\n## Inner\n```\n"), TODAY, &yes),
-        Err(Refused::Unjudged(_))
-    ));
+    // a `## ` line inside a code fence is no heading
+    assert!(add(FILE, ("H", "```\n## Inner\n```\n"), TODAY, &yes).is_ok());
 }
 
 #[test]

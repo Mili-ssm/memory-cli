@@ -2,7 +2,7 @@
 //! problems of a part (`sources::problems`) or of the summary (`document.summary_problems`), then the references and
 //! sources that name a superseded note.
 //!
-//! A section this port cannot judge as Python does (a link whose escapes are read twice) is [`Stop::Unsupported`], and the command that asked goes to Python.
+//! A section this port cannot judge as Python does (a link whose escapes are read twice) is [`Stop::Message`].
 
 use super::part::target_of;
 use super::references;
@@ -55,8 +55,8 @@ fn superseded_messages(
         return Ok(Vec::new());
     }
     let named = |target: &str| -> Result<Option<&str>, Stop> {
-        let file = file_of(target).ok_or(Stop::Unsupported)?;
-        let path = target_of(root, &file).ok_or(Stop::Unsupported)?.path;
+        let file = file_of(target).ok_or_else(unread)?;
+        let path = target_of(root, &file).ok_or_else(unread)?.path;
         Ok(superseded
             .iter()
             .find(|(note, _)| *note == path)
@@ -64,11 +64,11 @@ fn superseded_messages(
     };
     let found = references::parse(text);
     if found.undecodable {
-        return Err(Stop::Unsupported);
+        return Err(unread());
     }
     let mut cited: Vec<(&str, String)> = Vec::new();
     for target in &found.targets {
-        let file = references::file_part(target).ok_or(Stop::Unsupported)?;
+        let file = references::file_part(target).ok_or_else(unread)?;
         if !cited.iter().any(|(_, seen)| *seen == file) {
             cited.push(("reference", file));
         }
@@ -76,7 +76,7 @@ fn superseded_messages(
     let line = sources_line(text).unwrap_or("");
     for (_, target) in links(line) {
         if is_relative(target) {
-            let file = references::file_part(target).ok_or(Stop::Unsupported)?;
+            let file = references::file_part(target).ok_or_else(unread)?;
             cited.push(("source", file));
         }
     }
@@ -94,7 +94,7 @@ fn superseded_messages(
 /// The messages of a section, each to be worded `section "<heading>": <message>`.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a section this port cannot judge as Python does.
+/// [`Stop::Message`] for a section with a link that cannot be read.
 pub(in crate::notes) fn section_messages(
     root: &Path,
     section: &Part,
@@ -104,10 +104,14 @@ pub(in crate::notes) fn section_messages(
         return Ok(summary_messages(&section.text));
     }
     let mut out = sources::problems(&section.text, &|target| target_of(root, target))
-        .map_err(|_| Stop::Unsupported)?;
+        .map_err(|_| unread())?;
     out.extend(superseded_messages(root, &section.text, superseded)?);
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests;
+
+fn unread() -> Stop {
+    Stop::Message("a link in a synthesis section cannot be read: fix its escapes".to_owned())
+}
