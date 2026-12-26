@@ -1,5 +1,6 @@
-use super::{Held, NoteFields, Prepared, Section, discard, prepare, reason, write};
+use super::{Held, NoteFields, Prepared, Section, discard, prepare, write};
 use crate::memories::Outcome;
+use crate::notes::answer::reason;
 use std::path::Path;
 
 const TEXT: &str = "Hot paths dominate.\n\nSources: experience 2026-12-01\n";

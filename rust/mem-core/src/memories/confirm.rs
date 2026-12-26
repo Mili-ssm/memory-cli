@@ -18,8 +18,8 @@ use super::command::{
     Outcome, done, in_read_only_store, log_usage_line, read_only_refusal, refresh_registry, refuse,
     run_locked,
 };
+use super::edges::{Place, edge_entries};
 use super::search::Folders;
-use super::sightings::{Place, edge_entries};
 use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
 use crate::memories::command::unwritable;

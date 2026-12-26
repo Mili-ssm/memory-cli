@@ -2,7 +2,7 @@
 //! first, so a refused README leaves the store as it was. Once all were accepted they are written one by one, as in
 //! Python: a write error (permissions, a full disk) can leave the earlier READMEs already written.
 
-use super::check::Problem;
+use super::Problem;
 use super::discover::{Overlay, discover_notes, discover_notes_over, normalized, read_text};
 use super::meta::get;
 use super::topics::Topics;

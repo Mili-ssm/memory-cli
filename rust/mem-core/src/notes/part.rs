@@ -23,17 +23,22 @@
 //! (`new/section_note.rs`): every decision of the note is made before the section is written; a note that
 //! `check` then finds problems in is removed and the synthesis and its log put back, as Python does. An empty `--body-file` name is an empty text, which the section checks refuse natively.
 
-use super::FOLDER;
-use super::covered::broken_reason;
-use super::covered::topics_of;
-use super::section::{self, Refused, cleaned};
-use super::sources::{self, State, Target, note_origin};
+use super::synthesis::FOLDER;
+use super::synthesis::covered::{broken_reason, topics_of};
+use super::synthesis::guard::edit_guard;
+use super::synthesis::plan::is_handle;
+use super::synthesis::reference::{
+    check_in, linked_log_refusal, log_is_usable, split_ref, unusable_log,
+};
+use super::synthesis::section::{self, Refused, cleaned};
+use super::synthesis::sources::note_origin;
 use crate::config::Env;
 use crate::files;
 use crate::files::body::{Unread, body_text};
 use crate::memories::{Outcome, Screened, done, screen_refusing, text_line, writable_store};
+use crate::notes::answer::reason;
 use crate::notes::new::{
-    Held, NoteFields, Prepared, Section as NoteSection, prepare, reason, write_section_note,
+    Held, NoteFields, Prepared, Section as NoteSection, prepare, write_section_note,
 };
 use crate::platform::safe_io;
 use crate::platform::store_write::Written;
@@ -42,7 +47,6 @@ use crate::usage::{self, Json};
 use std::path::{Path, PathBuf};
 
 use crate::platform::store_write::CURATION_LOG;
-const NOTE_FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
 /// `document.LONG_SECTION_WORDS`.
 const LONG_SECTION_WORDS: usize = 800;
 
@@ -112,89 +116,6 @@ pub struct Lifted {
     pub drop_references: bool,
 }
 
-/// `split_ref`: the synthesis handle and the section handle of `s:<h>` or `s:<h>#<section>`.
-pub(super) fn split_ref(reference: &str) -> (&str, Option<&str>) {
-    let name = reference.strip_prefix("s:").unwrap_or(reference);
-    match name.split_once('#') {
-        Some((handle, section)) => (handle, Some(section).filter(|s| !s.is_empty())),
-        None => (name, None),
-    }
-}
-
-/// The file a link of a part names, as `_target_problem` sees it (`target` is the file part, unquoted, whole: a `#`
-/// in it came from `%23` and belongs to the name):
-/// where it resolves and whether that is a note of the store. `None` for a target this port cannot resolve as Python does.
-pub(super) fn target_of(root: &Path, target: &str) -> Option<Target> {
-    if target.contains(['\\', '\0']) {
-        return None;
-    }
-    let base = files::resolve(&root.join(FOLDER));
-    let resolved = files::resolve(&base.join(target));
-    let Ok(inside) = resolved.strip_prefix(files::resolve(root)) else {
-        return Some(Target {
-            path: resolved,
-            state: State::Outside,
-        });
-    };
-    let kind = inside
-        .components()
-        .next()
-        .and_then(|c| c.as_os_str().to_str());
-    let name = resolved.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let note = kind.is_some_and(|k| NOTE_FOLDERS.contains(&k))
-        && name.len() > ".md".len()
-        && name.as_bytes().ends_with(b".md") // exactly: `Path.suffix == ".md"`
-        && files::is_file(&resolved);
-    Some(Target {
-        path: resolved,
-        state: if note { State::Note } else { State::Missing },
-    })
-}
-
-/// The file a link of a part names, when `_target_problem` finds none for it: an existing note of the store.
-pub(super) fn note_path(root: &Path, target: &str) -> Option<PathBuf> {
-    target_of(root, target)
-        .filter(|found| found.state == State::Note)
-        .map(|found| found.path)
-}
-
-/// `document.validate_section` for the parts of `root`, as the verdict an edit asks for.
-pub(super) fn check_in(root: &Path) -> impl Fn(&str) -> Result<(), Refused> {
-    move |text| sources::check(text, &|target| target_of(root, target))
-}
-
-/// The log, which must be absent or a regular file: Python's append fails otherwise and says it its own way.
-pub(in crate::notes) fn log_is_usable(log: &Path) -> bool {
-    match std::fs::symlink_metadata(log) {
-        Ok(meta) => meta.is_file(),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-    }
-}
-
-/// What to say of a log [`log_is_usable`] rejects.
-pub(super) fn unusable_log(log: &Path) -> String {
-    format!(
-        "{} is not a regular file; move it away, nothing was written",
-        log.display()
-    )
-}
-
-/// A log that is a link is refused before any write, where Python writes the note and then fails on the log: a
-/// store file is a plain file on every system (a link needs privileges on Windows and may point outside the store).
-pub(in crate::notes) fn linked_log_refusal(log: &Path, code: i32) -> Option<Outcome> {
-    let linked = std::fs::symlink_metadata(log).is_ok_and(|meta| meta.file_type().is_symlink());
-    linked.then(|| {
-        done(
-            String::new(),
-            format!(
-                "mem: {}: the curation log is a link, not a plain file; replace it with a regular file first, nothing was written\n",
-                log.display()
-            ),
-            code,
-        )
-    })
-}
-
 const NOT_UTF8_STDIN: &str = "cannot read the body from standard input: it is not UTF-8 text";
 
 fn failed(message: &str) -> Outcome {
@@ -244,7 +165,7 @@ fn named<'a>(
 ) -> Result<(&'a str, Option<&'a str>, PathBuf), Outcome> {
     let (handle, section) = split_ref(call.target);
     let path = root.join(FOLDER).join(format!("{handle}.md"));
-    if !super::plan::is_handle(handle) || !files::is_file(&path) {
+    if !is_handle(handle) || !files::is_file(&path) {
         return Err(failed(&format!("no synthesis named {}", call.target)));
     }
     Ok((handle, section, path))
@@ -382,11 +303,7 @@ fn edited_file(
             (handle, section, body),
             call.today,
             (&check, &|old, new| {
-                super::guard::edit_guard(
-                    old,
-                    new,
-                    (call.lifted.shrink, call.lifted.drop_references),
-                )
+                edit_guard(old, new, (call.lifted.shrink, call.lifted.drop_references))
             }),
         ),
         (_, Some(section), _) => section::append(file, (handle, section, body), call.today, &check),

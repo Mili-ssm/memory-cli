@@ -7,9 +7,9 @@
 
 use super::Note;
 use super::Stop;
+use super::answer::reason;
 use super::discover::{note_files, read_note, unlisted_folder};
 use super::index::render_pending;
-use super::new::reason;
 use super::rename::{Held, keep_listings, listings_of, log_entries};
 use super::resolve::{Resolved, ambiguous_text, resolve_note};
 use super::synthesis::headings;

@@ -17,13 +17,14 @@ mod name;
 use self::links::{handle_fields, link_edits};
 use self::name::{naming_problem, prefix_problem, windows_device};
 use super::Stop;
+use super::answer::reason;
+use super::answer::refused;
 use super::check::markdown_files;
 use super::discover::{note_files, read_note, read_text, unlisted_folder};
 use super::index::{
     Rendered, check_index_after, judged_listing_paths, listing_paths, render_pending,
 };
 use super::meta::get;
-use super::new::reason;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::{linked_log_refusal, log_is_usable};
 use crate::files::{self, Win32Error};
@@ -85,10 +86,6 @@ struct Plan {
     /// Why the index of the renamed store is refused, as Python words it after the rename; `None` when it renders.
     index_refusal: Option<String>,
     group: String,
-}
-
-pub(super) fn refused(message: &str) -> Outcome {
-    done(String::new(), format!("mem: {message}\n"), 1)
 }
 
 pub(super) fn unjudged<T>(Unjudged(why): Unjudged) -> Result<T, Outcome> {
