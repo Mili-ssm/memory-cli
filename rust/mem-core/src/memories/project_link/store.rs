@@ -98,6 +98,11 @@ struct Unreadable;
 /// `read_links` of a store: every folder under `projects/` with a `link:` mapping, by slug. `None` when Python
 /// would report a problem about any file (it then refuses the command) or this port cannot read it.
 pub(super) fn read_links(store: &Path) -> Option<Vec<Link>> {
+    scan_links(store, false)
+}
+
+/// [`read_links`]; with `skip_unreadable` a project file that cannot be read leaves only its own link out.
+fn scan_links(store: &Path, skip_unreadable: bool) -> Option<Vec<Link>> {
     let root = store.join(PROJECTS_DIR);
     let entries = match std::fs::read_dir(&root) {
         Ok(entries) => entries,
@@ -115,7 +120,11 @@ pub(super) fn read_links(store: &Path) -> Option<Vec<Link>> {
     let mut links = Vec::new();
     for (slug, folder) in folders {
         match std::fs::symlink_metadata(folder.join(PROJECT_FILE)) {
-            Ok(_) => links.extend(read_folder(&slug, &folder).ok()?),
+            Ok(_) => match read_folder(&slug, &folder) {
+                Ok(found) => links.extend(found),
+                Err(Unreadable) if skip_unreadable => {}
+                Err(Unreadable) => return None,
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return None,
         }
@@ -143,7 +152,8 @@ fn find_by_name<'a>(links: &'a [Link], text: &str) -> Option<&'a Link> {
 /// `_stored_link`: the memory folder of the live link of `store` named `name` by its slug or alias. `Err` when
 /// the links cannot be read; `Ok(None)` for no such link.
 pub(in crate::memories) fn stored_folder(store: &Path, name: &str) -> Result<Option<PathBuf>, ()> {
-    let links = read_links(store).ok_or(())?;
+    // a project asked for by name is found whatever another project's file holds
+    let links = scan_links(store, true).ok_or(())?;
     let live: Vec<Link> = links.into_iter().filter(|link| !link.unlinked).collect();
     Ok(find_by_name(&live, name).map(|link| link.folder.clone()))
 }

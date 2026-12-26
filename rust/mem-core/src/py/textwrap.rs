@@ -1,17 +1,11 @@
 //! `textwrap.fill(text, width)` for a text of single spaces (what `" ".join(text.split())` leaves): the words and the
-//! breaks of a word longer than the line, as Python's `TextWrapper` with its defaults. A hyphen is where Python may
-//! also break a word, a rule this port does not carry: a text with one wider than the line is `None`. So is a word
-//! that must be cut where the line is already full: Python 3.12 and 3.15 differ on the space left at its end.
+//! breaks of a word longer than the line, as Python's `TextWrapper`, except that no word is broken at a hyphen.
 
-/// The text broken into lines of at most `width` characters joined by newlines; `None` where Python's hyphen rules
-/// could change the breaks (a `-` in a text longer than the line, a cut at a full line). `width` is at least 1.
+/// The text broken into lines of at most `width` characters joined by newlines. `width` is at least 1.
 #[must_use]
-pub fn fill(text: &str, width: usize) -> Option<String> {
+pub fn fill(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
-        return Some(text.to_owned());
-    }
-    if text.contains('-') {
-        return None;
+        return text.to_owned();
     }
     let mut chunks = chunks_of(text);
     chunks.reverse();
@@ -30,10 +24,8 @@ pub fn fill(text: &str, width: usize) -> Option<String> {
             used += size;
             line.push(chunks.pop().unwrap_or_default());
         }
-        if chunks.last().is_some_and(|c| c.chars().count() > width) {
-            if used == width {
-                return None;
-            }
+        // on a full line the long word is cut on the next one
+        if used < width && chunks.last().is_some_and(|c| c.chars().count() > width) {
             break_long_word(&mut chunks, &mut line, width - used);
         }
         if line.last().is_some_and(|c| is_blank(c)) {
@@ -43,7 +35,7 @@ pub fn fill(text: &str, width: usize) -> Option<String> {
             lines.push(line.concat());
         }
     }
-    Some(lines.join("\n"))
+    lines.join("\n")
 }
 
 fn is_blank(chunk: &str) -> bool {
@@ -83,27 +75,16 @@ mod tests {
 
     #[test]
     fn a_short_text_is_left_alone_and_a_long_one_breaks_at_spaces() {
-        assert_eq!(fill("one two", 7).as_deref(), Some("one two"));
-        assert_eq!(fill("aaa bbb ccc", 7).as_deref(), Some("aaa bbb\nccc"));
-        assert_eq!(fill("aaa bbb ccc", 8).as_deref(), Some("aaa bbb\nccc"));
+        assert_eq!(fill("one two", 7), "one two");
+        assert_eq!(fill("aaa bbb ccc", 7), "aaa bbb\nccc");
+        assert_eq!(fill("aaa-bbb ccc", 8), "aaa-bbb\nccc");
     }
 
     #[test]
     fn a_word_longer_than_the_line_is_cut_where_the_line_ends() {
-        assert_eq!(fill("ab cdefghij", 5).as_deref(), Some("ab cd\nefghi\nj"));
-        assert_eq!(fill("abcdefgh ij", 3).as_deref(), Some("abc\ndef\ngh\nij"));
-        assert_eq!(fill("héllo wörld", 4).as_deref(), Some("héll\no wö\nrld"));
-    }
-
-    #[test]
-    fn a_hyphen_in_a_long_text_is_left_to_python() {
-        assert_eq!(fill("aaa-bbb ccc", 5), None);
-        assert_eq!(fill("a-b", 5).as_deref(), Some("a-b"));
-    }
-
-    #[test]
-    fn a_cut_at_a_full_line_is_left_to_python() {
-        assert_eq!(fill("A global decision", 7), None);
-        assert_eq!(fill("abc defghij", 4), None);
+        assert_eq!(fill("ab cdefghij", 5), "ab cd\nefghi\nj");
+        assert_eq!(fill("abcdefgh ij", 3), "abc\ndef\ngh\nij");
+        assert_eq!(fill("héllo wörld", 4), "héll\no wö\nrld");
+        assert_eq!(fill("abc defghij", 4), "abc\ndefg\nhij");
     }
 }

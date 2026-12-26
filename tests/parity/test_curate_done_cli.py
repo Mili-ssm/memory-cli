@@ -15,6 +15,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.curate_world import FIVE, GLOBAL_QUEUE, PROJECT_QUEUE, SETS, build, record
 from parity.write_cli_world import Call, compare, execute, remove_tree, reset, snapshot
 
@@ -236,6 +237,14 @@ def machines(tmp_path_factory) -> dict[str, Machine]:
     }
 
 
+# what a refusal names when the data folder or the marks cannot be written
+REFUSED = {
+    "data-dir-is-a-file": "home/data",
+    "unwritable-data-dir": "curated-items.json",
+    "marks-is-a-folder": "curated-items.json",
+}
+
+
 @pytest.mark.parametrize("case", [*DEFERRED, "unreadable-memory"])
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machines, tmp_path
@@ -244,6 +253,12 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         pytest.skip("a folder cannot be made unwritable here (Windows, or root)")
     args, options = DEFERRED.get(case, (DONE, {}))
     machine = machines["broken" if case == "unreadable-memory" else "queue"]
+    if case in {"linked-marks", "unreadable-memory"}:
+        compare(lone, machine, tmp_path, [Call(args)], options.get("setup"))
+        return
+    if case in REFUSED:
+        refused_natively(lone, machine, tmp_path, [Call(args)], [REFUSED[case]], options["setup"])
+        return
     setup = options.get("setup")
     calls = [Call(args, env=options.get("env", {}))]
     if (

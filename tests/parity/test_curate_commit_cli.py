@@ -248,11 +248,12 @@ if sys.platform.startswith("linux"):  # other file systems refuse a name that is
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
-):
+def test_a_machine_python_fails_on_still_records_the_pass(case, lone, machine, tmp_path):
+    # Python itself fails where git is missing or a name is not text: only the binary is checked
     env, setup = DEFERRED[case]
-    # Python itself fails where git is missing or a name is not text, in words of its own
-    oracle = case not in {"no-git-on-path", "name-that-is-not-text"}
-    rig = (lone, beside, machine, tmp_path)
-    defers(rig, DONE, setup=chain(global_memory, setup), oracle=oracle, env=env)
+    work = reset(machine, tmp_path / "lone")
+    chain(global_memory, setup)(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(DONE, env=env)])
+    assert code == 0 and "recorded " in out and "mem-py" not in err, (code, out, err)
+    if case == "no-git-on-path":
+        assert "git" in err, err

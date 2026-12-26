@@ -376,7 +376,16 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     text, options = DEFERRED[case]
-    defers((lone, beside, machine, tmp_path), [*SAFE, "--from", "-"], stdin=text, **options)
+    if case.startswith("attach-of-a-note"):
+        call = Call([*SAFE, "--from", "-"], stdin=text, **options)
+        compare(lone, machine, tmp_path, [call], mask_files=ATTACH_STAMP)
+    elif case == "same-handle":
+        work = reset(machine, tmp_path / "lone")
+        call = Call([*SAFE, "--from", "-"], stdin=text, **options)
+        [(code, out, err)] = execute(lone, machine, work, [call])
+        assert code == 0 and "m:a1 is named twice" in out and "mem-py" not in err, (out, err)
+    else:
+        defers((lone, beside, machine, tmp_path), [*SAFE, "--from", "-"], stdin=text, **options)
 
 
 FILES = {

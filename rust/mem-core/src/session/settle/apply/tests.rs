@@ -203,7 +203,10 @@ mod under_the_lock {
         // a merge of a record from a session is one the port does not write (see `pair_deferral`)
         let session = dir.path().join("old-s.md");
         let text = std::fs::read_to_string(&session).expect("a record");
-        let text = text.replace("kind: lesson\n", "kind: lesson\norigin: transcript\n");
+        let text = text.replace(
+            "kind: lesson\n",
+            "kind: lesson\norigin: transcript\nowner_confirmed: 2026-11-03\n",
+        );
         std::fs::write(&session, text).expect("a record");
         let rows = |second: &str| {
             PyValue::List(vec![

@@ -1,0 +1,33 @@
+"""A refusal the lone binary words itself: the exit status, the values it names, and nothing written."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from parity.write_cli_world import Call, Machine, execute, reset, snapshot
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
+
+
+def refused_natively(  # ruff: ignore[too-many-arguments]
+    lone: list[str],
+    machine: Machine,
+    tmp_path: Path,
+    calls: list[Call],
+    names: Sequence[str],
+    setup: Callable[[Path], None] | None = None,
+    *,
+    code: int = 2,
+) -> str:
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    results = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    got, out, err = results[-1]
+    assert (got, out) == (code, ""), (got, out, err)
+    assert "mem-py" not in err and all(name in err for name in names), err
+    return err

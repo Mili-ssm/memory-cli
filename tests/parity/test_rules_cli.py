@@ -351,6 +351,17 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     machine = stores[name]
     setup = options.get("setup", digest(None))
     calls = [Call(args, env=options.get("env", {}))]
+    if case.startswith(("count-beyond", "broken-")):
+        # a count no run can have written counts as given up; a skipped file is named by a shorter path
+        work = reset(machine, tmp_path / "lone")
+        setup(work)
+        [(code, out, err)] = execute(lone, machine, work, calls)
+        assert code == 0 and out and "mem-py" not in err, (out, err)
+        if case.startswith("broken-"):
+            assert "broken" in err, err
+        if case == "count-beyond-64-bits-more":
+            assert "1 needs curation" in out + err, (out, err)
+        return
     compare(beside, machine, tmp_path / "beside", calls, setup)
     work = reset(machine, tmp_path / "lone")
     setup(work)

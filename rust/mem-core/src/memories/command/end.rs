@@ -2,7 +2,7 @@
 //! (`commands/memory/shared.py::_End`, `_end_choice`, `_end_of_span`; `commands/parser_args.py::for_arg`).
 
 use super::lifetimes::Lifetimes;
-use super::{Outcome, plus_days, bad_value, refuse};
+use super::{Outcome, bad_value, plus_days, refuse};
 use crate::memories::MANUAL;
 use crate::py::dates::iso_date;
 use crate::yaml::Value;

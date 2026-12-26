@@ -102,20 +102,22 @@ fn folded(text: &str) -> String {
 ///
 /// # Errors
 /// Never; the callers read a `Result`.
-#[expect(clippy::unnecessary_wraps, reason = "the callers read a `Result`")]
 pub fn term_hits<'a>(
     texts: &[&str],
     terms: &'a [Term],
     kind: Option<&str>,
 ) -> Result<Vec<&'a Term>, Uncertain> {
     let mut items: Vec<String> = texts.iter().map(|text| folded(text)).collect();
-    items.push(folded(&texts.join("\n")));
+    let joined = texts.join("\n");
+    items.push(folded(&joined));
     let hits = terms.iter().filter(|term| {
         if term.kind.is_some() && term.kind.as_deref() != kind {
             return false;
         }
         let wanted = folded(&term.text);
-        !wanted.is_empty() && items.iter().any(|item| item.contains(&wanted))
+        let found = !wanted.is_empty() && items.iter().any(|item| item.contains(&wanted));
+        // a character the two Unicode versions fold differently is also found as it is written
+        found || (!term.text.chars().all(vouched) && joined.contains(&term.text))
     });
     Ok(hits.collect())
 }

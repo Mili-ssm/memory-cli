@@ -154,8 +154,7 @@ fn claim_text(call: &Call<'_>, m: &Memory) -> String {
     }
     // the width Python takes when there is no terminal to ask
     let width = call.columns.unwrap_or(100);
-    // a claim `textwrap` would break at a hyphen or cut at a full line stays on one line
-    fill(&claim, width).unwrap_or(claim)
+    fill(&claim, width)
 }
 
 fn entry(call: &Call<'_>, m: &Memory) -> String {
