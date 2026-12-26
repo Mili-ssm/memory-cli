@@ -881,6 +881,7 @@ def reword_stores() -> list[tuple[Store, dict]]:
             last_observed=day(2),
             log=[],
         ),
+        worse("sighted-bare", owner_confirmed=None, log=[]),
         worse("bad-versions", versions=[3, "not a version", "2026-13-01 x", *TWO_VERSIONS]),
     ]
     global_ = [worse("twin-global", "global"), worse("glob", "global", owner_confirmed=day(2))]
