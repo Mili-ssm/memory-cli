@@ -380,14 +380,12 @@ fn intent_of(data: &PyValue) -> Option<Intent> {
 /// not hold): the intent is kept, nothing is guessed.
 pub fn read_intent(folder: &Path) -> Result<Option<Intent>, IntentError> {
     let path = folder.join(INTENT_FILE);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text = std::fs::read(&path)
-        .map_err(|error| IntentError(error.to_string()))
-        .and_then(|bytes| {
-            String::from_utf8(bytes).map_err(|error| IntentError(error.to_string()))
-        })?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(IntentError(error.to_string())),
+    };
+    let text = String::from_utf8(bytes).map_err(|error| IntentError(error.to_string()))?;
     match parse_value_state(&text) {
         Err(why) => Err(IntentError(why.0.to_owned())),
         Ok(None) => Err(IntentError("not JSON".to_owned())),
@@ -415,6 +413,16 @@ mod tests {
 
     fn folder() -> tempfile::TempDir {
         tempfile::tempdir().expect("temp")
+    }
+
+    #[cfg(unix)] // Windows says that such a path is not found
+    #[test]
+    fn an_intent_that_cannot_be_read_is_not_a_missing_one() {
+        let dir = folder();
+        assert_eq!(read_intent(dir.path()), Ok(None));
+        let blocked = dir.path().join("file");
+        std::fs::write(&blocked, "").unwrap();
+        assert!(read_intent(&blocked).is_err());
     }
 
     #[test]
