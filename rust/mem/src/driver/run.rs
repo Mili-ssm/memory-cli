@@ -26,6 +26,14 @@ pub(crate) fn write_settings(path: &Path, mut entries: Vec<(String, PyValue)>) -
     safe_io::replace_file(path, text.as_bytes(), Some(0o600))
 }
 
+/// Whether the settings file at `path` turns the hooks off.
+pub(crate) fn hooks_are_off(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|settings| settings["disableAllHooks"] == true)
+}
+
 /// How long a run folder is kept.
 pub(crate) const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 

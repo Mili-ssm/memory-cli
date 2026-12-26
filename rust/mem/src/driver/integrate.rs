@@ -12,7 +12,6 @@ mod cli;
 mod dry_run;
 mod reconcile;
 mod run;
-mod self_check;
 mod status;
 mod undo;
 
@@ -50,7 +49,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Parsed::Exit(code) => return Some(code),
     };
     if given.self_check {
-        return self_check::answer(env);
+        return Some(crate::driver::self_check::command(env));
     }
     if let Some(code) =
         crate::driver::codex::refuse_codex_because(NAME, given.runner.as_deref(), env, WHY_CODEX)

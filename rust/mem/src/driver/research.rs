@@ -2,8 +2,8 @@
 //! notes and the question against the web. One model session per step, one spend ledger for the whole run, every
 //! step's input and output kept in the run folder.
 //!
-//! Every depth is served natively, with its web, check, verdict and apply steps, and `--self-check` when the
-//! installation can be read (else Python answers it). The depths with a web step are refused under `MEM_SANDBOX=1`,
+//! Every depth is served natively, with its web, check, verdict and apply steps, and `--self-check`
+//! (`driver::self_check`). The depths with a web step are refused under `MEM_SANDBOX=1`,
 //! before any session or folder.
 
 //! A model's answer, its files and its report are untrusted: an odd one gives what Python gives (a stop, a failed
@@ -16,7 +16,6 @@ mod memory;
 mod notes;
 mod report;
 mod run;
-mod self_check;
 mod text;
 mod verdict;
 mod web;
@@ -104,7 +103,7 @@ fn mem_env(vars: &HashMap<String, String>, store: &Path) -> HashMap<String, Stri
 }
 
 /// `entry/research.py::main` for the argv `args`: the exit code, or `None` for what Python must answer (a
-/// `--self-check` in an installation this port cannot read, and `MEM_IMPL=python`, which forces the Python entry).
+/// `MEM_IMPL=python`, which forces the Python entry).
 #[must_use]
 pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     if env.get_exact("MEM_IMPL") == Some("python") {
@@ -122,7 +121,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     }
     match cli::parse(args, env) {
         Parsed::Run(args) => Some(serve(&args, env)),
-        Parsed::SelfCheck => self_check::answer(env, env::process_vars()?),
+        Parsed::SelfCheck => Some(crate::driver::self_check::command(env)),
         Parsed::Exit(code) => Some(code),
     }
 }
@@ -248,6 +247,18 @@ mod tests {
     use super::{SESSION_FLAGS, limits, session_env, web_gate};
     use mem_core::config::Env;
     use std::collections::HashMap;
+
+    #[test]
+    fn the_limits_of_each_depth() {
+        for (depth, budget, pages) in [("memory", 0.25, 0), ("contrast", 0.5, 5), ("deep", 2.0, 15)]
+        {
+            let found = limits(depth);
+            assert!((found.budget - budget).abs() < f64::EPSILON, "{depth}");
+            assert_eq!(found.pages, pages, "{depth}");
+            // under the 10 minutes a shell call of an agent may last
+            assert!(found.seconds < 600.0, "{depth}");
+        }
+    }
 
     fn args(depth: &str) -> Args {
         Args {

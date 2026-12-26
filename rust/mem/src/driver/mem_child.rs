@@ -277,19 +277,6 @@ pub(crate) fn start_detached(program: &Path, args: &[&str], env: &HashMap<String
     let _ = spawn_detached(&mut command);
 }
 
-/// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
-pub(crate) fn init_store(exe: &Path, store: &Path, env: &HashMap<String, String>) -> bool {
-    let cmd = [exe, Path::new("init"), store].map(|each| each.to_string_lossy().into_owned());
-    let child = Child {
-        cmd: &cmd,
-        cwd: Path::new("."),
-        env,
-        input: None,
-    };
-    let limits = Limits::within(MEM_LIMIT);
-    run(&child, &limits, &|_| {}, sleep).is_ok_and(|done| done.code == 0)
-}
-
 /// `mem_child.history_commit`: `mem history commit -m message` when the store is a git repository; `log` hears what
 /// it said.
 ///

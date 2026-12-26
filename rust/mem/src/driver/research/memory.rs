@@ -225,8 +225,32 @@ pub(super) fn step(run: &mut Run, ctx: &Context, question: &str) -> Step<Need> {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_need, result_handles, search_texts};
+    use super::{Context, file_cmd, read_need, result_handles, search_texts};
     use serde_json::json;
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_file_session_has_no_shell_and_no_web() {
+        let work = std::env::temp_dir().join("w");
+        let ctx = Context {
+            claude: "claude".to_owned(),
+            store: work.clone(),
+            session_env: HashMap::new(),
+            child_env: HashMap::new(),
+            mem: work.join("mem"),
+            settings: work.join("s.json"),
+        };
+        let cmd = file_cmd(&ctx, "prompt", &work, 0.2);
+        let tools = cmd
+            .iter()
+            .position(|arg| arg == "--tools")
+            .expect("--tools");
+        assert_eq!(cmd[tools + 1], "Read,Write,Edit");
+        assert!(
+            !cmd.iter()
+                .any(|arg| arg.starts_with("Bash") || arg.starts_with("Web"))
+        );
+    }
 
     #[test]
     fn a_result_line_gives_the_handle_of_its_knowledge_note() {

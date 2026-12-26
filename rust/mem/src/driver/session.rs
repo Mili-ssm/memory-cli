@@ -209,6 +209,24 @@ pub(crate) fn python_bool(flag: bool) -> &'static str {
     if flag { "True" } else { "False" }
 }
 
+#[cfg(test)]
+mod tool_tests {
+    use super::session_spec;
+    use mem_core::headless::permission_path;
+
+    #[test]
+    fn a_session_may_read_its_work_folder_and_run_no_shell() {
+        let work = std::env::temp_dir().join("w");
+        let spec = session_spec("claude", &work, "brief", &work.join("s.json"), 0.5);
+        assert_eq!(spec.tools.as_deref(), Some(&["Read".to_owned()][..]));
+        assert_eq!(
+            spec.allowed,
+            [format!("Read({}/**)", permission_path(&work))]
+        );
+        assert!(spec.disallowed.iter().any(|tool| tool == "Bash"));
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::run;

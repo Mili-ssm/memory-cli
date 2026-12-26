@@ -3,9 +3,8 @@
 //! the parts it reported. One model session per step, one spend ledger for the whole run.
 //!
 //! Served: the topic forms (`--topic`, the topics `mem curate --notes` lists, `--budget`, `--dry-run`, `--store`,
-//! `--claude`, `--runner`, `--no-references`) with their reference step, `--backfill` and `--self-check` (the checks of
-//! `synthesize/cli.py::self_check` on this binary's own code, without its run with a fake `claude`). Left to Python, before anything is written: `MEM_IMPL=python`, an environment variable that is
-//! no text, and a `--self-check` in an installation this port cannot read.
+//! `--claude`, `--runner`, `--no-references`) with their reference step, `--backfill` and `--self-check` (`driver::self_check`). Left to
+//! Python, before anything is written: `MEM_IMPL=python` and an environment variable that is no text.
 //!
 //! A real run installs the interrupt handlers (`mem_core::platform::interrupt`): the session and the `mem` call in
 //! progress stop, the run is not counted as a failure of its topic, nothing after the step starts, and the exit code is
@@ -22,7 +21,6 @@ mod lean;
 mod pipeline;
 mod references;
 mod run;
-mod self_check;
 mod topic;
 
 use crate::driver::{EXIT_USAGE, refuse};
@@ -48,9 +46,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     }
     let args = match cli::parse(args) {
         Parsed::Run(args) => args,
-        Parsed::SelfCheck => {
-            return self_check::answer(env, crate::driver::env::process_vars()?);
-        }
+        Parsed::SelfCheck => return Some(crate::driver::self_check::command(env)),
         Parsed::Exit(code) => return Some(code),
     };
     if let Some(code) = codex_refused(&args, env) {

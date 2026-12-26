@@ -19,6 +19,7 @@ mod mem_child;
 mod paths;
 pub mod research;
 mod run;
+mod self_check;
 mod session;
 pub mod settle;
 pub mod split;

@@ -8,7 +8,7 @@
 //! An interrupt is no failure of the run: as with Python's `KeyboardInterrupt`, which `except Exception` does not
 //! catch, nothing after the interrupted step starts, the record and the intent stay as they are, the closing
 //! `mem history commit` still runs (Python's `finally`), the lock is released and the exit code is 128 plus the
-//! signal. The entry installs the handlers; the self-check does not.
+//! signal. The entry installs the handlers.
 
 use super::reconcile::{Job, reconcile};
 use super::{Child, NAME, Places, cli};

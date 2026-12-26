@@ -314,3 +314,17 @@ pub(super) fn run_topic(
     run.close()?;
     Ok(run.row)
 }
+
+#[cfg(test)]
+mod tests {
+    use mem_core::synthesize::topics::attach_lines;
+
+    #[test]
+    fn only_a_knowledge_note_with_a_tab_and_a_part_is_attached() {
+        let answer = "Slug: x\nATTACH\nknowledge/a/b.md\ts:x#part-one\nknowledge/a/c.md  s:x#bad\nliterature/z.md\ts:x#p\n";
+        assert_eq!(
+            attach_lines(answer),
+            [("knowledge/a/b.md".to_owned(), "s:x#part-one".to_owned())]
+        );
+    }
+}

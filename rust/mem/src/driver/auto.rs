@@ -14,7 +14,6 @@ mod cli;
 mod commands;
 mod phases;
 mod run;
-mod self_check;
 mod state;
 
 use crate::driver::{EXIT_USAGE, refuse};
@@ -42,7 +41,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Parsed::Exit(code) => return Some(code),
     };
     if given.self_check {
-        return Some(self_check::answer(env));
+        return Some(crate::driver::self_check::command(env));
     }
     let Some(command) = given.command else {
         return Some(refuse(NAME, "error: a command is required"));

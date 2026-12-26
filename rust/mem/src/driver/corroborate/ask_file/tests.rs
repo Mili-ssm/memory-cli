@@ -1,6 +1,6 @@
 use super::{AskJob, Asked, ask_with};
 use crate::driver::corroborate::ask::Answer;
-use mem_core::corroborate::{SessionLimits, Spend};
+use mem_core::corroborate::{SessionLimits, Spend, session_spec};
 use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use mem_core::runner::Runner;
@@ -122,4 +122,22 @@ fn a_codex_spend_at_its_cap_starts_no_session() {
     let (got, brief) = asked(&mut full, Some("{}"), Ok(answer()));
     assert_eq!((got.payload, got.ok, brief), (None, false, None));
     assert!(got.why.starts_with(": "), "{}", got.why);
+}
+
+#[test]
+fn a_session_may_touch_its_work_folder_and_run_no_shell() {
+    let work = std::env::temp_dir().join("w");
+    let spec = session_spec("claude", &work, "brief", &work.join("s.json"), LIMITS);
+    assert!(spec.disallowed.iter().any(|tool| tool == "Bash"));
+    let inside = format!("{}/**)", mem_core::headless::permission_path(&work));
+    assert_eq!(spec.allowed.len(), 3);
+    for rule in &spec.allowed {
+        assert!(
+            ["Read(", "Write(", "Edit("]
+                .iter()
+                .any(|kind| rule.starts_with(kind)),
+            "{rule}"
+        );
+        assert!(rule.ends_with(&inside), "{rule}");
+    }
 }
