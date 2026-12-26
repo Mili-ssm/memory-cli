@@ -8,6 +8,7 @@ use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::{Mem, problem};
 use crate::driver::paths::{make_private_dir, permission_rule};
 use crate::driver::session::{self, answer_line, python_bool};
+use crate::driver::start;
 use crate::driver::{Step, codex, os};
 use mem_core::headless::{self, Session};
 use mem_core::platform::interrupt;
@@ -279,8 +280,7 @@ fn work_steps(job: &Job, out: &mut Outcome) -> Step<()> {
             return Ok(());
         }
     } else if job.plan.claude.as_deref().is_none_or(str::is_empty) {
-        out.failures
-            .push("no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)".to_owned());
+        out.failures.push(start::NO_CLAUDE.to_owned());
         return Ok(());
     }
     if let Some(verdicts_file) = ask_model(job, out, &pairs)? {

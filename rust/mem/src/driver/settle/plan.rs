@@ -5,10 +5,10 @@
 use super::cli::Args;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs;
+use crate::driver::start;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
 use mem_core::headless::mem_child_env;
-use mem_core::platform::executables;
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
 use mem_core::runner::{self, Runner};
@@ -195,13 +195,7 @@ pub(super) fn run_plan_with(
     {
         return None;
     }
-    let claude = args.claude.clone().or_else(|| {
-        env.get("CLAUDE_CODE_EXECPATH")
-            .map(str::to_owned)
-            .or_else(|| {
-                executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
-            })
-    });
+    let claude = start::claude_of(args.claude.as_deref(), env);
     let memories = base
         .get("MEM_MEMORIES")
         .filter(|value| !value.is_empty())

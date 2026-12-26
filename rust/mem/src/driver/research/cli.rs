@@ -7,7 +7,6 @@ use crate::driver::start;
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches};
 use mem_core::config::Env;
-use mem_core::platform::executables;
 use std::ffi::OsString;
 
 pub(super) const DEPTHS: [&str; 3] = ["memory", "contrast", "deep"];
@@ -100,18 +99,6 @@ fn default_depth(env: &Env) -> String {
         .to_owned()
 }
 
-/// `_default_claude`: `MEM_CLAUDE`, else `CLAUDE_CODE_EXECPATH`, else a `claude` on an absolute `PATH` entry.
-fn default_claude(env: &Env) -> Option<String> {
-    let nonempty = |name: &str| {
-        env.get(name)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    nonempty("MEM_CLAUDE")
-        .or_else(|| nonempty("CLAUDE_CODE_EXECPATH"))
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-}
-
 fn read(found: &ArgMatches, env: &Env) -> Args {
     let one = |name: &str| found.get_one::<String>(name).cloned();
     let many = |name: &str| -> Vec<String> {
@@ -130,7 +117,7 @@ fn read(found: &ArgMatches, env: &Env) -> Args {
             .map(|values| values.cloned().collect())
             .unwrap_or_default(),
         store: one("store"),
-        claude: one("claude").or_else(|| default_claude(env)),
+        claude: start::claude_of(one("claude").as_deref(), env),
         budget: found.get_one::<f64>("budget").copied(),
         allow_hosts: many("allow_host"),
         runner: one("runner"),

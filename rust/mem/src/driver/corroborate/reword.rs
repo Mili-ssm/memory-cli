@@ -5,7 +5,7 @@ pub mod auto;
 mod edit;
 
 use super::fill::{Host, Tool, complain, say, stopped};
-use super::shared::{DEFAULT_BUDGET, claude_of, sheet_of};
+use super::shared::{DEFAULT_BUDGET, sheet_of};
 use crate::driver::env;
 use crate::driver::start;
 use auto::Options;
@@ -115,7 +115,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
         sheet,
         limit,
     };
-    let claude = claude_of(args.claude.as_deref(), env);
+    let claude = start::claude_of(args.claude.as_deref(), env);
     let budget = args.budget.unwrap_or(DEFAULT_BUDGET);
     match auto::reword_auto(&host, &tool, claude.as_deref(), budget, &options) {
         Ok(report) => {

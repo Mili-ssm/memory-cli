@@ -2,9 +2,10 @@
 //! offset, the status and log files and the detached corroboration.
 
 use super::cli::Args;
-use super::window::{self, End, NO_CLAUDE, Ran};
+use super::window::{self, End, Ran};
 use super::{Host, NAME};
 use crate::driver::jobs::{self, RunLock};
+use crate::driver::start;
 use crate::driver::{Step, os, start_entry};
 use mem_core::capture::background::{self as rules, LogLine};
 use mem_core::capture::context::{self, Project};
@@ -396,11 +397,14 @@ impl Job<'_> {
     fn step(&mut self, project: &Path, run: &Path, number: u64, budget: f64) -> Result<bool, Halt> {
         let ran = self.window(project, &run.join(format!("window-{number}.json")), budget)?;
         self.tally(&ran);
-        if ran.reason.as_deref() == Some(NO_CLAUDE) {
+        if ran.reason.as_deref() == Some(start::NO_CLAUDE) {
             // nothing can run: a skip, not a failure; `more` keeps the file open for a sweep
-            self.line.skipped = Some(NO_CLAUDE.to_owned());
+            self.line.skipped = Some(start::NO_CLAUDE.to_owned());
             self.line.more = true;
-            jobs::append_log(run, &format!("window {number}: skipped: {NO_CLAUDE}"))?;
+            jobs::append_log(
+                run,
+                &format!("window {number}: skipped: {}", start::NO_CLAUDE),
+            )?;
             return Ok(false);
         }
         let rows: Vec<Option<&str>> = ran.rows.iter().map(|(_, why)| why.as_deref()).collect();

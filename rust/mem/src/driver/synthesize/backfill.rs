@@ -4,9 +4,10 @@
 use super::cli::Args;
 use super::pipeline::Context;
 use super::references::{Entries, backfill_one, load_done, save_done, select_at};
-use super::run::{Setup, claude_of, complain, crashed, say};
+use super::run::{Setup, complain, crashed, say};
 use crate::driver::mem_child::history_commit;
 use crate::driver::paths::make_dirs;
+use crate::driver::start;
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
 use mem_core::files::{is_dir, is_file, resolve};
@@ -276,8 +277,8 @@ pub(super) fn run(args: &Args, handles: &[String], store: &Path, env: &Env) -> i
         dry_run(&due, skipped, args.budget);
         return 0;
     }
-    let Some(claude) = claude_of(args, env) else {
-        complain("mem-synthesize: no claude binary (use --claude, or CLAUDE_CODE_EXECPATH)");
+    let Some(claude) = start::claude_of(args.claude.as_deref(), env) else {
+        complain(&format!("mem-synthesize: {}", start::NO_CLAUDE));
         return 2;
     };
     let Some(setup) = Setup::of(env, store) else {

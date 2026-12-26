@@ -7,10 +7,11 @@ use super::topic::run_topic;
 use crate::driver::env::{self, Package};
 use crate::driver::mem_child::{Mem, history_commit};
 use crate::driver::paths::{make_dirs, make_private_dir};
+use crate::driver::start;
 use crate::driver::{Step, jobs, os};
 use mem_core::config::{self, Env};
 use mem_core::headless::{NO_COST, mem_child_env};
-use mem_core::platform::{executables, interrupt, text_mode};
+use mem_core::platform::{interrupt, text_mode};
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError, repr, repr_float};
 use mem_core::synthesize::table::MemCheck;
@@ -199,15 +200,6 @@ impl Setup {
     }
 }
 
-/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`; `None` when it is empty or not found.
-pub(super) fn claude_of(args: &Args, env: &Env) -> Option<String> {
-    args.claude
-        .clone()
-        .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-        .filter(|claude| !claude.is_empty())
-}
-
 /// `topics.run` for the arguments of a call and the store it names: the exit code.
 pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
     if args.dry_run && !args.topics.is_empty() {
@@ -240,8 +232,8 @@ pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
         say(&dry_run_line(&topics, args.budget, args.references));
         return 0;
     }
-    let Some(claude) = claude_of(args, env) else {
-        complain("mem-synthesize: no claude binary (use --claude, or CLAUDE_CODE_EXECPATH)");
+    let Some(claude) = start::claude_of(args.claude.as_deref(), env) else {
+        complain(&format!("mem-synthesize: {}", start::NO_CLAUDE));
         return 2;
     };
     interrupt::install();

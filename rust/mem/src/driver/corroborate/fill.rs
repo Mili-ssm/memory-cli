@@ -8,7 +8,7 @@ mod dry_run;
 
 use super::ask::{interrupted, read_value};
 use super::journal::write_private;
-use super::shared::{DEFAULT_BUDGET, append_log, claude_of, expanded};
+use super::shared::{DEFAULT_BUDGET, append_log, expanded};
 use crate::driver::env::{self, child_env};
 use crate::driver::start;
 use crate::driver::{Step, jobs};

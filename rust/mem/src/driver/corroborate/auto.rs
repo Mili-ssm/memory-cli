@@ -8,7 +8,7 @@ use super::fill::auto::fill_auto;
 use super::fill::{Host, Tool};
 use super::reword::auto::{Options, reword_auto};
 use super::run;
-use super::shared::{DEFAULT_BUDGET, append_log, claude_of};
+use super::shared::{DEFAULT_BUDGET, append_log};
 use crate::driver::env;
 use crate::driver::start;
 use mem_core::config::Env;
@@ -73,7 +73,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
         env,
         process,
         cdir,
-        claude: claude_of(args.claude.as_deref(), env),
+        claude: start::claude_of(args.claude.as_deref(), env),
         runner: args.runner.clone(),
         budget: start::setting_budget(env.get_exact(BUDGET_OPTION), DEFAULT_BUDGET),
     };

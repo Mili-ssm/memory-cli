@@ -17,6 +17,7 @@ mod manage;
 mod sweep;
 mod window;
 
+use crate::driver::start;
 use crate::protocol::{self, Preflight};
 use cli::Parsed;
 use mem_core::config::{Env, state_dir};
@@ -70,7 +71,7 @@ fn background(hook: &cli::Hook, args: &[OsString], env: &Env) -> Option<i32> {
         env,
         vars: crate::driver::env::process_vars()?,
         data: state_dir(env)?,
-        claude: window::claude_of(hook.claude.as_deref(), env),
+        claude: start::claude_of(hook.claude.as_deref(), env),
     };
     if env.get_exact(OPTION) != Some("true") {
         return Some(0);

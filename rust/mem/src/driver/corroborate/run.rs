@@ -7,9 +7,10 @@
 use super::applier::{Applier, Setup};
 use super::ask::{StopError, interrupted};
 use super::journal::{Journal, write_private};
-use super::shared::{DEFAULT_BUDGET, append_log, claude_of, expanded, repo_above};
+use super::shared::{DEFAULT_BUDGET, append_log, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
+use crate::driver::start;
 use crate::driver::{env as child, jobs, refuse};
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{
@@ -592,7 +593,7 @@ pub(super) fn command(cdir: PathBuf, options: &Options, env: &Env) -> i32 {
             cdir,
             env,
             process,
-            claude_of(options.claude.as_deref(), env).unwrap_or_default(),
+            start::claude_of(options.claude.as_deref(), env).unwrap_or_default(),
             options.budget.unwrap_or(DEFAULT_BUDGET),
         )
     };

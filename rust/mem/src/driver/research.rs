@@ -21,6 +21,7 @@ mod text;
 mod verdict;
 mod web;
 
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, env, refuse};
 use crate::protocol::{self, Preflight};
 use cli::{Args, Parsed};
@@ -169,10 +170,7 @@ fn research(args: &Args, store: &Path, limits: &Limits, budget: f64, env: &Env) 
         Err(code) => return code,
     };
     let Some(claude) = args.claude.clone().filter(|claude| !claude.is_empty()) else {
-        return refuse(
-            NAME,
-            "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)",
-        );
+        return refuse(NAME, start::NO_CLAUDE);
     };
     let Some(mem) = env::sibling_mem() else {
         return refuse(NAME, "cannot find the mem binary beside this one");

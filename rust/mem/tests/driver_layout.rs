@@ -13,7 +13,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The shared modules of `src/driver/`: the kit. Every other file or folder there is a driver entry.
-const SHARED: &[&str] = &["codex", "env", "jobs", "mem_child", "paths", "session"];
+const SHARED: &[&str] = &[
+    "codex",
+    "env",
+    "jobs",
+    "mem_child",
+    "paths",
+    "session",
+    "start",
+];
 
 /// The entries an entry may use besides itself (`auto` runs synthesize, integrate and split in process).
 const MAY_USE: &[(&str, &[&str])] = &[("auto", &["synthesize", "integrate", "split"])];
@@ -27,6 +35,8 @@ const ONLY_IN: &[(&str, &str)] = &[
     ("Command as", "driver/mem_child.rs"),
     // every `mem` child starts there, under its limits
     ("run_captured", "driver/mem_child.rs"),
+    // one order of places for the `claude` binary
+    ("\"CLAUDE_CODE_EXECPATH\"", "driver/start.rs"),
 ];
 
 /// A use that is justified where it stands: (token, file, number of uses, why). One more use is a breach.

@@ -18,6 +18,7 @@ use crate::driver::mem_child::{Mem, history_commit, history_commit_finishing};
 use crate::driver::session::{
     self, EPSILON, MAX_INPUT_BYTES, SESSION_TIMEOUT, answer_line, python_bool, session_spec,
 };
+use crate::driver::start;
 use crate::driver::{Step, os};
 use mem_core::config::Env;
 use mem_core::headless::{self, NO_COST};
@@ -652,22 +653,6 @@ fn table(tallies: &[Tally]) -> String {
         .join("\n")
 }
 
-/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`.
-fn claude_of(given: &cli::Args, env: &Env) -> String {
-    given
-        .claude
-        .clone()
-        .or_else(|| env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned))
-        .or_else(|| {
-            mem_core::platform::executables::resolve(
-                "claude",
-                Some(env.get_exact("PATH").unwrap_or("")),
-                true,
-            )
-        })
-        .unwrap_or_default()
-}
-
 /// The call's environment with the leftovers of the session that started this process dropped.
 fn without_session_vars(env: &Env) -> Env {
     let mut vars = env.vars().clone();
@@ -688,7 +673,7 @@ fn crashed(error: &PyError) -> i32 {
 /// `cmd_run`: the exit code (0 as Python's, 1 for what Python lets out as a traceback), or 128 plus the signal of an
 /// interrupt.
 pub(super) fn command(places: &Places, env: &Env, given: &cli::Args) -> i32 {
-    let claude = claude_of(given, env);
+    let claude = start::claude_of(given.claude.as_deref(), env).unwrap_or_default();
     let Some(child) = Child::of(&without_session_vars(env), places.store) else {
         return 2;
     };
@@ -795,8 +780,7 @@ fn start<'a>(
     files::private_dir(&root).map_err(os(&root))?;
     write_record(&run.job.folder, &run.job.record)?;
     if claude.is_empty() {
-        run.job
-            .fail("no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)")?;
+        run.job.fail(start::NO_CLAUDE)?;
     } else {
         run.guarded()?;
     }
