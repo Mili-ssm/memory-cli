@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from parity.write_cli_world import Call, Machine
 
 
-def answered(
+def answered(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     lone: list[str],
     machine: Machine,
     tmp_path: Path,
@@ -30,5 +30,5 @@ def answered(
     [(got, out, err)] = execute(lone, machine, work, [call])
     assert got == code and said in (err if code else out + err), (got, out, err)
     if code:
-        assert out == "" and snapshot(work) == before, (out, err)
+        assert not out and snapshot(work) == before, (out, err)
     return out, err
