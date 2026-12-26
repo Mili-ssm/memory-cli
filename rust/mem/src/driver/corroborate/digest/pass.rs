@@ -1,24 +1,23 @@
 //! One run of the step: what it reads, what it asks, what it writes.
 
-use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL};
-use super::super::ask_file::{AskJob, ask};
+use super::super::ask_file::AskJob;
 use super::super::briefs::{DIGEST_BRIEF, DIGEST_CHECK_BRIEF};
 use super::super::journal::write_private;
+use super::super::pass::{self, Paid};
 use super::sheet;
 use crate::driver::Stop;
-use crate::driver::run as kit;
 use crate::driver::start;
-use crate::driver::{Step, env::global_memories, env::process_vars, jobs, os};
+use crate::driver::{Step, env::global_memories, env::process_vars, os};
 use mem_core::config::{self, Env};
-use mem_core::corroborate::{FILL_FAILURES, SessionLimits, Spend};
+use mem_core::corroborate::{FILL_FAILURES, Spend};
 use mem_core::memories::rules::{
     Counts, Digest, DigestState, Proposals, Ruled, Topics, Unhashable, Verdicts, Work, asked_print,
     blocks, decide, pair_text, pairs, pruned, read_digest, topics_of, validate, verdicts_of, work,
     write_digest,
 };
 use mem_core::memories::{Memory, Scope, load_memories};
+use mem_core::platform::interrupt;
 use mem_core::platform::state_file::{self, StateFile};
-use mem_core::platform::{interrupt, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
 use mem_core::py::json::{self, Mode};
@@ -29,7 +28,6 @@ use std::path::{Path, PathBuf};
 const STATE_NAME: &str = "digest-attempts.json";
 const WRITER_OUT: &str = "digest-write.json";
 const CHECK_OUT: &str = "digest-check.json";
-const PRIVATE_FILE_MODE: u32 = 0o600;
 const UNWRITTEN: &str = "the digest or its state could not be written";
 const DIGEST_NAME: &str = "rules-digest.json";
 
@@ -113,30 +111,16 @@ pub(in crate::driver::corroborate) fn digest_auto(
 }
 
 fn guarded(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> Step<()> {
-    let Some(lock) = jobs::take_lock(folder)? else {
-        result.stopped = Some("a run is going".to_owned());
-        return Ok(());
-    };
-    // no paid run while the folder's status file cannot be used
-    let done = match kit::read_status(folder) {
-        Ok(_) => locked(params, folder, env, result),
+    let lock = match pass::start(folder)? {
+        Ok(lock) => lock,
         Err(why) => {
             result.stopped = Some(why);
-            Ok(())
+            return Ok(());
         }
     };
+    let done = locked(params, folder, env, result);
     drop(lock);
     done
-}
-
-/// The state file's value, or why the pass may not run on it: it is there and cannot be used, so nothing may replace
-/// it.
-fn read_state(path: &Path) -> Result<DigestState, String> {
-    match state_file::read(path, parse_value_wide) {
-        StateFile::Missing => Ok(DigestState::from_value(&PyValue::Null)),
-        StateFile::Value(value) => Ok(DigestState::from_value(&value)),
-        StateFile::Unusable(why) => Err(state_file::refusal(path.display(), &why)),
-    }
 }
 
 /// The digest the pass writes over, or why it may not: `read_digest` takes a file it cannot read, or one that is
@@ -158,9 +142,7 @@ fn stored_digest(data: &Path) -> Result<Digest, String> {
 fn write_state(folder: &Path, state: &DigestState) -> Step<()> {
     let path = folder.join(STATE_NAME);
     let text = state.to_value().dumps(Mode::AsciiSurrogateEscape);
-    safe_io::replace_file(&path, text.as_bytes(), Some(PRIVATE_FILE_MODE))
-        .map_err(os(&path))
-        .map_err(Stop::from)
+    pass::save_state(&path, &text)
 }
 
 /// The ready global lessons.
@@ -185,8 +167,8 @@ fn locked(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> St
             return Ok(());
         }
     };
-    let state = match read_state(&folder.join(STATE_NAME)) {
-        Ok(state) => state,
+    let state = match pass::read_state(&folder.join(STATE_NAME), parse_value_wide) {
+        Ok(found) => DigestState::from_value(&found.unwrap_or(PyValue::Null)),
         Err(why) => {
             result.stopped = Some(why);
             return Ok(());
@@ -291,80 +273,37 @@ impl Pass<'_> {
 
     /// The writer's answer, then the checker's on the lines the code checks let through.
     fn sessions(&mut self, claude: &str, cost: &mut f64) -> Step<Answers> {
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("mem-corroborate-digest-").rand_bytes(8);
-        #[cfg(unix)]
-        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-        let scratch = builder
-            .tempdir()
-            .map_err(os(Path::new("a scratch folder")))?;
-        let settings = scratch.path().join("settings.json");
-        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
-        let text = blocks(self.works);
+        let works = self.works;
+        let text = blocks(works);
         let job = AskJob {
             template: DIGEST_BRIEF,
             text: &text,
             text_key: "topics",
             out_name: WRITER_OUT,
         };
-        let limits = SessionLimits {
-            model: PROPOSE_MODEL,
-            max_budget: self.params.budget,
+        let mut sessions = pass::claude_sessions(claude, &self.process);
+        let mut paid = Paid {
+            sessions: &mut sessions,
+            spend: &mut self.spend,
+            cost,
+            budget: self.params.budget,
         };
-        let asked = ask(
-            claude,
-            scratch.path(),
-            "write",
-            limits,
+        let (proposed, verdicts) = paid.write_and_check(
+            "mem-corroborate-digest-",
             job,
-            &mut self.spend,
-            &self.process,
+            |answer| {
+                let proposed = validate(answer, works).ok()?;
+                let judged = pairs(works, &proposed);
+                let lines = (!judged.is_empty()).then(|| pair_text(&judged));
+                Some((proposed, lines))
+            },
+            (DIGEST_CHECK_BRIEF, CHECK_OUT),
+            |_, answer| verdicts_of(answer),
         )?;
-        *cost += asked.cost;
-        let proposed = asked
-            .payload
-            .and_then(|payload| validate(&payload, self.works).ok())
-            .ok_or_else(|| {
-                Stop::Refused(format!(
-                    "the writer session gave no usable answer{}",
-                    asked.why
-                ))
-            })?;
-        let judged = pairs(self.works, &proposed);
-        if judged.is_empty() {
-            return Ok(Answers {
-                proposed,
-                verdicts: Verdicts::new(),
-            });
-        }
-        let text = pair_text(&judged);
-        let job = AskJob {
-            template: DIGEST_CHECK_BRIEF,
-            text: &text,
-            text_key: "pairs",
-            out_name: CHECK_OUT,
-        };
-        let limits = SessionLimits {
-            model: CHECK_MODEL,
-            max_budget: self.params.budget,
-        };
-        let asked = ask(
-            claude,
-            scratch.path(),
-            "check",
-            limits,
-            job,
-            &mut self.spend,
-            &self.process,
-        )?;
-        *cost += asked.cost;
-        let verdicts = asked.payload.and_then(|p| verdicts_of(&p)).ok_or_else(|| {
-            Stop::Refused(format!(
-                "the checker session gave no usable answer{}",
-                asked.why
-            ))
-        })?;
-        Ok(Answers { proposed, verdicts })
+        Ok(Answers {
+            proposed,
+            verdicts: verdicts.unwrap_or_else(Verdicts::new),
+        })
     }
 
     /// Rules on the answers and writes the digest, then the state; `None` when either could not be written.

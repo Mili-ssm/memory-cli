@@ -3,10 +3,11 @@
 //! usable answer is a failed session: no lesson is charged an attempt and nothing is applied.
 
 use super::super::applier::{Applier, Setup};
-use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL, missing_codex};
-use super::super::ask_file::{AskJob, Asked, ask};
+use super::super::ask::missing_codex;
+use super::super::ask_file::AskJob;
 use super::super::briefs::{CHECK_BRIEF, FILL_BRIEF};
 use super::super::journal::Journal;
+use super::super::pass::{self, Paid};
 use super::super::world::World;
 use super::apply::{SETTLE_VARS, apply_fill};
 use super::dry_run::runner_of;
@@ -14,22 +15,20 @@ use super::{Host, Tool, count, write_private};
 use crate::driver::Stop;
 use crate::driver::run as kit;
 use crate::driver::start;
-use crate::driver::uninterrupted;
-use crate::driver::{Step, jobs, os};
+use crate::driver::{Step, os};
 use mem_core::config;
 use mem_core::corroborate::{
-    CheckItem, FILL_CAP, FillState, Item, SessionLimits, Spend, check_lines, fill_candidates,
-    fill_fingerprint, fill_lines, fill_records, scope_name, screen_proposals, validate_check,
-    validate_fill,
+    CheckItem, FILL_CAP, FillState, Item, Spend, check_lines, fill_candidates, fill_fingerprint,
+    fill_lines, fill_records, scope_name, screen_proposals, validate_check, validate_fill,
 };
 use mem_core::memories::{claim_digest, fill_key};
-use mem_core::platform::safe_io;
-use mem_core::platform::state_file::{self, StateFile};
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::runner::Runner;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+pub use super::super::pass::{Call, Sessions};
 
 const ATTEMPTS_NAME: &str = "fill-attempts.json";
 const CHECK_REFUSAL: &str = "the checker did not find the short form faithful to the claim";
@@ -93,17 +92,6 @@ impl Report {
     }
 }
 
-/// One session of the run: its folder's name, its limits and what it is asked.
-pub struct Call<'a> {
-    pub scratch: &'a Path,
-    pub name: &'a str,
-    pub limits: SessionLimits<'a>,
-    pub job: AskJob<'a>,
-}
-
-/// How a session is run.
-pub type Sessions<'a> = dyn FnMut(Call<'_>, &mut Spend) -> Step<Asked> + 'a;
-
 /// `fill_auto`: `claude` as `auto` was given it. The caller has pinned `--runner` in `host.process`.
 ///
 /// # Errors
@@ -111,17 +99,7 @@ pub type Sessions<'a> = dyn FnMut(Call<'_>, &mut Spend) -> Step<Asked> + 'a;
 pub fn fill_auto(host: &Host<'_>, tool: &Tool, claude: Option<&str>, budget: f64) -> Step<Report> {
     let claude = start::claude_of(claude, host.env);
     let binary = claude.clone().unwrap_or_default();
-    let mut sessions = |call: Call<'_>, spend: &mut Spend| {
-        ask(
-            &binary,
-            call.scratch,
-            call.name,
-            call.limits,
-            call.job,
-            spend,
-            host.process,
-        )
-    };
+    let mut sessions = pass::claude_sessions(&binary, host.process);
     fill_with(host, tool, claude.is_some(), budget, &mut sessions)
 }
 
@@ -136,11 +114,14 @@ pub fn fill_with(
     budget: f64,
     sessions: &mut Sessions<'_>,
 ) -> Step<Report> {
-    let Some(lock) = jobs::take_lock(host.cdir)? else {
-        return Ok(Report {
-            stopped: Some("a run is going".to_owned()),
-            ..Report::default()
-        });
+    let lock = match pass::start(host.cdir)? {
+        Ok(lock) => lock,
+        Err(why) => {
+            return Ok(Report {
+                stopped: Some(why),
+                ..Report::default()
+            });
+        }
     };
     let mut run = Auto {
         host,
@@ -224,9 +205,7 @@ impl Auto<'_, '_> {
 
     fn save(&self, state: &FillState) -> Step<()> {
         let path = self.host.cdir.join(ATTEMPTS_NAME);
-        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600))
-            .map_err(os(&path))
-            .map_err(Stop::from)
+        pass::save_state(&path, &state.dumps())
     }
 
     /// The candidates, or why there is nothing to read them from.
@@ -236,11 +215,8 @@ impl Auto<'_, '_> {
         let world =
             World::read(self.host.env, self.host.sandboxed(), &today).map_err(unreadable)?;
         let path = self.host.cdir.join(ATTEMPTS_NAME);
-        let state = match state_file::read(&path, parse_value_state) {
-            StateFile::Missing => FillState::from_value(&PyValue::Null),
-            StateFile::Value(value) => FillState::from_value(&value),
-            StateFile::Unusable(why) => return Err(state_file::refusal(path.display(), &why)),
-        };
+        let stored = pass::read_state(&path, parse_value_state)?;
+        let state = FillState::from_value(&stored.unwrap_or(PyValue::Null));
         let attempts_unread =
             |e: mem_core::memories::Unsupported| format!("the attempts cannot be read: {}", e.0);
         let (found, global) = (world.project_memories(), world.global_memories());
@@ -299,11 +275,6 @@ impl Auto<'_, '_> {
     }
 
     fn locked(&mut self, has_claude: bool) -> Step<Report> {
-        // before any session: the run could not record what it spent
-        if let Err(why) = kit::read_status(self.host.cdir) {
-            self.report.stopped = Some(why);
-            return Ok(self.report.clone());
-        }
         let mut plan = match self.plan() {
             Ok(plan) => plan,
             Err(why) => return self.finish(Some(why)),
@@ -330,126 +301,52 @@ impl Auto<'_, '_> {
         }
     }
 
-    fn session(&mut self, scratch: &Path, name: &str, model: &str, job: AskJob<'_>) -> Step<Asked> {
-        let call = Call {
-            scratch,
-            name,
-            limits: SessionLimits {
-                model,
-                max_budget: self.budget,
-            },
-            job,
-        };
-        let asked = (self.sessions)(call, &mut self.spend)?;
-        uninterrupted()?;
-        self.report.cost += asked.cost;
-        self.report.tokens = self.spend.tokens;
-        Ok(asked)
-    }
-
     /// The writer session and the code check, then the checker session on what passed.
     fn sessions(&mut self, plan: &Plan) -> Step<Proposals> {
-        let temp = tempfile::Builder::new()
-            .prefix("mem-corroborate-fill-")
-            .tempdir()
-            .map_err(os(Path::new("mem-corroborate-fill-")))?;
-        let scratch = temp.path();
-        let settings = scratch.join("settings.json");
-        kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
-        let mut proposals = self.write_session(plan, scratch)?;
-        if !proposals.passed.is_empty() {
-            self.check_session(plan, scratch, &mut proposals)?;
-        }
-        Ok(proposals)
-    }
-
-    fn write_session(&mut self, plan: &Plan, scratch: &Path) -> Step<Proposals> {
         let job = AskJob {
             template: FILL_BRIEF,
             text: &plan.lines,
             text_key: "lessons",
             out_name: "fill.json",
         };
-        let asked = self.session(scratch, "write", PROPOSE_MODEL, job)?;
-        let answer = asked
-            .payload
-            .filter(|payload| asked.ok && matches!(payload.get("items"), Some(PyValue::List(_))));
-        let Some(answer) = answer else {
-            return Err(Stop::Refused(format!(
-                "the writer session gave no usable answer{}",
-                asked.why
-            )));
+        let report = &mut self.report;
+        let refused_code = &mut report.refused_code;
+        let mut paid = Paid {
+            sessions: &mut *self.sessions,
+            spend: &mut self.spend,
+            cost: &mut report.cost,
+            budget: self.budget,
         };
-        let ids: Vec<&str> = plan.ids.iter().map(String::as_str).collect();
-        let (kept, _) = validate_fill(&answer, &ids);
-        let claims: Vec<(&str, &str)> = ids
-            .iter()
-            .filter_map(|id| Some((*id, plan.lessons.get(*id)?.claim.as_str())))
-            .collect();
-        let (refused, passed) = screen_proposals(&claims, &kept);
-        // every refusal before the checker, a missing proposal included
-        self.report.refused_code = refused.len();
-        let passed = passed
-            .into_iter()
-            .map(|one| Passed {
-                id: one.id,
-                short: one.short,
-                topic: one.topic,
-            })
-            .collect();
-        Ok(Proposals { refused, passed })
-    }
-
-    fn check_session(
-        &mut self,
-        plan: &Plan,
-        scratch: &Path,
-        proposals: &mut Proposals,
-    ) -> Step<()> {
-        let items: Vec<CheckItem<'_>> = proposals
-            .passed
-            .iter()
-            .filter_map(|item| {
-                let lesson = plan.lessons.get(&item.id)?;
-                Some(CheckItem {
-                    id: &item.id,
-                    claim: &lesson.claim,
-                    context: lesson.context.as_deref(),
-                    short: &item.short,
-                })
-            })
-            .collect();
-        let text = check_lines(&items);
-        let job = AskJob {
-            template: CHECK_BRIEF,
-            text: &text,
-            text_key: "pairs",
-            out_name: "verdicts.json",
-        };
-        let asked = self.session(scratch, "check", CHECK_MODEL, job)?;
-        let ids: Vec<&str> = proposals.passed.iter().map(|i| i.id.as_str()).collect();
-        let checked = asked
-            .payload
-            .as_ref()
-            .filter(|_| asked.ok)
-            .and_then(|payload| validate_check(payload, &ids));
-        let Some(faithful) = checked else {
-            return Err(Stop::Refused(format!(
-                "the checker session gave no usable answer{}",
-                asked.why
-            )));
-        };
-        let (passed, refused): (Vec<_>, Vec<_>) = std::mem::take(&mut proposals.passed)
-            .into_iter()
-            .partition(|item| faithful.get(&item.id) == Some(&true));
-        self.report.refused_check = refused.len();
-        proposals.passed = passed;
-        proposals.refused.extend(
-            refused
-                .into_iter()
-                .map(|i| (i.id, CHECK_REFUSAL.to_owned())),
+        let done = paid.write_and_check(
+            "mem-corroborate-fill-",
+            job,
+            |answer| {
+                let (proposals, lines) = screen(plan, answer)?;
+                // every refusal before the checker, a missing proposal included
+                *refused_code = proposals.refused.len();
+                Some((proposals, lines))
+            },
+            (CHECK_BRIEF, "verdicts.json"),
+            |proposals, answer| {
+                let ids: Vec<&str> = proposals.passed.iter().map(|i| i.id.as_str()).collect();
+                validate_check(answer, &ids)
+            },
         );
-        Ok(())
+        report.tokens = self.spend.tokens;
+        let (mut proposals, verdicts) = done?;
+        if let Some(faithful) = verdicts {
+            let (passed, refused): (Vec<_>, Vec<_>) = std::mem::take(&mut proposals.passed)
+                .into_iter()
+                .partition(|item| faithful.get(&item.id) == Some(&true));
+            report.refused_check = refused.len();
+            proposals.passed = passed;
+            proposals.refused.extend(
+                refused
+                    .into_iter()
+                    .map(|i| (i.id, CHECK_REFUSAL.to_owned())),
+            );
+        }
+        Ok(proposals)
     }
 
     /// Applies what passed, charges the attempts and sends the lessons that used their last one to triage.
@@ -583,6 +480,45 @@ impl Auto<'_, '_> {
             )
             .is_some_and(|done| done.code == 0)
     }
+}
+
+/// The code check of the writer's answer and, when any lesson passed it, the lines the checker reads; `None` for an
+/// answer with no list of items.
+fn screen(plan: &Plan, answer: &PyValue) -> Option<(Proposals, Option<String>)> {
+    if !matches!(answer.get("items"), Some(PyValue::List(_))) {
+        return None;
+    }
+    let ids: Vec<&str> = plan.ids.iter().map(String::as_str).collect();
+    let (kept, _) = validate_fill(answer, &ids);
+    let claims: Vec<(&str, &str)> = ids
+        .iter()
+        .filter_map(|id| Some((*id, plan.lessons.get(*id)?.claim.as_str())))
+        .collect();
+    let (refused, passed) = screen_proposals(&claims, &kept);
+    let passed: Vec<Passed> = passed
+        .into_iter()
+        .map(|one| Passed {
+            id: one.id,
+            short: one.short,
+            topic: one.topic,
+        })
+        .collect();
+    let lines = (!passed.is_empty()).then(|| {
+        let items: Vec<CheckItem<'_>> = passed
+            .iter()
+            .filter_map(|item| {
+                let lesson = plan.lessons.get(&item.id)?;
+                Some(CheckItem {
+                    id: &item.id,
+                    claim: &lesson.claim,
+                    context: lesson.context.as_deref(),
+                    short: &item.short,
+                })
+            })
+            .collect();
+        check_lines(&items)
+    });
+    Some((Proposals { refused, passed }, lines))
 }
 
 /// A line in the run's log; one that cannot be written is let go, the status keeps the reason.

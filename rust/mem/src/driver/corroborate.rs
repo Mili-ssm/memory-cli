@@ -13,6 +13,7 @@ mod digest;
 pub mod fill;
 pub mod journal;
 mod judge;
+mod pass;
 pub mod reword;
 mod run;
 mod self_check;
