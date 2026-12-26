@@ -25,23 +25,17 @@ const ONLY_IN: &[(&str, &str)] = &[
     ("run_codex", "driver/codex.rs"),
     ("Command::new", "driver/mem_child.rs"),
     ("Command as", "driver/mem_child.rs"),
+    // every `mem` child starts there, under its limits
+    ("run_captured", "driver/mem_child.rs"),
 ];
 
 /// A use that is justified where it stands: (token, file, number of uses, why). One more use is a breach.
-const EXCEPTIONS: &[(&str, &str, usize, &str)] = &[
-    (
-        "Command::new",
-        "driver.rs",
-        1,
-        "the hand-over to the Python entry, before any driver runs",
-    ),
-    (
-        "Command::new",
-        "driver/settle/self_check.rs",
-        1,
-        "`--self-check` runs `mem init STORE` in a temporary folder with its own cleared environment",
-    ),
-];
+const EXCEPTIONS: &[(&str, &str, usize, &str)] = &[(
+    "Command::new",
+    "driver.rs",
+    1,
+    "the hand-over to the Python entry, before any driver runs",
+)];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("a readable source folder") {
@@ -274,10 +268,6 @@ fn the_check_names_a_breach_of_either_rule() {
         file("driver/settle/inc.rs", "include!(\"kit.inc\");"),
         file("driver/settle/part.rs", "include!(\"part.rs\");"),
         file("driver/mem_child.rs", "Command::new(exe)"),
-        file(
-            "driver/settle/self_check.rs",
-            "Command::new(&a); Command::new(&b);",
-        ),
         file("driver.rs", "Command::new(a); Command::new(b);"),
     ]);
     assert_eq!(
@@ -297,7 +287,6 @@ fn the_check_names_a_breach_of_either_rule() {
             "driver/research/scoped.rs: `Command::new` belongs in driver/mem_child.rs",
             "driver/settle.rs: driver settle uses driver synthesize",
             "driver/settle/inc.rs: `include!` of a file that is not .rs is not read",
-            "driver/settle/self_check.rs: `Command::new` used 2 times, 1 allowed",
             "driver.rs: `Command::new` used 2 times, 1 allowed",
         ]
     );

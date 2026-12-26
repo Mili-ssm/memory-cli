@@ -111,8 +111,15 @@ impl<'a> Applier<'a> {
         if cmd.iter().any(|arg| arg.contains('\0')) {
             return not_applied(COULD_NOT_APPLY);
         }
+        let child = mem_child::Child {
+            cmd,
+            cwd: Path::new("."),
+            env: &self.child,
+            input,
+        };
+        let limits = mem_child::Limits::within(MEM_TIMEOUT);
         let done = (!self.mem.is_empty())
-            .then(|| mem_child::run_timed(cmd, &self.child, input, MEM_TIMEOUT))
+            .then(|| mem_child::run(&child, &limits, &|_| {}, std::thread::sleep).ok())
             .flatten();
         done.map_or_else(|| not_applied(COULD_NOT_RUN), read)
     }
