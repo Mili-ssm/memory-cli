@@ -125,17 +125,25 @@ impl<'a> Applier<'a> {
             );
         }
         let log = self.setup.log;
-        let done = mem_child::run_bounded(
-            &mem_child::Bounded {
-                exe: self.setup.mem,
-                env: &env,
-                cwd: self.setup.cwd,
-                timeout: MEM_TIMEOUT,
-                note: log,
-            },
-            args,
-            stdin,
-        );
+        let exe = self.setup.mem.to_string_lossy().into_owned();
+        let cmd: Vec<String> = std::iter::once(exe)
+            .chain(args.iter().map(|each| (*each).to_owned()))
+            .collect();
+        let child = mem_child::Child {
+            cmd: &cmd,
+            cwd: self.setup.cwd,
+            env: &env,
+            input: stdin,
+        };
+        let limits = mem_child::Limits::within(MEM_TIMEOUT);
+        let done = match mem_child::run(&child, &limits, log, std::thread::sleep) {
+            Ok(done) => Some(done),
+            Err(mem_child::NotRun::Interrupted) => None,
+            Err(mem_child::NotRun::Failed(kind, _)) => {
+                log(&format!("mem could not run ({kind})"));
+                None
+            }
+        };
         if let Some(done) = &done {
             log(&format!(
                 "mem {}: exit {} {} {}",

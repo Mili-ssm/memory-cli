@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `mem-synthesize` deletes its `synthesize-*` and `backfill-*` run folders older than 30 days when a new run starts; before, they piled up in the state folder.
+- Every `mem-*` command looks for `claude` in the same places, in order: `--claude`, `MEM_CLAUDE`, `CLAUDE_CODE_EXECPATH`, then an absolute `PATH` entry; an empty variable counts as unset. Before, most ignored `MEM_CLAUDE`.
+- Every `mem-*` command refuses a `--budget` that is not a finite number above 0 (exit 2, naming the value) and starts nothing; before, most of them silently used the default. A bad budget in a plugin setting still means the default.
+- A `mem` command started by a background run is stopped, with every process it started, after 10 minutes (sooner where it already had a limit), so a stuck one no longer holds the run for good. When the run is interrupted, the `mem` command under way gets 5 seconds to end its write, and no other one starts.
 - Rust port: a forbidden-terms list no longer refuses a text for its alphabet, `mem memories --project` finds a linked project although another one's link file is broken, `--pretty --full` wraps every long claim, and a refused option value, or `mem remember` outside a repository, says what to change.
 - A note folder that cannot be listed now also stops `mem new`, `mem import`, `mem index`, `mem restore` and the `mem synthesis` writers before they write.
 - `mem synthesis split` names a synthesis that does not load: it refuses when that file may be the destination of the split, and otherwise says it left it out. A preview of a part with accented text no longer crashes.

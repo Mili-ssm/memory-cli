@@ -9,7 +9,8 @@ use super::run;
 use crate::driver::env::Package;
 use crate::driver::env::{self, check_env};
 use crate::driver::jobs;
-use crate::driver::mem_child::Mem;
+use crate::driver::mem_child::{self, Mem};
+use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::headless;
 use mem_core::platform::modes;
@@ -17,7 +18,6 @@ use mem_core::platform::text_mode;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// `PRIVATE_MODE`: what the state folder must have (a no-op test on Windows, as `modes.has_mode`).
 const PRIVATE_MODE: u32 = 0o700;
@@ -25,7 +25,7 @@ const PRIVATE_MODE: u32 = 0o700;
 /// The first check that failed.
 type Check = Result<(), &'static str>;
 
-/// `budget_of`: a number above 0, else the default.
+/// The budget rules: a number above 0, else refused; none, the default.
 fn budget_rules_hold() -> bool {
     let given = |budget: Option<f64>| {
         Args {
@@ -36,7 +36,7 @@ fn budget_rules_hold() -> bool {
     };
     (given(None) - DEFAULT_BUDGET).abs() < f64::EPSILON
         && (given(Some(0.6)) - 0.6).abs() < f64::EPSILON
-        && (given(Some(0.0)) - DEFAULT_BUDGET).abs() < f64::EPSILON
+        && start::budget("0").is_err()
 }
 
 /// `_check_tools`: no allowed tool is `Bash`, `Bash` is refused, and every allowed one is a `Read`, `Write` or `Edit`
@@ -74,21 +74,6 @@ fn no_state(dir: &Path) -> bool {
     })
 }
 
-/// `mem init STORE` as a child of the check's environment.
-fn init_store(plan: &RunPlan, store: &Path, env: &HashMap<String, String>) -> Check {
-    let done = Command::new(&plan.mem)
-        .arg("init")
-        .arg(store)
-        .stdin(Stdio::null())
-        .env_clear()
-        .envs(env)
-        .output();
-    match done {
-        Ok(done) if done.status.success() => Ok(()),
-        _ => Err("mem init"),
-    }
-}
-
 /// The lock: taken once, refused to a second taker, and a run that finds it held starts nothing. Returns with the
 /// lock released.
 fn lock_holds(plan: &RunPlan) -> Check {
@@ -115,7 +100,9 @@ fn checks(plan: &RunPlan, package: &Package, vars: &HashMap<String, String>, tmp
         return Err("the budget rules");
     }
     let child_env = env::child_env(vars.clone(), package.parent());
-    init_store(plan, store, &child_env)?;
+    if !mem_child::init_store(&plan.mem, store, &child_env) {
+        return Err("mem init");
+    }
     lock_holds(plan)?;
     if !modes::has_mode(&plan.dir, PRIVATE_MODE).unwrap_or(false) {
         return Err("the state folder is not private");

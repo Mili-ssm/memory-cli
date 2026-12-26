@@ -4,6 +4,7 @@
 //! `--self-check` (with or without a command and options, which it ignores). Anything else (`--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
 //! does not read) is [`None`]: Python reads it.
 
+use crate::driver::start;
 use std::ffi::OsString;
 
 /// `settle.state.DEFAULT_MINUTES`.
@@ -24,6 +25,8 @@ pub(crate) enum Parsed {
     /// `--self-check`: Python answers it before reading any command, so it wins over the rest of the argv.
     SelfCheck,
     Command(Command, Args),
+    /// A `--budget` that is no budget: the call ends with this message.
+    Refused(String),
 }
 
 /// The arguments a command acts on, as the user gave them.
@@ -38,10 +41,10 @@ pub(crate) struct Args {
 }
 
 impl Args {
-    /// `budget_of`: a finite number above 0, else the default.
+    /// The `--budget` of the call, else the default.
     #[must_use]
     pub(crate) fn budget(&self) -> f64 {
-        self.budget.filter(|b| *b > 0.0).unwrap_or(DEFAULT_BUDGET)
+        self.budget.unwrap_or(DEFAULT_BUDGET)
     }
 
     /// `settle.state.minutes_of`: a number from 0, else the default.
@@ -70,6 +73,18 @@ pub(crate) fn parse(args: &[OsString]) -> Option<Parsed> {
     let mut tokens = args.iter().map(|arg| arg.to_str());
     while let Some(token) = tokens.next() {
         let token = token?;
+        // `--budget` as argparse takes it: a value after `=` or as the next word, and a cut option name
+        let (name, inline) = token
+            .split_once('=')
+            .map_or((token, None), |(name, value)| (name, Some(value)));
+        if name.len() > 2 && "--budget".starts_with(name) {
+            let text = inline.or_else(|| tokens.next().flatten())?;
+            match start::budget(text) {
+                Ok(budget) => found.budget = Some(budget),
+                Err(why) => return Some(Parsed::Refused(format!("argument --budget: {why}"))),
+            }
+            continue;
+        }
         let mut value = || tokens.next().flatten().filter(|v| !v.starts_with('-'));
         match token {
             "run" | "status" | "ack" if command.is_none() => {
@@ -83,7 +98,6 @@ pub(crate) fn parse(args: &[OsString]) -> Option<Parsed> {
             "--self-check" => self_check = true,
             "--store" => found.store = Some(value().filter(|v| !v.is_empty())?.to_owned()),
             "--claude" => found.claude = Some(value()?.to_owned()),
-            "--budget" => found.budget = Some(decimal(value()?)?),
             "--minutes" => found.minutes = Some(decimal(value()?)?),
             "--runner" => {
                 found.runner = Some(
@@ -152,14 +166,20 @@ mod tests {
     }
 
     #[test]
-    fn a_budget_that_is_not_above_zero_is_the_default() {
-        let given = |budget: f64| Args {
-            budget: Some(budget),
-            ..Args::default()
-        };
-        assert!((given(0.0).budget() - DEFAULT_BUDGET).abs() < f64::EPSILON);
-        assert!((given(0.6).budget() - 0.6).abs() < f64::EPSILON);
-        assert!((Args::default().minutes() - DEFAULT_MINUTES).abs() < f64::EPSILON);
+    fn a_budget_that_is_no_positive_number_is_refused_by_name() {
+        for case in [
+            &["run", "--budget", "-1"][..],
+            &["run", "--budget=0"],
+            &["run", "--bud", "x", "--bogus"],
+        ] {
+            let Some(Parsed::Refused(why)) = parse(&argv(case)) else {
+                panic!("a refusal: {case:?}");
+            };
+            assert!(why.starts_with("argument --budget: "), "{why}");
+        }
+        let none = Args::default();
+        assert!((none.budget() - DEFAULT_BUDGET).abs() < f64::EPSILON);
+        assert!((none.minutes() - DEFAULT_MINUTES).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -168,9 +188,6 @@ mod tests {
             &[][..],
             &["run", "--minutes=0"],
             &["run", "--min", "0"],
-            &["run", "--budget", "-1"],
-            &["run", "--budget", "1e3"],
-            &["run", "--budget", "x"],
             &["run", "--budget"],
             &["run", "--store", ""],
             &["run", "status"],

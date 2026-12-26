@@ -447,6 +447,7 @@ def test_a_run_needs_a_claude_binary(tmp_path, tools):
             "",
         ),
         ("no claude binary",),
+        same_err=False,  # the binary names every place it looked, Python two of them
     )
 
 

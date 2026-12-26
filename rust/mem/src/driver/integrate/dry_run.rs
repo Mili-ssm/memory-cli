@@ -9,19 +9,12 @@ use mem_core::platform::text_mode::{write_stderr, write_stdout};
 use mem_core::py;
 use mem_core::py::json::value::{PyValue, parse_value};
 
-const DEFAULT_BUDGET: f64 = 0.50;
+pub(super) const DEFAULT_BUDGET: f64 = 0.50;
 const FAILURE_CUT: usize = 150;
 const CHARS_PER_TOKEN: usize = 4;
 const LOCK_NAME: &str = "run.lock";
 
-/// `budget_of`: the text as a budget in USD, a finite number above 0, else the default.
-pub(super) fn budget_of(text: Option<&str>) -> f64 {
-    text.and_then(py::float)
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(DEFAULT_BUDGET)
-}
-
-pub(super) fn command(places: &Places, env: &Env, budget: Option<&str>) -> i32 {
+pub(super) fn command(places: &Places, env: &Env, budget: Option<f64>) -> i32 {
     let Some(child) = Child::of(env, places.store) else {
         return 2;
     };
@@ -79,7 +72,7 @@ pub(super) fn command(places: &Places, env: &Env, budget: Option<&str>) -> i32 {
     }
     write_stdout(&format!(
         "budget: {:.2} USD per run; nothing was started or changed\n",
-        budget_of(budget)
+        budget.unwrap_or(DEFAULT_BUDGET)
     ));
     0
 }
@@ -88,17 +81,4 @@ pub(super) fn command(places: &Places, env: &Env, budget: Option<&str>) -> i32 {
 fn refused(why: &str) -> i32 {
     write_stderr(&format!("{NAME}: {why}\n"));
     1
-}
-
-#[cfg(test)]
-mod tests {
-    use super::budget_of;
-
-    #[test]
-    fn a_budget_is_a_finite_number_above_zero_else_the_default() {
-        assert!((budget_of(Some("2")) - 2.0).abs() < f64::EPSILON);
-        for odd in [None, Some("0"), Some("-1"), Some("inf"), Some("x")] {
-            assert!((budget_of(odd) - 0.5).abs() < f64::EPSILON, "{odd:?}");
-        }
-    }
 }

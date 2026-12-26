@@ -1,9 +1,10 @@
 //! The command line of `mem-synthesize` (`_parser`, `_check_args`): the options, and `--self-check`.
 
 use super::NAME;
+use crate::driver::start;
 use crate::driver::{EXIT_USAGE, refuse};
 use clap::error::ErrorKind;
-use clap::{Arg, ArgAction, ArgMatches, value_parser};
+use clap::{Arg, ArgAction, ArgMatches};
 use std::ffi::OsString;
 
 /// USD of a run without `--budget`.
@@ -49,10 +50,7 @@ fn command() -> clap::Command {
                 .help("topic id (repeatable; default: the topics `mem curate --notes` lists without a synthesis)"),
         )
         .arg(
-            Arg::new("budget")
-                .long("budget")
-                .value_parser(value_parser!(f64))
-                .allow_negative_numbers(true)
+            start::budget_arg()
                 .help("USD; no new topic starts past it"),
         )
         .arg(
@@ -168,14 +166,14 @@ mod tests {
             "--topic",
             "b",
             "--budget",
-            "-1",
+            "1",
             "--no-references",
             "--dry-run",
         ])) else {
             panic!("a run");
         };
         assert_eq!(args.topics, ["a", "b"]);
-        assert!(args.budget < 0.0 && !args.references && args.dry_run);
+        assert!((args.budget - 1.0).abs() < f64::EPSILON && !args.references && args.dry_run);
     }
 
     #[test]

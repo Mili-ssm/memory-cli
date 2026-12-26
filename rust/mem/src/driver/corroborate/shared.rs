@@ -3,8 +3,8 @@
 
 use mem_core::config::{self, Env};
 use mem_core::files::resolve;
-use mem_core::platform::{executables, files};
-use mem_core::py::{self, json::Mode, json::value::PyValue};
+use mem_core::platform::files;
+use mem_core::py::{json::Mode, json::value::PyValue};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write as _};
@@ -12,26 +12,6 @@ use std::path::{Path, PathBuf};
 
 /// `DEFAULT_BUDGET`: USD per session.
 pub(super) const DEFAULT_BUDGET: f64 = 0.25;
-
-/// `jobs.budget_of`: a finite number above 0, else the default.
-pub(super) fn budget_of(value: Option<&str>) -> f64 {
-    value
-        .and_then(py::float)
-        .filter(|number| number.is_finite() && *number > 0.0)
-        .unwrap_or(DEFAULT_BUDGET)
-}
-
-/// `--claude`, else `CLAUDE_CODE_EXECPATH`, else the `claude` on the `PATH`; `None` when it is empty or not found.
-pub(super) fn claude_of(flag: Option<&str>, env: &Env) -> Option<String> {
-    flag.map(str::to_owned)
-        .or_else(|| {
-            env.get("CLAUDE_CODE_EXECPATH")
-                .filter(|path| !path.is_empty())
-                .map(str::to_owned)
-        })
-        .or_else(|| executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true))
-        .filter(|claude| !claude.is_empty())
-}
 
 /// `Path(raw).expanduser()`, with this system's separators; the user part this build cannot expand is kept.
 pub(super) fn expanded(raw: &OsStr, env: &Env) -> PathBuf {

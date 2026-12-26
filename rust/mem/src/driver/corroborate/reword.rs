@@ -5,8 +5,9 @@ pub mod auto;
 mod edit;
 
 use super::fill::{Host, Tool, complain, say, stopped};
-use super::shared::{budget_of, claude_of, sheet_of};
+use super::shared::{DEFAULT_BUDGET, sheet_of};
 use crate::driver::env;
+use crate::driver::start;
 use auto::Options;
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
@@ -15,11 +16,11 @@ use std::ffi::OsString;
 use std::path::Path;
 
 /// The argv of `reword`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Args {
     pub claude: Option<String>,
     pub runner: Option<String>,
-    pub budget: Option<String>,
+    pub budget: Option<f64>,
     pub every: bool,
     pub limit: Option<String>,
     pub dry_run: bool,
@@ -45,7 +46,7 @@ pub(super) fn subcommand() -> clap::Command {
         .args_override_self(true)
         .arg(value("claude"))
         .arg(value("runner").value_parser(["claude", "codex"]))
-        .arg(value("budget"))
+        .arg(start::budget_arg())
         .arg(switch("every"))
         .arg(value("limit"))
         .arg(switch("dry-run"))
@@ -57,7 +58,7 @@ pub(super) fn args_of(found: &clap::ArgMatches) -> Args {
     Args {
         claude: text("claude"),
         runner: text("runner"),
-        budget: text("budget"),
+        budget: found.get_one::<f64>("budget").copied(),
         every: found.get_flag("every"),
         limit: text("limit"),
         dry_run: found.get_flag("dry-run"),
@@ -114,8 +115,8 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
         sheet,
         limit,
     };
-    let claude = claude_of(args.claude.as_deref(), env);
-    let budget = budget_of(args.budget.as_deref());
+    let claude = start::claude_of(args.claude.as_deref(), env);
+    let budget = args.budget.unwrap_or(DEFAULT_BUDGET);
     match auto::reword_auto(&host, &tool, claude.as_deref(), budget, &options) {
         Ok(report) => {
             say(&report.value().dumps(Mode::Ascii));

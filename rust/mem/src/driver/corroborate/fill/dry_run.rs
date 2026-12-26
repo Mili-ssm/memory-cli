@@ -4,9 +4,8 @@ use super::super::ask::{Answer, PROPOSE_MODEL, interrupted, missing_codex, read_
 use super::super::ask_file::filled;
 use super::super::briefs::FILL_BRIEF;
 use super::super::world::World;
-use super::{
-    Args, Host, NAME, budget_of, claude_of, complain, expanded, say, stopped, write_private,
-};
+use super::{Args, DEFAULT_BUDGET, Host, NAME, complain, expanded, say, stopped, write_private};
+use crate::driver::start;
 use crate::driver::{Step, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -112,12 +111,9 @@ pub(super) fn run(host: &Host<'_>, args: &Args, out: &OsString) -> i32 {
         Ok(runner) => Spend::new(runner),
         Err(error) => return complain(2, &error.message),
     };
-    let claude = claude_of(args.claude.as_deref(), host.env);
+    let claude = start::claude_of(args.claude.as_deref(), host.env);
     if spend.runner == Runner::Claude && claude.is_none() {
-        return complain(
-            1,
-            "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)",
-        );
+        return complain(1, start::NO_CLAUDE);
     }
     if let Some(missing) = missing_codex(&spend, host.process) {
         return complain(1, missing);
@@ -172,7 +168,7 @@ fn asked(
             cost: 0.0,
         }
     } else {
-        let budget = budget_of(args.budget.as_deref());
+        let budget = args.budget.unwrap_or(DEFAULT_BUDGET);
         match propose(host, claude, budget, &candidates, spend)? {
             Some(proposed) => proposed,
             None => return Ok(1),

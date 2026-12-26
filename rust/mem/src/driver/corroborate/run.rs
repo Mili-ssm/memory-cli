@@ -7,9 +7,10 @@
 use super::applier::{Applier, Setup};
 use super::ask::{StopError, interrupted};
 use super::journal::{Journal, write_private};
-use super::shared::{append_log, budget_of, claude_of, expanded, repo_above};
+use super::shared::{DEFAULT_BUDGET, append_log, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
+use crate::driver::start;
 use crate::driver::{env as child, jobs, refuse};
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{
@@ -50,11 +51,11 @@ fn unreadable(env: &Env, detail: &str) -> StopError {
 const REASON_CAP: usize = 300;
 
 /// The options of `run` as given.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Options {
     pub claude: Option<String>,
     pub runner: Option<String>,
-    pub budget: Option<String>,
+    pub budget: Option<f64>,
     pub groups: Option<OsString>,
     pub dry_run: bool,
     pub out: Option<OsString>,
@@ -592,8 +593,8 @@ pub(super) fn command(cdir: PathBuf, options: &Options, env: &Env) -> i32 {
             cdir,
             env,
             process,
-            claude_of(options.claude.as_deref(), env).unwrap_or_default(),
-            budget_of(options.budget.as_deref()),
+            start::claude_of(options.claude.as_deref(), env).unwrap_or_default(),
+            options.budget.unwrap_or(DEFAULT_BUDGET),
         )
     };
     if let Some(code) = run.execute() {

@@ -1,5 +1,5 @@
-//! The `mem` calls of a run (`mem_child.mem`): the sibling `mem` binary with the store as its working folder,
-//! again while it exits busy on the write lock.
+//! The `mem` children of a run, all started by [`run`] under its [`Limits`]; [`Mem`] is the sibling `mem` binary with
+//! the store as its working folder (`mem_child.mem`).
 
 use super::Step;
 use super::jobs::truncate_failure;
@@ -7,12 +7,152 @@ use mem_core::platform::processes::spawn_detached;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::platform::{capture, executables, interrupt};
 use mem_core::py::{self, PyError};
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+/// How long a `mem` child with no shorter limit of its own may run. No driver's command runs a model, so none takes
+/// this long unless it is stuck.
+pub(crate) const MEM_LIMIT: Duration = Duration::from_secs(600);
+
+/// How long an interrupted child may still take to end by itself: it may be writing several files, and a kill in the
+/// middle leaves the store half changed.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// What one `mem` child may take.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits<'a> {
+    /// Its whole process tree is killed past this.
+    pub time: Duration,
+    /// The most bytes of each of its pipes; past them the tree is killed.
+    pub output: usize,
+    /// Start it again while it exits busy on the write lock.
+    pub retry_busy: bool,
+    /// The pending interrupt that stops it, [`GRACE`] after it is seen; a step that must be completed passes one that never comes.
+    pub interrupted: &'a dyn Fn() -> Option<i32>,
+}
+
+impl Limits<'static> {
+    /// `time`, any output, the busy retry, stopped by an interrupt.
+    pub(crate) const fn within(time: Duration) -> Self {
+        Self {
+            time,
+            output: usize::MAX,
+            retry_busy: true,
+            interrupted: &interrupt::requested,
+        }
+    }
+}
+
+/// What [`run`] starts: the argv, its working folder, exactly its environment and the text on its standard input
+/// (none: closed).
+pub(crate) struct Child<'a> {
+    pub cmd: &'a [String],
+    pub cwd: &'a Path,
+    pub env: &'a HashMap<String, String>,
+    pub input: Option<&'a str>,
+}
+
+/// What a `mem` child comes to besides a [`Done`].
+pub(crate) enum NotRun {
+    /// An interrupt was pending: no child started, or the child failed or was killed after it.
+    Interrupted,
+    /// The program could not be launched, did not end in time or wrote too much: Python's name of the error
+    /// (`OSError` / `TimeoutExpired`) and its text.
+    Failed(&'static str, String),
+}
+
+/// `mem_child.run`: `child` run to its end within `limits`. The launch is refused first when it is a Windows script
+/// with an unsafe character. `note` hears the busy retries, `pause` waits between them.
+///
+/// # Errors
+/// [`NotRun`].
+pub(crate) fn run(
+    child: &Child<'_>,
+    limits: &Limits<'_>,
+    note: &dyn Fn(&str),
+    pause: impl FnMut(Duration),
+) -> Result<Done, NotRun> {
+    let attempt = || Some(once(child, limits));
+    let busy = |done: &Result<Done, NotRun>| {
+        done.as_ref()
+            .ok()
+            .filter(|_| limits.retry_busy)
+            .map_or(0, |done| done.code)
+    };
+    run_retrying(attempt, busy, |line| note(line), pause)
+        .unwrap_or_else(|| Err(NotRun::Failed("OSError", "mem could not run".to_owned())))
+}
+
+fn once(child: &Child<'_>, limits: &Limits<'_>) -> Result<Done, NotRun> {
+    let failed = |error: std::io::Error| {
+        if interrupt::of(&error).is_some() {
+            NotRun::Interrupted
+        } else {
+            NotRun::Failed("OSError", error.to_string())
+        }
+    };
+    if (limits.interrupted)().is_some() {
+        return Err(NotRun::Interrupted);
+    }
+    executables::refuse_unsafe_script(child.cmd).map_err(failed)?;
+    let seen = Cell::new(None);
+    let out_of_grace = || {
+        let signal = (limits.interrupted)()?;
+        let since = seen.get().unwrap_or_else(Instant::now);
+        seen.set(Some(since));
+        (since.elapsed() >= GRACE).then_some(signal)
+    };
+    let caps = capture::Caps {
+        stdout: limits.output,
+        stderr: limits.output,
+    };
+    let done = capture::run_captured_capped_until(
+        child.cmd,
+        child.cwd,
+        child.env,
+        child.input.map(str::as_bytes),
+        limits.time,
+        &Instant::now,
+        caps,
+        &out_of_grace,
+    )
+    .map_err(failed)?;
+    ended(&done, limits, (limits.interrupted)().is_some())
+}
+
+/// What an ended child comes to; `interrupted` is whether an interrupt is pending by then.
+fn ended(done: &capture::Captured, limits: &Limits<'_>, interrupted: bool) -> Result<Done, NotRun> {
+    // Ctrl+C can reach the child as well, and its exit is then no failure; one that had ended well did its work
+    if interrupted && (done.timed_out || done.code != Some(0)) {
+        return Err(NotRun::Interrupted);
+    }
+    if done.timed_out {
+        let seconds = limits.time.as_secs();
+        return Err(NotRun::Failed(
+            "TimeoutExpired",
+            format!("mem timed out after {seconds} seconds and was stopped"),
+        ));
+    }
+    if done.over_cap {
+        let cap = limits.output >> 20;
+        return Err(NotRun::Failed(
+            "OSError",
+            format!("mem wrote more than {cap} MiB"),
+        ));
+    }
+    Ok(Done {
+        // Python's negative return code for a child a signal ended
+        code: done
+            .code
+            .unwrap_or_else(|| done.signal.map_or(-1, |signal| -signal)),
+        stdout: text(&done.stdout),
+        stderr: text(&done.stderr),
+    })
+}
 
 /// A finished `mem` call; the texts as Python's `text=True, errors="replace"` reads them.
 pub(crate) struct Done {
@@ -32,41 +172,36 @@ fn text(bytes: &[u8]) -> String {
 }
 
 impl Mem<'_> {
-    /// One start; `input` is written to the child's standard input, else the child inherits ours.
-    fn once(&self, args: &[&str], input: Option<&str>) -> Option<Done> {
-        let mut child = Command::new(PathBuf::from(self.exe))
-            .args(args)
-            .current_dir(self.store)
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::inherit()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear()
-            .envs(self.env)
-            .env("MEM_STORE", self.store)
-            .spawn()
-            .ok()?;
-        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-            // a thread, so a child that fills its output pipe before it reads cannot block both sides
-            let text = text.to_owned();
-            std::thread::spawn(move || stdin.write_all(text.as_bytes()));
-        }
-        let output = child.wait_with_output().ok()?;
-        Some(Done {
-            // a call ended by a signal has no code; Python shows a negative one: any code but 0, 1 and 6 reads alike
-            code: output.status.code().unwrap_or(-1),
-            stdout: text(&output.stdout),
-            stderr: text(&output.stderr),
-        })
+    /// `args` under `limits`, with the store as working folder and as `MEM_STORE`, whatever `env` holds.
+    fn start(
+        &self,
+        args: &[&str],
+        input: Option<&str>,
+        limits: &Limits<'_>,
+        pause: impl FnMut(Duration),
+    ) -> Result<Done, NotRun> {
+        let cmd: Vec<String> = std::iter::once(self.exe.to_string_lossy().into_owned())
+            .chain(args.iter().map(|each| (*each).to_owned()))
+            .collect();
+        let mut env = self.env.clone();
+        env.insert(
+            "MEM_STORE".to_owned(),
+            self.store.to_string_lossy().into_owned(),
+        );
+        let child = Child {
+            cmd: &cmd,
+            cwd: self.store,
+            env: &env,
+            input,
+        };
+        run(&child, limits, &|_| {}, pause)
     }
 
-    /// `mem_child.mem`: `args` is the argv after `mem`; `MEM_STORE` names the store, whatever `env` holds.
+    /// `mem_child.mem`: `args` is the argv after `mem`.
     ///
     /// # Errors
-    /// `KeyboardInterrupt` once an interrupt is pending; `OSError: mem could not run` when the binary cannot start.
+    /// `KeyboardInterrupt` once an interrupt is pending; `OSError` when the binary cannot start or runs past
+    /// [`MEM_LIMIT`].
     pub(crate) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
         self.call_with(args, None)
     }
@@ -75,159 +210,62 @@ impl Mem<'_> {
     /// every retry.
     ///
     /// # Errors
-    /// `KeyboardInterrupt` once an interrupt is pending; `OSError: mem could not run` when the binary cannot start.
+    /// As [`Mem::call`].
     pub(crate) fn call_with(&self, args: &[&str], input: Option<&str>) -> Result<Done, PyError> {
-        self.call_unless(args, input, interrupt::check, sleep)
+        self.call_unless(args, input, &interrupt::requested, sleep)
     }
 
     /// [`Mem::call_with`] that no pending interrupt cuts short: a step that has begun and must be completed (the
     /// put-back of the scope guard) or that Python runs in a `finally` (the `mem check` after a backfill session).
+    /// The time limit holds.
     ///
     /// # Errors
-    /// `OSError: mem could not run` when the binary cannot start.
+    /// `OSError` when the binary cannot start or runs past [`MEM_LIMIT`].
     pub(crate) fn call_finishing(
         &self,
         args: &[&str],
         input: Option<&str>,
     ) -> Result<Done, PyError> {
-        self.call_unless(args, input, || Ok(()), sleep)
+        self.call_unless(args, input, &|| None, sleep)
     }
 
-    /// No child starts once `check` fails, a retry included. It is asked after the child too: Ctrl+C at a terminal
-    /// reaches the child as well, and its exit is then no failure of the run.
+    /// No child starts once `interrupted` answers, a retry included. It is asked after the child too: Ctrl+C at a
+    /// terminal is no failure of the run.
     fn call_unless(
         &self,
         args: &[&str],
         input: Option<&str>,
-        check: impl Fn() -> std::io::Result<()>,
+        interrupted: &dyn Fn() -> Option<i32>,
         pause: impl FnMut(Duration),
     ) -> Result<Done, PyError> {
-        let once = || check().ok().and_then(|()| self.once(args, input));
-        let done = run_retrying(once, |done| done.code, |_| {}, pause);
-        check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
-        done.ok_or_else(|| PyError::new("OSError", "mem could not run"))
-    }
-}
-
-/// What [`run_bounded`] runs a child with: the environment as it is, a working folder and a time limit.
-pub(crate) struct Bounded<'a> {
-    pub exe: &'a Path,
-    pub env: &'a HashMap<String, String>,
-    pub cwd: &'a Path,
-    pub timeout: Duration,
-    /// Hears the retries and a child that could not run.
-    pub note: &'a dyn Fn(&str),
-}
-
-/// `mem_child.run`: `mem ARGS` with `input` on its standard input, again while it exits busy on the write lock.
-/// `None` when it could not run, ran past its limit, or an interrupt is pending (which also kills a running one).
-pub(crate) fn run_bounded(child: &Bounded<'_>, args: &[&str], input: Option<&str>) -> Option<Done> {
-    let failed = |why: &str| (child.note)(&format!("mem could not run ({why})"));
-    let attempt = || {
-        if interrupt::requested().is_some() {
-            return None;
-        }
-        let Some(exe) = child.exe.to_str() else {
-            failed("OSError");
-            return None;
+        let limits = Limits {
+            interrupted,
+            ..Limits::within(MEM_LIMIT)
         };
-        let cmd: Vec<String> = std::iter::once(exe)
-            .chain(args.iter().copied())
-            .map(str::to_owned)
-            .collect();
-        match capture::run_captured(
-            &cmd,
-            child.cwd,
-            child.env,
-            input.map(str::as_bytes),
-            child.timeout,
-            &Instant::now,
-        ) {
-            Ok(done) if done.timed_out => failed("TimeoutExpired"),
-            Ok(done) => {
-                return Some(Done {
-                    code: done
-                        .code
-                        .unwrap_or_else(|| done.signal.map_or(-1, |signal| -signal)),
-                    stdout: text(&done.stdout),
-                    stderr: text(&done.stderr),
-                });
-            }
-            Err(_) => failed("OSError"),
+        let done = self.start(args, input, &limits, pause);
+        if let Some(signal) = interrupted() {
+            let error = interrupt::error(signal).to_string();
+            return Err(PyError::new("KeyboardInterrupt", error));
         }
-        None
-    };
-    run_retrying(attempt, |done| done.code, |line| (child.note)(line), sleep)
-}
-
-/// `mem_child.run` with a timeout: the argv `cmd` under `env`, in the caller's folder, `input` on its standard
-/// input, again while it exits busy on the write lock. `None` when it could not start, ran past `timeout` or an
-/// interrupt is pending.
-pub(crate) fn run_timed(
-    cmd: &[String],
-    env: &HashMap<String, String>,
-    input: Option<&str>,
-    timeout: Duration,
-) -> Option<Done> {
-    let once = || {
-        interrupt::check().ok()?;
-        once_timed(cmd, env, input, timeout)
-    };
-    run_retrying(once, |done| done.code, |_| {}, sleep)
-}
-
-fn once_timed(
-    cmd: &[String],
-    env: &HashMap<String, String>,
-    input: Option<&str>,
-    timeout: Duration,
-) -> Option<Done> {
-    let (exe, args) = cmd.split_first()?;
-    let mut child = Command::new(exe)
-        .args(args)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::inherit()
+        done.map_err(|why| match why {
+            NotRun::Interrupted => PyError::new("KeyboardInterrupt", "interrupted"),
+            NotRun::Failed(_, message) => PyError::new("OSError", message),
         })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env_clear()
-        .envs(env)
-        .spawn()
-        .ok()?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        let text = text.to_owned();
-        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
     }
-    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    };
-    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().ok()? {
-            break status;
-        }
-        if started.elapsed() >= timeout || interrupt::check().is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        sleep(Duration::from_millis(10));
-    };
-    Some(Done {
-        code: status.code().unwrap_or(-1),
-        stdout: text(&stdout.join().ok()?),
-        stderr: text(&stderr.join().ok()?),
-    })
+
+    /// One `mem` call that does not retry, ends within `timeout` and writes at most 1 MiB: the applied verdicts of a
+    /// research run.
+    ///
+    /// # Errors
+    /// [`NotRun`].
+    pub(crate) fn call_bounded(&self, args: &[&str], timeout: Duration) -> Result<Done, NotRun> {
+        let limits = Limits {
+            output: 1 << 20,
+            retry_busy: false,
+            ..Limits::within(timeout)
+        };
+        self.start(args, None, &limits, sleep)
+    }
 }
 
 /// `popen_detached` of `program` under exactly `env`, its standard streams closed; a failure to start is ignored.
@@ -243,106 +281,17 @@ pub(crate) fn start_detached(program: &Path, args: &[&str], env: &HashMap<String
     let _ = spawn_detached(&mut command);
 }
 
-/// What one bounded `mem` call comes to besides a [`Done`].
-pub(crate) enum NotRun {
-    /// An interrupt was pending: no child started, or the child's tree was killed.
-    Interrupted,
-    /// The program could not be launched or did not end in time: Python's `OSError` / `TimeoutExpired` and its text.
-    Failed(&'static str, String),
-}
-
-impl Mem<'_> {
-    /// One `mem` call that does not retry and ends within `timeout` (its whole process tree is killed past it): the
-    /// applied verdicts of a research run. No shell; the launch is refused first when it is a Windows script with an
-    /// unsafe character; the child gets exactly `env` and `MEM_STORE`.
-    ///
-    /// # Errors
-    /// [`NotRun`]: the interrupt, a launch that fails, a timeout or an output over 1 MiB.
-    pub(crate) fn call_bounded(&self, args: &[&str], timeout: Duration) -> Result<Done, NotRun> {
-        self.call_bounded_until(args, timeout, &interrupt::requested)
-    }
-
-    /// [`Self::call_bounded`] with the interrupt source named (a test passes its own).
-    fn call_bounded_until(
-        &self,
-        args: &[&str],
-        timeout: Duration,
-        requested: &dyn Fn() -> Option<i32>,
-    ) -> Result<Done, NotRun> {
-        let cmd: Vec<String> = std::iter::once(self.exe.to_string_lossy().into_owned())
-            .chain(args.iter().map(|each| (*each).to_owned()))
-            .collect();
-        executables::refuse_unsafe_script(&cmd)
-            .map_err(|error| NotRun::Failed("OSError", error.to_string()))?;
-        let mut env = self.env.clone();
-        env.insert(
-            "MEM_STORE".to_owned(),
-            self.store.to_string_lossy().into_owned(),
-        );
-        let caps = capture::Caps {
-            stdout: 1 << 20,
-            stderr: 1 << 20,
-        };
-        if requested().is_some() {
-            return Err(NotRun::Interrupted);
-        }
-        let done = capture::run_captured_capped_until(
-            &cmd,
-            self.store,
-            &env,
-            None,
-            timeout,
-            &Instant::now,
-            caps,
-            requested,
-        )
-        .map_err(|error| {
-            if interrupt::of(&error).is_some() {
-                NotRun::Interrupted
-            } else {
-                NotRun::Failed("OSError", error.to_string())
-            }
-        })?;
-        bounded(&done, timeout, requested().is_some())
-    }
-}
-
-/// What an ended child of [`Mem::call_bounded`] comes to; `interrupted` is whether an interrupt is pending by then.
-fn bounded(done: &capture::Captured, timeout: Duration, interrupted: bool) -> Result<Done, NotRun> {
-    // Ctrl+C reaches the child as well, and its exit is then no failure; one that had ended well did its work
-    if interrupted && (done.timed_out || done.code != Some(0)) {
-        return Err(NotRun::Interrupted);
-    }
-    if done.timed_out {
-        let seconds = timeout.as_secs();
-        return Err(NotRun::Failed(
-            "TimeoutExpired",
-            format!("mem timed out after {seconds} seconds"),
-        ));
-    }
-    if done.over_cap {
-        return Err(NotRun::Failed(
-            "OSError",
-            "mem wrote more than 1 MiB".to_owned(),
-        ));
-    }
-    Ok(Done {
-        code: done.code.unwrap_or(-1),
-        stdout: text(&done.stdout),
-        stderr: text(&done.stderr),
-    })
-}
-
 /// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
 pub(crate) fn init_store(exe: &Path, store: &Path, env: &HashMap<String, String>) -> bool {
-    Command::new(exe)
-        .arg("init")
-        .arg(store)
-        .stdin(Stdio::null())
-        .env_clear()
-        .envs(env)
-        .output()
-        .is_ok_and(|done| done.status.success())
+    let cmd = [exe, Path::new("init"), store].map(|each| each.to_string_lossy().into_owned());
+    let child = Child {
+        cmd: &cmd,
+        cwd: Path::new("."),
+        env,
+        input: None,
+    };
+    let limits = Limits::within(MEM_LIMIT);
+    run(&child, &limits, &|_| {}, sleep).is_ok_and(|done| done.code == 0)
 }
 
 /// `mem_child.history_commit`: `mem history commit -m message` when the store is a git repository; `log` hears what
@@ -422,8 +371,8 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Done, Mem, NotRun, bounded};
-    use mem_core::platform::{capture, interrupt};
+    use super::{Done, Limits, Mem, NotRun, ended};
+    use mem_core::platform::capture;
     use std::cell::Cell;
     use std::collections::HashMap;
     use std::path::Path;
@@ -440,18 +389,12 @@ mod tests {
             env: &env,
         };
         let (pauses, pending) = (Cell::new(0), Cell::new(false));
-        let check = || {
-            if pending.get() {
-                Err(interrupt::error(2))
-            } else {
-                Ok(())
-            }
-        };
+        let check = || pending.get().then_some(2);
         let pause = |_| {
             pauses.set(pauses.get() + 1);
             pending.set(true);
         };
-        let ended = mem.call_unless(&["-c", "exit 6"], None, check, pause);
+        let ended = mem.call_unless(&["-c", "exit 6"], None, &check, pause);
         assert_eq!(
             ended.err().map(|error| error.name),
             Some("KeyboardInterrupt")
@@ -461,13 +404,9 @@ mod tests {
         let asked = Cell::new(0);
         let during = || {
             asked.set(asked.get() + 1);
-            if asked.get() > 1 {
-                Err(interrupt::error(2))
-            } else {
-                Ok(())
-            }
+            (asked.get() > 1).then_some(2)
         };
-        let ended = mem.call_unless(&["-c", "exit 130"], None, during, |_| {});
+        let ended = mem.call_unless(&["-c", "exit 130"], None, &during, |_| {});
         assert_eq!(
             ended.err().map(|error| error.name),
             Some("KeyboardInterrupt")
@@ -507,7 +446,14 @@ mod tests {
         let mem = sh_in(&folder, &env);
         let marker = folder.join(format!("mem-child-never-{}", std::process::id()));
         let touch = format!("touch {}", marker.display());
-        let before = mem.call_bounded_until(&["-c", &touch], Duration::from_secs(20), &|| Some(2));
+        let start = |args: &[&str], time: u64, interrupted: &dyn Fn() -> Option<i32>| {
+            let limits = Limits {
+                interrupted,
+                ..Limits::within(Duration::from_secs(time))
+            };
+            mem.start(args, None, &limits, |_| {})
+        };
+        let before = start(&["-c", &touch], 20, &|| Some(2));
         assert!(matches!(before, Err(NotRun::Interrupted)));
         assert!(!marker.exists());
 
@@ -517,14 +463,21 @@ mod tests {
             (asked.get() > 2).then_some(2)
         };
         let started = Instant::now();
-        let cut = mem.call_bounded_until(&["-c", "sleep 30"], Duration::from_secs(25), &during);
+        let cut = start(&["-c", "sleep 30"], 25, &during);
         assert!(matches!(cut, Err(NotRun::Interrupted)));
         assert!(started.elapsed() < Duration::from_secs(20));
+
+        asked.set(0);
+        let written = folder.join(format!("mem-child-finishes-{}", std::process::id()));
+        let write = format!("sleep 1; touch {}", written.display());
+        let done = start(&["-c", &write], 25, &during);
+        assert!(done.is_ok() && written.exists(), "a write under way ends");
+        std::fs::remove_file(written).expect("removed");
     }
 
     #[test]
     fn a_call_that_ended_well_as_the_interrupt_came_is_counted_as_done() {
-        let ended = |code: Option<i32>, timed_out: bool| capture::Captured {
+        let captured = |code: Option<i32>, timed_out: bool| capture::Captured {
             stdout: b"written".to_vec(),
             stderr: Vec::new(),
             timed_out,
@@ -532,12 +485,90 @@ mod tests {
             code,
             signal: None,
         };
-        let limit = Duration::from_secs(1);
-        let done = bounded(&ended(Some(0), false), limit, true);
+        let limit = Limits::within(Duration::from_secs(1));
+        let done = ended(&captured(Some(0), false), &limit, true);
         assert!(matches!(done, Ok(Done { code: 0, .. })));
         for (code, timed_out) in [(Some(130), false), (None, false), (None, true)] {
-            let cut = bounded(&ended(code, timed_out), limit, true);
+            let cut = ended(&captured(code, timed_out), &limit, true);
             assert!(matches!(cut, Err(NotRun::Interrupted)), "{code:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::{Mem, NotRun};
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::process::Command;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    fn parent_of_a_sleeper(marker: &str) -> (&'static str, Vec<String>) {
+        let script = format!("sleep 60 & echo $$ $! > '{marker}'; wait");
+        ("/bin/sh", vec!["-c".to_owned(), script])
+    }
+
+    #[cfg(windows)]
+    fn parent_of_a_sleeper(marker: &str) -> (&'static str, Vec<String>) {
+        let script = format!(
+            "$g = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden; \
+             \"$PID $($g.Id)\" | Out-File -Encoding ascii '{marker}'; Start-Sleep 60"
+        );
+        let args = ["-NoProfile", "-Command", &script];
+        ("powershell.exe", args.map(str::to_owned).to_vec())
+    }
+
+    #[cfg(unix)]
+    fn alive(pid: u32) -> bool {
+        let out = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps runs");
+        // a zombie only waits to be reaped
+        let stat = String::from_utf8_lossy(&out.stdout);
+        !(stat.trim().is_empty() || stat.trim().starts_with('Z'))
+    }
+
+    #[cfg(windows)]
+    fn alive(pid: u32) -> bool {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}")])
+            .output()
+            .expect("tasklist runs");
+        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+    }
+
+    #[test]
+    fn a_call_past_its_limit_takes_the_child_and_its_grandchild_with_it() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let marker = folder.path().join("pids");
+        let (program, args) = parent_of_a_sleeper(&marker.to_string_lossy());
+        let env: HashMap<String, String> = std::env::vars().collect();
+        let mem = Mem {
+            exe: Path::new(program),
+            store: folder.path(),
+            env: &env,
+        };
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        // long enough for a loaded runner to start the grandchild
+        let limit = Duration::from_secs(if cfg!(windows) { 20 } else { 8 });
+        let ended = mem.call_bounded(&args, limit);
+        let Err(NotRun::Failed("TimeoutExpired", why)) = ended else {
+            panic!("not a timeout");
+        };
+        assert!(why.contains("timed out"), "{why}");
+        let pids: Vec<u32> = std::fs::read_to_string(&marker)
+            .expect("the child started its grandchild")
+            .split_whitespace()
+            .map(|pid| pid.parse().expect("a pid"))
+            .collect();
+        assert_eq!(pids.len(), 2);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while pids.iter().any(|pid| alive(*pid)) {
+            assert!(Instant::now() < deadline, "{pids:?} outlived the limit");
+            sleep(Duration::from_millis(100));
         }
     }
 }
