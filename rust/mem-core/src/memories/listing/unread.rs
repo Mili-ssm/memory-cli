@@ -7,8 +7,8 @@
 
 use super::super::command::scope::{self, Scopes};
 use super::super::command::{decided_then_locked, in_read_only_store, read_only_refusal, refuse};
-use super::super::{Memory, Outcome, Scope, defer_unported, done, log_before, update, writable};
-use super::no_read_errors;
+use super::super::{Memory, Outcome, Scope, done, log_before, update, writable};
+use super::{skipped, warned};
 use crate::config::Env;
 use crate::py;
 use crate::usage;
@@ -79,18 +79,17 @@ fn read_only(call: &Call<'_>, targets: &[Memory]) -> Option<Outcome> {
 }
 
 /// The pool: the live memories of both scopes, the project's first.
-fn decide(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
+fn decide(call: &Call<'_>) -> Result<(String, Vec<Memory>), Outcome> {
     if call.unread && call.read.is_some() {
         return Err(refuse("--unread and --read cannot be used together."));
     }
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
-    no_read_errors(&scopes.project)?;
-    no_read_errors(&scopes.global)?;
+    let warnings = skipped(scopes.project.iter().chain(&scopes.global));
     let pool: Vec<&Memory> = scopes
         .project
         .iter()
         .chain(&scopes.global)
-        .filter(|m| m.is_live(call.today))
+        .filter(|m| m.error.is_none() && m.is_live(call.today))
         .collect();
     let unread: Vec<&Memory> = pool
         .iter()
@@ -100,24 +99,22 @@ fn decide(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
         .copied()
         .collect();
     let Some(names) = call.read else {
-        return Ok(unread.into_iter().cloned().collect());
+        return Ok((warnings, unread.into_iter().cloned().collect()));
     };
     let targets = targets(&scopes, &pool, &unread, names)?;
     if let Some(refused) = read_only(call, &targets) {
         return Err(refused);
     }
-    for (at, memory) in targets.iter().enumerate() {
-        if targets[..at]
-            .iter()
-            .any(|seen| seen.handle == memory.handle)
-        {
-            return defer_unported("a handle named twice for --read");
-        }
+    for memory in &targets {
         if memory.short_by.is_some() && writable(memory).is_err() {
-            return defer_unported("a record whose YAML this port does not write back");
+            let path = memory.path.clone().unwrap_or_default();
+            return Err(refuse(&format!(
+                "{}: its frontmatter cannot be written back; edit it by hand",
+                path.display()
+            )));
         }
     }
-    Ok(targets)
+    Ok((warnings, targets))
 }
 
 /// `_rules_print_unread`.
@@ -144,8 +141,10 @@ fn listing(unread: &[Memory]) -> Outcome {
 fn mark_read(call: &Call<'_>, targets: &[Memory]) -> Outcome {
     let now = usage::utc_stamp(call.env);
     let mut out = String::new();
-    for m in targets {
-        if m.short_by.is_some() {
+    for (at, m) in targets.iter().enumerate() {
+        // a name given twice is written once
+        let again = targets[..at].iter().any(|seen| seen.handle == m.handle);
+        if m.short_by.is_some() && !again {
             let changes = [("short_by".to_owned(), None::<Value>)];
             let written = log_before(m, "edit", &now)
                 .map_err(|error| error.message)
@@ -167,11 +166,14 @@ fn mark_read(call: &Call<'_>, targets: &[Memory]) -> Outcome {
 #[must_use]
 pub fn rules_unread(call: &Call<'_>) -> Outcome {
     if call.read.is_none() {
-        return decide(call).map_or_else(|outcome| outcome, |unread| listing(&unread));
+        return decide(call).map_or_else(
+            |outcome| outcome,
+            |(warnings, unread)| warned(listing(&unread), &warnings),
+        );
     }
     decided_then_locked(
         call.env,
         || decide(call),
-        |targets| mark_read(call, &targets),
+        |(warnings, targets)| warned(mark_read(call, &targets), &warnings),
     )
 }

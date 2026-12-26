@@ -6,8 +6,7 @@
 use super::command::act::{Call, refusal};
 use super::command::scope::{self, Naming};
 use super::command::{
-    Outcome, defer_byte_exact, defer_unported, done, in_read_only_store, log_usage_line,
-    read_only_refusal, refresh_registry,
+    Outcome, done, in_read_only_store, log_usage_line, read_only_refusal, refresh_registry, refuse,
 };
 use super::{Memory, UpdateError};
 use crate::files::oserror_text;
@@ -58,12 +57,15 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
 /// not mention `--global`.
 pub(super) fn locate_named(call: &Call, other: &str, naming: Naming) -> Result<Located, Outcome> {
     if name(call.handle) == name(other) {
-        return defer_byte_exact("the same memory twice: Python words the refusal");
+        return Err(refuse(&format!(
+            "m:{} is named twice: give two different memories.",
+            name(other)
+        )));
     }
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
     let picked = scopes.pick(&[call.handle, other], call.is_global, naming)?;
     let [first, second] = picked[..] else {
-        return defer_unported("a pair that is not two records");
+        return Err(refuse("name two memories"));
     };
     let both = [first, second];
     writable_records_with(call.store, both, |memory| {
@@ -103,12 +105,20 @@ impl Located {
     }
 }
 
-/// Both records are readable and outside a read-only store; an unreadable one is a deferral (a caller with no
-/// environment to word Python's refusal).
+/// The refusal of a record the engine cannot write back.
+pub(super) fn unwritable(memory: &Memory) -> Outcome {
+    refuse(&format!(
+        "{}: its frontmatter cannot be written back; edit it by hand",
+        memory.path.clone().unwrap_or_default().display()
+    ))
+}
+
+/// Both records are readable and outside a read-only store.
 pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
     writable_records_with(store, both, |memory| {
-        if memory.error.is_some() {
-            return defer_unported("an unreadable record");
+        if let Some(error) = &memory.error {
+            let path = memory.path.clone().unwrap_or_default();
+            return Err(refuse(&format!("{}: {error}", path.display())));
         }
         Ok(())
     })

@@ -423,7 +423,12 @@ fn tally_lines(memory: &Memory, today: &str) -> Result<Vec<String>, Unsupported>
         .map(|(i, (tally, end))| {
             tally_line(first + i + 1, tally, end)
                 .map(|line| format!("    {line}"))
-                .ok_or_else(|| Unsupported::fixed("a day Python's date arithmetic overflows on"))
+                .ok_or_else(|| {
+                    Unsupported::new(format!(
+                        "m:{}: its tally since {} has no day count; fix that date",
+                        memory.handle, tally.since
+                    ))
+                })
         })
         .collect()
 }

@@ -230,18 +230,13 @@ fn topic_of(entry: &Value) -> Option<Topic> {
 /// `digest.read`: the file's content in `data`; anything missing or wrong reads as empty, entry by entry.
 ///
 /// # Errors
-/// [`Unsupported`] for text Python's `json` reads and `serde_json` does not (`NaN`, `Infinity`, a lone surrogate
-/// escape, a number out of range, nesting deeper than 128).
+/// Never: text that is no JSON reads as empty.
 pub fn read_digest(data: Option<&Path>) -> Result<Digest, Unsupported> {
     let Some(text) = data.and_then(|dir| json::read_text(&dir.join(FILE))) else {
         return Ok(Digest::default());
     };
-    let raw = match json::parse(&text) {
-        Ok(Some(raw)) => raw,
-        Ok(None) => return Ok(Digest::default()),
-        Err(json::OnlyPython) => {
-            return Err(Unsupported::new("a digest file only Python's json reads"));
-        }
+    let Some(raw) = json::parse_wide(&text).ok().flatten() else {
+        return Ok(Digest::default());
     };
     let Some(topics) = raw.get("topics").and_then(Value::as_object) else {
         return Ok(Digest::default());

@@ -9,8 +9,9 @@
 use crate::config::{Env, account_home, config_dir, expand_user};
 use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
-use crate::memories::Unsupported;
+use crate::memories::command::refuse_unreachable;
 use crate::memories::locations::{Entry, Locations, Refusal, Resolved, main_worktree};
+use crate::memories::{Outcome, Unsupported};
 use crate::platform::modes::owned_by_me;
 use crate::platform::safe_io::{SafeIoError, read_bounded};
 use crate::py::strip;
@@ -39,6 +40,11 @@ pub(crate) struct Folders<'a> {
     locations: Locations<'a>,
     /// The capture reads as Python's own code does, where a search hands a broken workspace to Python.
     capturing: bool,
+}
+
+/// The answer of a command that cannot tell which memory folders it works on: nothing is written.
+pub(in crate::memories) fn unresolved(why: &Unsupported) -> Outcome {
+    refuse_unreachable(&format!("cannot resolve the memory folders: {}", why.0))
 }
 
 /// A refusal of `memories::locations` as the caller's [`Unsupported`].
