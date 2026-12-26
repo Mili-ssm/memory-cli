@@ -135,11 +135,8 @@ def native(lone, machine, tmp_path, *calls, setup=None):
 
 
 def several(rig, setup, *calls):
-    """Native with one child at most; with more the binary hands over on Windows (it cannot fold case in the order)."""
+    """The binary alone, over a project with several children."""
     lone, _, machine, tmp_path = rig
-    if WINDOWS:
-        defers(rig, CHILDREN, setup)
-        pytest.skip("the binary hands more than one child to Python on Windows (checked)")
     return native(lone, machine, tmp_path, *(calls or (CHILDREN,)), setup=setup)
 
 
