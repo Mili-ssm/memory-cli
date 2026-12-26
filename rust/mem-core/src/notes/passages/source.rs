@@ -46,7 +46,7 @@ pub fn source_text(root: &Path, stem: &str) -> Result<Option<Source>, Unreadable
     }
     for suffix in [".txt", ".md"] {
         let mut found = Vec::new();
-        for (name, path) in files::glob_suffix(&folder, suffix) {
+        for (name, path) in files::glob_suffix(&folder, suffix).map_err(|_| Unreadable)? {
             if files::stat_raises(&path) {
                 return Err(Unreadable);
             }

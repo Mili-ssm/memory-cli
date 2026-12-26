@@ -22,8 +22,7 @@ fn every_file_is_swapped_after_the_log_line() {
         change(dir.path(), "b", "3", "4"),
     ];
     let log = dir.path().join("log");
-    let write_log = || std::fs::write(&log, "undo\n");
-    write_logged(&changes, &log, &write_log).expect("written");
+    write_logged(&changes, &log, "undo\n").expect("written");
     assert_eq!(
         (text(dir.path(), "a"), text(dir.path(), "b")),
         ("2".into(), "4".into())
@@ -40,12 +39,9 @@ fn a_file_changed_since_it_was_read_stops_everything_and_the_log_goes_back() {
     ];
     let log = dir.path().join("log");
     std::fs::write(&log, "before\n").expect("log");
-    let write_log = || {
-        // the log line lands, and the second file changes meanwhile
-        std::fs::write(&log, "before\nundo\n")?;
-        std::fs::write(dir.path().join("b"), "other")
-    };
-    let refusal = write_logged(&changes, &log, &write_log).expect_err("refused");
+    // the second file changed since it was read
+    std::fs::write(dir.path().join("b"), "other").expect("b");
+    let refusal = write_logged(&changes, &log, "undo\n").expect_err("refused");
     assert_eq!(
         refusal,
         "b changed since it was read, so nothing was written: run the command again"
@@ -88,8 +84,7 @@ fn a_later_file_that_cannot_be_written_puts_the_swapped_ones_and_the_log_back() 
         new: b"4".to_vec(),
     };
     let log = dir.path().join("log");
-    let write_log = || std::fs::write(&log, "undo\n");
-    let refusal = write_logged(&[first, second], &log, &write_log).expect_err("refused");
+    let refusal = write_logged(&[first, second], &log, "undo\n").expect_err("refused");
     assert!(refusal.contains("Permission denied"), "{refusal}");
     assert_eq!(text(dir.path(), "a"), "1", "the swapped file is back");
     assert!(!log.exists(), "a log that did not exist is removed again");

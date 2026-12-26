@@ -27,8 +27,8 @@ use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{
-    CurateAttach, CurateCall, CurateOnly, Deferral, Outcome, apply_safe, curate, curate_done,
-    memory_files, parse_actions,
+    CurateAttach, CurateCall, CurateOnly, Outcome, apply_safe, curate, curate_done, memory_files,
+    parse_actions,
 };
 use mem_core::notes::{
     AttachRequest, BadLog, Stamps, attach_note, check, curate_notes, discover_notes,
@@ -130,9 +130,9 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
 
 /// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input. The inner `Err` is
 /// the refusal message for a file that cannot be read (Python's status 2).
-fn action_text(env: &Env, from: Option<&str>) -> Result<Result<String, String>, Deferral> {
+fn action_text(from: Option<&str>) -> Result<String, String> {
     if let Some(path) = from.filter(|path| *path != "-") {
-        return Ok(std::fs::read(path)
+        return std::fs::read(path)
             .map_err(|error| files::io_error(Path::new(path), &error).message)
             .and_then(|bytes| {
                 String::from_utf8(bytes).map_err(|error| {
@@ -141,15 +141,12 @@ fn action_text(env: &Env, from: Option<&str>) -> Result<Result<String, String>, 
                         error.utf8_error().valid_up_to()
                     )
                 })
-            }));
+            });
     }
-    if !cli::environment_is_text() {
-        return cli::unported("an environment this port does not read");
-    }
-    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-    stdin::stream_text(bytes, env)
-        .map(Ok)
-        .or_unported("standard input this port does not decode as Python does")
+    stdin::read_all()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(stdin::native_lines)
+        .ok_or_else(|| "standard input cannot be read as UTF-8 text".to_owned())
 }
 
 /// The notes side of `attach` lines.
@@ -181,7 +178,7 @@ fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
         let message = "mem: curate apply runs only with --safe: there is no unsafe mode.\n";
         return Ok(cli::finish(b"", message.as_bytes(), 2));
     }
-    let text = match action_text(env, asked.from)? {
+    let text = match action_text(asked.from) {
         Ok(text) => text,
         Err(why) => return Ok(cli::finish(b"", format!("mem: {why}\n").as_bytes(), 2)),
     };

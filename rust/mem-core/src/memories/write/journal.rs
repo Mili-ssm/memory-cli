@@ -7,7 +7,7 @@ use crate::py::PyError;
 use crate::py::json::{Mode, write_string};
 use std::path::Path;
 
-pub(in crate::memories) const CURATION_LOG: &str = ".curation-log";
+pub(in crate::memories) use crate::platform::store_write::CURATION_LOG;
 
 /// `json.dumps` of an object whose values are all strings: `{"k": "v", ...}` and a newline.
 fn object(pairs: &[(&str, &str)]) -> String {
@@ -100,7 +100,13 @@ pub fn log_text_before(
     now: &str,
 ) -> std::io::Result<()> {
     let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-    safe_io::append_text(&log, &line(now, action, handle, before))
+    safe_io::append_text(&log, &text_line((handle, action), before, now))
+}
+
+/// The line [`log_text_before`] appends.
+#[must_use]
+pub fn text_line((handle, action): (&str, &str), before: &str, now: &str) -> String {
+    line(now, action, handle, before)
 }
 
 /// `log_before`: append the file's whole current text to the `.curation-log` beside it, before an action changes

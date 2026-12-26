@@ -13,7 +13,6 @@ import datetime
 import os
 import re
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -184,13 +183,10 @@ APPLIED = {
     "unicode-spaces": "merge\u00a0m:a1\u2003m:a2\n",
     "other-line-breaks": "merge m:a1 m:a2\x0cmerge m:c1 m:c2\u2028",
 }
-CARRIAGE_RETURNS = {
+APPLIED |= {
     "carriage-returns": "merge m:a1 m:a2\r\nmerge m:c1 m:c2\r\n",
     "lone-carriage-return": "merge m:a1 m:a2\rmerge m:c1 m:c2\r",
 }
-# Windows reads standard input with its own newline handling: the binary leaves it to Python there
-if sys.platform != "win32":
-    APPLIED |= CARRIAGE_RETURNS
 
 
 @pytest.mark.parametrize("case", list(APPLIED))
@@ -361,13 +357,18 @@ DEFERRED = {
         {},
     ),
     "same-handle": ("merge m:a1 m:a1\n", {}),
-    "non-ascii-input-under-a-c-locale": (
-        "# café\nmerge m:e1 m:e2\n",
-        {"env": {"PYTHONUTF8": "0", "LC_ALL": "C"}},
-    ),
 }
-if sys.platform == "win32":
-    DEFERRED |= {case: (text, {}) for case, text in CARRIAGE_RETURNS.items()}
+
+
+def test_standard_input_is_read_as_utf8_whatever_the_locale(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "lone")
+    call = Call(
+        [*SAFE, "--from", "-"],
+        stdin="# café\nmerge m:e1 m:e2\n",
+        env={"PYTHONUTF8": "0", "LC_ALL": "C"},
+    )
+    [(code, out, err)] = execute(lone, machine, work, [call])
+    assert code == 0 and out.startswith("applied\tmerge m:e1 m:e2\n"), err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

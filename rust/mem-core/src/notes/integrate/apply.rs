@@ -22,7 +22,7 @@ use crate::usage::{self, Json};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 const BUSY: &str = "another file operation or recovery is running";
 
 /// What the call asks.

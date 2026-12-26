@@ -1,61 +1,48 @@
-//! The plugin-root record (`install.record_root`): `<state dir>/plugin-root` names the plugin folder for a launcher.
-//!
-//! Python writes it when it differs; this port only checks that no write is due, and a start that would write goes to
-//! Python before anything is printed or logged.
+//! The plugin-root record (`commands/install.py::record_root`): `<state dir>/plugin-root` names the plugin folder
+//! for a launcher. Written only when it differs, with private modes, never through a link; a failure is ignored.
 
-use super::super::session_env::prints_as_written;
+use super::super::paths;
 use mem_core::config::{self, Env};
+use mem_core::platform::files::private_dir;
+use mem_core::platform::safe_io;
 
 const RECORD_NAME: &str = "plugin-root";
 
-/// Whether `record_root` has nothing to write: there is no plugin folder (a standalone CLI), or the record holds its
-/// path already. `false` also when this port cannot tell (a path Python would spell another way).
-pub(in crate::hooks) fn is_current(env: &Env) -> bool {
-    let state = config::state_dir(env);
-    let Some(root) = config::plugin_root(env) else {
-        return true;
+/// Writes the record of the plugin folder `env` names; nothing without one (a standalone CLI).
+pub(in crate::hooks) fn write(env: &Env) {
+    let (Some(root), Some(state)) = (config::plugin_root(env), config::state_dir(env)) else {
+        return;
     };
-    let (Some(state), true) = (state, prints_as_written(&root)) else {
-        return false;
-    };
-    root.to_str().is_some_and(|text| {
-        std::fs::read(state.join(RECORD_NAME)).is_ok_and(|held| held == text.as_bytes())
-    })
+    let target = state.join(RECORD_NAME);
+    let data = paths::spelled(&root);
+    if safe_io::refuse_symlink_chain(&state, &target).is_err()
+        || std::fs::read(&target).is_ok_and(|held| held == data.as_bytes())
+    {
+        return;
+    }
+    let _ = private_dir(&state)
+        .and_then(|()| safe_io::replace_file(&target, data.as_bytes(), Some(0o600)));
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::is_current;
+    use super::write;
     use mem_core::config::Env;
-    use std::path::Path;
 
-    fn machine(record: Option<&str>) -> (tempfile::TempDir, String, Env) {
+    #[test]
+    fn the_record_holds_the_plugin_folder_and_nothing_is_made_without_one() {
         let dir = tempfile::tempdir().expect("temp dir");
         let plugin = dir.path().join("plugin");
         std::fs::create_dir_all(plugin.join("hooks")).expect("hooks folder");
         let state = dir.path().join("state");
-        std::fs::create_dir_all(&state).expect("state folder");
-        if let Some(text) = record {
-            std::fs::write(state.join("plugin-root"), text).expect("record");
-        }
-        let plugin = plugin.to_str().expect("utf-8").to_owned();
-        let env = Env::from_pairs([
-            ("MEM_DATA", state.to_str().expect("utf-8")),
-            ("MEM_PLUGIN_ROOT", plugin.as_str()),
-        ]);
-        (dir, plugin, env)
-    }
-
-    #[test]
-    fn nothing_is_due_without_a_plugin_folder_or_when_the_record_holds_it() {
-        let (_dir, _plugin, mut env) = machine(None);
-        assert!(!is_current(&env), "no record yet: Python writes it");
-        env.set("MEM_PLUGIN_ROOT", "/no/such/plugin");
-        assert!(is_current(&env), "no folder with hooks/: nothing to record");
-        let (_dir, plugin, env) = machine(Some("placeholder"));
-        assert!(!is_current(&env));
-        let state = Path::new(env.get("MEM_DATA").expect("data")).join("plugin-root");
-        std::fs::write(state, &plugin).expect("record");
-        assert!(is_current(&env));
+        let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_owned();
+        let mut env = Env::from_pairs([("MEM_DATA", text(&state).as_str())]);
+        env.set("MEM_PLUGIN_ROOT", &text(&dir.path().join("none")));
+        write(&env);
+        assert!(!state.exists());
+        env.set("MEM_PLUGIN_ROOT", &text(&plugin));
+        write(&env);
+        let held = std::fs::read_to_string(state.join("plugin-root")).expect("record");
+        assert_eq!(held, text(&plugin));
     }
 }

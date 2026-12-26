@@ -40,7 +40,12 @@ impl FillState {
                 .map_err(|_| Unsupported::new("a fill attempts file only Python's json reads"))?,
             None => None,
         };
-        let root = parsed.unwrap_or(PyValue::Null);
+        Ok(Self::from_value(&parsed.unwrap_or(PyValue::Null)))
+    }
+
+    /// The state the file's value holds; anything missing or wrong reads as empty, entry by entry.
+    #[must_use]
+    pub fn from_value(root: &PyValue) -> Self {
         let lessons = match root.get("lessons") {
             Some(PyValue::Dict(pairs)) => pairs
                 .iter()
@@ -55,14 +60,14 @@ impl FillState {
             Some(PyValue::Bool(true)) => 1,
             _ => 0,
         };
-        Ok(Self {
+        Self {
             lessons,
             failures: failures_count,
             fingerprint: failures
                 .and_then(|f| f.get("fingerprint"))
                 .cloned()
                 .unwrap_or(PyValue::Null),
-        })
+        }
     }
 
     fn entry(&self, key: &str) -> Option<Value> {

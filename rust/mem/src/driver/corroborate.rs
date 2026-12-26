@@ -17,6 +17,8 @@ pub mod reword;
 mod run;
 mod self_check;
 mod shared;
+#[cfg(test)]
+mod state_tests;
 mod status;
 mod undo;
 pub mod world;

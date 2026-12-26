@@ -218,8 +218,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["stats"]).or_not_mine()?;
     let env = Env::from_process();
     let request = plan(rest).or_unparsed(&["stats"], rest)?;
-    if !cli::environment_is_text() {
-        return cli::unported("an environment that is not text");
+    if let Some(code) = cli::refuse_unreadable(&env, &[]) {
+        return Ok(code);
     }
     // Python words the paths of a Windows hub its own way
     if request.orphans && cfg!(windows) {

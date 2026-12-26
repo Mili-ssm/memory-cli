@@ -8,9 +8,8 @@ refreshes the project's `seen` date), so a case that wants no write starts from 
 due-note count cache is written by both sides: the cases of it compare the file's bytes and mode too.
 
 A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
-cases the binary hands over (the Codex host with no `mem` on PATH, a due-count cache Python rewrites with
-floats, a parse error)
-run against the binary with `mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
+cases the binary hands over (a due-count cache Python rewrites with floats, a parse error) run against the binary with
+`mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
@@ -192,6 +191,10 @@ LISTS = [
     ["--list", "1", "--list", "2"],
     ["--list", "00005"],
     ["--list", "9223372036854775807"],
+    ["--list", "1_0"],
+    ["--list", " 3"],
+    ["--list", "\u0663"],
+    ["--list", "99999999999999999999"],
 ]
 
 
@@ -699,10 +702,6 @@ def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
 
 DEFERRED = {
     "text-limit": ["--list", "many"],
-    "underscore-limit": ["--list", "1_0"],
-    "spaced-limit": ["--list", " 3"],
-    "unicode-digits": ["--list", "٣"],
-    "huge-limit": ["--list", "99999999999999999999"],
     "missing-value": ["--list"],
     "stray-word": ["extra"],
     "dashes": ["--"],
@@ -854,30 +853,28 @@ def a_directory(folder: Path) -> None:
         pytest.param(a_directory, id="directory"),
     ],
 )
-def test_a_mem_that_cannot_run_is_missing_so_the_codex_text_goes_to_python(
-    make, commands, lone_commands, shared, tmp_path
+def test_a_mem_that_cannot_run_is_missing_so_the_codex_text_says_how_to_run_it(
+    make, lone_commands, shared, tmp_path
 ):
     folder = tmp_path / "fake-mem"
     folder.mkdir()
     make(folder)
-    env: dict[str, str | None] = {
-        "MEM_HOST": "codex",
-        "PATH": os.pathsep.join([str(folder), path_without_mem()]),
-    }
-    _, out, _, _, _ = handed_over(
-        commands, lone_commands, shared, tmp_path / "case", ["--list", "2"], env=env, warm=False
-    )
-    assert "memory: mem is not installed as a command; run it as " in out
+    path = os.pathsep.join([str(folder), path_without_mem()])
+    told_the_bare_command(lone_commands, shared, tmp_path / "case", path)
 
 
-def test_the_codex_text_with_no_mem_on_path_goes_to_python(
-    commands, lone_commands, shared, tmp_path
-):
-    env: dict[str, str | None] = {"MEM_HOST": "codex", "PATH": path_without_mem()}
-    _, out, _, _, _ = handed_over(
-        commands, lone_commands, shared, tmp_path, ["--list", "2"], env=env, warm=False
+def told_the_bare_command(lone_commands, machine, tmp_path, path: str) -> None:
+    """The lone binary knows no plugin folder and no interpreter: it names `mem`."""
+    env: dict[str, str | None] = {"MEM_HOST": "codex", "PATH": path}
+    code, out, err, _, _ = side(
+        lone_commands["rust"], machine, tmp_path, ["--list", "2"], env=env, warm=False
     )
-    assert "memory: mem is not installed as a command; run it as " in out
+    assert (code, err) == (0, "")
+    assert "memory: mem is not installed as a command; run it as mem, or install" in out
+
+
+def test_the_codex_text_with_no_mem_on_path_says_how_to_run_it(lone_commands, shared, tmp_path):
+    told_the_bare_command(lone_commands, shared, tmp_path / "case", path_without_mem())
 
 
 def test_a_clock_pin_that_is_not_a_day_is_refused_natively(lone_commands, shared, tmp_path):

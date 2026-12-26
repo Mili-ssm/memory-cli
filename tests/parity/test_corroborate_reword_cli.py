@@ -334,7 +334,6 @@ def test_a_failed_checker_session(tmp_path, tools, check):
     "content",
     [
         "[1, 2]",
-        "not json",
         '"text"',
         '{"lessons": [], "failures": 5}',
         '{"lessons": {"k": 5, "j": []}, "failures": {"count": "x", "fingerprint": 3}}',
@@ -398,11 +397,9 @@ def test_a_refused_form(tmp_path, tools, args):
     "setup",
     [
         lambda w: write(w.root / "data" / "projects.json", "["),
-        lambda w: w.env.update(MEM_RUNNER="other"),
         lambda w: w.env.update(CLAUDE_CODE_EXECPATH="", PATH=str(w.root)),
-        lambda w: write(w.state / "runs", "a file"),
     ],
-    ids=["registry", "runner", "no-claude", "no-run-folder"],
+    ids=["registry", "no-claude"],
 )
 def test_a_run_that_cannot_go_on_stops_with_a_result(tmp_path, tools, setup):
     def prepared(w: dw.World) -> None:
@@ -413,6 +410,22 @@ def test_a_run_that_cannot_go_on_stops_with_a_result(tmp_path, tools, setup):
     plan(worlds, *answers())
     found = same(worlds, *REWORD)
     assert found["outcome"][0] == 1 and result(found)["stopped"]
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [lambda w: w.env.update(MEM_RUNNER="other"), lambda w: write(w.state / "runs", "a file")],
+    ids=["runner", "no-run-folder"],
+)
+def test_a_step_that_fails_says_why(tmp_path, tools, setup):
+    """Python says only "the step failed"."""
+    w = world(tmp_path / "rs", "rs", tools)
+    lessons(w)
+    setup(w)
+    w.fake.plan(*answers())
+    done = w.run(*REWORD)
+    assert done.code == 1 and json.loads(done.out)["stopped"].startswith("the step failed: ")
+    assert w.native_drivers and not w.python_drivers
 
 
 def test_a_sheet_that_cannot_be_written_does_not_undo_the_run(tmp_path, tools):
@@ -449,11 +462,15 @@ def test_an_edit_that_cannot_write_is_a_failed_edit(tmp_path, tools):
     assert (got["failed_edits"], got["written"]) in {(1, 2), (0, 3)}, got  # root writes anyway
 
 
-def test_a_state_this_port_cannot_read_refuses_the_pass(tmp_path, tools):
+@pytest.mark.parametrize("content", [None, "not json"], ids=["folder", "broken"])
+def test_a_state_this_port_cannot_read_refuses_the_pass(tmp_path, tools, content):
     """Stricter than Python, which would replace the file."""
     w = world(tmp_path / "rs", "rs", tools)
     lessons(w)
-    (w.state / "reword-attempts.json").mkdir(parents=True)
+    if content is None:
+        (w.state / "reword-attempts.json").mkdir(parents=True)
+    else:
+        write(w.state / "reword-attempts.json", content)
     w.fake.plan(*answers())
     before = dw.tree(w, w.root / "projects")
     done = w.run(*REWORD)

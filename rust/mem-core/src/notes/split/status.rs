@@ -14,7 +14,7 @@ use crate::platform::locks;
 use std::io::ErrorKind;
 use std::path::Path;
 
-const RECOVERY: &str = ".split-recovery";
+use crate::platform::store_write::SPLIT_FOLDER as RECOVERY;
 
 fn state(pending: bool, groups: &[String]) -> Outcome {
     reply(&format!(

@@ -31,16 +31,17 @@ use super::sources::{self, State, Target, note_origin};
 use crate::config::Env;
 use crate::files;
 use crate::files::body::{Unread, body_text};
-use crate::memories::{Outcome, Screened, done, log_text_before, screen_refusing, writable_store};
+use crate::memories::{Outcome, Screened, done, screen_refusing, text_line, writable_store};
 use crate::notes::new::{
     Held, NoteFields, Prepared, Section as NoteSection, prepare, reason, write_section_note,
 };
 use crate::platform::safe_io;
+use crate::platform::store_write::Written;
 use crate::py;
 use crate::usage::{self, Json};
 use std::path::{Path, PathBuf};
 
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 const NOTE_FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
 /// `document.LONG_SECTION_WORDS`.
 const LONG_SECTION_WORDS: usize = 800;
@@ -208,16 +209,20 @@ fn long_note(handle: &str, section: &str, file: &str) -> String {
     }
 }
 
-/// The side effects in Python's order: the log line holding the file as it was, then the file.
+/// The side effects in Python's order: the log line holding the file as it was, then the file, each recorded in
+/// `written`.
 fn write(
+    written: &mut Written,
     path: &Path,
     (handle, action): (&str, &str),
     (before, after): (&str, &str),
     now: &str,
 ) -> Result<(), Outcome> {
     let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-    log_text_before(path, (handle, action), before, now)
+    written
+        .append(&log, &text_line((handle, action), before, now))
         .map_err(|error| failed(&files::io_error(&log, &error).message))?;
+    written.file(path, Some(before.as_bytes().to_vec()));
     safe_io::replace_file(path, after.as_bytes(), None)
         .map_err(|error| failed(&files::io_error(path, &error).message))
 }
@@ -350,59 +355,6 @@ fn prepared_note(
     prepare((root, today), &topics, (&fields, note_body), &linked).map(Some)
 }
 
-/// What `add` reads of the synthesis and its log before it writes, to put them back when the note fails.
-struct Snapshot {
-    path: PathBuf,
-    before: Vec<u8>,
-    log_before: Option<Vec<u8>>,
-}
-
-impl Snapshot {
-    /// `synthesis_edit.snapshot`; `None` for a file or log that cannot be read.
-    fn take(path: &Path) -> Option<Self> {
-        let log = path.with_file_name(CURATION_LOG);
-        let log_before = match std::fs::read(&log) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return None,
-        };
-        Some(Self {
-            path: path.to_owned(),
-            before: std::fs::read(path).ok()?,
-            log_before,
-        })
-    }
-
-    /// `undo`: the synthesis and its log as they were. Both are attempted; `Err` names every file left changed.
-    fn restore(&self) -> Result<(), String> {
-        let log = self.path.with_file_name(CURATION_LOG);
-        let mut left = Vec::new();
-        let mut note = |result: std::io::Result<()>, path: &Path| {
-            if let Err(error) = result {
-                left.push(files::io_error(path, &error).message);
-            }
-        };
-        note(
-            safe_io::replace_file(&self.path, &self.before, None),
-            &self.path,
-        );
-        match &self.log_before {
-            None => match std::fs::remove_file(&log) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    note(Err(error), &log);
-                }
-                _ => {}
-            },
-            Some(bytes) => note(safe_io::replace_file(&log, bytes, None), &log),
-        }
-        if left.is_empty() {
-            Ok(())
-        } else {
-            Err(left.join("; "))
-        }
-    }
-}
-
 /// The file with the edit the command asks for.
 fn edited_file(
     call: &PartRequest,
@@ -440,23 +392,22 @@ fn write_all(
     (before, after, now): (&str, &str, &str),
     prepared: Option<&Prepared>,
 ) -> Result<Option<String>, Outcome> {
-    let Some(snapshot) = Snapshot::take(path) else {
-        return Err(Outcome::unported("a synthesis or log Python cannot read"));
-    };
-    write(path, (handle, action), (before, after), now)?;
+    let mut written = Written::default();
+    write(&mut written, path, (handle, action), (before, after), now)
+        .map_err(|outcome| after_failed_note(&written, outcome))?;
     let Some(prepared) = prepared else {
         return Ok(None);
     };
     write_section_note(root, prepared)
         .map(Some)
-        .map_err(|outcome| after_failed_note(&snapshot, outcome))
+        .map_err(|outcome| after_failed_note(&written, outcome))
 }
 
-/// The answer once the note failed: the synthesis and its log are put back first. A hand-over is only safe after
-/// a rollback that worked (Python would add the section a second time); one that failed is a failure naming what
-/// was left changed.
-fn after_failed_note(snapshot: &Snapshot, outcome: Outcome) -> Outcome {
-    match snapshot.restore() {
+/// The answer once a write of the synthesis or its note failed: both files are put back first. A hand-over is only
+/// safe after a rollback that worked (Python would add the section a second time); one that failed is a failure
+/// naming what was left changed.
+fn after_failed_note(written: &Written, outcome: Outcome) -> Outcome {
+    match written.put_back() {
         Ok(()) => outcome,
         Err(left) => failed(&format!(
             "{}; the synthesis could not be put back: {left}",

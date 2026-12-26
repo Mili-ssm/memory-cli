@@ -5,6 +5,7 @@
 use super::settings::{self, Local, Merge};
 use crate::memories::project_link::PROJECT_FILE;
 use crate::platform::files::replace;
+use crate::platform::store_write::CURATION_LOG;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -120,7 +121,7 @@ fn allowed(rel: &[String]) -> bool {
     match rel {
         [name] => {
             suffix(name) == ".md"
-                || [PROJECT_FILE, "workspace.toml", ".curation-log"].contains(&name.as_str())
+                || [PROJECT_FILE, "workspace.toml", CURATION_LOG].contains(&name.as_str())
         }
         [first, .., last] => first == "syntheses" && suffix(last) == ".md",
         [] => false,

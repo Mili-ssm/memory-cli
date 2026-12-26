@@ -6,6 +6,7 @@ use super::NAME;
 use super::journal::{as_python, before_name, digest, read_bytes, write_private};
 use crate::driver::{jobs, refuse};
 use mem_core::platform::safe_io;
+use mem_core::platform::state_file::{self, StateFile};
 use mem_core::platform::text_mode::{write_stderr, write_stdout};
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
@@ -82,18 +83,14 @@ pub(super) fn undo_and_forget(folder: &Path, run: &Path) -> Result<String, Strin
     Ok(format!("undone: {} files", todo.len()))
 }
 
-/// `jobs.read_json`: the object in `path`, empty for a missing, unreadable or other file.
+/// The object in `path`, empty for a missing file or other JSON.
 fn read_object(path: &Path) -> Result<Vec<(String, PyValue)>, String> {
-    let Some(text) = read_bytes(path).and_then(|bytes| String::from_utf8(bytes).ok()) else {
-        return Ok(Vec::new());
-    };
-    match parse_value_wide(&text) {
-        Ok(Some(PyValue::Dict(pairs))) => Ok(pairs),
-        Ok(_) => Ok(Vec::new()),
-        Err(why) => Err(format!(
-            "{} cannot be read ({}): nothing was changed",
-            path.display(),
-            why.0
+    match state_file::read(path, parse_value_wide) {
+        StateFile::Value(PyValue::Dict(pairs)) => Ok(pairs),
+        StateFile::Missing | StateFile::Value(_) => Ok(Vec::new()),
+        StateFile::Unusable(why) => Err(format!(
+            "{}; nothing was changed",
+            state_file::refusal(path.display(), &why)
         )),
     }
 }
@@ -225,6 +222,17 @@ mod tests {
     use super::{command, is_stamp};
     use crate::driver::EXIT_USAGE;
     use std::ffi::OsStr;
+
+    #[test]
+    fn a_seen_file_that_cannot_be_read_refuses_the_undo() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("seen.json")).unwrap();
+        let run = temp.path().join("runs/one");
+        std::fs::create_dir_all(&run).unwrap();
+        let refused = super::undo_and_forget(temp.path(), &run).unwrap_err();
+        assert!(refused.contains("seen.json cannot be read"), "{refused}");
+        assert!(!run.join("undone").exists());
+    }
 
     #[test]
     fn a_stamp_names_one_folder_below_runs() {

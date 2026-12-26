@@ -11,7 +11,7 @@ use crate::usage;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 
 /// The files an import writes, in Python's order: the copies, the curation log, the topics.
 pub(super) type Payloads = Vec<(PathBuf, Vec<u8>)>;

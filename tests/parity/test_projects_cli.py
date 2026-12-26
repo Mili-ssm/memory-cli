@@ -322,6 +322,22 @@ def test_a_registry_with_a_nan_is_read_where_python_reads_it(args, lone, machine
     assert code == 0 and not err
 
 
+def test_an_empty_name_is_refused_without_a_write(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    folders("g")(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(
+        lone, machine, work, [Call(["projects", "add", "../g", "--name", ""])]
+    )
+    assert (code, out) == (2, "") and "--name must not be empty" in err
+    assert snapshot(work) == before
+
+
+def test_an_empty_path_is_the_working_folder(lone, machine, tmp_path):
+    [(code, _, err)] = native(lone, machine, tmp_path, ["projects", "add", ""])
+    assert code == 0, err
+
+
 DEFERRED = {
     "list-over-links": (
         ["projects", "list"],
@@ -334,8 +350,6 @@ DEFERRED = {
         ),
     ),
     "no-subcommand": (["projects"], None),
-    "add-empty-name": (["projects", "add", "../g", "--name", ""], folders("g")),
-    "add-empty-path": (["projects", "add", ""], None),
     "add-dash-path": (["projects", "add", "-x"], None),
     "remove-help": (["projects", "remove", "--help"], None),
     "list-extra": (["projects", "list", "x"], None),

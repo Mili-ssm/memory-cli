@@ -108,9 +108,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         today: &today,
         sandboxed: sandbox::active(&env),
     };
-    let edited = edit(&call, &words.options, &|| {
-        stdin::python_text(stdin::read_all()?, &env)
-    });
+    let edited = edit(&call, &words.options, &stdin::body);
     let handled = cli::answer(edited.outcome);
     if edited.settle_check {
         settle::start::if_due(&env, store, &today);

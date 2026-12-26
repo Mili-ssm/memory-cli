@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -23,10 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.slow
-POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="the binary hands every Windows hook call to Python"
-)
-WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of every call is Windows-only")
+POSIX = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell, locale or raw bytes")
 Result = hooks.Result
 COMMAND = ("compact-log", "--hook")
 
@@ -42,6 +40,7 @@ def profile(root: Path) -> dict[str, str]:
         return {}
     home = root / "home"
     return {
+        "PYTHONUTF8": "1",  # Python reads the pipe in the console code page otherwise
         "USERPROFILE": str(home),
         "APPDATA": str(home / "AppData" / "Roaming"),
         "LOCALAPPDATA": str(home / "AppData" / "Local"),
@@ -76,13 +75,15 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
     environment = hooks.environment(root, env or {})
     environment |= profile(root)
     if hold:
+        # a refusal can outgrow a pipe's buffer (4 KiB on Windows) while nobody reads it: stderr goes to a file
+        said = tempfile.TemporaryFile()  # ruff: ignore[open-file-with-context-handler]
         child = subprocess.Popen(
             full,
             env=environment,
             cwd=root / "home",
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=said,
         )
         try:
             child.wait(timeout=hooks.HELD_LIMIT)
@@ -91,11 +92,13 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
             child.wait()
             pytest.fail("the call waited for standard input")
         finally:
-            assert child.stdin and child.stdout and child.stderr
+            assert child.stdin and child.stdout
             child.stdin.close()
-        out, err = child.stdout.read(), child.stderr.read()
-        for pipe in (child.stdout, child.stderr):
-            pipe.close()
+        out = child.stdout.read()
+        child.stdout.close()
+        with said:
+            said.seek(0)
+            err = said.read()
         return child.returncode, out, err.decode("utf-8", "replace"), hooks.snapshot(root)
     done = subprocess.run(
         full,
@@ -122,7 +125,6 @@ def native(commands, tmp_path: Path, data: object = None, **kw) -> Result:
     return expected
 
 
-@POSIX
 @pytest.mark.parametrize("data", [hooks.summary(hooks.block("gone.md")), hooks.summary("x"), None])
 def test_an_abbreviated_hook_flag_reads_stdin_and_logs_as_the_full_flag(data, commands, tmp_path):
     """`--ho` is `--hook`: the binary reads standard input as Python does and logs the same line."""
@@ -132,7 +134,6 @@ def test_an_abbreviated_hook_flag_reads_stdin_and_logs_as_the_full_flag(data, co
     assert expected == side(commands["python"], tmp_path / "full", data)
 
 
-@POSIX
 @pytest.mark.parametrize("data", [hooks.summary(hooks.block("gone.md")), hooks.summary("x"), None])
 def test_a_repeated_hook_flag_reads_stdin_and_logs_as_the_single_flag(data, commands, tmp_path):
     """A repeated store_true flag is the flag: the binary reads standard input as Python does."""
@@ -142,7 +143,6 @@ def test_a_repeated_hook_flag_reads_stdin_and_logs_as_the_single_flag(data, comm
     assert expected == side(commands["python"], tmp_path / "full", data)
 
 
-@POSIX
 @pytest.mark.parametrize("case", hooks.NATIVE, ids=list(hooks.NATIVE))
 def test_compact_log_hook_is_native_and_byte_equal(case, commands, tmp_path):
     data = hooks.NATIVE[case]
@@ -156,7 +156,6 @@ def test_compact_log_hook_is_native_and_byte_equal(case, commands, tmp_path):
         assert out == b"" and b'"hook": "post-compact"' in files["data/hooks/log.jsonl"]
 
 
-@POSIX
 def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
     data = hooks.summary(hooks.block("gone.md"), trigger="manual", session_id="s-9")
     _, out, _, files = native(commands, tmp_path, data)
@@ -169,7 +168,6 @@ def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
     assert line["mismatches"] == 1 and line["marker"] is True
 
 
-@POSIX
 def test_a_sandboxed_hook_call_is_answered_natively(commands, tmp_path):
     native(commands, tmp_path, hooks.summary("x"), env={"MEM_SANDBOX": "1"})
 
@@ -198,7 +196,6 @@ def test_without_hook_it_reads_nothing_prints_nothing_and_logs_nothing(
     assert code == 0
 
 
-@POSIX
 @pytest.mark.parametrize(
     "raw",
     [
@@ -217,21 +214,18 @@ def test_input_that_is_no_object_is_silent(raw, commands, tmp_path):
     assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
-@POSIX
 def test_a_bom_is_not_dropped_as_the_hook_drops_it(commands, tmp_path):
     raw = b"\xef\xbb\xbf" + json.dumps(hooks.summary("no block")).encode()
     _, out, _, files = native(commands, tmp_path, raw=raw)  # Python's json refuses the BOM: silent
     assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
-@POSIX
 def test_crlf_between_the_tokens_is_read_as_python_reads_it(commands, tmp_path):
     raw = b'{\r\n"compact_summary": "no block"\r\n}'
     _, out, _, files = native(commands, tmp_path, raw=raw)
     assert out.startswith(b"The summary has no handoff block") and "data/hooks/log.jsonl" in files
 
 
-@POSIX
 def test_the_root_option_before_the_command_is_native(commands, tmp_path):
     args = ("--root", "somewhere", *COMMAND)
     _, out, _, _ = native(commands, tmp_path, hooks.summary("x"), args=args)
@@ -246,7 +240,6 @@ def test_input_that_is_not_ascii_is_read_natively_in_a_c_locale(commands, tmp_pa
     native(commands, tmp_path, raw=raw, env=env)
 
 
-@POSIX
 @pytest.mark.parametrize("value", ["", "1", "2"])
 def test_a_protocol_python_serves_runs_native(value, commands, tmp_path):
     native(commands, tmp_path, hooks.summary("x"), env={"MEM_REQUIRE_PROTOCOL": value})
@@ -282,7 +275,7 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
     )
 
 
-# What the binary hands to Python: `before` is true when it decides before standard input is read.
+# What the binary leaves to Python: `before` is true when it decides before standard input is read.
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),
@@ -290,8 +283,14 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "equals-form": (hooks.summary("x"), {"args": ("compact-log", "--hook=1")}, True),
     "double-dash": (hooks.summary("x"), {"args": ("compact-log", "--")}, True),
     "root-is-an-option": (hooks.summary("x"), {"args": ("--root", "-x", *COMMAND)}, True),
-    "non-utf8-input": (None, {"raw": b'{"compact_summary": "\xff"}'}, False),
 }
+
+
+def test_input_that_is_not_utf8_is_read_with_replacement_characters(commands, tmp_path):
+    raw = b'{"compact_summary": "\xff"}'
+    code, out, err, _ = side(commands["lone"], tmp_path / "lone", None, raw=raw)
+    assert (code, err) == (0, "")
+    assert out.startswith(b"The summary has no handoff block")
 
 
 @POSIX
@@ -330,7 +329,6 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     assert files == hooks.untouched(tmp_path / "fresh")
 
 
-@POSIX
 @pytest.mark.parametrize("case", [*hooks.PREFLIGHT, "no-hook-protocol"])
 def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_read(
     case, commands, tmp_path
@@ -371,15 +369,5 @@ def test_help_is_answered_by_the_binary(flag, commands, tmp_path):
 def test_a_root_whose_home_cannot_be_expanded_is_python_s(commands, tmp_path):
     kw = {"args": ("--root", "~nosuchuser/x", *COMMAND), "env": {"HOME": None}}
     code, out, err, files = side(commands["lone"], tmp_path / "lone", hooks.summary("x"), **kw)
-    assert code != 0 and out == b"" and "mem-py" in err
-    assert files == hooks.untouched(tmp_path / "fresh")
-
-
-@WINDOWS
-def test_the_hook_check_goes_to_python_before_stdin_is_read_and_writes_nothing(commands, tmp_path):
-    data = hooks.summary(hooks.block("exists.md"))
-    expected = side(commands["python"], tmp_path / "python", data)
-    assert side(commands["rust"], tmp_path / "rust", data) == expected
-    code, out, err, files = side(commands["lone"], tmp_path / "lone", data, hold=True)
     assert code != 0 and out == b"" and "mem-py" in err
     assert files == hooks.untouched(tmp_path / "fresh")

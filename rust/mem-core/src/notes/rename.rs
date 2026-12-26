@@ -5,9 +5,9 @@
 //! every file that links to the note, the files the log will hold, the symlinks and files this port reads
 //! differently. A refusal Python words before it writes is answered here, with exit code 1. The writes follow in
 //! Python's order, one by one and never merged (the rewritten files, the note, its sources folder, the index, the
-//! log), and a failure stops where Python stops: nothing is rolled back, as in Python (an index Python refuses after
-//! the rename is answered with its "renamed but" text; one only Python can word goes to Python). Python takes no write lock
-//! and logs no usage line for this command.
+//! log); a write that fails puts back everything already changed (an index Python refuses after the rename is no
+//! failed write: it is answered with its "renamed but" text). Python takes no write lock and logs no usage line for
+//! this command.
 //!
 //! The pure parts are in `name.rs` (the naming rules) and `links.rs` (the text of a rewritten file).
 
@@ -18,9 +18,10 @@ use self::links::{handle_fields, link_edits};
 use self::name::{naming_problem, prefix_problem, windows_device};
 use super::Stop;
 use super::check::markdown_files;
-use super::discover::{note_files, read_note, read_text};
+use super::discover::{note_files, read_note, read_text, unlisted_folder};
 use super::index::{check_index, check_index_after, listing_paths, render_pending};
 use super::meta::get;
+use super::new::reason;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::{linked_log_refusal, log_is_usable};
 use crate::files::{self, Win32Error};
@@ -28,13 +29,14 @@ use crate::memories::{
     Outcome, defer_byte_exact, defer_unported, done, moved_group_line, writable_store,
 };
 use crate::platform::file_journal::sha256_hex;
+use crate::platform::store_write::Written;
 use crate::platform::{files as platform_files, safe_io};
 use crate::py::repr::repr_str;
 use crate::usage;
 use std::path::{Path, PathBuf};
 
 const SOURCES_DIR: &str = ".sources";
-const CURATION_LOG: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG;
 const LISTED: usize = 10;
 /// `<folder>/<domain>/<file>.md`
 const NOTE_PATH_PARTS: usize = 3;
@@ -264,6 +266,9 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
     let Ok(root) = files::real_path(root) else {
         return defer_unported("a store Python resolves differently");
     };
+    if let Some(problem) = unlisted_folder(&root) {
+        return Err(refused(&problem));
+    }
     let (old, old_rel) = source(&root, call.note)?;
     if safe_io::refuse_symlink_chain(&root, &old).is_err() {
         return defer_unported("a link among the notes");
@@ -388,6 +393,23 @@ fn held_listings(root: &Path) -> Result<Held, Outcome> {
     Ok(held)
 }
 
+/// Records in `written` the index READMEs as they are, and as absent the ones a render would create.
+pub(super) fn keep_listings(written: &mut Written, root: &Path, listings: &Held) {
+    for (path, bytes) in listings {
+        written.file(path, Some(bytes.clone()));
+    }
+    for path in listing_paths(root).unwrap_or_default() {
+        if !path.exists() {
+            written.file(&path, None);
+        }
+    }
+}
+
+/// Why a file with no held original is not written: putting back would remove it.
+pub(super) fn no_original(path: &Path) -> String {
+    format!("{}: its original text is not held", path.display())
+}
+
 pub(super) fn failed_at(path: &Path, error: &std::io::Error) -> Outcome {
     refused(&files::io_error(path, error).message)
 }
@@ -403,10 +425,6 @@ pub(super) fn rename_message(from: &Path, to: &Path, error: std::io::Error) -> S
     message.push_str(" -> ");
     repr_str(&mut message, &to.to_string_lossy());
     message
-}
-
-fn rename_failed(from: &Path, to: &Path, error: std::io::Error) -> Outcome {
-    refused(&rename_message(from, to, error))
 }
 
 /// `_with_changed_listings` and `_log_group`: one entry per changed file, sharing the group, as the files are now.
@@ -447,49 +465,63 @@ pub(super) fn log_entries(
     Ok(entries)
 }
 
-/// The side effects in Python's order and what the command then says.
-fn write_and_report(plan: &Plan) -> Outcome {
+/// Why the writes stopped: a failure to put back, or the answer Python gives after a rename that stands.
+enum Halt {
+    Failed(String),
+    Unindexed(String),
+}
+
+/// The side effects in Python's order, each recorded in `written` as it is done.
+fn write_all(plan: &Plan, written: &mut Written) -> Result<(), Halt> {
+    let at =
+        |path: &Path, error: &std::io::Error| Halt::Failed(files::io_error(path, error).message);
+    let log = plan.root.join(CURATION_LOG);
     for (path, text) in &plan.edits {
-        if let Err(error) = safe_io::replace_file(path, text.as_bytes(), None) {
-            return failed_at(path, &error);
-        }
+        // the held text of the renamed note sits under its new name
+        let held = if *path == plan.old { &plan.new } else { path };
+        let Some((_, before)) = plan.originals.iter().find(|(key, _)| key == held) else {
+            return Err(Halt::Failed(no_original(path)));
+        };
+        safe_io::replace_file(path, text.as_bytes(), None).map_err(|e| at(path, &e))?;
+        written.file(path, Some(before.clone()));
     }
-    if let Err(error) = std::fs::rename(&plan.old, &plan.new) {
-        return rename_failed(&plan.old, &plan.new, error);
+    let sources = plan.sources.iter().filter(|(from, _)| from.is_dir());
+    for (from, to) in std::iter::once(&(plan.old.clone(), plan.new.clone())).chain(sources) {
+        std::fs::rename(from, to).map_err(|e| Halt::Failed(rename_message(from, to, e)))?;
+        written.moved(from, to);
     }
-    if let Some((from, to)) = plan.sources.as_ref().filter(|(from, _)| from.is_dir())
-        && let Err(error) = std::fs::rename(from, to)
-    {
-        return rename_failed(from, to, error);
-    }
-    let unindexed = |why: &str| {
-        refused(&format!(
-            "{} was renamed but the index was not updated ({why}): fix it, then run mem index",
-            plan.new_rel
-        ))
-    };
     if let Some(why) = &plan.index_refusal {
-        return unindexed(why);
+        return Err(Halt::Unindexed(why.clone()));
     }
+    let unindexed = |why: &str| Halt::Failed(format!("the index was not updated ({why})"));
+    keep_listings(written, &plan.root, &plan.listings);
     match render_pending(&plan.root) {
         Ok(rendered) => {
-            if let Err(message) = rendered.write() {
-                return refused(&message);
-            }
+            rendered.write().map_err(Halt::Failed)?;
         }
-        Err(Stop::Message(why)) => return unindexed(&why),
+        Err(Stop::Message(why)) => return Err(unindexed(&why)),
         // The decision judged this index before the first write: only a store changed since can get here.
-        Err(Stop::Unsupported) => return unindexed("the store changed during the rename"),
+        Err(Stop::Unsupported) => return Err(unindexed("the store changed during the rename")),
     }
-    let log = plan.root.join(CURATION_LOG);
     let moved = Some((plan.new.as_path(), plan.old_rel.as_str()));
     let held = (&plan.listings, &plan.originals);
-    let entries = match log_entries(&plan.root, held, &plan.group, "rename", moved) {
-        Ok(entries) => entries,
-        Err(outcome) => return outcome,
-    };
-    if let Err(error) = safe_io::append_text(&log, &entries) {
-        return failed_at(&log, &error);
+    let entries = log_entries(&plan.root, held, &plan.group, "rename", moved)
+        .map_err(|outcome| Halt::Failed(reason(&outcome)))?;
+    written.append(&log, &entries).map_err(|e| at(&log, &e))
+}
+
+/// Writes, puts everything back when a write fails, and says what the command did.
+fn write_and_report(plan: &Plan) -> Outcome {
+    let mut written = Written::default();
+    match write_all(plan, &mut written) {
+        Ok(()) => {}
+        Err(Halt::Failed(why)) => return refused(&written.report(&why, "; nothing was written")),
+        Err(Halt::Unindexed(why)) => {
+            return refused(&format!(
+                "{} was renamed but the index was not updated ({why}): fix it, then run mem index",
+                plan.new_rel
+            ));
+        }
     }
     let plural = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
     done(
@@ -514,7 +546,7 @@ pub fn rename_note(call: &Request) -> Outcome {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Held, index_after, put, rename_failed};
+    use super::{Held, index_after, put, rename_message};
     use crate::memories::Outcome;
     use std::path::{Path, PathBuf};
 
@@ -536,15 +568,9 @@ mod tests {
     #[test]
     fn a_failed_rename_names_both_paths_as_python_does() {
         let error = std::io::Error::from_raw_os_error(13);
-        let Outcome::Done { stderr, code, .. } =
-            rename_failed(Path::new("/s/a.md"), Path::new("/s/b.md"), error)
-        else {
-            panic!("an answer");
-        };
-        assert_eq!(code, 1);
         assert_eq!(
-            stderr,
-            "mem: [Errno 13] Permission denied: '/s/a.md' -> '/s/b.md'\n"
+            rename_message(Path::new("/s/a.md"), Path::new("/s/b.md"), error),
+            "[Errno 13] Permission denied: '/s/a.md' -> '/s/b.md'"
         );
     }
 
@@ -572,3 +598,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod failure_tests;

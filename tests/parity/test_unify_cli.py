@@ -580,6 +580,24 @@ def test_a_read_only_target_refuses_before_any_write(setup, message, lone, machi
                 folder.chmod(folder.stat().st_mode | 0o700)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no read-only folders")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes everywhere")
+def test_a_write_that_fails_midway_puts_every_file_back(lone, machine, tmp_path):
+    """The folder of a linking file refuses the write, after the notes were rewritten."""
+    work = reset(machine, tmp_path / "m")
+    soft_nothing(work)
+    folder = store_of(work) / "docs"
+    try:
+        folder.chmod(stat.S_IREAD | stat.S_IEXEC)
+        before = snapshot(work)
+        [(code, out, err)] = execute(lone, machine, work, [Call(unify("alpha-note", "beta-note"))])
+        assert (code, out) == (1, "")
+        assert "docs" in err and err.endswith("; nothing was written\n"), err
+        assert snapshot(work) == before
+    finally:
+        folder.chmod(stat.S_IRWXU)
+
+
 def test_a_markdown_file_that_cannot_be_read_stops_the_unify(lone, machine, tmp_path):
     code, out, err = unified(
         (lone, machine, tmp_path),

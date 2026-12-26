@@ -11,7 +11,7 @@
 use mem::driver::native_binary;
 use mem::installation;
 use mem_core::config::Env;
-use mem_core::platform::processes::spawn_detached;
+use mem_core::platform::processes::{kill_tree, spawn_detached};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -128,6 +128,25 @@ pub(super) fn spawn(
         command.env(mem_core::platform::executables::NO_CWD_EXE, "1");
     }
     spawn_detached(&mut command)
+}
+
+/// Runs `target` with `args` and its streams closed for at most `limit`, then kills its whole tree
+/// (`hooks/detached.py::run_bounded`). A start that fails is ignored.
+pub(super) fn run_bounded(
+    env: &Env,
+    target: &Target,
+    args: &[&str],
+    extra: &[(&str, &str)],
+    limit: Duration,
+) {
+    let deadline = Instant::now() + limit;
+    let Ok(mut child) = spawn(env, target, args, None, extra) else {
+        return;
+    };
+    if wait_until(&mut child, deadline).is_none() {
+        let _ = kill_tree(&mut child, true);
+        let _ = wait_until(&mut child, Instant::now() + Duration::from_secs(1));
+    }
 }
 
 /// The exit status of `child`, polled until `deadline`; `None` when it still runs then.

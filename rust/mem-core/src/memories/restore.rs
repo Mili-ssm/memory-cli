@@ -28,7 +28,7 @@ const COMMAND: Command = Command {
     undoes_failure: false,
     naming: Naming::GlobalFlag,
 };
-const LOG_FILE: &str = ".curation-log";
+use crate::platform::store_write::CURATION_LOG as LOG_FILE;
 /// `journal.LOG_TAIL_BYTES`: an append-only log is read from its tail, never whole.
 const LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 

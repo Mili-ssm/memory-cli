@@ -222,7 +222,7 @@ HAND_OVERS = [
     ]
     for r in (False, True)
 ] + [
-    # an empty `--root` names no store, so a `MEM_STORE` that is no text still decides (and Python words it)
+    # an empty `--root` names no store, so a `MEM_STORE` that is no text still decides
     (c, "empty-root-non-utf8-env", True)
     for c in STORE_CALLS
 ]
@@ -270,13 +270,19 @@ def test_a_store_path_that_is_no_folder_is_refused_as_python_refuses_it(
 @pytest.mark.parametrize(
     "case", HAND_OVERS, ids=lambda c: f"{c[0]}-{c[1]}-{'root' if c[2] else 'env'}"
 )
-def test_a_store_path_that_cannot_be_worded_is_left_to_python_before_any_write(
+def test_a_store_path_that_cannot_be_worded_is_answered_before_any_write(
     case, commands, machine, tmp_path
 ):
+    """A `MEM_STORE` that is no text is refused by the binary; any other such path is Python's to word."""
+    _, shape, via_root = case
+    variable = shape == "empty-root-non-utf8-env" or (shape == "non-utf8" and not via_root)
     store_shapes(machine, tmp_path)
     before = written(tmp_path, machine.home)
     code, _, err, _ = attempt(commands, "rust", case, machine, tmp_path)
-    assert code != 0 and "mem-py" in err, (code, err)
+    if variable:
+        assert code == 2 and "MEM_STORE is not UTF-8 text" in err and "mem-py" not in err, err
+    else:
+        assert code != 0 and "mem-py" in err, (code, err)
     assert written(tmp_path, machine.home) == before
 
 
