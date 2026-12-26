@@ -10,6 +10,7 @@
 use super::{Args, Decided, Decision, Link, failed, judge, write_note_saying};
 use crate::files;
 use crate::memories::Outcome;
+use crate::notes::answer::reason;
 use crate::notes::check::check;
 use crate::notes::render_pending;
 use crate::notes::synthesis::fingerprint;
@@ -122,14 +123,6 @@ pub(in crate::notes) fn write(root: &Path, prepared: &Prepared) -> Result<String
             "{}; the note could not be removed again: {left}",
             reason(&original)
         ))),
-    }
-}
-
-/// What an outcome that ended the call says, for a message that adds to it.
-pub(in crate::notes) fn reason(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Defer(deferral) => deferral.why.to_string(),
-        Outcome::Done { stderr, .. } => stderr.trim_end().trim_start_matches("mem: ").to_owned(),
     }
 }
 

@@ -1,6 +1,6 @@
 """Writes `cases.json`: what the functions of `memory_cli/digest/lessons.py` (and the two answer readers of
-`corroborate/digest.py`, `_digest_state` and `_digest_verdicts`) give for seeded random lessons, stored digests,
-state files and model answers.
+`corroborate/digest.py`, `_digest_state` and `_digest_verdicts`) give for hand-picked lessons, stored digests, state
+files and model answers.
 
 `rust/mem-core/tests/digest_golden.rs` runs the Rust port over the same inputs and compares. Python 3.12 is the
 reference (CI's parity legs): `uv run --python 3.12 python rust/mem-core/tests/golden/digest/generate.py` from the
@@ -11,7 +11,6 @@ import argparse
 import dataclasses
 import datetime
 import json
-import random
 import sys
 import tempfile
 from pathlib import Path
@@ -26,7 +25,6 @@ from memory_cli.memories.model import Memory
 
 OUT = Path(__file__).with_name("cases.json")
 TODAY = datetime.date(2026, 12, 18)
-RANDOM = random.Random(20261222)
 
 TOPICS = ["tabs", "git hooks", "b4", "zz-9", "a"]
 CLAIMS = [
@@ -92,8 +90,6 @@ TEXTS = [
     ".",
     'quotes "d" back\\slash /',
 ]
-# mostly accepted texts, so a ruling often gets as far as the checker
-GOOD = ["Use tabs", "Pin it", "Añade el índice", "Tabs may help", "Keep it small"]
 ODD = [None, True, 0, 1.5, "text", [], {}, ["a"], {"a": 1}]
 
 
@@ -143,60 +139,100 @@ USED = {
 }
 
 
-def random_lessons(count: int, topics: list[str]) -> list[Memory]:
-    out = []
-    for i in range(count):
-        handle = RANDOM.choice(["m", "M", "é-", "z_"]) + f"{RANDOM.randint(0, 99)}-{i}"
-        out.append(
-            memory(
-                handle,
-                kind=RANDOM.choice(["lesson", "lesson", "lesson", "decision"]),
-                claim=RANDOM.choice(CLAIMS),
-                context=RANDOM.choice(CONTEXTS),
-                short=RANDOM.choice(SHORTS[:6] * 4 + SHORTS),
-                topic=RANDOM.choice([None, *topics, *topics, *topics]),
-                load=RANDOM.choice([None, None, None, "index", "no"]),
-                weight=RANDOM.choice([None, "light", "strong"]),
-                status=RANDOM.choice(["active"] * 12 + ["refuted"]),
-                owner_confirmed=RANDOM.choice([TODAY] * 9 + [None]),
-            )
+def lesson(handle: str, topic: str | None = "tabs", short="Use tabs", **over) -> Memory:
+    """A lesson that is ready to load unless `over` says otherwise."""
+    return memory(handle, topic=topic, short=short, owner_confirmed=TODAY, **over)
+
+
+def mixed_lessons() -> list[Memory]:
+    """Every gate of the selection, every form of a short text, a context and a claim, and handles that sort by code."""
+    forms = [
+        lesson(
+            f"f{i:02d}",
+            short=short,
+            claim=CLAIMS[i % len(CLAIMS)],
+            context=CONTEXTS[i % len(CONTEXTS)],
         )
-    return out
+        for i, short in enumerate(SHORTS)
+    ]
+    return [
+        *forms,
+        lesson("z_3", "git hooks", claim=CLAIMS[2], context=CONTEXTS[4], weight="strong"),
+        lesson("\u00e9-1", "git hooks", claim=CLAIMS[5], weight="light"),
+        lesson("M2", "git hooks", claim=CLAIMS[7], load="index"),
+        lesson("m10", "git hooks", short="Never push untested"),
+        lesson("m9", "git hooks", load="no"),
+        lesson("decided", "git hooks", kind="decision"),
+        lesson("refuted", "git hooks", status="refuted"),
+        memory("unconfirmed", topic="git hooks", short="Pin it"),
+        lesson("lonely", "b4"),
+        lesson("topicless", None),
+    ]
 
 
-def stored_digest(topics: dict) -> dict:
-    """A digest as the step would have left it, part of it gone stale."""
+def stored_lessons() -> list[Memory]:
+    """Four topics: one to keep with work, one with none, one with a stale heading, one the digest lacks."""
+    return [
+        lesson("keep-fresh", "keep"),
+        lesson("keep-stale", "keep"),
+        lesson("keep-moved", "keep"),
+        lesson("keep-new", "keep"),
+        lesson("keep-bare", "keep", short=None, load="index"),
+        lesson("done-a", "done"),
+        lesson("done-b", "done"),
+        lesson("old-fits", "old"),
+        lesson("old-unfaithful", "old"),
+        lesson("old-unjudged", "old"),
+        lesson("old-new", "old"),
+        lesson("zz-a", "zz"),
+        lesson("zz-b", "zz"),
+    ]
+
+
+def stored_digest(topics: dict, spec: dict) -> dict:
+    """`spec`: topic -> (the heading is fresh, {handle: "fresh", "stale" or "moved" (under another heading)})."""
     out = {}
-    for topic, lessons in topics.items():
-        if RANDOM.random() < 0.4:
-            continue
-        of = dg.heading_print(lessons) if RANDOM.random() < 0.7 else "0" * 16
-        lines = {}
-        for m in lessons:
-            if RANDOM.random() < 0.5:
-                lines[m.handle] = {
-                    "text": RANDOM.choice(GOOD),
-                    "of": dg.line_print(m) if RANDOM.random() < 0.75 else "1" * 16,
-                    "under": of if RANDOM.random() < 0.8 else "2" * 16,
-                }
+    for topic, (fresh, marks) in spec.items():
+        lessons = {m.handle: m for m in topics.get(topic, [])}
+        of = dg.heading_print(list(lessons.values())) if fresh else "0" * 16
+        lines = {
+            handle: {
+                "text": f"Stored {handle}",
+                "of": "1" * 16 if mark == "stale" else dg.line_print(lessons[handle]),
+                "under": "2" * 16 if mark == "moved" else of,
+            }
+            for handle, mark in marks.items()
+            if handle in lessons
+        }
+        if "left" in marks:
+            lines["left"] = {"text": "Left the topic", "of": "x", "under": of}
         out[topic] = {"heading": f"About {topic}", "of": of, "lines": lines}
-    if RANDOM.random() < 0.4:
-        out["gone"] = {"heading": "Gone", "of": "x", "lines": {}}
     return {"topics": out}
 
 
-def state_value(topics: dict) -> dict:
+STORED = {
+    "keep": (
+        True,
+        {"keep-fresh": "fresh", "keep-stale": "stale", "keep-moved": "moved", "left": ""},
+    ),
+    "done": (True, {"done-a": "fresh", "done-b": "fresh"}),
+    "old": (
+        False,
+        dict.fromkeys(["old-fits", "old-unfaithful", "old-unjudged"], "fresh"),
+    ),
+    "gone": (True, {}),
+}
+
+
+def state_value(topics: dict, headings: dict, lines: dict) -> dict:
+    """`headings`: topic -> tries of its heading; `lines`: (topic, handle) -> tries of that line."""
     tries = {"h:gone@0": 1, "l:gone@0@0": 2}
-    for topic, lessons in topics.items():
-        if RANDOM.random() < 0.3:
-            tries[dg._heading_key(topic, lessons)] = RANDOM.choice([1, 1, 2, 3])
-        for m in lessons:
-            if RANDOM.random() < 0.3:
-                tries[dg._line_key(m, lessons)] = RANDOM.choice([1, 1, 2])
-    return {
-        "tries": tries,
-        "failures": {"count": RANDOM.choice([0, 1, 3]), "fingerprint": RANDOM.choice([None, "f"])},
-    }
+    for topic, count in headings.items():
+        tries[dg._heading_key(topic, topics[topic])] = count
+    for (topic, handle), count in lines.items():
+        m = next(m for m in topics[topic] if m.handle == handle)
+        tries[dg._line_key(m, topics[topic])] = count
+    return {"tries": tries, "failures": {"count": 1, "fingerprint": "f"}}
 
 
 ODD_STATES = [
@@ -240,64 +276,103 @@ def read_text_as_digest(text: str) -> dict:
         return dg.read(Path(folder))
 
 
-def answered_lines(w) -> list:
-    lines = []
-    for m in w.lessons:
-        if RANDOM.random() < 0.1:
-            continue
-        entry = {"id": f"g:{m.handle}", "line": RANDOM.choice(GOOD * 8 + TEXTS)}
-        if RANDOM.random() < 0.05:
-            entry[RANDOM.choice(["id", "line"])] = RANDOM.choice(ODD)
-        lines.append(entry)
-        if RANDOM.random() < 0.1:
-            lines.append({"id": f"g:{m.handle}", "line": "second answer"})
-    if RANDOM.random() < 0.15:
-        unasked = {"id": w.lessons[0].handle, "line": "no prefix"}
-        lines += [RANDOM.choice(ODD), unasked, {"id": "g:none"}]
-    return lines
-
-
-def answered_topic(w) -> list:
-    """The items of one topic: none, one, or one and a repeat."""
-    if RANDOM.random() < 0.08:
-        return []
-    item = {
-        "topic": w.topic,
-        "heading": RANDOM.choice(GOOD * 8 + TEXTS + ODD),
-        "lines": answered_lines(w) if RANDOM.random() < 0.93 else RANDOM.choice(ODD),
+def good_answer(works: list) -> dict:
+    """A heading (also where it is kept) and a line for every lesson asked."""
+    return {
+        "topics": [
+            {
+                "topic": w.topic,
+                "heading": "Keep it small",
+                "lines": [{"id": f"g:{m.handle}", "line": "Use tabs"} for m in w.write],
+            }
+            for w in works
+        ]
     }
-    if RANDOM.random() < 0.05:
-        del item[RANDOM.choice(["heading", "lines"])]
-    repeated = RANDOM.random() < 0.1
-    return [item, {"topic": w.topic, "heading": "second", "lines": []}] if repeated else [item]
 
 
-def writer_answer(works: list) -> dict:
-    items = [item for w in works for item in answered_topic(w)]
-    if RANDOM.random() < 0.3:
-        items += [RANDOM.choice(ODD), {"topic": "unasked"}, {"topic": 3}, {"heading": "H"}]
-        RANDOM.shuffle(items)
-    return {"topics": items}
+def passed(pairs: list) -> dict:
+    return {
+        "verdicts": [{"id": i, "fits": True, "faithful": True, "reason": "ok"} for i, *_ in pairs]
+    }
 
 
-def checker_answer(pairs: list) -> object:
+def refused_answer(works: list) -> dict:
+    """Odd items before, between and after the answers, and per topic one of each refusal."""
+    by_topic = {w.topic: [f"g:{m.handle}" for m in w.write] for w in works}
+
+    def lines(topic, *texts):
+        return [{"id": i, "line": t} for i, t in zip(by_topic[topic], texts, strict=False)]
+
+    return {
+        "topics": [
+            *ODD,
+            {"topic": "unasked"},
+            {"topic": 3},
+            {"heading": "H"},
+            {"topic": "ends", "heading": "Ends.", "lines": lines("ends", "Use tabs", "Pin it")},
+            {"topic": "missing", "heading": 3, "lines": lines("missing", "Use tabs", "Pin it")},
+            {"topic": "no-lines", "heading": "Keep it small", "lines": "text"},
+            {
+                "topic": "unfit",
+                "heading": "Keep it small",
+                "lines": lines("unfit", "Use tabs", "Pin it"),
+            },
+            {"topic": "unfit", "heading": "second", "lines": []},
+            {
+                "topic": "unjudged",
+                "heading": "Keep it small",
+                "lines": lines("unjudged", "Use tabs", "Pin it"),
+            },
+            {
+                "topic": "mixed",
+                "heading": "Keep it small",
+                "lines": [
+                    *ODD,
+                    {"id": "mixed-a", "line": "no prefix"},
+                    {"id": "g:none", "line": "x"},
+                    {"id": "g:mixed-a", "line": 3},
+                    {"id": 3, "line": "x"},
+                    *lines(
+                        "mixed",
+                        "Use tabs",
+                        "Tabs may help",
+                        "Pin it",
+                        "two\nlines",
+                        "Keep it small",
+                    ),
+                    {"id": "g:mixed-a", "line": "second answer"},
+                ],
+            },
+        ]
+    }
+
+
+def refused_checks(pairs: list) -> dict:
+    """By the pair's handle: unfit, unfaithful, no verdict at all, or passed."""
+    rows: list = [*ODD, {"id": 3}, {"fits": True}]
+    for ident, *_ in pairs:
+        if ident.startswith("g:unjudged") or ident == "g:mixed-c":
+            continue
+        fits = "true" if ident.startswith("g:unfit") else True
+        faithful = "yes" if ident == "g:mixed-a" else True
+        rows += [
+            {"id": ident, "fits": fits, "faithful": faithful, "reason": "porque \u00e9"},
+            {"id": ident, "fits": False, "faithful": False, "reason": 3},
+        ]
+    return {"verdicts": rows}
+
+
+def kept_checks(pairs: list) -> dict:
+    """The verdicts on the carried lines of a rewritten heading: kept, unfaithful, unanswered."""
     rows = []
     for ident, *_ in pairs:
-        if RANDOM.random() < 0.1:
+        if ident == "g:old-unjudged":
             continue
-        row = {
+        rows.append({
             "id": ident,
-            "fits": RANDOM.choice([True] * 14 + [False, "true", 1, None]),
-            "faithful": RANDOM.choice([True] * 9 + [False, "yes"]),
-            "reason": RANDOM.choice(["because", "porque é", 3, None]),
-        }
-        rows.append(row)
-        if RANDOM.random() < 0.1:
-            rows.append({"id": ident, "fits": False, "faithful": False})
-    if RANDOM.random() < 0.3:
-        rows += [RANDOM.choice(ODD), {"id": 3}, {"fits": True}]
-    if RANDOM.random() < 0.05:
-        return RANDOM.choice([*ODD, {"verdicts": {}}])
+            "fits": True,
+            "faithful": ident != "g:old-unfaithful",
+        })
     return {"verdicts": rows}
 
 
@@ -312,16 +387,30 @@ def work_row(w) -> dict:
     }
 
 
-def asked(count: int, topic_names: list[str]) -> tuple[dict, tuple]:
-    """Lessons, a stored digest and a state, with what a run asks for; and the values the ruling starts from."""
-    lessons = random_lessons(count, topic_names)
+def world(  # ruff: ignore[too-many-arguments, too-many-locals, too-many-positional-arguments] -- one golden row, its inputs spelled out
+    lessons: list[Memory],
+    spec: dict | None = None,
+    headings: dict | None = None,
+    lines: dict | None = None,
+    answer=good_answer,
+    checker=passed,
+) -> dict:
+    """Lessons, a stored digest and a state, what a run asks for, the model answers and what comes of them."""
     topics = dg.topics_of(lessons, TODAY)
-    digest = stored_digest(topics)
-    state_file = state_value(topics)
+    digest = stored_digest(topics, spec or {})
+    state_file = state_value(topics, headings or {}, lines or {})
     state = state_of(state_file)
     works = dg.work(topics, digest, state)
     early, early_state = dg.pruned(digest, state, topics)
-    row = {
+    answered = answer(works)
+    proposed = dg.validate(answered, works)
+    pairs = dg.pairs(works, proposed)
+    checked = checker(pairs)
+    read = driver._digest_verdicts(checked)
+    verdicts, reasons = read if read is not None else ({}, {})
+    new, new_state, counts = dg.decide(works, proposed, verdicts, digest, state)
+    cut, cut_state = dg.pruned(new, new_state, topics)
+    return {
         "lessons": [shown(m) for m in lessons],
         "digest": text_of_digest(digest),
         "state": json.dumps(state_file),
@@ -336,22 +425,7 @@ def asked(count: int, topic_names: list[str]) -> tuple[dict, tuple]:
         "blocks": dg.blocks(works),
         "early": text_of_digest(early),
         "early_state": json.dumps(early_state),
-    }
-    return row, (topics, works, digest, state)
-
-
-def ruled(topics: dict, works: list, digest: dict, state: dict) -> dict:
-    """The model answers and what comes of them."""
-    answer = writer_answer(works)
-    proposed = dg.validate(answer, works)
-    pairs = dg.pairs(works, proposed)
-    checked = checker_answer(pairs)
-    read = driver._digest_verdicts(checked)
-    verdicts, reasons = read if read is not None else ({}, {})
-    new, new_state, counts = dg.decide(works, proposed, verdicts, digest, state)
-    cut, cut_state = dg.pruned(new, new_state, topics)
-    return {
-        "answer": json.dumps(answer),
+        "answer": json.dumps(answered),
         "proposed": proposed,
         "pairs": [[ident, m.handle, head, text] for ident, m, head, text in pairs],
         "checked": json.dumps(checked),
@@ -366,9 +440,34 @@ def ruled(topics: dict, works: list, digest: dict, state: dict) -> dict:
     }
 
 
-def world(count: int, topic_names: list[str]) -> dict:
-    row, start = asked(count, topic_names)
-    return {**row, **ruled(*start)}
+def worlds() -> list[dict]:
+    refusals = [
+        lesson(f"{t}-{x}", t)
+        for t in ["ends", "missing", "no-lines", "unfit", "unjudged"]
+        for x in "ab"
+    ] + [lesson(f"mixed-{x}", "mixed", claim="use tabs") for x in "abcdef"]
+    tried = [lesson(f"{t}-{x}", t) for t in ["given-up", "retry", "spent"] for x in "ab"]
+    # past the limit of lines one run asks for: a topic is never split
+    many = [lesson(f"n{i:02d}", TOPICS[i % len(TOPICS)]) for i in range(90)]
+    return [
+        world(mixed_lessons()),
+        world(stored_lessons(), STORED, checker=kept_checks),
+        world(
+            tried,
+            {"spent": (True, {})},
+            headings={"given-up": 2, "retry": 1},
+            lines={
+                ("retry", "retry-a"): 1,
+                ("retry", "retry-b"): 2,
+                ("spent", "spent-a"): 2,
+                ("spent", "spent-b"): 2,
+            },
+            answer=lambda works: {"topics": []},
+        ),
+        world(refusals, answer=refused_answer, checker=refused_checks),
+        world(mixed_lessons(), checker=lambda pairs: {"verdicts": {}}),
+        world(many, checker=lambda pairs: None),
+    ]
 
 
 ODD_DIGESTS = [
@@ -414,9 +513,6 @@ BAD_ANSWERS = [None, [], "x", 3, {}, {"topics": None}, {"topics": {}}, {"topic":
 
 
 def build() -> dict:
-    worlds = [world(RANDOM.randint(2, 14), RANDOM.sample(TOPICS, 2)) for _ in range(120)]
-    # past the limit of lines one run asks for
-    worlds += [world(90, TOPICS) for _ in range(4)]
     for bad in BAD_ANSWERS:
         try:
             dg.validate(bad, [])
@@ -426,7 +522,7 @@ def build() -> dict:
     probe = [memory(f"c{i}", claim=claim) for i, claim in enumerate(CLAIMS)]
     return {
         "today": TODAY.isoformat(),
-        "worlds": worlds,
+        "worlds": worlds(),
         "digests": [
             {"text": t, "written": text_of_digest(read_text_as_digest(t))} for t in ODD_DIGESTS
         ],

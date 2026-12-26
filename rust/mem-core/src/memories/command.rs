@@ -10,127 +10,19 @@ pub(super) mod lifetimes;
 pub(super) mod scope;
 pub(super) mod screen;
 
+use super::Scope;
 use super::lifetimes::STORE_MARKER;
-use super::{Scope, Unsupported};
+#[cfg(test)]
+use super::outcome::{Deferral, Kind, defer};
+pub(super) use super::outcome::{
+    Outcome, cannot_resolve, defer_byte_exact, defer_unported, done, refuse, refuse_unreachable,
+};
 use crate::config::Env;
 use crate::files::{os_message, resolve};
 use crate::memories::locations::register;
 use crate::platform::write_lock::{self, LockError};
 use crate::usage::{self, Json};
-use std::borrow::Cow;
 use std::path::Path;
-
-/// Why a call is handed to Python, so a metric can tell a behavior that is not ported from one deferred only to copy
-/// Python's exact text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// The behavior itself is not ported.
-    Unported,
-    /// The behavior is ported in substance; only Python's exact bytes (a message, a layout) are not reproduced.
-    ByteExact,
-    /// Not yet judged: the honest default.
-    Unclassified,
-}
-
-impl Kind {
-    /// The word `mem: hand-over (<word>)` prints.
-    #[must_use]
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Unported => "unported",
-            Self::ByteExact => "byte-exact",
-            Self::Unclassified => "unclassified",
-        }
-    }
-}
-
-/// A hand-over to Python: its [`Kind`] and, when known, the reason (empty when none was given).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Deferral {
-    pub kind: Kind,
-    pub why: Cow<'static, str>,
-}
-
-impl Deferral {
-    #[must_use]
-    pub fn new(kind: Kind, why: impl Into<Cow<'static, str>>) -> Self {
-        Self {
-            kind,
-            why: why.into(),
-        }
-    }
-
-    /// A hand-over nobody has classified, with its reason.
-    #[must_use]
-    pub fn unclassified(why: impl Into<Cow<'static, str>>) -> Self {
-        Self::new(Kind::Unclassified, why)
-    }
-
-    /// A hand-over with neither a kind nor a reason.
-    #[must_use]
-    pub const fn bare() -> Self {
-        Self {
-            kind: Kind::Unclassified,
-            why: Cow::Borrowed(""),
-        }
-    }
-}
-
-/// What a write command printed, or why Python must run it.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Nothing was written: Python answers.
-    Defer(Deferral),
-    Done {
-        stdout: String,
-        stderr: String,
-        code: i32,
-    },
-}
-
-impl Outcome {
-    /// The unclassified hand-over for `why`.
-    #[must_use]
-    pub fn deferred(why: &str) -> Self {
-        Self::Defer(Deferral::unclassified(why.to_owned()))
-    }
-
-    /// The hand-over for a behavior this port lacks.
-    #[must_use]
-    pub fn unported(why: &'static str) -> Self {
-        Self::Defer(Deferral::new(Kind::Unported, why))
-    }
-
-    /// The hand-over made only to reproduce Python's exact bytes.
-    #[must_use]
-    pub fn byte_exact(why: &'static str) -> Self {
-        Self::Defer(Deferral::new(Kind::ByteExact, why))
-    }
-}
-
-/// # Errors
-/// Always: the [`Outcome::Defer`] that hands the call to Python (unclassified).
-pub fn defer<T>(why: &str) -> Result<T, Outcome> {
-    Err(Outcome::deferred(why))
-}
-
-/// # Errors
-/// Always: a hand-over because the behavior is not ported.
-pub fn defer_unported<T>(why: &'static str) -> Result<T, Outcome> {
-    Err(Outcome::Defer(Deferral::new(Kind::Unported, why)))
-}
-
-/// # Errors
-/// Always: a hand-over for a location or link shape the resolver names (`shape` is its reason).
-pub fn defer_shape<T>(shape: Unsupported) -> Result<T, Outcome> {
-    Err(Outcome::Defer(Deferral::new(Kind::Unported, shape.0)))
-}
-
-/// # Errors
-/// Always: a hand-over made only to reproduce Python's exact bytes.
-pub fn defer_byte_exact<T>(why: &'static str) -> Result<T, Outcome> {
-    Err(Outcome::Defer(Deferral::new(Kind::ByteExact, why)))
-}
 
 /// The store to write to, or the deferral when there is none or it lacks the marker.
 ///
@@ -143,28 +35,11 @@ pub fn writable_store(store: Option<&Path>) -> Result<&Path, Outcome> {
     }
 }
 
-#[must_use]
-pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
-    Outcome::Done {
-        stdout,
-        stderr,
-        code,
-    }
-}
-
 /// Whether a write of a record of `scope` and `origin` asks the caller to check for a due settle run: a global one
 /// not made by a pipeline, while the session start hook's flag is on. Whether a run is due, and its start, are the
 /// caller's.
 pub(super) fn asks_settle_check(env: &Env, scope: Scope, origin: Option<&str>) -> bool {
     scope == Scope::Global && origin != Some("pipeline") && env.get("MEM_SETTLE_AUTO") == Some("1")
-}
-
-/// The refusal for a location that cannot be resolved.
-pub(super) fn cannot_resolve(why: &Unsupported) -> Outcome {
-    refuse(&format!(
-        "cannot resolve the project: {}; nothing was written.",
-        why.0
-    ))
 }
 
 /// The refusal for a record whose file cannot be rewritten without losing something.
@@ -178,20 +53,9 @@ pub(super) fn unwritable(memory: &super::Memory, why: &dyn std::fmt::Display) ->
     ))
 }
 
-/// The answer of a command that refuses before it writes: `mem: <message>` on stderr, exit 2.
-pub(super) fn refuse(message: &str) -> Outcome {
-    done(String::new(), format!("mem: {message}\n"), 2)
-}
-
 /// The refusal of an option value the command line does not take: the option, the value and what it takes.
 pub(super) fn bad_value(option: &str, value: &str, takes: &str) -> Outcome {
     refuse(&format!("{option}: '{value}' is not valid; give {takes}."))
-}
-
-/// The answer of a command whose project is linked to a folder the store lacks (`LinkUnreachableError`, printed by
-/// `common.refusal_code`): the reason on stderr, exit 1, nothing written.
-pub(super) fn refuse_unreachable(message: &str) -> Outcome {
-    done(String::new(), format!("mem: {message}\n"), 1)
 }
 
 /// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the

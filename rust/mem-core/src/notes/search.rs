@@ -6,7 +6,8 @@ pub(in crate::notes) mod links;
 mod tests;
 
 use super::Note;
-use super::find::{Filters, Stop, matching_notes};
+use super::Stop;
+use super::find::{Filters, matching_notes};
 use super::meta::get;
 use super::meta::title;
 use crate::memories::tokenize;

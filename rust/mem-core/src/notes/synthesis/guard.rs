@@ -281,7 +281,7 @@ pub(in crate::notes) fn plain_shrink(
 
 /// The guards of `edit_section`, in Python's order: `shown`, then the references (unless `drop_references`), then
 /// the shrink (unless `shrink`).
-pub(super) fn edit_guard(
+pub(in crate::notes) fn edit_guard(
     old: &str,
     new: &str,
     (shrink, drop_references): (bool, bool),

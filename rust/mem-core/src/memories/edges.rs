@@ -1,11 +1,10 @@
 //! `parents.edge_entries`: the `project <key> under <key>` entries a transcript record's sources lack.
 
-use super::sighting;
+use super::sightings::sighting;
 use crate::config::Env;
 use crate::files::{resolve, store_hash};
-use crate::memories::command::Outcome;
-use crate::memories::command::cannot_resolve;
-use crate::memories::search::Folders;
+use crate::memories::folders::Folders;
+use crate::memories::outcome::{Outcome, cannot_resolve};
 use std::path::Path;
 use std::time::Duration;
 

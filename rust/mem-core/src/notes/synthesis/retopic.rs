@@ -10,8 +10,8 @@
 
 use super::covered::{broken_reason, covered_by};
 use super::logged::{Change, require_writable, write_logged};
-use super::part::{log_is_usable, split_ref, unusable_log};
 use super::plan::is_handle;
+use super::reference::{log_is_usable, split_ref, unusable_log};
 use super::section::bumped;
 use crate::config::Env;
 use crate::files;

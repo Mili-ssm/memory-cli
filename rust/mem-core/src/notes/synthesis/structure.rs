@@ -16,9 +16,9 @@
 
 use super::covered::broken_reason;
 use super::logged::{Change, require_writable, write_logged};
-use super::part::unusable_log;
-use super::part::{log_is_usable, split_ref};
 use super::plan::is_handle;
+use super::reference::unusable_log;
+use super::reference::{log_is_usable, split_ref};
 use super::section::{self, Refused};
 use crate::config::Env;
 use crate::files;

@@ -5,10 +5,11 @@
 
 use super::{Outcome, cannot_resolve, plan_registry, refuse, refuse_unreachable};
 use crate::config::Env;
+use crate::memories::folders::Folders;
 use crate::memories::locations::register;
-use crate::memories::move_memory::target::relative_path;
+use crate::memories::scrub::relative_path;
 use crate::memories::search::MAX_PARENT_FILES;
-use crate::memories::search::{Folders, shown_from};
+use crate::memories::search::shown_from;
 use crate::memories::{Memory, Scope, load_memories, load_memories_within};
 use crate::platform::text_mode::write_stderr;
 use std::path::{Path, PathBuf};

@@ -11,8 +11,9 @@
 //!
 //! `parent_executable` reads `/proc` and answers only on Linux. `catchable_signals` is not ported.
 
-use super::{LINUX, WINDOWS, executables};
+use super::{LINUX, WINDOWS};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -149,7 +150,7 @@ pub fn kill_tree(process: &mut Child, ignore_permission: bool) -> io::Result<()>
     )
 )]
 fn run_taskkill(pid: u32) {
-    let Ok(mut taskkill) = Command::new(executables::system_program("taskkill"))
+    let Ok(mut taskkill) = Command::new(system_program("taskkill"))
         .args(["/T", "/F", "/PID", &pid.to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -167,6 +168,26 @@ fn run_taskkill(pid: u32) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// `system_program`: the Windows system program `name` (`taskkill`) in `%SystemRoot%\System32`, never searched
+/// for.
+#[must_use]
+pub fn system_program(name: &str) -> PathBuf {
+    let root = ["SYSTEMROOT", "WINDIR"].iter().find_map(|variable| {
+        std::env::var(variable)
+            .ok()
+            .filter(|value| !value.is_empty())
+    });
+    system_program_in(root.as_deref(), name)
+}
+
+/// [`system_program`] under the system folder `root` (`SYSTEMROOT`, else `WINDIR`; `C:\Windows` when neither is set).
+#[must_use]
+pub fn system_program_in(root: Option<&str>, name: &str) -> PathBuf {
+    Path::new(root.unwrap_or(r"C:\Windows"))
+        .join("System32")
+        .join(format!("{name}.exe"))
 }
 
 /// `parent_executable`: the executable path of the parent process, read from `/proc` on Linux; `None` elsewhere
@@ -397,5 +418,18 @@ mod tests {
                 !String::from_utf8_lossy(&out.stdout).contains(&grandchild.to_string())
             },
         );
+    }
+
+    #[test]
+    fn test_system_program_is_under_system32_whatever_the_path() {
+        for root in [Some("D:/Win"), None] {
+            let found = system_program_in(root, "taskkill");
+            assert_eq!(
+                found,
+                Path::new(root.unwrap_or(r"C:\Windows"))
+                    .join("System32")
+                    .join("taskkill.exe")
+            );
+        }
     }
 }

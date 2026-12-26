@@ -3,7 +3,7 @@
 //! synthesis yet. A note, part or log that cannot be read is a reason too. Nothing is written.
 
 use super::link::{Unlinked, section_ref};
-use super::part::{log_is_usable, unusable_log};
+use super::reference::{log_is_usable, unusable_log};
 use super::references::file_part;
 use super::section::sources_line;
 use super::sources::{is_relative, links};

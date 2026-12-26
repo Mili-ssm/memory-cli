@@ -1,5 +1,7 @@
-use super::{Call, run as remembered};
+use super::{Call, apply, refusal_before_lock, run as remembered, settle};
 use crate::config::Env;
+use crate::files;
+use crate::memories::load::Parsed;
 use crate::memories::{Outcome, Scope};
 use std::path::Path;
 
@@ -322,4 +324,45 @@ fn a_transcript_call_with_any_end_flag_is_refused_until_its_sessions_establish_i
         assert_eq!(code, 2);
         assert!(err.contains("is refused: the life of a record from a transcript is 30 days"));
     }
+}
+
+fn record(world: &World, name: &str, claim: &str) {
+    let folder = world.project.join(".memory");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let text = format!(
+        "---\nkind: lesson\nclaim: {claim}\ncreated: 2026-12-01\nobserved: 1\nstatus: active\n---\n"
+    );
+    std::fs::write(folder.join(format!("{name}.md")), text).expect("a record");
+}
+
+#[test]
+fn a_remember_parses_each_record_once() {
+    let world = world();
+    for name in ["a", "b", "c"] {
+        record(&world, name, &format!("Claim {name}."));
+    }
+    let cwd = world.project.clone();
+
+    let (_, _, code) = done(run(&call(&world.env, &cwd, "lesson", "Something new")));
+
+    assert_eq!(code, 0);
+    assert_eq!(files::parsed::below(&world.project), 3);
+}
+
+#[test]
+fn a_record_that_changes_before_the_lock_is_judged_by_its_new_text() {
+    let world = world();
+    record(&world, "a", "Something else");
+    let cwd = world.project.clone();
+    let asked = call(&world.env, &cwd, "lesson", "Something new");
+    let plan = settle(&asked).expect("a plan");
+    let mut parsed = Parsed::default();
+    assert_eq!(refusal_before_lock(&asked, &plan, &mut parsed), None);
+    // another writer, between the two reads
+    record(&world, "a", "Something new");
+
+    let (_, stderr, code) = done(apply(&asked, &plan, &mut parsed, &mut false).expect("an answer"));
+
+    assert_eq!(code, 3);
+    assert!(stderr.starts_with("m:a\tSomething new"), "{stderr}");
 }

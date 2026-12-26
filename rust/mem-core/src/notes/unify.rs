@@ -15,18 +15,19 @@
 //! The naming rules live in [`super::rename`], whose link rewrite, listings and log entries this command reuses.
 
 use super::Note;
+use super::Problem;
 use super::Stop;
-use super::check::{Problem, check, markdown_files, text_is_judged};
+use super::answer::{reason, refused};
+use super::check::{check, markdown_files, text_is_judged};
 use super::discover::{
     discover_notes, note_files, read_note, read_text, stat_raises, unlisted_folder,
 };
 use super::index::render_pending;
 use super::meta::get;
-use super::new::reason;
 use super::rename::links::link_edits_to;
 use super::rename::{
     Held, below, keep_listings, listings_of, locked_refusal, log_entries, no_original, put,
-    read_held, refused, unjudged,
+    read_held, unjudged,
 };
 use super::resolve::{Resolved, handle, resolve_note};
 use super::search::exact_link_targets;
@@ -436,7 +437,7 @@ fn introduced(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String
         }]),
         Err(Stop::Unsupported) => Err(unjudged.to_owned()),
         Ok(rendered) => {
-            keep_listings(written, &plan.root, &plan.listings);
+            keep_listings(written, &plan.listings, &rendered);
             rendered.write()?;
             check(&plan.root)
                 .map(|after| new_problems(&plan.before, after))

@@ -10,7 +10,7 @@
 //! no index for this command.
 
 use super::covered::broken_reason;
-use super::part::{linked_log_refusal, log_is_usable, split_ref, unusable_log};
+use super::reference::{linked_log_refusal, log_is_usable, split_ref, unusable_log};
 use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;

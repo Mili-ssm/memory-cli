@@ -10,19 +10,18 @@
 //! `workspace.toml`, a `~user` path. The repository mark of a tracked parent record
 //! (`marked_tracked`) only changes how a hit prints, so it is not read here.
 
-mod folders;
-pub(in crate::memories) use folders::unresolved;
+pub(in crate::memories) use super::folders::unresolved;
 mod hits;
 mod lifetimes;
 mod line;
 mod shown;
 mod tracked;
 
+pub(crate) use super::folders::{Folders, parent_labels};
 use crate::config::Env;
 use crate::files::resolve;
 use crate::memories::sightings::quarantined;
 use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_within};
-pub(crate) use folders::{Folders, parent_labels};
 pub(crate) use hits::{Stage, stage};
 pub(crate) use lifetimes::forget_after_of;
 use std::collections::HashSet;

@@ -14,7 +14,7 @@ use std::borrow::Cow;
 pub(super) const SUMMARY: &str = "summary";
 /// Why an edit hands the call over when the file does not load as this port reads it ([`Refused::Unjudged`]); a
 /// caller that can word Python's error for a file that does not load tells them apart by this text.
-pub(super) const UNREAD: &str = "the file does not load as a synthesis; run mem check";
+pub(in crate::notes) const UNREAD: &str = "the file does not load as a synthesis; run mem check";
 const SOURCES: &str = "Sources:";
 
 /// Why an edit gives no text.
@@ -44,7 +44,7 @@ pub(in crate::notes) type Check<'a> = &'a dyn Fn(&str) -> Result<(), Refused>;
 
 /// One section of the file: its handle, the lines it spans and its text without the surrounding blank lines.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Section {
+pub(in crate::notes) struct Section {
     pub handle: String,
     /// The heading as written.
     pub title: String,
@@ -56,7 +56,7 @@ pub(super) struct Section {
 
 /// A synthesis file Python loads without error, cut at `\n` into lines and sections.
 #[derive(Debug)]
-pub(super) struct Doc<'a> {
+pub(in crate::notes) struct Doc<'a> {
     pub lines: Vec<&'a str>,
     pub sections: Vec<Section>,
 }
@@ -64,7 +64,7 @@ pub(super) struct Doc<'a> {
 /// `load_one` and `_sections_of`: the sections of a file that loads. Python reads the bytes and splits at `\n` only,
 /// so a carriage return stays in the lines and the sections' text and is dropped from a line's end for the heading
 /// and fence tests. `Unjudged` for a file Python refuses.
-pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
+pub(in crate::notes) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
     topics_of(text)?;
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
     let first = text[..parts.end()].matches('\n').count();
@@ -115,7 +115,7 @@ pub(in crate::notes) fn bumped(text: &str, today: &str) -> String {
 
 /// What `prepare_add` and `_replace` give: the file's new text and the handle of the section it writes.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Edited {
+pub(in crate::notes) struct Edited {
     pub text: String,
     pub handle: String,
 }
@@ -132,7 +132,7 @@ fn without_headings(text: &str) -> Result<(), Refused> {
 }
 
 /// `edit._clean`: `\r\n` as `\n` (a lone `\r` stays), then without its line ends at both ends.
-pub(super) fn cleaned(text: &str) -> Cow<'_, str> {
+pub(in crate::notes) fn cleaned(text: &str) -> Cow<'_, str> {
     if text.contains("\r\n") {
         Cow::Owned(text.replace("\r\n", "\n").trim_matches('\n').to_owned())
     } else {
@@ -142,7 +142,7 @@ pub(super) fn cleaned(text: &str) -> Cow<'_, str> {
 
 /// `prepare_add`: the file with `## heading` and the text added, after `check` found the part a good one
 /// (`document.validate_section`).
-pub(super) fn add(
+pub(in crate::notes) fn add(
     file: &str,
     (heading, body): (&str, &str),
     today: &str,
@@ -326,7 +326,7 @@ fn replaced(doc: &Doc, target: &Section, new: &str, (handle, today): (&str, &str
 }
 
 /// `append_section`: the file with `text` added at the end of the section `handle` of the synthesis `name`. `check` as in [`add`].
-pub(super) fn append(
+pub(in crate::notes) fn append(
     file: &str,
     (name, handle, body): (&str, &str, &str),
     today: &str,
@@ -344,7 +344,7 @@ pub(in crate::notes) type Guard<'a> = &'a dyn Fn(&str, &str) -> Result<(), Refus
 /// `_synthesis_edit` and `edit_section`: the file with the text of the section `handle` replaced by `body`. `check`
 /// as in [`add`] (not for the summary); `guard` judges the old and the new text, after the new one is known to be
 /// a text with no heading.
-pub(super) fn edit(
+pub(in crate::notes) fn edit(
     file: &str,
     (name, handle, body): (&str, &str, &str),
     today: &str,

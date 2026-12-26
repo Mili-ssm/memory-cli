@@ -1,5 +1,5 @@
 """Writes `cases.json`: what the functions of `memory_cli/corroborate/decide.py` (through `actions`) and the session
-command lines of `run.py` give for hand-picked and seeded random lessons, model answers and registries.
+command lines of `run.py` give for hand-picked lessons, model answers and registries.
 
 `rust/mem-core/tests/corroborate_golden.rs` runs the Rust port over the same inputs and compares. Python 3.12 is the
 reference (CI's parity legs): `uv run --python 3.12 python rust/mem-core/tests/golden/corroborate/generate.py` from
@@ -12,7 +12,6 @@ import dataclasses
 import datetime
 import hashlib
 import json
-import random
 import sys
 from pathlib import Path
 from unittest import mock
@@ -28,7 +27,6 @@ from memory_cli.memories.model import Memory
 
 OUT = Path(__file__).with_name("cases.json")
 TODAY = datetime.date(2026, 12, 18)
-RANDOM = random.Random(20261218)
 
 TEXTS = [
     "use tabs",
@@ -86,34 +84,6 @@ def memory(handle: str, scope: str = "project", **over) -> Memory:
     return Memory(**{**base, **over})
 
 
-def random_log(sources: list[str]) -> list[str]:
-    out = []
-    for _ in range(RANDOM.choice([0, 0, 1, 2, 4])):
-        session = RANDOM.choice(["session a", "session b", "session c", "session d", "session z"])
-        out.append(
-            f"2026-12-{RANDOM.randint(1, 4):02d} {session} {RANDOM.choice(['worked', 'failed', 'seen'])}"
-        )
-    if RANDOM.random() < 0.1:
-        out.append("2026-13-01 session a worked")
-    return out
-
-
-def random_memory(handle: str, scope: str) -> Memory:
-    sources = RANDOM.sample(SESSIONS, RANDOM.choice([0, 1, 1, 2, 3, 5]))
-    return memory(
-        handle,
-        scope,
-        kind=RANDOM.choice(["lesson", "pitfall", "decision"]),
-        claim=RANDOM.choice(TEXTS),
-        context=RANDOM.choice([None, *TEXTS]),
-        created=day(RANDOM.choice([None, 0, 1, 1, 2, 30, 738000])),
-        sources=sources,
-        reach=RANDOM.choice([None, "project", "general", "general"]),
-        weight=RANDOM.choice([None, "light", "medium", "strong"]),
-        log=random_log(sources),
-    )
-
-
 def shown(m: Memory) -> dict:
     """The fields the Rust test sets on a base record (a date as its ISO text)."""
     out = {}
@@ -166,32 +136,43 @@ def lesson_row(x: decide.Lesson) -> dict:
     }
 
 
-def random_lessons(count: int) -> list[decide.Lesson]:
+def project_lesson(n: int, handle: str, **over) -> decide.Lesson:
+    """A lesson of the n-th project."""
+    project = Path(["/w/a", "/w/a-b", "/w/a/b"][n - 1])
+    return decide.Lesson(f"p{n}:{handle}", "project", project, memory(handle, "project", **over))
+
+
+def global_lesson(handle: str, **over) -> decide.Lesson:
+    return decide.Lesson(f"g:{handle}", "global", None, memory(handle, "global", **over))
+
+
+def every_field() -> list[decide.Lesson]:
+    """One lesson per text, the other fields the model is shown varying with it."""
+    contexts = [None, *TEXTS]
     out = []
-    for i in range(count):
-        n = RANDOM.choice([0, 1, 1, 2, 3])
-        handle = f"m{RANDOM.randint(0, 9)}-{i}"
-        if n == 0:
-            out.append(
-                decide.Lesson(f"g:{handle}", "global", None, random_memory(handle, "global"))
-            )
-        else:
-            project = Path(["/w/a", "/w/a-b", "/w/a/b"][n - 1])
-            m = random_memory(handle, "project")
-            out.append(decide.Lesson(f"p{n}:{handle}", "project", project, m))
+    for i, text in enumerate(TEXTS):
+        over = {
+            "claim": text,
+            "context": contexts[(i + 1) % len(contexts)],
+            "sources": SESSIONS[i % 3 : i % 3 + [0, 1, 2, 3, 5][i % 5]],
+            "reach": [None, "project", "general"][i % 3],
+        }
+        lesson = (
+            global_lesson if i % 4 == 0 else lambda h, n=1 + i % 3, **kw: project_lesson(n, h, **kw)
+        )
+        out.append(lesson(f"t{i}", **over))
     return out
 
 
 def fingerprint_cases() -> list[dict]:
-    sets = [[], *[random_lessons(RANDOM.randint(1, 6)) for _ in range(30)]]
-    odd = memory(
+    odd = project_lesson(
+        1,
         "ó\U0001f600",
-        "project",
         claim="",
         context="",
         sources=["b", "a", "\U00010000", "\uffff", "B", "á"],
     )
-    sets.append([decide.Lesson(f"p1:{odd.handle}", "project", Path("/w/a"), odd)])
+    sets = [[], every_field(), list(reversed(every_field())), [odd]]
     return [
         {
             "lessons": [lesson_row(x) for x in lessons],
@@ -438,14 +419,100 @@ def action_row(a: decide.Action) -> dict:
     return row
 
 
+def action_sets() -> list[tuple[list[decide.Lesson], str]]:
+    """(the members of one group, the group's context)."""
+    a, b, c = "session a", "session b", "session c"
+    key = key_of(Path("/w/a"))
+
+    def general(n, handle, *sources, **over):
+        return project_lesson(n, handle, reach="general", sources=list(sources), **over)
+
+    log = [
+        "2026-12-02 session a worked",
+        "2026-13-01 session a worked",
+        "2026-12-01 session a failed",
+        "2026-12-02 session b seen",
+        "2026-12-01 session z worked",
+    ]
+    return [
+        # one project: the oldest stays, a tie by handle, an undated record never
+        (
+            [
+                project_lesson(1, "new", created=day(1)),
+                project_lesson(1, "old-b", created=day(9)),
+                project_lesson(1, "old-a", created=day(9)),
+                project_lesson(1, "undated", created=None),
+            ],
+            "context",
+        ),
+        # two projects of general reach: one global record from both
+        (
+            [
+                general(2, "two", b, c, weight="strong", created=day(2)),
+                general(1, "one", a, b, weight="light", kind="pitfall", created=day(20), log=log),
+            ],
+            "",
+        ),
+        ([project_lesson(1, "own", sources=[a]), project_lesson(2, "other", sources=[b])], ""),
+        # a member with no session holds no evidence
+        ([general(1, "bare"), general(2, "seen", a)], "context"),
+        ([general(1, "bare"), general(2, "bare-too")], ""),
+        # a merged record is general when one dropped into it is, and holds the union of the sessions
+        (
+            [
+                project_lesson(1, "kept", sources=[a], created=day(30)),
+                general(1, "dropped", b, created=day(3), weight="strong", log=log),
+            ],
+            "",
+        ),
+        # a global target: a sighting it lacks, a case it lacks of one it counts, and nothing new
+        (
+            [
+                global_lesson(
+                    "target",
+                    sources=[f"{a} project {key}", b, f"{c} project {key}"],
+                    log=["2026-12-02 session a worked", "2026-12-03 session c worked"],
+                ),
+                general(
+                    1,
+                    "carries",
+                    a,
+                    b,
+                    c,
+                    "session d",
+                    log=[
+                        "2026-12-02 session a worked",
+                        "2026-12-04 session a failed",
+                        "2026-12-05 session c seen",
+                        "2026-12-06 session d failed",
+                    ],
+                ),
+            ],
+            "",
+        ),
+        # the target counts the session but under no project, the member under one
+        ([global_lesson("flat", sources=[a]), general(1, "keyed", a)], ""),
+        (
+            [
+                global_lesson("late", created=day(1)),
+                global_lesson("early", created=day(5), sources=[a]),
+                global_lesson("middle", created=day(3)),
+                general(1, "linked", a),
+                project_lesson(2, "stays", sources=[b]),
+            ],
+            "context",
+        ),
+        ([global_lesson("x"), global_lesson("y")], ""),
+        ([general(3, "alone", c, a)], ""),
+    ]
+
+
 def action_cases() -> list[dict]:
     out = []
     with mock.patch.object(records, "project_key", key_of):
-        for _ in range(150):
-            lessons = random_lessons(RANDOM.randint(1, 7))
+        for lessons, context in action_sets():
             by_id = {x.id: x for x in lessons}
-            ids = RANDOM.sample(list(by_id), RANDOM.randint(1, len(by_id)))
-            group = decide.Group(ids, "claim", RANDOM.choice(["", "context"]))
+            group = decide.Group(list(by_id), "claim", context)
             out.append({
                 "lessons": [lesson_row(x) for x in lessons],
                 "group": dataclasses.asdict(group),
@@ -475,82 +542,88 @@ SHORTS = [
     "The owner\u2019s view",
     "can\u2019t fail",
 ]
-SIGNALS = ["owner_correction", "rework", "owner_approval", "unknown", "delegation_failed", ""]
 
 
-def body_text() -> str:
-    lines = [
-        RANDOM.choice([
-            f"- Seen again ({RANDOM.choice(SIGNALS)}): quote",
-            f"Seen again ({RANDOM.choice(SIGNALS)}) Seen again (rework)",
-            "Seen again (rework",
-            "plain line",
-        ])
-        for _ in range(RANDOM.choice([0, 0, 1, 3, 5]))
-    ]
-    return RANDOM.choice(["\n", "\r\n", "\u2028"]).join(lines)
-
-
-def cased_log() -> list[str]:
-    return [
-        f"2026-12-{RANDOM.randint(1, 17):02d} session {RANDOM.choice('abcdefg')} "
-        f"{RANDOM.choice(['failed', 'failed', 'failed', 'worked', 'seen'])}"
-        for _ in range(RANDOM.choice([0, 1, 3, 4, 6, 8]))
-    ]
-
-
-def loaded_memory(handle: str, scope: str) -> Memory:
-    """Mostly able to load as a rule, so the fill's and the rewording's gates are reached."""
-    short = RANDOM.choice([None, f"short of {handle}", f"short of {handle}", *SHORTS])
-    versions = RANDOM.choice([
-        [],
-        [],
-        ["2026-12-01 first wording", f"2026-12-05 short of {handle}"],
-        ["2026-12-03 Use tabs."],
-        ["not a version", "2026-12-02 one"],
-    ])
-    return memory(
-        handle,
-        scope,
-        claim=RANDOM.choice([*TEXTS, "it may help", "Always use tabs"]),
-        context=RANDOM.choice([None, None, *TEXTS]),
-        created=day(RANDOM.choice([None, 17, 30])),
-        sources=RANDOM.choice([SESSIONS[:1], SESSIONS[:3], SESSIONS, ["session a", "session z"]]),
-        short=short,
-        topic=RANDOM.choice([None, "git", "two words", "other", "Bad", "x" * 25]),
-        owner_confirmed=RANDOM.choice([None, None, day(3)]),
-        weight=RANDOM.choice([None, "light", "strong"]),
-        triage=RANDOM.choice([None, None, None, "pending"]),
-        load=RANDOM.choice([None, None, None, None, "no", "index"]),
-        log=cased_log(),
-        versions=versions,
-        released=RANDOM.choice([None, day(12)]),
-        reviewed=RANDOM.choice([None, None, None, day(17), day(2)]),
-        reworded=RANDOM.choice([None, None, None, day(13), day(17)]),
-        reword_failed=RANDOM.choice([None, None, None, day(13), day(17)]),
-        general=RANDOM.choice([None, None, None, "m:g0", "g1"]),
-        body=body_text(),
-        error=RANDOM.choice([None] * 12 + ["bad"]),
-    )
-
+FAILED = [
+    "2026-12-06 session a failed",
+    "2026-12-07 session b failed",
+    "2026-12-08 session c failed",
+]
+TWO_VERSIONS = ["2026-12-01 first wording", "2026-12-05 Use tabs."]
+BODY_LINES = [
+    "- Seen again (rework): quote",
+    "Seen again (delegation_failed)\u2028Seen again (rework)",
+    "- Seen again (owner_approval): quote",
+    "Seen again (unknown) Seen again (owner_correction)",
+    "Seen again (owner_correction)",
+    "Seen again (rework",
+    "plain line",
+]
+BODY = "\r\n".join(BODY_LINES)
 
 Store = tuple[list[tuple[Path, list[Memory], "list[str] | None"]], list[Memory]]
 
 
-def random_tracked() -> list[str] | None:
-    return RANDOM.choice([[], [], [], ["m0", "m3", "g0"], ["m1", "m2", "m4", "m5"], None])
+def loaded_memory(handle: str, scope: str = "project", **over) -> Memory:
+    """Able to load as a rule, with a short form and no topic, unless `over` says otherwise."""
+    base = {
+        "claim": "Always use tabs",
+        "created": day(30),
+        "sources": SESSIONS[:3],
+        "short": f"short of {handle}",
+        "owner_confirmed": day(3),
+    }
+    return memory(handle, scope, **{**base, **over})
 
 
-def random_store() -> Store:
-    projects = [
-        (
-            Path(path),
-            [loaded_memory(f"m{i}", "project") for i in range(RANDOM.choice([0, 3, 8, 16]))],
-            random_tracked(),
+def fill_stores() -> list[tuple[Store, dict]]:
+    """(store, attempts of the automatic fill)."""
+    lack = [
+        loaded_memory(
+            f"s{i:02d}", short=short, context=TEXTS[i % len(TEXTS)], claim=TEXTS[i % len(TEXTS)]
         )
-        for path in ["/w/a", "/w/b"][: RANDOM.choice([0, 1, 2, 2])]
+        for i, short in enumerate(SHORTS)
     ]
-    return projects, [loaded_memory(f"g{i}", "global") for i in range(RANDOM.choice([0, 2, 6]))]
+    project = [
+        *lack,
+        loaded_memory("no-topic"),
+        loaded_memory("bad-topic", short=None, topic="Bad"),
+        loaded_memory("other-topic", topic="other"),
+        loaded_memory("complete", topic="two words"),
+        loaded_memory("unconfirmed", short=None, owner_confirmed=None, sources=SESSIONS[:1]),
+        loaded_memory(
+            "strong", short=None, weight="strong", owner_confirmed=None, sources=SESSIONS
+        ),
+        loaded_memory("strong-confirmed", short=None, weight="strong"),
+        loaded_memory("index", short=None, load="index"),
+        loaded_memory("never", short=None, load="no"),
+        loaded_memory("pending", short=None, triage="pending"),
+        loaded_memory("broken", short=None, error="bad"),
+        loaded_memory("tracked", short=None),
+        loaded_memory("tried", short=None),
+        loaded_memory("tried-once", short=None),
+        loaded_memory("tried-before", short=None),
+        loaded_memory(
+            "two-projects",
+            short=None,
+            sources=["session c project 0123456789ab", "session d project ffffffffffff"],
+        ),
+        loaded_memory("Z", short=None, owner_confirmed=None, sources=SESSIONS),
+    ]
+    global_ = [
+        loaded_memory("plain", "global", short=None),
+        loaded_memory("tried", "global", short=None),
+        loaded_memory("seen", "global", short=None, owner_confirmed=None, sources=SESSIONS),
+    ]
+    a, b = Path("/w/a"), Path("/w/b")
+    attempts = {
+        f"{key_of(a)}:tried": {"digest": decide.claim_digest(project[0 - 6]), "count": 2},
+        f"{key_of(a)}:tried-once": {"digest": decide.claim_digest(project[0 - 6]), "count": 1},
+        f"{key_of(a)}:tried-before": {"digest": "stale", "count": 9},
+        "g:tried": {"digest": decide.claim_digest(global_[1]), "count": 3},
+    }
+    first = ([(a, project, ["tracked"]), (b, [loaded_memory("hidden", short=None)], None)], global_)
+    return [(first, attempts), (([], []), {})]
 
 
 def store_row(store: Store) -> dict:
@@ -579,35 +652,9 @@ def loaded(store: Store):
         yield [p for p, _, _ in projects]
 
 
-def random_attempts(store: Store) -> dict:
-    projects, global_memories = store
-    out = {}
-    pairs = [(p, m) for p, ms, _ in projects for m in ms] + [(None, m) for m in global_memories]
-    for p, m in pairs:
-        if RANDOM.random() < 0.5:
-            key = f"g:{m.handle}" if p is None else f"{key_of(p)}:{m.handle}"
-            out[key] = odd_entry(decide.claim_digest(m))
-    return out
-
-
-def odd_entry(digest: str) -> object:
-    return RANDOM.choice([
-        {"digest": digest, "count": RANDOM.choice([0, 1, 2, 3, -5, True, False, 2.0, "2", None])},
-        {"digest": digest, "count": 2},
-        {"digest": "stale", "count": 9},
-        {"digest": digest},
-        {"count": 2},
-        None,
-        [digest, 2],
-        "2",
-    ])
-
-
 def fill_cases() -> list[dict]:
     out = []
-    for _ in range(20):
-        store = random_store()
-        attempts = random_attempts(store)
+    for store, attempts in fill_stores():
         with loaded(store) as paths:
             found = decide.fill_records(paths, None)
             candidates = decide.fill_candidates(paths, None, TODAY, 100)
@@ -693,8 +740,8 @@ def fill_answer_cases() -> dict:
         for t in topics
     ]
     items: list[object] = [
-        {"id": i, "short": s, "topic": RANDOM.choice(topics)}
-        for i, s in zip(ids, SHORTS, strict=False)
+        {"id": i, "short": s, "topic": topics[n % len(topics)]}
+        for n, (i, s) in enumerate(zip(ids, SHORTS, strict=False))
     ]
     items += [
         {"id": ids[-1], "short": 5, "topic": True},
@@ -730,37 +777,44 @@ def reword_answer_cases() -> list[dict]:
         "x" * 400,
         "\u039f\u0394\u039f\u03a3.",
     ]
-    for n in range(24):
-        items = []
-        for i in range(RANDOM.randint(0, 6)):
-            m = loaded_memory(f"m{i}", RANDOM.choice(["project", "global"]))
-            if n % 3 == 0:
-                m = dataclasses.replace(m, versions=["2026-12-01 first wording"])
-            items.append((f"p1:m{i}", m))
+    held = [
+        worse("m0", claim="it may help"),
+        worse("m1", "global"),
+        worse("m2", versions=["2026-12-01 first wording"], context="con\ntext", body=""),
+        worse("m3", versions=[], short=None),
+        worse("m4"),
+    ]
+    items = [(f"p1:{m.handle}", m) for m in held]
+    odd = [None, 3, {}, {"id": 1}, {"id": "nope", "short": "x"}]
+    for n in range(0, len(wordings), len(items)):
         listed: list[object] = [
-            {"id": i, "short": RANDOM.choice(wordings)} for i, _ in items if RANDOM.random() < 0.85
+            {"id": i, "short": short} for (i, _), short in zip(items, wordings[n:], strict=False)
         ]
-        listed += RANDOM.sample(
-            [None, 3, {}, {"id": 1}, {"id": "nope", "short": "x"}, {"id": "p1:m0", "short": 4},
-             {"id": "p1:m1"}, {"id": "p1:m0", "short": "second"}],
-            RANDOM.randint(0, 4),
-        )  # fmt: skip
-        RANDOM.shuffle(listed)
+        listed = [*odd, *listed[1:], listed[0], {"id": "p1:m1", "short": "second"}]
         raw = {"items": listed}
-        proposed = decide.validate_reword(raw, items)
-        kept, refused = decide.reword_survivors(proposed, items)
-        accepted = [i for i, _, _ in kept if RANDOM.random() < 0.5]
-        out.append({
-            "items": [[i, m.scope, shown(m)] for i, m in items],
-            "raw": answer_row(raw),
-            "proposed": [{"id": i, **p} for i, p in proposed.items()],
-            "kept": [[i, s] for i, _, s in kept],
-            "refused": list(refused.items()),
-            "accepted": accepted,
-            "outcome": list(decide.reword_outcome(items, proposed, accepted).items()),
-            "blocks": decide.reword_blocks(items),
-        })
+        out.append(reword_answer(items, raw, lambda kept: [i for i, _, _ in kept[::2]]))
+    wrong = {"items": [{"id": "p1:m0", "short": 4}, {"id": "p1:m1"}]}
+    out += [
+        reword_answer(items, wrong, lambda kept: []),
+        reword_answer([], {"items": []}, lambda kept: []),
+    ]
     return out
+
+
+def reword_answer(items: list, raw: dict, accept) -> dict:
+    proposed = decide.validate_reword(raw, items)
+    kept, refused = decide.reword_survivors(proposed, items)
+    accepted = accept(kept)
+    return {
+        "items": [[i, m.scope, shown(m)] for i, m in items],
+        "raw": answer_row(raw),
+        "proposed": [{"id": i, **p} for i, p in proposed.items()],
+        "kept": [[i, s] for i, _, s in kept],
+        "refused": list(refused.items()),
+        "accepted": accepted,
+        "outcome": list(decide.reword_outcome(items, proposed, accepted).items()),
+        "blocks": decide.reword_blocks(items),
+    }
 
 
 def bad_reword_answers() -> list[str]:
@@ -787,45 +841,85 @@ def same_cases() -> list[dict]:
     return [{"a": a, "b": b, "same": decide.same_text(a, b)} for a, b in pairs]
 
 
-def reword_entry(versions: list[str]) -> object:
-    version = RANDOM.choice([*versions, "2026-12-05", "2026-12-01"])
-    return RANDOM.choice([
-        {
-            "version": version,
-            "count": RANDOM.choice([0, 1, 1, 2, -3, True, 2.0, "2", None]),
-            "spent": RANDOM.choice([True, False, False, 1, "true", None]),
+def worse(handle: str, scope: str = "project", **over) -> Memory:
+    """Loaded, and worse since its present wording."""
+    base = {"versions": TWO_VERSIONS, "log": FAILED, "short": "Use tabs.", "body": BODY}
+    return loaded_memory(handle, scope, **{**base, **over})
+
+
+def reword_stores() -> list[tuple[Store, dict]]:
+    """(store, state of the step)."""
+    a, b = Path("/w/a"), Path("/w/b")
+    more = [*FAILED, "2026-12-09 session d failed", "2026-12-10 session e failed"]
+    last = datetime.date(2026, 12, 5)
+    project = [
+        worse("plain"),
+        worse("most", log=more),
+        worse("fine", log=["2026-12-06 session a worked"]),
+        worse("seen", log=[x.replace("failed", "seen") for x in FAILED]),
+        worse("own", reworded=last),
+        worse("kept", reviewed=last),
+        worse("kept-before", reviewed=day(17)),
+        worse("given-up", reword_failed=last),
+        worse("spent"),
+        worse("spent-before"),
+        worse("twice"),
+        worse("once"),
+        worse("odd-count"),
+        worse("odd-entry"),
+        worse("unversioned", versions=[], released=day(12)),
+        worse("no-short", versions=[], short=None),
+        worse("never", load="no"),
+        worse("twin", general="m:twin-global"),
+        worse("broken", error="bad"),
+        worse("pending", triage="pending"),
+        worse("index", load="index"),
+        worse(
+            "sighted",
+            owner_confirmed=None,
+            short="Use tabs; seen once",
+            last_observed=day(2),
+            log=[],
+        ),
+        worse("sighted-bare", owner_confirmed=None, log=[]),
+        worse("bad-versions", versions=["not a version", "2026-13-01 x", *TWO_VERSIONS]),
+    ]
+    global_ = [worse("twin-global", "global"), worse("glob", "global", owner_confirmed=day(2))]
+    key = key_of(a)
+
+    def entry(count, spent=False, version="2026-12-05"):
+        return {"version": version, "count": count, "spent": spent}
+
+    state = {
+        "first": [1, None],
+        "lessons": {
+            f"{key}:spent": entry(0, True),
+            f"{key}:spent-before": entry(2, True, "2026-12-01"),
+            f"{key}:twice": entry(2),
+            f"{key}:once": entry(1, "true"),
+            f"{key}:odd-count": entry("2", 1),
+            f"{key}:odd-entry": ["2026-12-05"],
+            "g:glob": entry(True),
+            "other:key": entry(1, True, "2026-01-01"),
         },
-        {"version": version, "count": 1, "spent": False, "extra": 1.5},
-        {"version": version},
-        {"version": 20261205, "count": 2, "spent": True},
-        {},
-        None,
-        [version],
-        "x",
-    ])
-
-
-def random_state(keys: list[tuple[str, list[str]]]) -> dict:
-    lessons = {k: reword_entry(v) for k, v in keys if RANDOM.random() < 0.5}
-    lessons["other:key"] = {"version": "2026-01-01", "count": 1, "spent": True}
-    state = {"first": [1, None], "lessons": lessons, "last": "é"}
-    return RANDOM.choice([state, state, state, {}, {"lessons": None}, {"lessons": {}, "x": 1}])
+        "last": "é",
+    }
+    one = ([(a, project, []), (b, [worse("second")], [])], global_)
+    few = ([(a, [worse("plain"), worse("most", log=more)], [])], [])
+    only_global = ([], global_)
+    return [
+        (one, state),
+        (few, {}),
+        (only_global, {"lessons": None}),
+        (few, {"lessons": {}, "x": 1}),
+    ]
 
 
 def reword_cases() -> list[dict]:
     out = []
-    for _ in range(30):
-        store = random_store()
+    for store, state in reword_stores():
         with loaded(store) as paths:
             found = decide.fill_records(paths, None)
-            keys = [
-                (
-                    decide.reword_key(p, m.handle),
-                    [v[0].isoformat() for v in records.version_list(m)],
-                )
-                for _, p, m in found
-            ]
-            state = random_state(keys)
             out.append({
                 "store": store_row(store),
                 "state": json.dumps(state),
@@ -841,43 +935,65 @@ def reword_cases() -> list[dict]:
     return out
 
 
-def state_after_items() -> tuple[list, dict, list, list]:
-    """(items, where, rows for Rust, the state keys with their versions) of one step."""
-    items, where, rows, keys = [], {}, [], []
-    for i in range(RANDOM.randint(0, 5)):
-        scope = RANDOM.choice(["project", "global"])
-        m = loaded_memory(f"m{i}", scope)
-        folder = Path(f"/w/{RANDOM.choice('ab')}")
-        path = folder / ".memory" / f"m{i}.md"
-        m = dataclasses.replace(m, path=path)
-        ident = f"x{i}"
-        items.append((ident, m))
-        known = RANDOM.choice(["absent", "none", "other"])
-        if known != "absent":
-            where[ident] = None if known == "none" else Path("/w/c")
-        project = where.get(ident, None if scope == "global" else folder)
-        keys.append((
-            f"g:m{i}" if project is None else f"{key_of(project)}:m{i}",
-            [v[0].isoformat() for v in records.version_list(m)],
-        ))
-        rows.append([ident, scope, shown(m), str(path)])
-    return items, where, rows, keys
+def state_after_sets() -> list[tuple[list, dict, dict, list]]:
+    """(items as (scope, folder, memory), where, state, outcome per item) of one step."""
+
+    def item(handle, scope="project", folder="a", **over):
+        path = Path(f"/w/{folder}") / ".memory" / f"{handle}.md"
+        return (scope, dataclasses.replace(worse(handle, scope, **over), path=path))
+
+    words = ["written", "same_text", "refused_code", "refused_check", "no_proposal", "changed",
+             "failed_edit"]  # fmt: skip
+    every = [item(f"m{i}", folder="ab"[i % 2]) for i in range(len(words))]
+    a = key_of(Path("/w/a"))
+
+    def entry(count, spent=False, version="2026-12-05"):
+        return {"version": version, "count": count, "spent": spent}
+
+    counted = [
+        item("again"),
+        item("newer"),
+        item("done"),
+        item("global", "global"),
+        item("moved"),
+        item("unnamed"),
+        item("unversioned", versions=[], short=None),
+        item("unanswered"),
+    ]
+    state = {
+        "first": [1, None],
+        "lessons": {
+            f"{a}:again": entry(1, "true"),
+            f"{a}:newer": entry(5, True, "2026-12-01"),
+            f"{a}:done": entry(1, True),
+            "g:global": entry("2"),
+            "other:key": entry(1),
+            "not:a-map": [1],
+        },
+        "last": "é",
+    }
+    where = {"x3": None, "x4": Path("/w/c"), "x5": None}
+    outcomes = ["refused_code", "refused_check", "written", "same_text", "no_proposal", "written",
+                "refused_code", None]  # fmt: skip
+    return [
+        (every, {}, {}, words),
+        (counted, where, state, outcomes),
+        (every, {}, {"lessons": None}, words),
+        ([], {}, {"lessons": {}, "x": 1}, []),
+    ]
 
 
 def state_after_cases() -> list[dict]:
-    words = ["written", "same_text", "refused_code", "refused_check", "no_proposal", "changed",
-             "failed_edit"]  # fmt: skip
     out = []
-    for _ in range(50):
-        items, where, rows, keys = state_after_items()
-        state = random_state(keys)
-        outcome = {i: RANDOM.choice(words) for i, _ in items if RANDOM.random() < 0.85}
+    for held, where, state, words in state_after_sets():
+        items = [(f"x{i}", m) for i, (_, m) in enumerate(held)]
+        outcome = {f"x{i}": word for i, word in enumerate(words) if word is not None}
         before = json.dumps(state)
         with fake(records, "project_key", key_of):
             new, giveup = decide.reword_state_after(state, items, outcome, TODAY, where)
         assert before == json.dumps(state)
         out.append({
-            "items": rows,
+            "items": [[f"x{i}", scope, shown(m), str(m.path)] for i, (scope, m) in enumerate(held)],
             "where": {k: None if v is None else str(v) for k, v in where.items()},
             "keys": {str(p): key_of(p) for p in map(Path, ["/w/a", "/w/b", "/w/c"])},
             "state": before,

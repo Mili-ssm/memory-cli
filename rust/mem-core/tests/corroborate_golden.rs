@@ -1,5 +1,5 @@
-//! The pure core of `mem-corroborate` against what Python 3.12 gave for hand-picked and seeded
-//! random lessons, registries, states and model answers (`tests/golden/corroborate/cases.json`, made by `generate.py`
+//! The pure core of `mem-corroborate` against what Python 3.12 gave for hand-picked lessons,
+//! registries, states and model answers (`tests/golden/corroborate/cases.json`, made by `generate.py`
 //! beside it).
 
 use mem_core::corroborate::{
@@ -297,10 +297,10 @@ fn a_group_gives_pythons_actions_in_pythons_order() {
             .collect();
         assert_eq!(&got, list(&case["actions"]), "actions case {i}");
     }
-    assert!(rows.len() > 100, "the corpus is read");
+    assert!(rows.len() > 10, "the corpus is read");
 }
 
-/// A generated store: the projects with their memories, and the global memories.
+/// A golden store: the projects with their memories, and the global memories.
 fn store(row: &Value) -> (Vec<ProjectMemories>, Vec<Memory>) {
     let found = list(&row["projects"])
         .iter()

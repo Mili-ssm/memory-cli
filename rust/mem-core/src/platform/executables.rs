@@ -172,26 +172,6 @@ pub fn program_for(
     })
 }
 
-/// `system_program`: the Windows system program `name` (`taskkill`) in `%SystemRoot%\System32`, never searched
-/// for.
-#[must_use]
-pub fn system_program(name: &str) -> PathBuf {
-    let root = ["SYSTEMROOT", "WINDIR"].iter().find_map(|variable| {
-        std::env::var(variable)
-            .ok()
-            .filter(|value| !value.is_empty())
-    });
-    system_program_in(root.as_deref(), name)
-}
-
-/// [`system_program`] under the system folder `root` (`SYSTEMROOT`, else `WINDIR`; `C:\Windows` when neither is set).
-#[must_use]
-pub fn system_program_in(root: Option<&str>, name: &str) -> PathBuf {
-    Path::new(root.unwrap_or(r"C:\Windows"))
-        .join("System32")
-        .join(format!("{name}.exe"))
-}
-
 /// `harden_env`: `env` with `NoDefaultCurrentDirectoryInExePath=1` on Windows, so a `cmd.exe` the child runs does
 /// not look in the current folder first for a program; unchanged on Unix.
 pub fn harden_env(env: &mut HashMap<String, String>) -> &mut HashMap<String, String> {
@@ -532,19 +512,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let error = program("no-such-program-xyz", Some(&text(dir.path())), false).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn test_system_program_is_under_system32_whatever_the_path() {
-        for root in [Some("D:/Win"), None] {
-            let found = system_program_in(root, "taskkill");
-            assert_eq!(
-                found,
-                Path::new(root.unwrap_or(r"C:\Windows"))
-                    .join("System32")
-                    .join("taskkill.exe")
-            );
-        }
     }
 
     #[test]

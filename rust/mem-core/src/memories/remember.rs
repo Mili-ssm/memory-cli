@@ -29,18 +29,17 @@ use super::command::{
     in_read_only_store, log_usage_line, plan_registry, read_only_refusal, refresh_registry, refuse,
     refuse_unreachable, run_locked, strict_date,
 };
+use super::load::{Parsed, load_reusing, read as read_record};
 use super::locations::Resolved;
 use super::model::{short_problems, short_refusal};
-use super::{
-    Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, quarantined, valid_short, valid_topic,
-};
+use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, quarantined, valid_short, valid_topic};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter;
 use crate::memories::KINDS;
+use crate::memories::edges::{Place, edge_entries};
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
-use crate::memories::sightings::{Place, edge_entries};
 use crate::py::{line_count, squash, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
@@ -619,14 +618,19 @@ fn log_remembered(call: &Call, scope: &str) {
     log_usage_line(call.store, &entry, call.env, call.cwd);
 }
 
-fn apply(call: &Call, plan: &Plan, settle_check: &mut bool) -> Result<Outcome, Outcome> {
+fn apply(
+    call: &Call,
+    plan: &Plan,
+    parsed: &mut Parsed,
+    settle_check: &mut bool,
+) -> Result<Outcome, Outcome> {
     let Target {
         scope,
         project,
         folder,
         ..
     } = &plan.target;
-    let existing = load_memories(folder, *scope);
+    let existing = load_reusing(folder, *scope, parsed);
     if let Some(outcome) = refusal_by_records(call, plan, &existing) {
         return Ok(outcome);
     }
@@ -666,9 +670,7 @@ fn apply(call: &Call, plan: &Plan, settle_check: &mut bool) -> Result<Outcome, O
     }
     // a record written into quarantine asks for no settle run
     *settle_check = asks_settle_check(call.env, *scope, call.origin)
-        && !load_memories(folder, *scope)
-            .iter()
-            .any(|m| m.handle == handle && quarantined(m));
+        && !quarantined(&read_record(&path, *scope, &handle));
     let mut stderr = String::new();
     if exclude_failed {
         stderr.push_str(
@@ -730,16 +732,21 @@ pub fn run(call: &Call) -> Remembered {
         Err(outcome) => return Remembered::plain(outcome),
     };
     // the records of the folder are what the linked folder will hold: any refusal for them comes before the link
-    if let Some(outcome) = refusal_before_lock(call, &first) {
+    let mut parsed = Parsed::default();
+    if let Some(outcome) = refusal_before_lock(call, &first, &mut parsed) {
         return Remembered::plain(outcome);
     }
     let mut settle_check = false;
+    let mut relinked = false;
     let (mut plan, linking) = match link::decide(call, &first.target) {
         Err(outcome) => return Remembered::plain(outcome),
         Ok(link::Decision::Stay) => (first, Linking::default()),
         Ok(link::Decision::Notice(notice)) => (first, Linking { lines: notice }),
         Ok(link::Decision::Link(slug)) => match linked(call, first, &slug) {
-            Ok(done) => done,
+            Ok(done) => {
+                relinked = true;
+                done
+            }
             Err(answer) => return answer,
         },
     };
@@ -752,14 +759,18 @@ pub fn run(call: &Call) -> Remembered {
                 .make_list()
                 .map_or_else(|failed| failed, |()| plan.lifetimes.announced(refusal))
         }
-        None => refusal_before_lock(call, &plan).unwrap_or_else(|| {
-            // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
-            // leaves the registry written
-            plan.target.record(call);
-            plan.lifetimes.announced(run_locked(call.env, || {
-                apply(call, &plan, &mut settle_check)
-            }))
-        }),
+        // the folder is the one already judged, unless the call was linked to another
+        None => relinked
+            .then(|| refusal_before_lock(call, &plan, &mut parsed))
+            .flatten()
+            .unwrap_or_else(|| {
+                // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
+                // leaves the registry written
+                plan.target.record(call);
+                plan.lifetimes.announced(run_locked(call.env, || {
+                    apply(call, &plan, &mut parsed, &mut settle_check)
+                }))
+            }),
     };
     Remembered {
         outcome,
@@ -788,10 +799,10 @@ fn linked(call: &Call, first: Plan, slug: &str) -> Result<(Plan, Linking), Remem
     }
 }
 
-/// The reasons to defer that read the records, asked once before the lock so such a deferral leaves no lock file
-/// or state folder behind; `apply` asks again under the lock, where another writer may have changed the folder.
-fn refusal_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
-    let existing = load_memories(&plan.target.folder, plan.target.scope);
+/// The refusals that read the records, asked once before the lock so such an answer leaves no link, lock file or
+/// state folder behind; `apply` asks again under the lock, where another writer may have changed the folder.
+fn refusal_before_lock(call: &Call, plan: &Plan, parsed: &mut Parsed) -> Option<Outcome> {
+    let existing = load_reusing(&plan.target.folder, plan.target.scope, parsed);
     refusal_by_records(call, plan, &existing)
 }
 

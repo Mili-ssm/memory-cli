@@ -3,7 +3,7 @@
 
 use super::FOLDER;
 use super::change::{self, Added};
-use super::part::{check_in, note_path};
+use super::reference::{check_in, note_path};
 use super::section::{self, Refused};
 use super::sources;
 use crate::frontmatter;

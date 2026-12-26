@@ -9,10 +9,11 @@ use super::{Call, transcript};
 use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, done, refuse};
 use crate::memories::confirm::{Options, sighting_write};
+use crate::memories::edges::{Place, edge_entries};
 use crate::memories::load::read;
 use crate::memories::search::Folders;
 use crate::memories::sightings::{
-    Place, counted, edge_entries, has_case, log_with, session_key, sighting, sighting_entry,
+    counted, has_case, log_with, session_key, sighting, sighting_entry,
 };
 use crate::memories::{Memory, log_before, update};
 use crate::usage;

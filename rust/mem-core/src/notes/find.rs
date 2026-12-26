@@ -1,12 +1,12 @@
 //! `mem find`: the notes that match every filter and how each one prints (`notes.search._matching_notes`,
 //! `commands.read.format_hit`, `short_handles`). The command layer (paging, output) lives in the binary.
 
-use super::Note;
 use super::discover::{discover_notes, is_unworded, note_files};
 use super::meta::{get, in_fence, title};
 use super::resolve::handle;
 use super::show::{key_facts, summary_lines};
-use super::topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};
+use super::topics::{Topics, unknown_topic_message};
+use super::{Note, Stop};
 use crate::memories::tokenize;
 use crate::py;
 use crate::yaml::Value;
@@ -28,30 +28,6 @@ pub struct Filters<'a> {
     pub confidence: Option<&'a str>,
     pub level: Option<&'a str>,
     pub superseded: bool,
-}
-
-/// Why the notes could not be listed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stop {
-    /// Python prints `mem: cannot <command>: <message>` and exits 1.
-    Message(String),
-    /// A case this port does not reproduce: the caller runs the Python engine.
-    Unsupported,
-}
-
-impl From<TopicsFailure> for Stop {
-    fn from(failure: TopicsFailure) -> Self {
-        failure.error.into()
-    }
-}
-
-impl From<TopicsError> for Stop {
-    fn from(error: TopicsError) -> Self {
-        match error {
-            TopicsError::Message(message) => Self::Message(message),
-            TopicsError::Unsupported => Self::Unsupported,
-        }
-    }
 }
 
 /// The notes that pass the filters, in path order, and the warnings Python prints on stderr for the notes it skips.
