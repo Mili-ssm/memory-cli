@@ -489,6 +489,7 @@ mod tests {
 #[cfg(test)]
 mod limit_tests {
     use super::{Mem, NotRun};
+    use crate::driver::Stop;
     use std::collections::HashMap;
     use std::path::Path;
     use std::process::Command;
