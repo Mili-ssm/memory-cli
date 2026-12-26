@@ -43,7 +43,7 @@ fn briefs(package: &Package) -> Check {
     for name in ["place", "check"] {
         let input = Path::new("/tmp/input.json");
         let text = brief_text(package, name, input)
-            .map_err(|error| format!("the {name} brief: {}", error.message))?;
+            .map_err(|error| format!("the {name} brief: {}", error.error().message))?;
         require(
             text.contains("/tmp/input.json"),
             &format!("the {name} brief does not name its input file"),
@@ -190,7 +190,7 @@ fn agreement() -> Check {
         ignored_lines(&rows[..1], &format!("{ROW}\n{OTHER_ROW}")) == [OTHER_ROW],
         "a row place never proposed was not ignored",
     )?;
-    let shown = check_input(&cand, &rows).map_err(|error| error.message)?;
+    let shown = check_input(&cand, &rows).map_err(|error| error.error().message)?;
     require(
         matches!(shown.get("rows"), Some(PyValue::List(items)) if items.len() == 2),
         "the check input does not list the proposed rows",

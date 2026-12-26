@@ -3,6 +3,7 @@
 
 use super::Step;
 use super::jobs::truncate_failure;
+use crate::driver::Stop;
 use mem_core::platform::processes::spawn_detached;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::platform::{capture, executables, interrupt};
@@ -202,7 +203,7 @@ impl Mem<'_> {
     /// # Errors
     /// `KeyboardInterrupt` once an interrupt is pending; `OSError` when the binary cannot start or runs past
     /// [`MEM_LIMIT`].
-    pub(crate) fn call(&self, args: &[&str]) -> Result<Done, PyError> {
+    pub(crate) fn call(&self, args: &[&str]) -> Step<Done> {
         self.call_with(args, None)
     }
 
@@ -211,7 +212,7 @@ impl Mem<'_> {
     ///
     /// # Errors
     /// As [`Mem::call`].
-    pub(crate) fn call_with(&self, args: &[&str], input: Option<&str>) -> Result<Done, PyError> {
+    pub(crate) fn call_with(&self, args: &[&str], input: Option<&str>) -> Step<Done> {
         self.call_unless(args, input, &interrupt::requested, sleep)
     }
 
@@ -221,11 +222,7 @@ impl Mem<'_> {
     ///
     /// # Errors
     /// `OSError` when the binary cannot start or runs past [`MEM_LIMIT`].
-    pub(crate) fn call_finishing(
-        &self,
-        args: &[&str],
-        input: Option<&str>,
-    ) -> Result<Done, PyError> {
+    pub(crate) fn call_finishing(&self, args: &[&str], input: Option<&str>) -> Step<Done> {
         self.call_unless(args, input, &|| None, sleep)
     }
 
@@ -237,19 +234,18 @@ impl Mem<'_> {
         input: Option<&str>,
         interrupted: &dyn Fn() -> Option<i32>,
         pause: impl FnMut(Duration),
-    ) -> Result<Done, PyError> {
+    ) -> Step<Done> {
         let limits = Limits {
             interrupted,
             ..Limits::within(MEM_LIMIT)
         };
         let done = self.start(args, input, &limits, pause);
         if let Some(signal) = interrupted() {
-            let error = interrupt::error(signal).to_string();
-            return Err(PyError::new("KeyboardInterrupt", error));
+            return Err(Stop::Interrupted(signal));
         }
         done.map_err(|why| match why {
-            NotRun::Interrupted => PyError::new("KeyboardInterrupt", "interrupted"),
-            NotRun::Failed(_, message) => PyError::new("OSError", message),
+            NotRun::Interrupted => Stop::Interrupted(interrupt::requested().unwrap_or(2)),
+            NotRun::Failed(_, message) => PyError::new("OSError", message).into(),
         })
     }
 
@@ -355,7 +351,8 @@ pub(crate) fn git_init(folder: &Path) -> Step<()> {
             py::repr(&git),
             status.code().unwrap_or(-1)
         ),
-    ))
+    )
+    .into())
 }
 
 /// `_problem`: `{what} failed: {(stderr or stdout).strip()[:150]}`.
@@ -372,6 +369,7 @@ pub(crate) fn problem(done: &Done, what: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{Done, Limits, Mem, NotRun, ended};
+    use crate::driver::Stop;
     use mem_core::platform::capture;
     use std::cell::Cell;
     use std::collections::HashMap;
@@ -395,10 +393,7 @@ mod tests {
             pending.set(true);
         };
         let ended = mem.call_unless(&["-c", "exit 6"], None, &check, pause);
-        assert_eq!(
-            ended.err().map(|error| error.name),
-            Some("KeyboardInterrupt")
-        );
+        assert!(matches!(ended, Err(Stop::Interrupted(2))));
         assert_eq!(pauses.get(), 1);
 
         let asked = Cell::new(0);
@@ -407,10 +402,7 @@ mod tests {
             (asked.get() > 1).then_some(2)
         };
         let ended = mem.call_unless(&["-c", "exit 130"], None, &during, |_| {});
-        assert_eq!(
-            ended.err().map(|error| error.name),
-            Some("KeyboardInterrupt")
-        );
+        assert!(matches!(ended, Err(Stop::Interrupted(2))));
     }
 
     fn sh_in<'a>(folder: &'a Path, env: &'a HashMap<String, String>) -> Mem<'a> {

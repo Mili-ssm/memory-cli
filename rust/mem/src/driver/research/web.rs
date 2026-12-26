@@ -2,8 +2,9 @@
 //! and `WebFetch`, no store and no plugin, whose prompt holds the question and the claims that passed the gate and
 //! nothing else. It answers with rows; a program reads each page itself.
 
-use super::run::{Context, Flow, Halt, Run};
+use super::run::{Context, Run};
 use super::text::{render, shown};
+use crate::driver::Stop;
 use crate::driver::session::type_name;
 use crate::driver::{Step, os};
 use mem_core::headless::{self, Session};
@@ -209,7 +210,7 @@ pub(super) fn input_json(web: &WebInput) -> String {
 }
 
 fn write(path: &Path, text: &str) -> Step<()> {
-    fs::write(path, text).map_err(os(path))
+    fs::write(path, text).map_err(os(path)).map_err(Stop::from)
 }
 
 /// The folder the web session runs in: new, private and named neutrally, in the system's temporary folder, so that no
@@ -223,6 +224,7 @@ fn scratch() -> Step<tempfile::TempDir> {
         .prefix("session-")
         .tempdir_in(&base)
         .map_err(os(&base))
+        .map_err(Stop::from)
 }
 
 /// `web_step`: the session, its events and reply kept in the step folder, and the reply as rows.
@@ -232,7 +234,7 @@ pub(super) fn step(
     web: &WebInput,
     pages: u32,
     deep: bool,
-) -> Flow<WebReply> {
+) -> Step<WebReply> {
     let folder: PathBuf = run.step_dir("web")?;
     let scratch = scratch()?;
     let prompt = prompt(web, pages, deep);
@@ -256,7 +258,7 @@ pub(super) fn step(
     ]);
     write(&folder.join("events.json"), &dumps_ascii(&value))?;
     let Value::String(answer) = &done.parsed.answer else {
-        return Err(Halt::Crash(PyError::new(
+        return Err(Stop::Failed(PyError::new(
             "TypeError",
             format!("data must be str, not {}", type_name(&done.parsed.answer)),
         )));

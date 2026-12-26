@@ -4,6 +4,7 @@
 use super::cli::Args;
 use super::pipeline::Context;
 use super::topic::run_topic;
+use crate::driver::Stop;
 use crate::driver::env::{self, Package};
 use crate::driver::mem_child::{Mem, history_commit};
 use crate::driver::paths::{make_dirs, make_private_dir};
@@ -135,7 +136,9 @@ pub(super) fn write_settings(ctx: &Context) -> Step<()> {
         ),
         ("disableAllHooks".to_owned(), PyValue::Bool(true)),
     ]);
-    fs::write(&ctx.settings, jobs::dumps(&settings)).map_err(os(&ctx.settings))
+    fs::write(&ctx.settings, jobs::dumps(&settings))
+        .map_err(os(&ctx.settings))
+        .map_err(Stop::from)
 }
 
 /// `_synthesize`: the exit code of a run. `out` takes what the run prints.
@@ -245,7 +248,7 @@ pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
                 ));
                 return 2;
             }
-            Err(error) => return crashed(&error),
+            Err(error) => return crashed(&error.error()),
         }
     }
     if topics.is_empty() {
@@ -277,7 +280,7 @@ pub(super) fn topics(args: &Args, store: &Path, env: &Env) -> i32 {
 
 /// The exit code of a run that raised: the signal's when an interrupt ended it (one line, no failure), else Python's
 /// traceback exit 1.
-pub(super) fn ended(error: &PyError) -> i32 {
+pub(super) fn ended(stop: &Stop) -> i32 {
     match interrupt::requested() {
         Some(signal) => {
             complain(&format!(
@@ -286,7 +289,7 @@ pub(super) fn ended(error: &PyError) -> i32 {
             ));
             interrupt::exit_code(signal)
         }
-        None => crashed(error),
+        None => crashed(&stop.error()),
     }
 }
 

@@ -3,6 +3,7 @@
 use super::cli::threshold_of;
 use super::state::{State, get, held, marked, names};
 use crate::driver::Step;
+use crate::driver::Stop;
 use crate::driver::jobs::{self, STALE_RUNNING_SECONDS};
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
@@ -41,8 +42,8 @@ fn report_due(state: &State, env: &Env, threshold: Option<&str>) -> Step<()> {
     let marks = marked(&status);
     let count = match state.count_new() {
         Ok(count) => count,
-        Err(error) if error.name == "RuntimeError" => {
-            say(&format!("would not start: {}", error.message));
+        Err(Stop::Refused(why)) => {
+            say(&format!("would not start: {why}"));
             return Ok(());
         }
         Err(error) => return Err(error),

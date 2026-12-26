@@ -1,9 +1,7 @@
 //! The proposing and verifying sessions of a run, or a reviewed groups file in their place (`_run_checked`,
 //! `_propose`, `_verify`, `_judge_file`, `_judge_sessions`).
 
-use super::ask::{
-    self, PROPOSE_MODEL, StopError, VERIFY_MODEL, missing_codex, read_object, run_on,
-};
+use super::ask::{PROPOSE_MODEL, StopError, VERIFY_MODEL, missing_codex, read_object, run_on};
 use super::ask_file::filled;
 use super::briefs::{PROPOSE_BRIEF, VERIFY_BRIEF};
 use super::journal::write_private;
@@ -184,7 +182,7 @@ pub(super) fn from_sessions(
         }
         .into());
     }
-    ask::interrupted()?;
+    crate::driver::uninterrupted()?;
     put(&root.join("settings.json"), r#"{"disableAllHooks": true}"#)?;
     let proposal = propose(run, root, lines)?;
     let incomplete = !holds_list(&proposal, "groups");

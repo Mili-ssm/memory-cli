@@ -101,7 +101,8 @@ impl Topic<'_> {
                 Err(error) => {
                     self.row.status = clipped(&format!(
                         "ok, references not added: {}: {}",
-                        error.name, error.message
+                        error.error().name,
+                        error.error().message
                     ));
                     return Ok(0.0);
                 }
@@ -130,7 +131,8 @@ impl Topic<'_> {
             Err(error) if interrupted() => Err(error),
             Err(error) => self.ctx.log(&format!(
                 "{}: done list not saved: {}",
-                self.name, error.message
+                self.name,
+                error.error().message
             )),
         }
     }
@@ -307,7 +309,7 @@ pub(super) fn run_topic(
             run.close()?;
             return Err(keyboard_interrupt());
         }
-        run.row.status = failure(&error);
+        run.row.status = failure(&error.error());
     }
     run.close()?;
     Ok(run.row)

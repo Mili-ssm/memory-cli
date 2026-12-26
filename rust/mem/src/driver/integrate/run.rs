@@ -151,7 +151,8 @@ pub(super) fn brief_text(package: &Package, name: &str, input: &Path) -> Step<St
     Err(PyError::new(
         "AssertionError",
         format!("{name}-brief.md has unfilled placeholders: {left:?}"),
-    ))
+    )
+    .into())
 }
 
 impl Run<'_> {
@@ -333,7 +334,7 @@ impl Run<'_> {
                     .fail(&truncate_failure(&format!("{synthesis}: {}", why.0)))?;
                 return Ok(None);
             }
-            Err(Err(error)) => return Err(error),
+            Err(Err(error)) => return Err(error.into()),
         }
         let found = (self.job.mem)(&[
             "synthesis",
@@ -504,7 +505,7 @@ impl Run<'_> {
         let body = started.and_then(|()| self.work_steps());
         let body = match body {
             Err(error) if interrupt::requested().is_none() => self.job.fail(&truncate_failure(
-                &format!("{}: {}", error.name, error.message),
+                &format!("{}: {}", error.error().name, error.error().message),
             )),
             other => other,
         };
@@ -572,11 +573,11 @@ fn key_error(name: &str) -> PyError {
 }
 
 /// The text of a unit of a part.
-fn unit_text(unit: &PyValue) -> Result<&str, PyError> {
+fn unit_text(unit: &PyValue) -> Step<&str> {
     match unit.get("text") {
         Some(PyValue::Str(found)) => Ok(found),
-        Some(_) => Err(PyError::new("TypeError", "a unit text is no string")),
-        None => Err(key_error("text")),
+        Some(_) => Err(PyError::new("TypeError", "a unit text is no string").into()),
+        None => Err(key_error("text").into()),
     }
 }
 
@@ -684,7 +685,7 @@ pub(super) fn command(places: &Places, env: &Env, given: &cli::Args) -> i32 {
             text_mode::write_stdout("mem-integrate: a run holds the lock\n");
             return 0;
         }
-        Err(error) => return crashed(&error),
+        Err(error) => return crashed(&error.error()),
     };
     let budget = given.budget.unwrap_or(super::dry_run::DEFAULT_BUDGET);
     let code = locked(places, &child, &claude, budget);
@@ -744,7 +745,7 @@ fn locked(places: &Places, child: &Child, claude: &str, budget: f64) -> i32 {
             run.report();
             0
         }
-        Err(error) => crashed(&error),
+        Err(error) => crashed(&error.error()),
     }
 }
 

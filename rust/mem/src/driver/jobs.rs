@@ -3,6 +3,7 @@
 //! would: every key where it was, a new one at the end.
 
 use super::{Step, os};
+use crate::driver::Stop;
 use mem_core::config::local_time;
 use mem_core::files::io_error;
 use mem_core::platform::file_journal::take_run_lock;
@@ -46,12 +47,14 @@ pub(crate) fn now() -> f64 {
 /// # Errors
 /// `OverflowError` for a clock Python cannot format.
 pub(crate) fn clock(format: &str) -> Step<String> {
-    local_time(now(), format).ok_or_else(|| {
-        PyError::new(
-            "OverflowError",
-            "timestamp out of range for platform time_t",
-        )
-    })
+    local_time(now(), format)
+        .ok_or_else(|| {
+            PyError::new(
+                "OverflowError",
+                "timestamp out of range for platform time_t",
+            )
+        })
+        .map_err(Stop::from)
 }
 
 /// `f"{type}: {exc}"[:150]`: a failure text as the status keeps it, shortened to its first [`FAILURE_CAP`] characters.
@@ -111,7 +114,7 @@ pub(crate) fn save_status(
     dir: &Path,
     changes: Vec<(&str, PyValue)>,
     keep_null: bool,
-) -> Result<Vec<(String, PyValue)>, PyError> {
+) -> Step<Vec<(String, PyValue)>> {
     files::private_dir(dir).map_err(|error| io_error(dir, &error))?;
     let mut data = read_status(dir).map_err(PyError::value)?;
     for (key, value) in changes {
@@ -236,7 +239,7 @@ impl Drop for RunLock {
 ///
 /// # Errors
 /// The folder or the lock file cannot be made.
-pub(crate) fn take_lock(dir: &Path) -> Result<Option<RunLock>, PyError> {
+pub(crate) fn take_lock(dir: &Path) -> Step<Option<RunLock>> {
     Ok(take_run_lock(dir)?.map(RunLock))
 }
 
@@ -299,13 +302,14 @@ pub(crate) fn append_log(root: &Path, line: &str) -> Step<()> {
     let mut file = options.open(&path).map_err(os(&path))?;
     file.write_all(format!("{} {line}\n", clock("%H:%M:%S")?).as_bytes())
         .map_err(os(&path))
+        .map_err(Stop::from)
 }
 
 /// `jobs.ack`: as [`ack_state`] for a job whose status drops the `failure` key.
 ///
 /// # Errors
 /// The status file cannot be read or written.
-pub(crate) fn ack(dir: &Path, now: f64) -> Result<(), PyError> {
+pub(crate) fn ack(dir: &Path, now: f64) -> Step<()> {
     let data = read_status(dir).map_err(PyError::value)?;
     if data.is_empty() {
         return Ok(());
@@ -334,13 +338,14 @@ pub(crate) fn append_json_line(dir: &Path, line: &PyValue) -> Step<()> {
     let mut file = options.open(&path).map_err(os(&path))?;
     file.write_all(format!("{}\n", line.dumps(Mode::Utf8)).as_bytes())
         .map_err(os(&path))
+        .map_err(Stop::from)
 }
 
 /// `jobs.ack_state`: the failure line cleared (`failure: null` stays in the file), a stale `running` closed.
 ///
 /// # Errors
 /// The status file cannot be read or written.
-pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
+pub(crate) fn ack_state(dir: &Path, now: f64) -> Step<()> {
     let data = read_status(dir).map_err(PyError::value)?;
     if data.is_empty() {
         return Ok(());

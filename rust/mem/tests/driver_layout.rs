@@ -37,6 +37,8 @@ const ONLY_IN: &[(&str, &str)] = &[
     ("run_captured", "driver/mem_child.rs"),
     // one order of places for the `claude` binary
     ("\"CLAUDE_CODE_EXECPATH\"", "driver/start.rs"),
+    // an interrupt is `Stop::Interrupted`; its Python name is for what is written out
+    ("\"KeyboardInterrupt\"", "driver.rs"),
 ];
 
 /// A use that is justified where it stands: (token, file, number of uses, why). One more use is a breach.
@@ -279,6 +281,7 @@ fn the_check_names_a_breach_of_either_rule() {
         file("driver/settle/part.rs", "include!(\"part.rs\");"),
         file("driver/mem_child.rs", "Command::new(exe)"),
         file("driver.rs", "Command::new(a); Command::new(b);"),
+        file("driver/settle/named.rs", "e.name == \"KeyboardInterrupt\""),
     ]);
     assert_eq!(
         breaches,
@@ -298,6 +301,7 @@ fn the_check_names_a_breach_of_either_rule() {
             "driver/settle.rs: driver settle uses driver synthesize",
             "driver/settle/inc.rs: `include!` of a file that is not .rs is not read",
             "driver.rs: `Command::new` used 2 times, 1 allowed",
+            "driver/settle/named.rs: `\"KeyboardInterrupt\"` belongs in driver.rs",
         ]
     );
 }

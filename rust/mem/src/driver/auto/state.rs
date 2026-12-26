@@ -3,6 +3,7 @@
 
 use super::phases::Phase;
 use crate::driver::Step;
+use crate::driver::Stop;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::Mem;
@@ -63,7 +64,9 @@ impl State {
 
     /// The status file; empty when there is none. A file that cannot be used is an error: nothing is written over it.
     pub(super) fn status(&self) -> Step<Status> {
-        jobs::read_status(&self.dir).map_err(PyError::value)
+        jobs::read_status(&self.dir)
+            .map_err(PyError::value)
+            .map_err(Stop::from)
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {
@@ -92,11 +95,11 @@ impl State {
     }
 }
 
-pub(super) fn failed(what: &str, stderr: &str) -> PyError {
-    PyError::new(
-        "RuntimeError",
-        format!("{what} failed: {}", truncate_failure(py::strip(stderr))),
-    )
+pub(super) fn failed(what: &str, stderr: &str) -> Stop {
+    Stop::Refused(format!(
+        "{what} failed: {}",
+        truncate_failure(py::strip(stderr))
+    ))
 }
 
 /// `window_start`: `window` (set by a full run at its end, kept by retry-only runs), else the end of the last run,

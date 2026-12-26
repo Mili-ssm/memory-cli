@@ -5,6 +5,7 @@ use super::contrast::{self, Web};
 use super::memory;
 use super::report::{self, State};
 use super::text::{head, shown};
+use crate::driver::Stop;
 use crate::driver::mem_child::Mem;
 use crate::driver::session::{answer_text, python_bool, run_until};
 use crate::driver::{Step, jobs, os};
@@ -25,28 +26,6 @@ const EPSILON: f64 = 1e-9;
 const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 /// What the sessions of the memory step may spend of the budget, at most each.
 pub(super) const MEMORY_SHARE: f64 = 0.15;
-
-/// Why a step does not go on.
-pub(super) enum Halt {
-    /// `StopError`: the run ends here and reports what it has.
-    Stop(String),
-    /// Any other exception: the run is `failed`, exit 1.
-    Crash(PyError),
-    /// `KeyboardInterrupt`: no report and no end status, as Python leaves it.
-    Interrupted,
-}
-
-impl From<PyError> for Halt {
-    fn from(error: PyError) -> Self {
-        if error.name == "KeyboardInterrupt" {
-            Self::Interrupted
-        } else {
-            Self::Crash(error)
-        }
-    }
-}
-
-pub(super) type Flow<T> = Result<T, Halt>;
 
 /// What every step of a run needs besides the folder.
 pub(super) struct Context {
@@ -129,15 +108,15 @@ impl Run {
     }
 
     /// `gate`: the `--max-budget-usd` of the next session.
-    pub(super) fn gate(&self, share: Option<f64>) -> Flow<f64> {
+    pub(super) fn gate(&self, share: Option<f64>) -> Step<f64> {
         if self.left() <= EPSILON {
-            return Err(Halt::Stop(format!(
+            return Err(Stop::Refused(format!(
                 "budget spent ({:.2} of {:.2} USD)",
                 self.cost, self.budget
             )));
         }
         if self.seconds_left() <= 0.0 {
-            return Err(Halt::Stop("time limit reached".to_owned()));
+            return Err(Stop::Refused("time limit reached".to_owned()));
         }
         Ok(share.map_or_else(|| self.left(), |share| self.left().min(share * self.budget)))
     }
@@ -150,7 +129,7 @@ impl Run {
         (folder, cwd): (&Path, &Path),
         env: &HashMap<String, String>,
         prompt: &str,
-    ) -> Flow<Finished> {
+    ) -> Step<Finished> {
         let brief = folder.join("brief.txt");
         fs::write(&brief, prompt).map_err(os(&brief))?;
         let started = Instant::now();
@@ -176,14 +155,14 @@ impl Run {
             ended.failed.as_deref().unwrap_or("")
         ))?;
         if let Some(failed) = ended.failed {
-            return Err(Halt::Stop(failed));
+            return Err(Stop::Refused(failed));
         }
         if !done.has_result {
-            return Err(Halt::Stop(NO_COST.to_owned()));
+            return Err(Stop::Refused(NO_COST.to_owned()));
         }
         if done.error {
             let said = py::squash(answer_text(&done.answer, "split")?);
-            return Err(Halt::Stop(format!(
+            return Err(Stop::Refused(format!(
                 "the {name} session failed: {}",
                 head(&said, 150)
             )));
@@ -217,7 +196,7 @@ pub(super) struct Plan<'a> {
 }
 
 /// The steps by depth; a `StopError` ends the run and is reported.
-fn steps(run: &mut Run, ctx: &Context, plan: &Plan, state: &mut State) -> Flow<()> {
+fn steps(run: &mut Run, ctx: &Context, plan: &Plan, state: &mut State) -> Step<()> {
     state.need = Some(memory::step(run, ctx, plan.question)?);
     if let Some(web) = &plan.web {
         contrast::step(run, ctx, plan.question, web, state)?;
@@ -228,9 +207,9 @@ fn steps(run: &mut Run, ctx: &Context, plan: &Plan, state: &mut State) -> Flow<(
 /// `_run_steps` and `_run_guarded`: the exit code, or `Err` with the signal of an interrupt.
 fn guarded(run: &mut Run, ctx: &Context, plan: &Plan, state: &mut State) -> Result<i32, i32> {
     let outcome = match steps(run, ctx, plan, state) {
-        Err(Halt::Stop(why)) => {
+        Err(Stop::Refused(why)) => {
             state.stopped = Some(why.clone());
-            run.log(&format!("stopped: {why}")).map_err(Halt::from)
+            run.log(&format!("stopped: {why}"))
         }
         other => other,
     };
@@ -240,17 +219,18 @@ fn guarded(run: &mut Run, ctx: &Context, plan: &Plan, state: &mut State) -> Resu
         } else {
             "ok"
         };
-        end_status(run, label, state.stopped.as_deref().unwrap_or("")).map_err(Halt::from)
+        end_status(run, label, state.stopped.as_deref().unwrap_or(""))
     });
     match outcome {
-        Ok(()) | Err(Halt::Stop(_)) => Ok(0),
-        Err(Halt::Crash(error)) => {
+        Ok(()) | Err(Stop::Refused(_)) => Ok(0),
+        Err(Stop::Interrupted(signal)) => Err(signal),
+        Err(stop) => {
+            let error = stop.error();
             let why = head(&format!("{}: {}", error.name, error.message), 200);
             state.stopped = Some(why.clone());
             let _ = end_status(run, "failed", &why);
             Ok(1)
         }
-        Err(Halt::Interrupted) => Err(interrupt::requested().unwrap_or(2)),
     }
 }
 
@@ -306,7 +286,7 @@ pub(super) fn start(
 ) -> i32 {
     let (mut run, ctx) = match open(ctx_of, plan, store, env) {
         Ok(opened) => opened,
-        Err(error) => return crashed(&error),
+        Err(error) => return crashed(&error.error()),
     };
     let mut state = State::new(plan.web.is_some());
     let code = match guarded(&mut run, &ctx, plan, &mut state) {

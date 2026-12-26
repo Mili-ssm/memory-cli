@@ -9,11 +9,11 @@ use super::fill::{Host, Tool};
 use super::reword::auto::{Options, reword_auto};
 use super::run;
 use super::shared::{DEFAULT_BUDGET, append_log};
+use crate::driver::Step;
 use crate::driver::env;
 use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
-use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use mem_core::usage;
 use std::collections::HashMap;
@@ -141,7 +141,7 @@ fn stopped(why: String) -> PyValue {
 }
 
 /// `_logged_pass`: runs a pass and appends its result, or why it failed, and its duration to the log. None starts once an interrupt is pending.
-fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Result<PyValue, PyError>) {
+fn logged(cdir: &Path, key: &str, pass: impl FnOnce() -> Step<PyValue>) {
     if interrupt::requested().is_some() {
         return;
     }
@@ -170,7 +170,9 @@ mod tests {
     #[test]
     fn a_pass_that_fails_leaves_a_line_with_the_reason() {
         let temp = tempfile::tempdir().unwrap();
-        logged(temp.path(), "fill", || Err(PyError::value("no room left")));
+        logged(temp.path(), "fill", || {
+            Err(PyError::value("no room left").into())
+        });
         let log = std::fs::read_to_string(temp.path().join("log.jsonl")).unwrap();
         assert!(
             log.contains("the pass failed: ValueError: no room left"),

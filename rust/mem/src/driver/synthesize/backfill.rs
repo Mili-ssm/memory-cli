@@ -141,7 +141,7 @@ impl Batch<'_> {
         if !entries.is_empty()
             && let Err(error) = save_done(&self.ctx.done_file, self.store_key, name, &entries)
         {
-            row.status = format!("ok, done list not saved: {}", error.message)
+            row.status = format!("ok, done list not saved: {}", error.error().message)
                 .chars()
                 .take(100)
                 .collect();
@@ -266,7 +266,7 @@ pub(super) fn run(args: &Args, handles: &[String], store: &Path, env: &Env) -> i
     let key = resolve(store);
     let (due, skipped) = match select_due(&names, &folder, &held, &key.to_string_lossy()) {
         Ok(found) => found,
-        Err(error) => return crashed(&error),
+        Err(error) => return crashed(&error.error()),
     };
     if due.is_empty() {
         say(&format!(

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-fn no_session(_: Call<'_>, _: &mut Spend) -> Result<super::ask_file::Asked, mem_core::py::PyError> {
+fn no_session(_: Call<'_>, _: &mut Spend) -> crate::driver::Step<super::ask_file::Asked> {
     panic!("a paid session was started")
 }
 

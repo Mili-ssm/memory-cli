@@ -1,6 +1,7 @@
 //! What every model session of a run shares (`pipeline.py`): the briefs, the tools and folders a session may use, and
 //! the session itself.
 
+use crate::driver::Stop;
 use crate::driver::env::global_memories;
 use crate::driver::mem_child::Mem;
 use crate::driver::paths::permission_rule;
@@ -86,6 +87,7 @@ impl Context {
             .open(&self.log)
             .and_then(|mut file| file.write_all(line.as_bytes()))
             .map_err(os(&self.log))
+            .map_err(Stop::from)
     }
 }
 
@@ -113,7 +115,8 @@ pub(super) fn read_text(path: &Path) -> Step<String> {
                     "'utf-8' codec can't decode byte 0x{:02x} in position {at}: {why}",
                     bytes[at]
                 ),
-            ))
+            )
+            .into())
         }
     }
 }
@@ -124,7 +127,8 @@ pub(super) fn cost_by_family(usage: &Value) -> Step<Vec<(String, f64)>> {
         return Err(PyError::new(
             "AttributeError",
             format!("'{}' object has no attribute 'items'", type_name(usage)),
-        ));
+        )
+        .into());
     };
     let mut costs: Vec<(String, f64)> = Vec::new();
     for (model, each) in models {
@@ -132,7 +136,8 @@ pub(super) fn cost_by_family(usage: &Value) -> Step<Vec<(String, f64)>> {
             return Err(PyError::new(
                 "AttributeError",
                 format!("'{}' object has no attribute 'get'", type_name(each)),
-            ));
+            )
+            .into());
         };
         let family = ["haiku", "sonnet", "opus"]
             .into_iter()
@@ -155,7 +160,8 @@ pub(super) fn cost_by_family(usage: &Value) -> Step<Vec<(String, f64)>> {
                         "float() argument must be a string or a real number, not '{}'",
                         type_name(other)
                     ),
-                ));
+                )
+                .into());
             }
         };
         match costs.iter_mut().find(|(name, _)| name == family) {
@@ -244,7 +250,8 @@ pub(super) fn brief(name: &str, skill: Option<&Path>, given: &[(&str, &str)]) ->
             "{name}-brief.md has unfilled placeholders: [{}]",
             shown.join(", ")
         ),
-    ))
+    )
+    .into())
 }
 
 /// `session_roots`: the folders a background session may read: the store, the global memories folder when it lies
@@ -364,8 +371,9 @@ mod tests {
         assert!(text.contains("/r") && !text.contains("{TOPIC}"));
         let hostile = [&given[..], &[("PARTS", "x {OTHER}"), ("UNITS_FILE", "u")]].concat();
         let error = brief("checker", None, &hostile).unwrap_err();
-        assert_eq!(error.name, "AssertionError");
-        assert!(error.message.ends_with("['{OTHER}']"), "{}", error.message);
+        assert_eq!(error.error().name, "AssertionError");
+        let message = error.error().message;
+        assert!(message.ends_with("['{OTHER}']"), "{message}");
     }
 
     #[test]
@@ -378,16 +386,17 @@ mod tests {
             [("haiku".to_owned(), 0.75), ("z".to_owned(), 0.0)]
         );
         assert_eq!(
-            cost_by_family(&json!("x")).unwrap_err().name,
+            cost_by_family(&json!("x")).unwrap_err().error().name,
             "AttributeError"
         );
         assert_eq!(
-            cost_by_family(&json!({"m": 1})).unwrap_err().name,
+            cost_by_family(&json!({"m": 1})).unwrap_err().error().name,
             "AttributeError"
         );
         assert_eq!(
             cost_by_family(&json!({"m": {"costUSD": [1]}}))
                 .unwrap_err()
+                .error()
                 .name,
             "TypeError"
         );

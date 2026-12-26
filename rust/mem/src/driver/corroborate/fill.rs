@@ -6,11 +6,13 @@ pub mod apply;
 pub mod auto;
 mod dry_run;
 
-use super::ask::{interrupted, read_value};
+use super::ask::read_value;
 use super::journal::write_private;
 use super::shared::{DEFAULT_BUDGET, append_log, expanded};
+use crate::driver::Stop;
 use crate::driver::env::{self, child_env};
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs};
 use mem_core::config::Env;
 use mem_core::platform::interrupt;
@@ -172,8 +174,8 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
 }
 
 /// `resolve_runner` for the other passes.
-pub(super) fn runner_for(host: &Host<'_>) -> Result<mem_core::runner::Runner, PyError> {
-    dry_run::runner_of(host)
+pub(super) fn runner_for(host: &Host<'_>) -> Step<mem_core::runner::Runner> {
+    dry_run::runner_of(host).map_err(Stop::from)
 }
 
 /// `fill --items FILE`.
@@ -188,13 +190,13 @@ fn apply_file(host: &Host<'_>, items: &OsString) -> i32 {
     let lock = match jobs::take_lock(host.cdir) {
         Ok(Some(lock)) => lock,
         Ok(None) => return complain(1, "a run is going: try again later"),
-        Err(error) => return stopped("fill failed", &error),
+        Err(error) => return stopped("fill failed", &error.error()),
     };
     let Some(tool) = Tool::of(host) else {
         return complain(1, "fill failed: this installation has no usable `mem`");
     };
-    let code =
-        apply_locked(host, &tool, &items).unwrap_or_else(|error| stopped("fill failed", &error));
+    let code = apply_locked(host, &tool, &items)
+        .unwrap_or_else(|error| stopped("fill failed", &error.error()));
     drop(lock);
     code
 }
@@ -220,7 +222,7 @@ fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
     let start = Instant::now();
     let run = fill_run_folder(host.cdir)?;
     let done = apply::apply_fill(host, tool, items, &run, true)?;
-    interrupted()?;
+    uninterrupted()?;
     let counts = [
         ("asked", items.len()),
         ("written", done.written),

@@ -122,7 +122,7 @@ pub(super) fn command(args: &Args, env: &Env, cdir: &Path) -> i32 {
             say(&report.value().dumps(Mode::Ascii));
             i32::from(report.stopped.is_some())
         }
-        Err(error) => stopped("reword failed", &error),
+        Err(error) => stopped("reword failed", &error.error()),
     }
 }
 

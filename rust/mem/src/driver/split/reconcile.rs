@@ -1,6 +1,7 @@
 //! `reconcile`: settles the intent of an earlier run, or of the apply just attempted, by the group's receipt.
 
 use super::run::Run;
+use crate::driver::Stop;
 use crate::driver::jobs::truncate_failure;
 use crate::driver::{Step, os};
 use mem_core::platform::interrupt;
@@ -10,21 +11,23 @@ use mem_core::split_auto::{INTENT_FILE, Receipt, read_intent, receipt_state, sta
 const FAILURE_LINE: usize = 300;
 
 /// Recovers a pending split journal, then reads the receipt of `group`; the error is the words of why not.
-fn settled_state(run: &Run, group: &str) -> Result<Option<Receipt>, PyError> {
+fn settled_state(run: &Run, group: &str) -> Step<Option<Receipt>> {
     let value_error = |why: String| PyError::new("ValueError", why);
     let status = run.mem(&["--status"])?;
     if status.code != 0 {
         let why = truncate_failure(py::strip(&status.stderr));
-        return Err(value_error(format!("--status failed: {why}")));
+        return Err(value_error(format!("--status failed: {why}")).into());
     }
     if status_pending(&status.stdout).map_err(value_error)? {
         let recovered = run.mem(&["--recover"])?;
         if recovered.code != 0 {
             let why = truncate_failure(py::strip(&recovered.stderr));
-            return Err(value_error(format!("--recover failed: {why}")));
+            return Err(value_error(format!("--recover failed: {why}")).into());
         }
     }
-    receipt_state(run.store, group).map_err(value_error)
+    receipt_state(run.store, group)
+        .map_err(value_error)
+        .map_err(Stop::from)
 }
 
 /// `true` when the intent is resolved and the run may go on; `false` when a failure was recorded (the intent stays) or
@@ -41,10 +44,11 @@ pub(super) fn reconcile(run: &mut Run) -> Step<bool> {
     let group = intent.group;
     let state = match settled_state(run, &group) {
         Ok(state) => state,
-        Err(error) if error.name == "KeyboardInterrupt" || interrupt::requested().is_some() => {
-            return Err(error);
+        Err(stop) if matches!(stop, Stop::Interrupted(_)) || interrupt::requested().is_some() => {
+            return Err(stop);
         }
-        Err(error) => {
+        Err(stop) => {
+            let error = stop.error();
             let text = format!("split intent {group} not reconciled: {}", error.message);
             run.fail(&text.chars().take(FAILURE_LINE).collect::<String>())?;
             return Ok(false);

@@ -35,7 +35,7 @@ fn exclude(env: &Env, data: &Path, transcript: &Path) -> i32 {
     let recorded = match held {
         Ok(Some(_lock)) => state::exclude(data, transcript),
         Ok(None) => return failed("capture lock timed out; exclusion was not recorded"),
-        Err(error) => Err(error),
+        Err(stop) => Err(stop.error()),
     };
     match recorded {
         Ok(()) => {
@@ -52,6 +52,9 @@ fn ack(data: &Path) -> i32 {
             text_mode::write_stdout("acknowledged: the failure line is cleared\n");
             0
         }
-        Err(error) => failed(&format!("cannot clear the failure line: {}", error.message)),
+        Err(error) => failed(&format!(
+            "cannot clear the failure line: {}",
+            error.error().message
+        )),
     }
 }

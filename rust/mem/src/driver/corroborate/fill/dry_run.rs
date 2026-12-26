@@ -1,11 +1,12 @@
 //! `fill --dry-run --out FILE`: one writer session, its proposals in a file the owner reads; no record changes.
 
-use super::super::ask::{Answer, PROPOSE_MODEL, interrupted, missing_codex, read_value, run_on};
+use super::super::ask::{Answer, PROPOSE_MODEL, missing_codex, read_value, run_on};
 use super::super::ask_file::filled;
 use super::super::briefs::FILL_BRIEF;
 use super::super::world::World;
 use super::{Args, DEFAULT_BUDGET, Host, NAME, complain, expanded, say, stopped, write_private};
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -130,7 +131,7 @@ pub(super) fn run(host: &Host<'_>, args: &Args, out: &OsString) -> i32 {
         out,
         &mut spend,
     )
-    .unwrap_or_else(|error| stopped("fill failed", &error))
+    .unwrap_or_else(|error| stopped("fill failed", &error.error()))
 }
 
 fn asked(
@@ -174,7 +175,7 @@ fn asked(
             None => return Ok(1),
         }
     };
-    interrupted()?;
+    uninterrupted()?;
     let items: Vec<DryItem> = dry_items(&candidates, proposed.kept, |id| {
         scopes.get(id).cloned().unwrap_or_default()
     });

@@ -27,14 +27,62 @@ pub mod synthesize;
 use crate::{fallback, installation};
 use mem_core::config::Env;
 use mem_core::files::io_error;
+use mem_core::platform::interrupt;
 use mem_core::py::PyError;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// What a driver step gives back: the Python exception its run records as the failure.
-pub(crate) type Step<T> = Result<T, PyError>;
+/// Why a driver step ends its run early.
+#[derive(Debug)]
+pub enum Stop {
+    /// An interrupt, with its signal.
+    Interrupted(i32),
+    /// The run will not go on, with the reason it reports.
+    Refused(String),
+    /// A program a session needs is not installed: what to say of it.
+    Missing(&'static str),
+    /// The Python exception the run records as the failure.
+    Failed(PyError),
+}
+
+/// What a driver step gives back.
+pub type Step<T> = Result<T, Stop>;
+
+impl From<PyError> for Stop {
+    fn from(error: PyError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+pub(crate) const INTERRUPT_NAME: &str = "KeyboardInterrupt";
+
+impl Stop {
+    /// The stop as the exception a status line or a log names.
+    #[must_use]
+    pub fn error(&self) -> PyError {
+        match self {
+            Self::Interrupted(signal) => {
+                PyError::new(INTERRUPT_NAME, interrupt::error(*signal).to_string())
+            }
+            Self::Refused(why) => PyError::new("RuntimeError", why.clone()),
+            Self::Missing(why) => PyError::new("FileNotFoundError", *why),
+            Self::Failed(error) => error.clone(),
+        }
+    }
+
+    /// [`PyError::text`] of [`Stop::error`].
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.error().text()
+    }
+}
+
+/// The stop of a pending interrupt, asked before the next thing starts.
+pub(crate) fn uninterrupted() -> Step<()> {
+    interrupt::requested().map_or(Ok(()), |signal| Err(Stop::Interrupted(signal)))
+}
 
 /// An I/O error on `path` as the `OSError` Python raises for it.
 pub(crate) fn os(path: &Path) -> impl Fn(std::io::Error) -> PyError + '_ {

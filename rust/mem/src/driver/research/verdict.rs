@@ -3,8 +3,10 @@
 //! writes inside its own folder only. Nothing it says is applied unless `mem_core::research` accepts the row.
 
 use super::memory::file_cmd;
-use super::run::{Context, Flow, Halt, Run};
+use super::run::{Context, Run};
 use super::text::render;
+use crate::driver::INTERRUPT_NAME;
+use crate::driver::Stop;
 use crate::driver::mem_child::{Done, NotRun};
 use crate::driver::{Step, os};
 use mem_core::py::json::Mode;
@@ -78,11 +80,13 @@ pub(super) fn dumps_utf8(value: &PyValue) -> String {
 }
 
 fn write(path: &Path, content: &str) -> Step<()> {
-    fs::write(path, content).map_err(os(path))
+    fs::write(path, content)
+        .map_err(os(path))
+        .map_err(Stop::from)
 }
 
 /// `verdict_step`: the verdicts the session wrote, as a JSON object.
-pub(super) fn step(run: &mut Run, ctx: &Context, data: &PyValue) -> Flow<PyValue> {
+pub(super) fn step(run: &mut Run, ctx: &Context, data: &PyValue) -> Step<PyValue> {
     let folder = run.step_dir("verdict")?;
     let work = folder.join("work");
     let (given, wanted) = (work.join("input.json"), work.join("verdicts.json"));
@@ -101,11 +105,13 @@ pub(super) fn step(run: &mut Run, ctx: &Context, data: &PyValue) -> Flow<PyValue
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| parse_value(&text).ok().flatten());
     match read {
-        None => Err(Halt::Stop(
+        None => Err(Stop::Refused(
             "the verdict session wrote no valid verdicts.json".to_owned(),
         )),
         Some(verdicts @ PyValue::Dict(_)) => Ok(verdicts),
-        Some(_) => Err(Halt::Stop("verdicts.json is not a JSON object".to_owned())),
+        Some(_) => Err(Stop::Refused(
+            "verdicts.json is not a JSON object".to_owned(),
+        )),
     }
 }
 
@@ -179,7 +185,7 @@ impl Applier {
             Ok(done) => CommandResult::finished(Some(done.code), &done.stderr),
             Err(NotRun::Interrupted) => {
                 self.interrupted = true;
-                CommandResult::not_run("KeyboardInterrupt", "interrupted")
+                CommandResult::not_run(INTERRUPT_NAME, "interrupted")
             }
             Err(NotRun::Failed(kind, message)) => CommandResult::not_run(kind, &message),
         }

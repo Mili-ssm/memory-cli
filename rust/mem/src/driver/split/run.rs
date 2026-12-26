@@ -2,12 +2,13 @@
 
 use super::SplitResult;
 use super::apply::write_private;
+use crate::driver::Stop;
 use crate::driver::env::Package;
 use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::Done;
 use crate::driver::{Step, os};
 use mem_core::headless::Parsed;
-use mem_core::platform::{files, interrupt};
+use mem_core::platform::files;
 use mem_core::py::json::value::PyValue;
 use mem_core::py::{self, PyError};
 use mem_core::split_auto::{
@@ -97,7 +98,7 @@ impl<'a> Run<'a> {
         full.extend_from_slice(args);
         let found = (self.mem_call)(&full)?;
         // a killed child is no answer: nothing may be decided from it
-        interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+        crate::driver::uninterrupted()?;
         self.log(&format!(
             "mem synthesis split {}: exit {} {}",
             args.first().copied().unwrap_or_default(),
@@ -114,7 +115,9 @@ impl<'a> Run<'a> {
     }
 
     fn declined(&self) -> Step<Vec<PyValue>> {
-        read_declined(&self.folder).map_err(|why| PyError::new("ValueError", why))
+        read_declined(&self.folder)
+            .map_err(|why| PyError::new("ValueError", why))
+            .map_err(Stop::from)
     }
 
     /// Whether this snapshot of the candidate was declined before.
@@ -141,13 +144,14 @@ pub(super) fn field<'v>(value: &'v PyValue, name: &str) -> Step<&'v PyValue> {
     value
         .get(name)
         .ok_or_else(|| PyError::new("KeyError", format!("'{name}'")))
+        .map_err(Stop::from)
 }
 
 /// `value[name]` where a text is needed.
 pub(super) fn text_field<'v>(value: &'v PyValue, name: &str) -> Step<&'v str> {
     match field(value, name)? {
         PyValue::Str(text) => Ok(text),
-        _ => Err(PyError::new("TypeError", format!("{name} is no string"))),
+        _ => Err(PyError::new("TypeError", format!("{name} is no string")).into()),
     }
 }
 

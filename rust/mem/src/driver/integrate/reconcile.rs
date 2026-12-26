@@ -7,6 +7,7 @@
 //! `mem --recover` that fails leaves the intent where it is and records the failure.
 
 use crate::driver::Step;
+use crate::driver::Stop;
 use crate::driver::jobs::{append_log, truncate_failure};
 use crate::driver::mem_child::{Done, problem};
 use mem_core::integrate::log::log_entries;
@@ -38,7 +39,7 @@ impl Job<'_> {
     pub(super) fn fail(&mut self, text: &str) -> Step<()> {
         self.record.failures.push(text.to_owned());
         self.log(&format!("failure: {text}"))?;
-        write_record(&self.folder, &self.record)
+        write_record(&self.folder, &self.record).map_err(Stop::from)
     }
 
     /// `_recover`: rolls back a pending integration journal; `false` (a failure recorded) when that failed.

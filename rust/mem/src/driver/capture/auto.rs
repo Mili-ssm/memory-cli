@@ -4,8 +4,10 @@
 use super::cli::Args;
 use super::window::{self, End, Ran};
 use super::{Host, NAME};
+use crate::driver::Stop;
 use crate::driver::jobs::{self, RunLock};
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, os, start_entry};
 use mem_core::capture::background::{self as rules, LogLine};
 use mem_core::capture::context::{self, Project};
@@ -30,37 +32,18 @@ pub(super) struct Request<'a> {
     pub lock_wait: f64,
 }
 
-/// Why a run ends early: a signal, or what Python would have raised.
-enum Halt {
-    Stopped(i32),
-    Crash(PyError),
-}
-
-impl From<PyError> for Halt {
-    fn from(error: PyError) -> Self {
-        Self::Crash(error)
-    }
-}
-
-/// The signal that ends a sweep or a run.
-pub(super) struct Stopped(pub i32);
-
-fn stopped() -> Result<(), Stopped> {
-    interrupt::requested().map_or(Ok(()), |signal| Err(Stopped(signal)))
-}
-
 /// A sleep a signal cuts short.
-fn pause(seconds: f64) -> Result<(), Stopped> {
+fn pause(seconds: f64) -> Step<()> {
     let started = Instant::now();
     let whole = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX);
     while let Some(left) = whole
         .checked_sub(started.elapsed())
         .filter(|l| !l.is_zero())
     {
-        stopped()?;
+        uninterrupted()?;
         std::thread::sleep(left.min(Duration::from_millis(50)));
     }
-    stopped()
+    uninterrupted()
 }
 
 /// The capture lock, polled for up to `wait` seconds (`MEM_CAPTURE_LOCK_WAIT` overrides it); `None` while another
@@ -79,7 +62,7 @@ pub(super) fn take_lock(env: &Env, folder: &Path, wait: f64) -> Step<Option<RunL
         if lock.is_some() || left <= 0.0 {
             return Ok(lock);
         }
-        pause(poll.min(left)).map_err(|_| PyError::new("KeyboardInterrupt", ""))?;
+        pause(poll.min(left))?;
     }
 }
 
@@ -147,7 +130,7 @@ pub(super) fn hook(host: &Host, trigger: &str, input: &[u8]) -> Option<i32> {
     interrupt::install();
     Some(match run(host, &request) {
         Ok(_) => 0,
-        Err(Stopped(signal)) => interrupt::exit_code(signal),
+        Err(signal) => interrupt::exit_code(signal),
     })
 }
 
@@ -168,8 +151,8 @@ struct Job<'a> {
 /// The whole of `auto` for one transcript; the run's log line.
 ///
 /// # Errors
-/// [`Stopped`]: a signal ended it; only what was already saved is kept.
-pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, Stopped> {
+/// The signal: it ended it; only what was already saved is kept.
+pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, i32> {
     let session = request
         .transcript
         .file_stem()
@@ -195,10 +178,12 @@ pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, Stopped> {
     };
     let corroborate = match job.attempt() {
         Ok(corroborate) => corroborate,
-        Err(Halt::Stopped(signal)) => return Err(Stopped(signal)),
-        Err(Halt::Crash(error)) => {
-            stopped()?;
-            job.report_crash(&error);
+        Err(Stop::Interrupted(signal)) => return Err(signal),
+        Err(stop) => {
+            if let Some(signal) = interrupt::requested() {
+                return Err(signal);
+            }
+            job.report_crash(&stop.error());
             false
         }
     };
@@ -222,14 +207,14 @@ impl Job<'_> {
         Ok(())
     }
 
-    fn skip(&mut self, why: &str) -> Result<bool, Halt> {
+    fn skip(&mut self, why: &str) -> Step<bool> {
         self.line.skipped = Some(why.to_owned());
         self.finish_log()?;
         Ok(false)
     }
 
     /// Everything up to the end of the run; whether the corroboration pass should start.
-    fn attempt(&mut self) -> Result<bool, Halt> {
+    fn attempt(&mut self) -> Step<bool> {
         let project = match &self.request.project {
             Project::Ready(project) => project.clone(),
             Project::Unreachable => {
@@ -240,12 +225,11 @@ impl Job<'_> {
         let env = self.host.env;
         if self.request.trigger == "pre-compact" {
             let delay = env.get("MEM_CAPTURE_DELAY");
-            pause(rules::seconds(delay, rules::PRE_COMPACT_DELAY_SECONDS))
-                .map_err(|stop| Halt::Stopped(stop.0))?;
+            pause(rules::seconds(delay, rules::PRE_COMPACT_DELAY_SECONDS))?;
         }
         let lock = take_lock(env, &self.cdir, self.request.lock_wait);
         if let Some(signal) = interrupt::requested() {
-            return Err(Halt::Stopped(signal));
+            return Err(Stop::Interrupted(signal));
         }
         self.lock = lock?;
         if self.lock.is_none() {
@@ -264,7 +248,7 @@ impl Job<'_> {
     }
 
     /// The windows, then the end status and the log line.
-    fn capture(&mut self, project: &Path) -> Result<bool, Halt> {
+    fn capture(&mut self, project: &Path) -> Step<bool> {
         let stamp = local_time(jobs::now(), "%Y%m%d-%H%M%S").unwrap_or_default();
         let run = self
             .cdir
@@ -319,10 +303,11 @@ impl Job<'_> {
 
     fn save_session(&self) -> Step<()> {
         state::save_session(&self.host.data, &self.session, self.saved, jobs::now())
+            .map_err(Stop::from)
     }
 
     /// Read the session from its saved offset, in up to `MAX_WINDOWS` windows. `line.failed` holds the raw reason.
-    fn read_windows(&mut self, project: &Path, run: &Path) -> Result<(), Halt> {
+    fn read_windows(&mut self, project: &Path, run: &Path) -> Step<()> {
         let budget = rules::session_budget(self.host.env.get(BUDGET_OPTION));
         self.saved = match state::read_session(&self.host.data, &self.session) {
             Ok(saved) => saved,
@@ -343,7 +328,7 @@ impl Job<'_> {
         Ok(())
     }
 
-    fn window(&self, project: &Path, out: &Path, budget: f64) -> Result<Ran, Halt> {
+    fn window(&self, project: &Path, out: &Path, budget: f64) -> Step<Ran> {
         let text = |path: &Path| {
             path.to_str()
                 .map(str::to_owned)
@@ -367,7 +352,7 @@ impl Job<'_> {
         };
         match window::window(&args, self.host.env, self.host.vars.clone()) {
             Some(End::Ran(ran)) => Ok(ran),
-            Some(End::Stopped(signal)) => Err(Halt::Stopped(signal)),
+            Some(End::Stopped(signal)) => Err(Stop::Interrupted(signal)),
             None => Err(PyError::new("Unsupported", NAME).into()),
         }
     }
@@ -394,7 +379,7 @@ impl Job<'_> {
     }
 
     /// One window; whether another follows.
-    fn step(&mut self, project: &Path, run: &Path, number: u64, budget: f64) -> Result<bool, Halt> {
+    fn step(&mut self, project: &Path, run: &Path, number: u64, budget: f64) -> Step<bool> {
         let ran = self.window(project, &run.join(format!("window-{number}.json")), budget)?;
         self.tally(&ran);
         if ran.reason.as_deref() == Some(start::NO_CLAUDE) {

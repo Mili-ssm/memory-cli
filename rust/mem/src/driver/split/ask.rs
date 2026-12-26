@@ -5,11 +5,10 @@ use crate::driver::env::Package;
 use crate::driver::session::{EPSILON, MAX_INPUT_BYTES, answer_line, python_bool, session_spec};
 use crate::driver::{Step, os};
 use mem_core::headless::{self, NO_COST, Parsed, Session};
-use mem_core::platform::interrupt;
+use mem_core::py;
 use mem_core::py::json::Mode;
 use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::PyValue;
-use mem_core::py::{self, PyError};
 use std::time::Instant;
 
 /// The briefs of `memory_cli/split/briefs`, embedded for an install with no Python package beside this binary.
@@ -100,7 +99,7 @@ impl Run<'_> {
         let started = Instant::now();
         let log = self.root.join(format!("{name}.jsonl"));
         let done = (self.session)(&cmd, &self.root, &log)?;
-        interrupt::check().map_err(|error| PyError::new("KeyboardInterrupt", error.to_string()))?;
+        crate::driver::uninterrupted()?;
         self.result.cost += done.cost;
         self.log(&format!(
             "{name}: has_result={} error={} cost={:.3} wall={:.1}s answer={}",

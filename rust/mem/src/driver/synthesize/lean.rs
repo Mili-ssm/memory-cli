@@ -4,12 +4,13 @@
 
 use super::guard::guard;
 use super::pipeline::{self, Ask, CHEAP, Context, NOT_GIVEN, read_text};
+use crate::driver::Stop;
 use crate::driver::jobs;
 use crate::driver::session::answer_text;
 use crate::driver::{Step, os};
 use mem_core::headless::{NO_COST, Parsed};
+use mem_core::py;
 use mem_core::py::json::value::PyValue;
-use mem_core::py::{self, PyError};
 use mem_core::synthesize::report::{Report, parse_report, ref_lines, scope_text};
 use mem_core::synthesize::sections::{Unjudged, parts_of, resolve_parts};
 use mem_core::synthesize::summary::Summary;
@@ -24,21 +25,6 @@ const DELETE_ONLY: &str = "
 This is the last pass. For every claim the report lists, delete that sentence from its part: ignore any replacement
 sentence, write no new text, and leave every other character of the part as it is.
 ";
-
-/// Why the loop ends before its last step, or what raised.
-enum Halt {
-    /// `StopError`, or a synthesis the loop will not send to a model: the topic fails with this reason.
-    Stop(String),
-    Raised(PyError),
-}
-
-impl From<PyError> for Halt {
-    fn from(error: PyError) -> Self {
-        Self::Raised(error)
-    }
-}
-
-type Flow<T> = Result<T, Halt>;
 
 /// What one check's `REF:` lines led to (`refs` of `lean_loop`).
 #[derive(Debug, Default)]
@@ -174,7 +160,7 @@ impl Loop<'_> {
         ]
     }
 
-    fn brief(&self, name: &str, extra: &[(&'static str, String)]) -> Flow<String> {
+    fn brief(&self, name: &str, extra: &[(&'static str, String)]) -> Step<String> {
         let all: Vec<(&str, String)> = self
             .fill()
             .into_iter()
@@ -184,14 +170,14 @@ impl Loop<'_> {
             .iter()
             .map(|(key, value)| (*key, value.as_str()))
             .collect();
-        Ok(pipeline::brief(name, self.ctx.skill().as_deref(), &given)?)
+        pipeline::brief(name, self.ctx.skill().as_deref(), &given)
     }
 
     /// `step`: one session.
-    fn step(&mut self, role: &str, model: &str, text: &str, level: Option<&str>) -> Flow<Parsed> {
+    fn step(&mut self, role: &str, model: &str, text: &str, level: Option<&str>) -> Step<Parsed> {
         let remaining = self.left();
         if remaining <= 0.0 {
-            return Err(Halt::Stop("budget spent".to_owned()));
+            return Err(Stop::Refused("budget spent".to_owned()));
         }
         let log = self
             .base
@@ -212,13 +198,13 @@ impl Loop<'_> {
         self.sessions
             .push(pipeline::summarize(role, model, &done, wall)?);
         if !done.has_result {
-            return Err(Halt::Stop(NO_COST.to_owned()));
+            return Err(Stop::Refused(NO_COST.to_owned()));
         }
         Ok(done)
     }
 
     /// `check`: the units file, one checker session, the report it wrote.
-    fn check(&mut self, n: usize, scope: &str) -> Flow<Option<Report>> {
+    fn check(&mut self, n: usize, scope: &str) -> Step<Option<Report>> {
         let report = self.work.join(format!("report-{n}.md"));
         match fs::remove_file(&report) {
             Ok(()) => {}
@@ -230,7 +216,7 @@ impl Loop<'_> {
         let parts = match parts_of(&text) {
             Ok(parts) => parts,
             Err(Unjudged) => {
-                return Err(Halt::Stop(
+                return Err(Stop::Refused(
                     "the synthesis cannot be read: its frontmatter has a YAML tag this build does not judge".to_owned(),
                 ));
             }
@@ -253,7 +239,7 @@ impl Loop<'_> {
 
     /// `apply_refs`: the report's `REF:` lines through `mem synthesis refs`, before anything changes the text their
     /// numbers refer to. A failure is recorded, never raised.
-    fn apply_refs(&mut self, n: usize, report: Option<&Report>) -> Flow<()> {
+    fn apply_refs(&mut self, n: usize, report: Option<&Report>) -> Step<()> {
         let Some(report) = report.filter(|r| !r.refs.is_empty() || r.ref_malformed > 0) else {
             return Ok(());
         };
@@ -279,8 +265,8 @@ impl Loop<'_> {
                 "--file",
                 &proposals.to_string_lossy(),
             ]) {
-                Err(error) if error.name == "OSError" => row.error = error.message,
-                Err(error) => return Err(error.into()),
+                Err(Stop::Failed(error)) => row.error = error.message,
+                Err(stop) => return Err(stop),
                 Ok(done) => {
                     let totals: Vec<_> = done.stdout.split('\n').filter_map(refs_total).collect();
                     match totals.last() {
@@ -314,7 +300,7 @@ impl Loop<'_> {
         text: &str,
         report: &Report,
         (model, role): (&str, &str),
-    ) -> Flow<Parsed> {
+    ) -> Step<Parsed> {
         let before = read_text(&self.synthesis())?;
         let done = self.step(role, model, text, Some(CHEAP))?;
         let after = read_text(&self.synthesis())?;
@@ -323,14 +309,14 @@ impl Loop<'_> {
         self.out.scope_violations.extend(found.violations);
         self.out.reverted.extend(found.reverted);
         match found.repeated {
-            Some(handle) => Err(Halt::Stop(format!(
+            Some(handle) => Err(Stop::Refused(format!(
                 "scope guard: part {handle} changed outside the report and cannot be put back (repeated heading)"
             ))),
             None => Ok(done),
         }
     }
 
-    fn delete_only(&mut self, text: &str, second: &Report) -> Flow<()> {
+    fn delete_only(&mut self, text: &str, second: &Report) -> Step<()> {
         let (first, again) = (self.work.join("report-1.md"), self.work.join("report-2.md"));
         let text = text.replace(&*first.to_string_lossy(), &again.to_string_lossy()) + DELETE_ONLY;
         self.guarded_fix(&text, second, ("haiku", "deleter"))?;
@@ -342,7 +328,7 @@ impl Loop<'_> {
         Ok(())
     }
 
-    fn fix(&mut self, first: &Report) -> Flow<()> {
+    fn fix(&mut self, first: &Report) -> Step<()> {
         self.out.fixes = 1;
         let report = self.work.join("report-1.md").to_string_lossy().into_owned();
         let text = self.brief("fixer", &[("REPORT_FILE", report)])?;
@@ -360,7 +346,7 @@ impl Loop<'_> {
         Ok(())
     }
 
-    fn steps(&mut self) -> Flow<()> {
+    fn steps(&mut self) -> Step<()> {
         let first = self.check(1, NOT_GIVEN)?;
         self.apply_refs(1, first.as_ref())?;
         match &first {
@@ -399,8 +385,8 @@ pub(super) fn lean_loop(
     };
     match looping.steps() {
         Ok(()) => {}
-        Err(Halt::Stop(why)) => looping.out.why = why,
-        Err(Halt::Raised(error)) => return Err(error),
+        Err(Stop::Refused(why)) => looping.out.why = why,
+        Err(stop) => return Err(stop),
     }
     Ok(looping.out)
 }

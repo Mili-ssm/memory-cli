@@ -5,6 +5,7 @@ use super::super::ask_file::{AskJob, ask};
 use super::super::briefs::{DIGEST_BRIEF, DIGEST_CHECK_BRIEF};
 use super::super::journal::write_private;
 use super::sheet;
+use crate::driver::Stop;
 use crate::driver::start;
 use crate::driver::{Step, env::global_memories, env::process_vars, jobs, os};
 use mem_core::config::{self, Env};
@@ -87,20 +88,6 @@ struct Answers {
     verdicts: Verdicts,
 }
 
-/// Why the sessions gave nothing to rule on.
-enum NoAnswer {
-    /// A failed session, counted against the texts, with the reason.
-    Session(String),
-    /// An interrupt or an error of this process.
-    Error(PyError),
-}
-
-impl From<PyError> for NoAnswer {
-    fn from(error: PyError) -> Self {
-        Self::Error(error)
-    }
-}
-
 fn unhashable(_: Unhashable) -> PyError {
     PyError::new("UnicodeEncodeError", "a lesson that cannot be encoded")
 }
@@ -117,7 +104,7 @@ pub(in crate::driver::corroborate) fn digest_auto(
     let mut result = Outcome::default();
     match guarded(params, folder, env, &mut result) {
         Ok(()) => Ok(result),
-        Err(error) if error.name == "KeyboardInterrupt" || interrupt::requested().is_some() => {
+        Err(error) if matches!(error, Stop::Interrupted(_)) || interrupt::requested().is_some() => {
             Err(error)
         }
         Err(error) => Ok(result.stop(format!("the step failed: {}", error.text()))),
@@ -170,7 +157,9 @@ fn stored_digest(data: &Path) -> Result<Digest, String> {
 fn write_state(folder: &Path, state: &DigestState) -> Step<()> {
     let path = folder.join(STATE_NAME);
     let text = state.to_value().dumps(Mode::AsciiSurrogateEscape);
-    safe_io::replace_file(&path, text.as_bytes(), Some(PRIVATE_FILE_MODE)).map_err(os(&path))
+    safe_io::replace_file(&path, text.as_bytes(), Some(PRIVATE_FILE_MODE))
+        .map_err(os(&path))
+        .map_err(Stop::from)
 }
 
 /// The ready global lessons.
@@ -224,7 +213,7 @@ fn locked(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> St
 }
 
 /// `resolve_runner(None)` with the flag pinned as `MEM_RUNNER`.
-fn runner_of(process: &HashMap<String, String>, env: &Env) -> Step<Runner> {
+fn runner_of(process: &HashMap<String, String>, env: &Env) -> Result<Runner, PyError> {
     let line = config::config_line(env, "runner");
     let var = |name: &str| process.get(name).map_or("", String::as_str);
     runner::resolve(&[
@@ -272,8 +261,8 @@ impl Pass<'_> {
                 }
                 None => UNWRITTEN.to_owned(),
             },
-            Err(NoAnswer::Session(why)) => why,
-            Err(NoAnswer::Error(error)) => return Err(error),
+            Err(Stop::Refused(why)) => why,
+            Err(stop) => return Err(stop),
         };
         state.count_failure(&fingerprint);
         // the state file may be what cannot be written: the result still says why the step stopped
@@ -300,7 +289,7 @@ impl Pass<'_> {
     }
 
     /// The writer's answer, then the checker's on the lines the code checks let through.
-    fn sessions(&mut self, claude: &str, cost: &mut f64) -> Result<Answers, NoAnswer> {
+    fn sessions(&mut self, claude: &str, cost: &mut f64) -> Step<Answers> {
         let mut builder = tempfile::Builder::new();
         builder.prefix("mem-corroborate-digest-").rand_bytes(8);
         #[cfg(unix)]
@@ -335,7 +324,7 @@ impl Pass<'_> {
             .payload
             .and_then(|payload| validate(&payload, self.works).ok())
             .ok_or_else(|| {
-                NoAnswer::Session(format!(
+                Stop::Refused(format!(
                     "the writer session gave no usable answer{}",
                     asked.why
                 ))
@@ -369,7 +358,7 @@ impl Pass<'_> {
         )?;
         *cost += asked.cost;
         let verdicts = asked.payload.and_then(|p| verdicts_of(&p)).ok_or_else(|| {
-            NoAnswer::Session(format!(
+            Stop::Refused(format!(
                 "the checker session gave no usable answer{}",
                 asked.why
             ))
@@ -390,7 +379,7 @@ impl Pass<'_> {
         (ruled.digest, ruled.state) =
             pruned(&ruled.digest, &ruled.state, self.topics).map_err(unhashable)?;
         ruled.state.clear_failures();
-        interrupt::check().map_err(|e| PyError::new("KeyboardInterrupt", e.to_string()))?;
+        crate::driver::uninterrupted()?;
         if self.params.apply
             && (write_digest(self.data, &ruled.digest).is_err()
                 || write_state(self.folder, &ruled.state).is_err())

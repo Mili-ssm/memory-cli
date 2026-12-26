@@ -464,11 +464,12 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
     if let (Err(error), None) = (attempted, interrupted) {
         out.failures.push(truncate_failure(&format!(
             "{}: {}",
-            error.name, error.message
+            error.error().name,
+            error.error().message
         )));
         // a status that cannot be written leaves stderr as the only place for the reason
         if let Err(unsaved) = finish(plan, &out) {
-            text_mode::write_stderr(&format!("mem-settle: {}\n", unsaved.message));
+            text_mode::write_stderr(&format!("mem-settle: {}\n", unsaved.error().message));
         }
     }
     drop(lock);

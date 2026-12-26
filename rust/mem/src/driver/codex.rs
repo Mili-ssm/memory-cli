@@ -2,10 +2,11 @@
 //! its whole sandbox and its home.
 
 use super::refuse;
+use crate::driver::Step;
+use crate::driver::Stop;
 use mem_core::config::{self, Env};
 use mem_core::files::{io_error, spawn_error};
 use mem_core::platform::text_mode;
-use mem_core::py::PyError;
 use mem_core::runner::{self, NO_CODEX, Runner, auth, parse_codex};
 use std::collections::HashMap;
 use std::fs;
@@ -31,9 +32,8 @@ pub(crate) fn ask(
     session: &mem_core::headless::Session,
     work: &Path,
     timeout: Duration,
-) -> Result<Done, PyError> {
-    let codex =
-        runner::find_codex(process).ok_or_else(|| PyError::new("FileNotFoundError", NO_CODEX))?;
+) -> Step<Done> {
+    let codex = runner::find_codex(process).ok_or(Stop::Missing(NO_CODEX))?;
     for sub in ["home", "xdg"] {
         let folder = work.join(sub);
         mem_core::platform::files::mkdir_private(&folder, false)

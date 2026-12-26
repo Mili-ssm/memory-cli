@@ -2,10 +2,10 @@
 //! folder. The caller holds the run lock.
 
 use super::super::applier::{Applier, Setup};
-use super::super::ask::interrupted;
 use super::super::journal::{self, Journal};
 use super::super::world::World;
 use super::{Host, Tool, write_private};
+use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -14,7 +14,6 @@ use mem_core::corroborate::{
 };
 use mem_core::memories::{Memory, Scope, load_memories};
 use mem_core::platform::files::private_dir;
-use mem_core::py::PyError;
 use mem_core::py::json::value::PyValue;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -44,10 +43,7 @@ struct Record {
 }
 
 /// The records by id, read now.
-fn records(
-    host: &Host<'_>,
-    today: &str,
-) -> Result<(HashMap<String, Record>, Option<PathBuf>), PyError> {
+fn records(host: &Host<'_>, today: &str) -> Step<(HashMap<String, Record>, Option<PathBuf>)> {
     let world = World::read(host.env, host.sandboxed(), today)?;
     let (found, global) = (world.project_memories(), world.global_memories());
     let known = fill_records(&found, &global)
@@ -108,7 +104,7 @@ impl Filler<'_, '_> {
         let before = match journal::watch(&watched) {
             Ok(before) => before,
             Err(error) => {
-                self.log(&format!("not edited: {}", error.message))?;
+                self.log(&format!("not edited: {}", error.error().message))?;
                 return Ok(false);
             }
         };
@@ -129,7 +125,7 @@ impl Filler<'_, '_> {
             .applier
             .mem(&args, record.project.as_deref(), None, &SETTLE_VARS);
         self.journal.commit("fill", before)?;
-        interrupted()?;
+        uninterrupted()?;
         Ok(done.is_some_and(|d| d.code == 0))
     }
 
@@ -195,7 +191,7 @@ pub fn apply_fill(
     items: &[PyValue],
     run: &Path,
     user_read: bool,
-) -> Result<Applied, PyError> {
+) -> Step<Applied> {
     let today = config::today(host.env);
     let (known, global) = records(host, &today)?;
     private_dir(run).map_err(os(run))?;
@@ -226,7 +222,7 @@ pub fn apply_fill(
         out: Applied::default(),
     };
     for (n, raw) in items.iter().enumerate() {
-        interrupted()?;
+        uninterrupted()?;
         filler.step(n + 1, raw)?;
     }
     Ok(filler.out)

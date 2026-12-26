@@ -3,7 +3,7 @@
 //! usable answer is a failed session: no lesson is charged an attempt and nothing is applied.
 
 use super::super::applier::{Applier, Setup};
-use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL, interrupted, missing_codex};
+use super::super::ask::{CHECK_MODEL, PROPOSE_MODEL, missing_codex};
 use super::super::ask_file::{AskJob, Asked, ask};
 use super::super::briefs::{CHECK_BRIEF, FILL_BRIEF};
 use super::super::journal::Journal;
@@ -11,7 +11,9 @@ use super::super::world::World;
 use super::apply::{SETTLE_VARS, apply_fill};
 use super::dry_run::runner_of;
 use super::{Host, Tool, count, fill_run_folder, write_private};
+use crate::driver::Stop;
 use crate::driver::start;
+use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
 use mem_core::config;
 use mem_core::corroborate::{
@@ -22,7 +24,6 @@ use mem_core::corroborate::{
 use mem_core::memories::{claim_digest, fill_key};
 use mem_core::platform::safe_io;
 use mem_core::platform::state_file::{self, StateFile};
-use mem_core::py::PyError;
 use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::runner::Runner;
@@ -100,18 +101,13 @@ pub struct Call<'a> {
 }
 
 /// How a session is run.
-pub type Sessions<'a> = dyn FnMut(Call<'_>, &mut Spend) -> Result<Asked, PyError> + 'a;
+pub type Sessions<'a> = dyn FnMut(Call<'_>, &mut Spend) -> Step<Asked> + 'a;
 
 /// `fill_auto`: `claude` as `auto` was given it. The caller has pinned `--runner` in `host.process`.
 ///
 /// # Errors
 /// `KeyboardInterrupt`; a state folder, scratch folder or journal that cannot be written.
-pub fn fill_auto(
-    host: &Host<'_>,
-    tool: &Tool,
-    claude: Option<&str>,
-    budget: f64,
-) -> Result<Report, PyError> {
+pub fn fill_auto(host: &Host<'_>, tool: &Tool, claude: Option<&str>, budget: f64) -> Step<Report> {
     let claude = start::claude_of(claude, host.env);
     let binary = claude.clone().unwrap_or_default();
     let mut sessions = |call: Call<'_>, spend: &mut Spend| {
@@ -138,7 +134,7 @@ pub fn fill_with(
     has_claude: bool,
     budget: f64,
     sessions: &mut Sessions<'_>,
-) -> Result<Report, PyError> {
+) -> Step<Report> {
     let Some(lock) = jobs::take_lock(host.cdir)? else {
         return Ok(Report {
             stopped: Some("a run is going".to_owned()),
@@ -205,18 +201,6 @@ struct Proposals {
     passed: Vec<Passed>,
 }
 
-/// A step that ends the run with `stopped`, or an error.
-enum End {
-    Stop(String),
-    Failed(PyError),
-}
-
-impl From<PyError> for End {
-    fn from(error: PyError) -> Self {
-        Self::Failed(error)
-    }
-}
-
 struct Auto<'a, 's> {
     host: &'a Host<'a>,
     tool: &'a Tool,
@@ -228,7 +212,7 @@ struct Auto<'a, 's> {
 
 impl Auto<'_, '_> {
     /// `_finish`: the cost to 6 places, the report saved in the status file.
-    fn finish(&mut self, stopped: Option<String>) -> Result<Report, PyError> {
+    fn finish(&mut self, stopped: Option<String>) -> Step<Report> {
         self.report.stopped = stopped;
         self.report.cost = format!("{:.6}", self.report.cost)
             .parse()
@@ -239,7 +223,9 @@ impl Auto<'_, '_> {
 
     fn save(&self, state: &FillState) -> Step<()> {
         let path = self.host.cdir.join(ATTEMPTS_NAME);
-        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600)).map_err(os(&path))
+        safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600))
+            .map_err(os(&path))
+            .map_err(Stop::from)
     }
 
     /// The candidates, or why there is nothing to read them from.
@@ -311,7 +297,7 @@ impl Auto<'_, '_> {
         missing_codex(&self.spend, self.host.process).map(|_| "no codex binary")
     }
 
-    fn locked(&mut self, has_claude: bool) -> Result<Report, PyError> {
+    fn locked(&mut self, has_claude: bool) -> Step<Report> {
         // before any session: the run could not record what it spent
         if let Err(why) = jobs::read_status(self.host.cdir) {
             self.report.stopped = Some(why);
@@ -334,22 +320,16 @@ impl Auto<'_, '_> {
         }
         match self.sessions(&plan) {
             Ok(proposals) => self.settle(&mut plan, proposals),
-            Err(End::Stop(why)) => {
+            Err(Stop::Refused(why)) => {
                 plan.state.failed(&plan.fingerprint);
                 self.save(&plan.state)?;
                 self.finish(Some(why))
             }
-            Err(End::Failed(error)) => Err(error),
+            Err(stop) => Err(stop),
         }
     }
 
-    fn session(
-        &mut self,
-        scratch: &Path,
-        name: &str,
-        model: &str,
-        job: AskJob<'_>,
-    ) -> Result<Asked, PyError> {
+    fn session(&mut self, scratch: &Path, name: &str, model: &str, job: AskJob<'_>) -> Step<Asked> {
         let call = Call {
             scratch,
             name,
@@ -360,14 +340,14 @@ impl Auto<'_, '_> {
             job,
         };
         let asked = (self.sessions)(call, &mut self.spend)?;
-        interrupted()?;
+        uninterrupted()?;
         self.report.cost += asked.cost;
         self.report.tokens = self.spend.tokens;
         Ok(asked)
     }
 
     /// The writer session and the code check, then the checker session on what passed.
-    fn sessions(&mut self, plan: &Plan) -> Result<Proposals, End> {
+    fn sessions(&mut self, plan: &Plan) -> Step<Proposals> {
         let temp = tempfile::Builder::new()
             .prefix("mem-corroborate-fill-")
             .tempdir()
@@ -382,7 +362,7 @@ impl Auto<'_, '_> {
         Ok(proposals)
     }
 
-    fn write_session(&mut self, plan: &Plan, scratch: &Path) -> Result<Proposals, End> {
+    fn write_session(&mut self, plan: &Plan, scratch: &Path) -> Step<Proposals> {
         let job = AskJob {
             template: FILL_BRIEF,
             text: &plan.lines,
@@ -394,7 +374,7 @@ impl Auto<'_, '_> {
             .payload
             .filter(|payload| asked.ok && matches!(payload.get("items"), Some(PyValue::List(_))));
         let Some(answer) = answer else {
-            return Err(End::Stop(format!(
+            return Err(Stop::Refused(format!(
                 "the writer session gave no usable answer{}",
                 asked.why
             )));
@@ -424,7 +404,7 @@ impl Auto<'_, '_> {
         plan: &Plan,
         scratch: &Path,
         proposals: &mut Proposals,
-    ) -> Result<(), End> {
+    ) -> Step<()> {
         let items: Vec<CheckItem<'_>> = proposals
             .passed
             .iter()
@@ -453,7 +433,7 @@ impl Auto<'_, '_> {
             .filter(|_| asked.ok)
             .and_then(|payload| validate_check(payload, &ids));
         let Some(faithful) = checked else {
-            return Err(End::Stop(format!(
+            return Err(Stop::Refused(format!(
                 "the checker session gave no usable answer{}",
                 asked.why
             )));
@@ -472,7 +452,7 @@ impl Auto<'_, '_> {
     }
 
     /// Applies what passed, charges the attempts and sends the lessons that used their last one to triage.
-    fn settle(&mut self, plan: &mut Plan, mut proposals: Proposals) -> Result<Report, PyError> {
+    fn settle(&mut self, plan: &mut Plan, mut proposals: Proposals) -> Step<Report> {
         let reached = self.apply(plan, &mut proposals)?;
         let used_up = match charge(plan, &reached.applied, &proposals.refused) {
             Ok(used_up) => used_up,
@@ -498,7 +478,7 @@ impl Auto<'_, '_> {
     }
 
     /// Writes what passed. After a failed apply, what reached the records is read back from them.
-    fn apply(&mut self, plan: &Plan, proposals: &mut Proposals) -> Result<Reached, PyError> {
+    fn apply(&mut self, plan: &Plan, proposals: &mut Proposals) -> Step<Reached> {
         let items: Vec<PyValue> = proposals
             .passed
             .iter()
@@ -522,7 +502,10 @@ impl Auto<'_, '_> {
                 let stopped = record_applied(plan, &run, &done.applied)
                     .err()
                     .map(|error| {
-                        let why = format!("applied.json could not be written: {}", error.message);
+                        let why = format!(
+                            "applied.json could not be written: {}",
+                            error.error().message
+                        );
                         log_to(&run, &why);
                         why
                     });
@@ -532,8 +515,9 @@ impl Auto<'_, '_> {
                     stopped,
                 })
             }
-            Err(error) if error.name == "KeyboardInterrupt" => Err(error),
-            Err(error) => {
+            Err(stop @ Stop::Interrupted(_)) => Err(stop),
+            Err(stop) => {
+                let error = stop.error();
                 log_to(
                     &run,
                     &format!("the apply failed: {}: {}", error.name, error.message),
@@ -613,7 +597,9 @@ fn record_applied(plan: &Plan, run: &Path, applied: &[String]) -> Step<()> {
         .map(|l| PyValue::Str(l.handle.clone()))
         .collect();
     let path = run.join("applied.json");
-    write_private(&path, PyValue::List(handles).dumps(Mode::Ascii).as_bytes()).map_err(os(&path))
+    write_private(&path, PyValue::List(handles).dumps(Mode::Ascii).as_bytes())
+        .map_err(os(&path))
+        .map_err(Stop::from)
 }
 
 /// The fill item of a short form that passed; it names no `load`.

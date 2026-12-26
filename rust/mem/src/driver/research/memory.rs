@@ -1,8 +1,9 @@
 //! Step 1, the memory (`search_block`, `read_need`, `memory_step`): `mem search` for the question, a Haiku session that
 //! reads the results and writes `need.json`, and at most one more round for the searches that session asks for.
 
-use super::run::{Context, Flow, Halt, MEMORY_SHARE, Run};
+use super::run::{Context, MEMORY_SHARE, Run};
 use super::text::{escaped, head, render};
+use crate::driver::Stop;
 use crate::driver::paths::permission_rule;
 use crate::driver::{Step, os};
 use mem_core::headless::{self, Session};
@@ -37,7 +38,7 @@ pub(super) struct Need {
 }
 
 /// `mem_text`: what `mem` printed, or the one line that says it failed; control characters escaped.
-fn mem_text(ctx: &Context, args: &[&str]) -> Flow<String> {
+fn mem_text(ctx: &Context, args: &[&str]) -> Step<String> {
     let done = ctx.mem().call(args)?;
     let text = if done.code == 0 {
         done.stdout
@@ -65,7 +66,7 @@ fn result_handles(found: &str) -> Vec<&str> {
 }
 
 /// `search_block`: `mem search` for one query (one argument, no shell) and `mem show` for its first knowledge results.
-fn search_block(ctx: &Context, query: &str, shown: &mut HashSet<String>) -> Flow<String> {
+fn search_block(ctx: &Context, query: &str, shown: &mut HashSet<String>) -> Step<String> {
     let found = mem_text(
         ctx,
         &[
@@ -175,11 +176,11 @@ pub(super) fn file_cmd(ctx: &Context, prompt: &str, work: &Path, max_budget: f64
 }
 
 fn write(path: &Path, text: &str) -> Step<()> {
-    fs::write(path, text).map_err(os(path))
+    fs::write(path, text).map_err(os(path)).map_err(Stop::from)
 }
 
 /// `memory_step`.
-pub(super) fn step(run: &mut Run, ctx: &Context, question: &str) -> Flow<Need> {
+pub(super) fn step(run: &mut Run, ctx: &Context, question: &str) -> Step<Need> {
     let mut shown = HashSet::new();
     let mut text = search_block(ctx, question, &mut shown)?;
     let mut need = None;
@@ -201,7 +202,7 @@ pub(super) fn step(run: &mut Run, ctx: &Context, question: &str) -> Flow<Need> {
         );
         let cmd = file_cmd(ctx, &prompt, &work, run.gate(Some(MEMORY_SHARE))?);
         run.session(&name, &cmd, (&folder, &work), &ctx.session_env, &prompt)?;
-        let read = read_need(&wanted).map_err(Halt::Stop)?;
+        let read = read_need(&wanted).map_err(Stop::Refused)?;
         let more = read.more_searches.clone();
         need = Some(read);
         if number == ROUNDS || more.is_empty() {
@@ -212,7 +213,7 @@ pub(super) fn step(run: &mut Run, ctx: &Context, question: &str) -> Flow<Need> {
             text.push_str(&search_block(ctx, &query, &mut shown)?);
         }
     }
-    let need = need.ok_or_else(|| Halt::Stop(String::new()))?;
+    let need = need.ok_or_else(|| Stop::Refused(String::new()))?;
     let handles: Vec<String> = need.contrast.iter().map(|each| repr(each)).collect();
     run.log(&format!(
         "memory: covers={} contrast=[{}]",

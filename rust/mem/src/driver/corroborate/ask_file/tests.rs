@@ -30,10 +30,10 @@ fn answer() -> Answer {
     }
 }
 
-type Ended = (Result<Asked, PyError>, Option<String>);
+type Ended = (crate::driver::Step<Asked>, Option<String>);
 
 /// `ask_with` whose session writes `written` (none: no file) and ends as `end`; the brief it was given.
-fn ended(spend: &mut Spend, written: Option<&str>, end: Result<Answer, PyError>) -> Ended {
+fn ended(spend: &mut Spend, written: Option<&str>, end: crate::driver::Step<Answer>) -> Ended {
     let scratch = tempfile::tempdir().expect("a temp folder");
     let brief = RefCell::new(None);
     let got = ask_with(
@@ -61,7 +61,7 @@ fn ended(spend: &mut Spend, written: Option<&str>, end: Result<Answer, PyError>)
 fn asked(
     spend: &mut Spend,
     written: Option<&str>,
-    end: Result<Answer, PyError>,
+    end: crate::driver::Step<Answer>,
 ) -> (Asked, Option<String>) {
     let (got, brief) = ended(spend, written, end);
     (got.expect("asked"), brief)
@@ -100,19 +100,19 @@ fn a_failed_session_gives_no_answer_and_a_binary_that_cannot_run_says_why() {
     assert_eq!(got.why, ": it wrote no fill.json");
     for name in ["FileNotFoundError", "ValueError", "UnicodeDecodeError"] {
         let error = PyError::new(name, "no such file");
-        let (got, _) = asked(&mut Spend::new(Runner::Claude), None, Err(error));
+        let (got, _) = asked(&mut Spend::new(Runner::Claude), None, Err(error.into()));
         assert_eq!(
             (got.ok, got.why.as_str()),
             (false, ": no such file"),
             "{name}"
         );
     }
-    let interrupt = PyError::new("KeyboardInterrupt", "interrupted by SIGINT");
+    let interrupt = crate::driver::Stop::Interrupted(2);
     let ended = ended(&mut Spend::new(Runner::Claude), None, Err(interrupt));
-    assert_eq!(
-        ended.0.err().map(|error| error.name),
-        Some("KeyboardInterrupt")
-    );
+    assert!(matches!(
+        ended.0.err(),
+        Some(crate::driver::Stop::Interrupted(2))
+    ));
 }
 
 #[test]

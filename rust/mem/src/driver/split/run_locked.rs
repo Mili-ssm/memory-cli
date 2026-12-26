@@ -7,6 +7,7 @@ use super::pick::pick;
 use super::propose::propose;
 use super::reconcile::reconcile;
 use super::run::{Run, said};
+use crate::driver::Stop;
 use crate::driver::env::{self, Package};
 use crate::driver::mem_child::Mem;
 use crate::driver::session::{self, SESSION_TIMEOUT};
@@ -70,7 +71,8 @@ pub(super) fn attempt(run: &mut Run) -> Step<()> {
         reconcile(run).and_then(|go_on| if go_on { split_one(run) } else { Ok(()) })
     };
     match body {
-        Err(error) if error.name != "KeyboardInterrupt" && interrupt::requested().is_none() => {
+        Err(stop) if !matches!(stop, Stop::Interrupted(_)) && interrupt::requested().is_none() => {
+            let error = stop.error();
             let text = format!("{}: {}", error.name, error.message);
             run.fail(&text.chars().take(FAILURE_LINE).collect::<String>())
         }
