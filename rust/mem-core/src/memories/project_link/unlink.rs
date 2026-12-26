@@ -10,7 +10,7 @@ use super::mover::{self, Report};
 use super::settings;
 use super::store::{self, Link};
 use super::{
-    NOT_IN_A_PROJECT, PROJECT_FILE, refuse, report_lines, repository_remotes, run_is_busy, tree_of,
+    NOT_IN_A_PROJECT, PROJECT_FILE, lock_free, refuse, report_lines, repository_remotes, run_is_busy, tree_of,
     writable_store,
 };
 use crate::config::{Env, data_dir};
@@ -219,11 +219,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         }
         planned => planned,
     };
-    if write_lock::held_in_state(env, None, || ()).is_err() {
-        return Err(refuse(
-            "the write lock cannot be taken; nothing was copied.",
-        ));
-    }
+    lock_free(env, "nothing was copied")?;
     Ok(Plan {
         project,
         local,

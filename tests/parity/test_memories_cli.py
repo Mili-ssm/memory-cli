@@ -399,13 +399,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         compare(lone, machine, tmp_path, calls, setup)
         return
     if case in {"cut-at-a-full-line", "broken-file"}:
-        # the binary wraps at spaces alone and shortens the path of a skipped file
+        # the binary wraps at spaces alone and words what is wrong with a skipped file its own way
         work = reset(machine, tmp_path / "lone")
         setup(work)
         [(code, out, err)] = execute(lone, machine, work, calls)
         assert code == 0 and "m:" in out and "mem-py" not in err, (out, err)
         if case == "broken-file":
-            assert "broken.md" in err, err
+            assert "broken.md" in err and str(work) not in err, err
         return
     compare(beside, machine, tmp_path / "beside", calls, setup)
     work = reset(machine, tmp_path / "lone")

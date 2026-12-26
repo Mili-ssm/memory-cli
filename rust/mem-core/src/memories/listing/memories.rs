@@ -84,9 +84,9 @@ fn linked_folder(env: &Env, name: &str) -> Result<PathBuf, Outcome> {
     })
 }
 
-/// The memories of the asked scope, loaded.
-fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
-    let loaded = match &call.options.which {
+/// The memories of the asked scope, loaded, and the warnings for the files that cannot be read.
+fn load(call: &Call<'_>) -> Result<(Vec<Memory>, String), Outcome> {
+    let (root, loaded) = match &call.options.which {
         Which::Named(name) => {
             let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
             let registered = folders
@@ -96,19 +96,28 @@ fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
                 Some(folder) => folder,
                 None => linked_folder(call.env, name)?,
             };
-            load_memories(&folder, Scope::Project)
+            if !folder.is_dir() {
+                return Err(refuse(&format!(
+                    "the memory folder of project {name} was not found: {} (moved or deleted?)",
+                    folder.display()
+                )));
+            }
+            let root = folders.project_root(call.cwd, None).ok().flatten();
+            (root, load_memories(&folder, Scope::Project))
         }
         which => {
             let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
             let (project, global) = (scopes.project, scopes.global);
-            match which {
+            let asked = match which {
                 Which::Project => project,
                 Which::Global => global,
                 _ => project.into_iter().chain(global).collect(),
-            }
+            };
+            (scopes.root, asked)
         }
     };
-    Ok(loaded)
+    let warnings = skipped(call.env, root.as_deref(), &loaded);
+    Ok((loaded, warnings))
 }
 
 /// `_loaded` for `--all` reads both scopes before it filters, so an error in either is Python's to print.
@@ -351,9 +360,9 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> String {
 #[must_use]
 pub fn memories(call: &Call<'_>) -> Outcome {
     match load(call) {
-        Ok(loaded) => done(
+        Ok((loaded, warnings)) => done(
             text(call, &listed(&loaded, call.options, call.today)),
-            skipped(&loaded),
+            warnings,
             0,
         ),
         Err(outcome) => outcome,

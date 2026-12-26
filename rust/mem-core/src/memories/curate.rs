@@ -74,6 +74,12 @@ impl Places {
             resolved.record(call.env, call.today);
         }
     }
+
+    /// The warnings for the files of `loaded` that cannot be read.
+    fn skipped(&self, call: &Call<'_>, loaded: &[Loaded]) -> String {
+        let root = self.project.as_ref().map(|(root, _)| root.as_path());
+        skipped(call.env, root, loaded.iter().flat_map(|l| &l.memories))
+    }
 }
 
 fn places(call: &Call<'_>) -> Result<Places, Outcome> {
@@ -293,7 +299,7 @@ fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Ou
     places.record(call);
     Ok(done(
         stdout,
-        skipped(loaded.iter().flat_map(|l| &l.memories)) + &unlisted,
+        places.skipped(call, &loaded) + &unlisted,
         0,
     ))
 }
@@ -434,7 +440,7 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
             counted(c.keys.len(), "item")
         );
     }
-    let stderr = skipped(loaded.iter().flat_map(|l| &l.memories))
+    let stderr = places.skipped(call, &loaded)
         + &commit_pass(git.as_ref(), call, commit, sync);
     Ok(done(stdout, stderr, 0))
 }

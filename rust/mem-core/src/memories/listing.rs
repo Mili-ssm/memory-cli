@@ -13,15 +13,27 @@ pub use rules::{Call as RulesCall, More, rules};
 pub use stats::{Call as StatsCall, memory_line};
 pub use unread::{Call as UnreadCall, rules_unread};
 
+use super::search::shown_from;
 use super::{Memory, Outcome};
+use crate::config::Env;
 use std::fmt::Write as _;
+use std::path::Path;
 
-/// One line on stderr per memory file that cannot be read: a listing leaves it out.
-pub(in crate::memories) fn skipped<'a>(loaded: impl IntoIterator<Item = &'a Memory>) -> String {
+/// One line on stderr per memory file that cannot be read: a listing leaves it out. The path is shown relative to the
+/// `project` root, the store or the home, which is never spelled out.
+pub(in crate::memories) fn skipped<'a>(
+    env: &Env,
+    project: Option<&Path>,
+    loaded: impl IntoIterator<Item = &'a Memory>,
+) -> String {
     let mut out = String::new();
     for memory in loaded {
         if let (Some(error), Some(path)) = (&memory.error, &memory.path) {
-            let _ = writeln!(out, "mem: skipped {}: {error}", path.display());
+            let _ = writeln!(
+                out,
+                "mem: skipped {}: {error}",
+                shown_from(path, project, env)
+            );
         }
     }
     out

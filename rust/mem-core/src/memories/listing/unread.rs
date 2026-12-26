@@ -84,7 +84,11 @@ fn decide(call: &Call<'_>) -> Result<(String, Vec<Memory>), Outcome> {
         return Err(refuse("--unread and --read cannot be used together."));
     }
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
-    let warnings = skipped(scopes.project.iter().chain(&scopes.global));
+    let warnings = skipped(
+        call.env,
+        scopes.root.as_deref(),
+        scopes.project.iter().chain(&scopes.global),
+    );
     let pool: Vec<&Memory> = scopes
         .project
         .iter()

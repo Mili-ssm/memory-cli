@@ -89,7 +89,11 @@ struct Loaded {
 
 fn load(call: &Call<'_>) -> Result<Loaded, Outcome> {
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
-    let warnings = skipped(scopes.project.iter().chain(&scopes.global));
+    let warnings = skipped(
+        call.env,
+        scopes.root.as_deref(),
+        scopes.project.iter().chain(&scopes.global),
+    );
     let mut project = scopes.project;
     let mut global = scopes.global;
     project.retain(|m| m.error.is_none());

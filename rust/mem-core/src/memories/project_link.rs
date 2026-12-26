@@ -252,23 +252,27 @@ fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
             "this machine\'s registry of projects cannot be written; nothing was moved.",
         ));
     }
-    if !lock_can_be_taken(req.env) {
-        return Err(refuse("the write lock cannot be taken; nothing was moved."));
+    // With no lock file nobody holds it, and a probe would create it: a refusal that follows (the merge driver) must
+    // leave no file that was not there.
+    match config::state_dir(req.env) {
+        Some(folder) if !folder.join(write_lock::LOCK_NAME).exists() => Ok(()),
+        _ => lock_free(req.env, "nothing was moved"),
     }
-    Ok(())
 }
 
-/// Whether the write lock can be taken, leaving no folder or file that was not there: a refusal that follows (the
-/// merge driver) happens in Python before it takes the lock. With no lock file nobody holds it, so it is not probed:
-/// a probe would create the file, and removing it afterwards could unlink a lock another process just took.
-fn lock_can_be_taken(env: &Env) -> bool {
-    let Some(folder) = config::state_dir(env) else {
-        return false;
-    };
-    if !folder.join(write_lock::LOCK_NAME).exists() {
-        return true;
+/// The refusal before the first write when the write lock is busy or cannot be taken at all.
+pub(super) fn lock_free(env: &Env, untouched: &str) -> Result<(), Outcome> {
+    match write_lock::held_in_state(env, None, || ()) {
+        Ok(()) => Ok(()),
+        Err(LockError::Busy(busy)) => Err(done(
+            String::new(),
+            format!("mem: {busy}\n"),
+            write_lock::BUSY_EXIT,
+        )),
+        Err(LockError::Io(_) | LockError::NoStateFolder) => Err(refuse(&format!(
+            "the write lock cannot be taken; {untouched}."
+        ))),
     }
-    write_lock::held_in_state(env, None, || ()).is_ok()
 }
 
 /// `locations.linked` as `mem projects link` answers it: the link, a recording to make, or the refusal Python raises.

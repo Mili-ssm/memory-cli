@@ -8,7 +8,7 @@ use crate::config::{self, Env};
 use crate::memories::locations::register;
 use crate::memories::move_memory::target::relative_path;
 use crate::memories::search::MAX_PARENT_FILES;
-use crate::memories::search::{Bases, Folders, shown_path};
+use crate::memories::search::{Folders, shown_from};
 use crate::memories::{Memory, Scope, load_memories, load_memories_within};
 use crate::platform::text_mode::write_stderr;
 use std::path::{Path, PathBuf};
@@ -104,14 +104,8 @@ impl Scopes<'_> {
         let Some(path) = memory.path.as_deref() else {
             return Err(refuse(&format!("m:{}: {error}", memory.handle)));
         };
-        let store = config::resolve_store(None, env).ok().flatten();
-        let home = config::expand_user("~", env).ok();
-        let bases = Bases {
-            project: self.root.as_deref(),
-            store: store.as_deref(),
-            home: home.as_deref(),
-        };
-        Err(refuse(&format!("{}: {error}", shown_path(path, &bases))))
+        let shown = shown_from(path, self.root.as_deref(), env);
+        Err(refuse(&format!("{shown}: {error}")))
     }
 
     /// `_memory_of` for one handle: the memory the handle (with or without `m:`) names, from the chosen scope or,
