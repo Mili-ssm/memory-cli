@@ -197,8 +197,6 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
             check=False,
             timeout=120,
         )
-        if str(command[0]) != str(LAUNCHER):
-            print("PROBE", call.args[:3], done.returncode, repr(done.stdout.decode("utf-8", "replace")[:80]), repr(done.stderr.decode("utf-8", "replace").replace(str(work), "WORK")[:260]))
         results.append((
             done.returncode,
             _text(done.stdout).replace(str(work), "WORK"),
