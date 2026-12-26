@@ -11,15 +11,15 @@ use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Shape, Which, memories};
-use mem_core::platform::sandbox;
+use mem_core::platform::{sandbox, terminal};
+use mem_core::py;
 use std::ffi::OsString;
-use std::io::IsTerminal;
 
-/// A count as argparse reads it for `--limit` and `--offset`: plain ASCII digits, small enough not to overflow.
+/// A count for `--limit` and `--offset`: plain ASCII digits (`cli::canonical` rewrites other spellings), the largest
+/// number when it is beyond `usize`.
 fn count(text: &str) -> Option<usize> {
-    (!text.is_empty() && text.len() <= 9 && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
+    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().unwrap_or(usize::MAX))
 }
 
 /// What the words ask for; `None` for any other shape.
@@ -75,20 +75,14 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
     Some(options)
 }
 
-/// `shutil.get_terminal_size((100, 24)).columns` as far as a pipe or a file goes: a positive `COLUMNS`, else the
-/// fallback 100. `None` where Python would measure a terminal or read a `COLUMNS` this port does not parse.
-fn columns(env: &Env, stdout_is_terminal: bool) -> Option<usize> {
-    const FALLBACK: usize = 100;
-    if env.is_unreadable("COLUMNS") {
-        return None;
-    }
-    match env.get("COLUMNS").map(str::trim_ascii) {
-        None => (!stdout_is_terminal).then_some(FALLBACK),
-        Some(text) => match count(text)? {
-            0 => (!stdout_is_terminal).then_some(FALLBACK),
-            width => Some(width),
-        },
-    }
+/// `shutil.get_terminal_size((100, 24)).columns`: a positive `COLUMNS`, else the `measured` terminal, else 100.
+fn columns(env: &Env, measured: impl FnOnce() -> Option<usize>) -> usize {
+    env.get("COLUMNS")
+        .and_then(py::int::int)
+        .filter(|width| *width > 0)
+        .map(|width| usize::try_from(width).unwrap_or(usize::MAX))
+        .or_else(measured)
+        .unwrap_or(100)
 }
 
 /// Runs `mem memories` and returns its exit code; `None` when the call is not one this binary answers by itself.
@@ -112,7 +106,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         cwd: &cwd,
         store,
         today: &today,
-        columns: columns(&env, std::io::stdout().is_terminal()),
+        columns: Some(columns(&env, terminal::columns)),
         options: &options,
     };
     cli::answer(memories(&call))

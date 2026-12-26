@@ -15,6 +15,7 @@
 //!   (`hooks/find_claude.py`).
 //! - `processes`: detached children, tree kill, the parent's executable (`platform/processes.py`).
 //! - `resolver`: the system name lookup of the `fetch-sources` transport (`getaddrinfo`; `research/web.py` `_resolve`).
+//! - `terminal`: the width of the terminal on standard output (`os.get_terminal_size`).
 //! - `text_mode`: Python's text-mode newline translation of `sys.stdout` / `sys.stderr` on Windows.
 //! - `capture`: a detached child run to completion with its output captured, timeout and drain (`core/headless.py` `run_raw`).
 //!
@@ -37,6 +38,7 @@ pub mod safe_io;
 pub mod sandbox;
 pub mod state_file;
 pub mod store_write;
+pub mod terminal;
 pub mod text_mode;
 pub mod write_lock;
 

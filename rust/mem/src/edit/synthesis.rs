@@ -442,7 +442,7 @@ fn write_words(
         target: words.target,
         heading: words.heading,
         body_file: words.body_file,
-        stdin: &|| stdin::python_text(stdin::read_all()?, env),
+        stdin: &stdin::body,
         approved: words.approved,
         lifted: words.lifted,
         note: words.note.as_ref().map(|note| NoteRequest {
@@ -503,7 +503,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             topics: words.topics,
             slug: words.slug,
             summary_file: words.summary_file,
-            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
+            stdin: &stdin::body,
             approved: words.approved,
             today: &today,
         }),

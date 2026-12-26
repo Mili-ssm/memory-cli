@@ -52,17 +52,13 @@ fn quarantine_and_pretty_with_full_are_native() {
 }
 
 #[test]
-fn the_width_is_columns_else_100_unless_a_terminal_must_be_measured() {
+fn the_width_is_a_positive_columns_else_the_terminal_else_100() {
     let with = |value: &str| Env::from_pairs([("COLUMNS", value)]);
-    let none = Env::from_pairs([]);
-    assert_eq!(columns(&none, false), Some(100));
-    assert_eq!(columns(&none, true), None);
-    assert_eq!(columns(&with("60"), true), Some(60));
-    assert_eq!(columns(&with(" 60 "), false), Some(60));
-    assert_eq!(columns(&with("0"), false), Some(100));
-    assert_eq!(columns(&with("0"), true), None);
-    assert_eq!(columns(&with(""), false), Some(100));
-    for odd in ["-5", "6_0", "abc", "1234567890"] {
-        assert_eq!(columns(&with(odd), false), None, "{odd}");
+    assert_eq!(columns(&with("60"), || Some(80)), 60);
+    assert_eq!(columns(&with(" 6_0 "), || None), 60);
+    for unusable in ["0", "", "-5", "abc"] {
+        assert_eq!(columns(&with(unusable), || Some(80)), 80, "{unusable}");
+        assert_eq!(columns(&with(unusable), || None), 100, "{unusable}");
     }
+    assert_eq!(columns(&Env::from_pairs([]), || Some(80)), 80);
 }

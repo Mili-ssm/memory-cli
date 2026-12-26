@@ -30,11 +30,9 @@ if (
 
 pytestmark = pytest.mark.slow
 
-QUEUES = "---\ntitle: Queues\ntopics: [queue]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n## Summary\n\nx\n"
-# A byte that is not UTF-8 in the text (Python decodes it in a way of its own): the binary reads standard input,
-# hands the call over and forwards the bytes to the child.
-CALL = ["synthesis", "add", "s:queues", "--section", "Hot", "--body-file", "-"]
-FORWARDED_TEXT = b"A \xff byte that is not UTF-8.\n\nSources: experience 2026-12-01\n"
+# A payload that is not UTF-8: the binary reads standard input, hands the call over and forwards the bytes to the child.
+CALL = ["compact-log", "--hook"]
+FORWARDED_TEXT = b"A \xff byte that is not UTF-8.\n"
 LATE = 3  # seconds the stub waits before it writes; a child that survives the parent writes its file by then
 
 
@@ -43,10 +41,6 @@ def machine(tmp_path_factory) -> Machine:
     machine = Machine(tmp_path_factory.mktemp("relay-cli"))
     machine.env = pinned_env(machine)
     init_project(machine)
-    (machine.store / "syntheses").mkdir(parents=True)
-    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
-    (machine.store / "topics.yaml").write_text("queue: {}\n", encoding="utf-8", newline="\n")
-    (machine.store / "syntheses" / "queues.md").write_text(QUEUES, encoding="utf-8", newline="\n")
     return machine
 
 

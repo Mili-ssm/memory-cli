@@ -36,7 +36,7 @@ fn parse(rest: &[OsString]) -> Option<Target<'_>> {
         [] => Some(Target::Default),
         [folder] => folder
             .to_str()
-            .filter(|text| !text.is_empty() && !text.starts_with('-'))
+            .filter(|text| !text.starts_with('-'))
             .map(Target::Named),
         _ => None,
     }
@@ -98,10 +98,7 @@ fn ensure_terms_list(env: &Env) -> std::io::Result<()> {
 
 /// Runs `mem init` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["init"]).or_not_mine()?;
-    if root_arg.is_some() {
-        return cli::unported("a --root before init");
-    }
+    let (_root, rest) = cli::split_args(args, &["init"]).or_not_mine()?;
     let target = parse(rest).or_unparsed(&["init"], rest)?;
     let env = Env::from_process();
     let text = folder_text(target, &env).or_unported("a folder path this port cannot spell")?;

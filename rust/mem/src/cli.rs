@@ -28,6 +28,7 @@ pub(crate) use canonical::canonical;
 pub(crate) use unparsed::unparsed;
 pub(crate) use usage::{answer as usage_answer, error as usage_error, refusal as usage_refusal};
 
+use crate::stdin;
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::files;
@@ -145,7 +146,7 @@ pub(crate) fn resolve_store(
 ) -> Result<Option<PathBuf>, Deferral> {
     // a `MEM_STORE` that is not UTF-8 is a path for Python and "no value" for `Env`; an empty `--root` names no store
     if root_arg.is_none_or(str::is_empty) && env.is_unreadable("MEM_STORE") {
-        return unported("a store path that is not text");
+        return unported(STORE_NOT_TEXT);
     }
     config::resolve_store(root_arg, env)
         .ok()
@@ -324,6 +325,52 @@ pub(crate) fn refuse(reason: &str) -> i32 {
 /// bytes.
 pub(crate) fn environment_is_text() -> bool {
     std::env::vars_os().all(|(name, value)| name.to_str().is_some() && value.to_str().is_some())
+}
+
+/// The variables a command reads to find its files and settings.
+const NEEDED: [&str; 15] = [
+    "HOME",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "MEM_DATA",
+    "MEM_PROJECT",
+    "MEM_HOST",
+    "MEM_SANDBOX",
+    "MEM_SANDBOX_ROOTS",
+    "MEM_USAGE_LOG",
+    "MEM_PLUGIN_ROOT",
+];
+
+/// The refusal of a variable the command needs (`NEEDED` or `more`) whose value is not text: printed, exit status 2.
+/// Any other variable that is not text is ignored.
+pub(crate) fn refuse_unreadable(env: &Env, more: &[&str]) -> Option<i32> {
+    NEEDED
+        .iter()
+        .chain(more)
+        .find(|name| env.is_unreadable(name))
+        .map(|name| {
+            refuse(&format!(
+                "the environment variable {name} is not UTF-8 text."
+            ))
+        })
+}
+
+const STORE_NOT_TEXT: &str = "a store path that is not text";
+
+/// The refusal of a call that a command gave up on because of what it was given: a `MEM_STORE` or a body on standard
+/// input that is not UTF-8. Nothing was written: both are read before the first write.
+pub(crate) fn refused_input(why: &Deferral, env: &Env) -> Option<i32> {
+    if why.why == STORE_NOT_TEXT && env.is_unreadable("MEM_STORE") {
+        return Some(refuse(
+            "the environment variable MEM_STORE is not UTF-8 text.",
+        ));
+    }
+    stdin::refused_body().then(|| refuse("standard input is not UTF-8 text."))
 }
 
 /// What the clap preamble of a command decided.
