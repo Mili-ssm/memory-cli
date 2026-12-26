@@ -220,7 +220,7 @@ def test_the_claims_wrap_to_the_columns_python_reads(columns, lone, world, tmp_p
 
 
 def on_a_terminal(command: list[str], machine: Machine, work: Path, width: int) -> bytes:
-    """What `memories --pretty --full --all` prints on a terminal `width` columns wide, with no COLUMNS."""
+    """What `memories --pretty --full --all --dead` prints on a terminal `width` columns wide, with no COLUMNS."""
     pty, termios = import_module("pty"), import_module("termios")  # absent on Windows
     env = environment(machine, work, {})
     env.pop("COLUMNS", None)
@@ -228,7 +228,7 @@ def on_a_terminal(command: list[str], machine: Machine, work: Path, width: int) 
     try:
         termios.tcsetwinsize(theirs, (24, width))
         child = subprocess.Popen(
-            [*command, "memories", "--pretty", "--full", "--all"],
+            [*command, "memories", "--pretty", "--full", "--all", "--dead"],
             stdin=subprocess.DEVNULL,
             stdout=theirs,
             stderr=subprocess.PIPE,
@@ -255,13 +255,13 @@ def test_the_claims_wrap_to_the_terminal_without_columns(lone, world, tmp_path):
     _, machine = world
     printed = {}
     for name, command in {"py": [str(LAUNCHER)], "rs": lone}.items():
-        for width in (50, 0):
+        for width in (9, 0):
             work = reset(machine, tmp_path / name)
             register_other(work)
             printed[name, width] = on_a_terminal(command, machine, work, width)
-    assert printed["rs", 50] == printed["py", 50]
+    assert printed["rs", 9] == printed["py", 9]
     assert printed["rs", 0] == printed["py", 0]
-    assert printed["rs", 50] != printed["rs", 0]
+    assert printed["rs", 9] != printed["rs", 0]
 
 
 def test_the_pages_say_how_to_continue(lone, tmp_path_factory, tmp_path):
