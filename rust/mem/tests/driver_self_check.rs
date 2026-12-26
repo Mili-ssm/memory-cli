@@ -71,7 +71,7 @@ fn a_missing_git_or_mem_fails_the_check_and_says_why() {
         (
             binary,
             "",
-            "self-check failed: git is not on PATH: install git",
+            "self-check failed: git is not in an absolute PATH entry: install git",
         ),
         (
             copied.as_path(),
