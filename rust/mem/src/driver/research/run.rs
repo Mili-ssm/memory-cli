@@ -23,8 +23,6 @@ use std::time::{Duration, Instant};
 
 /// `EPSILON`: a budget below this counts as spent.
 const EPSILON: f64 = 1e-9;
-/// `KEEP_SECONDS`.
-const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 /// What the sessions of the memory step may spend of the budget, at most each.
 pub(super) const MEMORY_SHARE: f64 = 0.15;
 
@@ -261,8 +259,8 @@ fn open(
 ) -> Step<(Run, Context)> {
     let base = runs_dir(store, env)?;
     files::private_dir(&base).map_err(os(&base))?;
-    jobs::prune_runs_older(&base, jobs::now(), KEEP_SECONDS);
-    let name = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
+    kit::prune_runs_older(&base, jobs::now(), kit::KEEP_SECONDS);
+    let name = kit::run_id()?;
     let folder = new_folder(&base, &name)?;
     let run = Run::new(folder.clone(), plan.budget, plan.seconds);
     run.save(vec![

@@ -10,7 +10,7 @@ use super::super::journal::Journal;
 use super::super::world::World;
 use super::apply::{SETTLE_VARS, apply_fill};
 use super::dry_run::runner_of;
-use super::{Host, Tool, count, fill_run_folder, write_private};
+use super::{Host, Tool, count, write_private};
 use crate::driver::Stop;
 use crate::driver::run as kit;
 use crate::driver::start;
@@ -488,7 +488,7 @@ impl Auto<'_, '_> {
         if items.is_empty() {
             return Ok(Reached::default());
         }
-        let run = fill_run_folder(self.host.cdir)?;
+        let run = kit::fresh_folder(&self.host.cdir.join("runs"), "fill")?;
         let done = apply_fill(self.host, self.tool, &items, &run, false);
         match done {
             Ok(done) => {

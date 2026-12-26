@@ -14,7 +14,7 @@ use mem_core::py::json::Mode;
 use mem_core::py::json::value::{PyValue, parse_value_wide};
 use std::fs::{self, File};
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 pub(crate) const STATUS_NAME: &str = "status.json";
@@ -22,8 +22,6 @@ pub(crate) const STATUS_NAME: &str = "status.json";
 pub(crate) const STALE_RUNNING_SECONDS: f64 = 3600.0;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 pub(crate) const LOCK_NAME: &str = "run.lock";
-/// How long a run folder is kept.
-pub(crate) const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 const FAILURE_CAP: usize = 150;
 
 /// `uuid.uuid4().hex`: 32 lowercase hexadecimal digits from the system's randomness.
@@ -190,40 +188,6 @@ pub(crate) fn stamp(seconds: f64) -> Option<String> {
     mem_core::config::local_time(seconds, "%Y-%m-%d %H:%M")
 }
 
-/// `jobs.prune_runs_older`: the entries of `runs` last modified more than `keep_seconds` before `now` are removed;
-/// no folder is made. `shutil.rmtree(ignore_errors=True)` leaves a file or a link where it stands.
-pub(crate) fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
-    prune_named_older(runs, now, keep_seconds, |_| true);
-}
-
-/// [`prune_runs_older`] for a folder that holds other things too: only the entries `named` accepts.
-pub(crate) fn prune_named_older(
-    runs: &Path,
-    now: f64,
-    keep_seconds: f64,
-    named: impl Fn(&str) -> bool,
-) {
-    let Ok(entries) = fs::read_dir(runs) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_name().to_str().is_some_and(&named) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(modified) = fs::metadata(&path).and_then(|info| info.modified()) else {
-            continue;
-        };
-        let Ok(since_epoch) = modified.duration_since(UNIX_EPOCH) else {
-            continue;
-        };
-        let linked = fs::symlink_metadata(&path).is_ok_and(|info| info.is_symlink());
-        if now - since_epoch.as_secs_f64() > keep_seconds && path.is_dir() && !linked {
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
-}
-
 /// The run lock of a state folder, unlocked when it goes out of scope. Closing the file is not enough: the lock would
 /// stay taken while a child another thread is starting still has the handle.
 #[derive(Debug)]
@@ -265,28 +229,6 @@ pub(crate) fn lock_possible(dir: &Path) -> bool {
                     .is_ok()
         }
     }
-}
-
-/// Whether `runs` can be listed when it exists: Python's pruning raises on one that cannot, after the run folder is
-/// made and the status written, which this port does not reproduce ([`prune_runs_older`] skips it).
-pub(crate) fn runs_listable(runs: &Path) -> bool {
-    !runs.is_dir() || fs::read_dir(runs).is_ok()
-}
-
-/// `<dir>/runs/<YYYYmmdd-HHMMSS>-<pid>`: the run folder, private, made; the runs older than [`KEEP_SECONDS`] are
-/// pruned after it.
-///
-/// # Errors
-/// The clock cannot be formatted or the folder cannot be made.
-pub(crate) fn open_run_folder(dir: &Path, now: f64) -> Step<PathBuf> {
-    let root = dir.join("runs").join(format!(
-        "{}-{}",
-        clock("%Y%m%d-%H%M%S")?,
-        std::process::id()
-    ));
-    files::private_dir(&root).map_err(os(&root))?;
-    prune_runs_older(&dir.join("runs"), now, KEEP_SECONDS);
-    Ok(root)
 }
 
 /// `Job.log`: one `HH:MM:SS line` line appended to `log.txt` of the run folder `root`.

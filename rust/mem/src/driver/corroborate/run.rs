@@ -11,9 +11,12 @@ use super::shared::{DEFAULT_BUDGET, append_log, expanded, repo_above};
 use super::world::{Registry, World};
 use super::{NAME, judge};
 use crate::driver::Stop;
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{env as child, jobs, refuse};
+use mem_core::capture::background::{KEEP_RUN_DAYS, KEEP_RUNS};
+use mem_core::capture::state::prune_runs;
 use mem_core::config::{self, Env};
 use mem_core::corroborate::{
     Ending, Judged, Lesson, Line, MAX_RETRIES, Pairs, Spend, actions, count_judgement, fingerprint,
@@ -33,12 +36,8 @@ use mem_core::py::json::value::{PyValue, parse_value_wide};
 use mem_core::runner::{self, Runner};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
-const KEEP_RUNS: usize = 20;
-const KEEP_RUN_AGE: Duration = Duration::from_hours(14 * 24);
 /// A registry this run cannot read; the run's log names the file.
 fn unreadable(env: &Env, detail: &str) -> StopError {
     let file = config::state_dir(env).map(|data| data.join("projects.json"));
@@ -224,11 +223,7 @@ impl<'a> Run<'a> {
     }
 
     fn make_folder(&mut self) -> Result<PathBuf, Fail> {
-        let root = self.cdir.join("runs").join(format!(
-            "{}-{}",
-            jobs::clock("%Y%m%d-%H%M%S")?,
-            std::process::id()
-        ));
+        let root = self.cdir.join("runs").join(kit::run_id()?);
         files::private_dir(&root).map_err(|error| Fail::io(&root, &error))?;
         self.folder = Some(root.clone());
         Ok(root)
@@ -477,7 +472,12 @@ impl<'a> Run<'a> {
             self.report(fail, lock.is_some());
         }
         if lock.is_some() {
-            prune_runs(&self.cdir.join("runs"));
+            prune_runs(
+                &self.cdir.join("runs"),
+                KEEP_RUNS,
+                KEEP_RUN_DAYS,
+                jobs::now(),
+            );
         }
         drop(lock);
         match signal {
@@ -511,25 +511,6 @@ fn save_seen(
     let text = PyValue::dumps_pairs(&seen, Mode::AsciiSurrogateEscape);
     safe_io::replace_file(&path, text.as_bytes(), Some(0o600))
         .map_err(|error| Fail::io(&path, &error))
-}
-
-/// `capture.state.prune_runs`: run folders beyond the newest 20, and any older than 14 days, go.
-fn prune_runs(runs: &Path) {
-    let Ok(entries) = fs::read_dir(runs) else {
-        return;
-    };
-    let mut folders: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
-    folders.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    for (index, (modified, folder)) in folders.into_iter().enumerate() {
-        let old = modified.elapsed().is_ok_and(|age| age > KEEP_RUN_AGE);
-        if index >= KEEP_RUNS || old {
-            let _ = fs::remove_dir_all(folder);
-        }
-    }
 }
 
 /// The usage errors of `cmd_run`.

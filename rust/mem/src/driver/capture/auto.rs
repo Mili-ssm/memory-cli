@@ -6,6 +6,7 @@ use super::window::{self, End, Ran};
 use super::{Host, NAME};
 use crate::driver::Stop;
 use crate::driver::jobs::{self, RunLock};
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, os, start_entry};
@@ -249,11 +250,7 @@ impl Job<'_> {
 
     /// The windows, then the end status and the log line.
     fn capture(&mut self, project: &Path) -> Step<bool> {
-        let stamp = local_time(jobs::now(), "%Y%m%d-%H%M%S").unwrap_or_default();
-        let run = self
-            .cdir
-            .join("runs")
-            .join(format!("{stamp}-{}", std::process::id()));
+        let run = self.cdir.join("runs").join(kit::run_id()?);
         files::private_dir(&run).map_err(os(&run))?;
         let log = PyValue::Str(run.to_string_lossy().into_owned());
         jobs::save_status(

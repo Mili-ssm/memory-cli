@@ -7,6 +7,7 @@ use crate::driver::Stop;
 use crate::driver::env::{self, Package};
 use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::Mem;
+use crate::driver::run as kit;
 use mem_core::config::{self, Env};
 use mem_core::headless::mem_child_env;
 use mem_core::py::json::value::PyValue;
@@ -91,7 +92,7 @@ impl State {
     }
 
     pub(super) fn open_run(&self, now: f64) -> Step<PathBuf> {
-        jobs::open_run_folder(&self.dir, now)
+        kit::open_run_folder(&self.dir, now)
     }
 }
 

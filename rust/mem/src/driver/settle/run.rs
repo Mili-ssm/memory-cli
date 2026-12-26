@@ -371,7 +371,7 @@ fn open_job<'a>(
         .map(|key| (key.to_owned(), field(key).unwrap_or(PyValue::Null)))
         .collect();
     let stale = jobs::failure(&probe, now);
-    let root = jobs::open_run_folder(&plan.dir, now)?;
+    let root = kit::open_run_folder(&plan.dir, now)?;
     let log_file = root.join("log.txt");
     out.log_file = Some(log_file.clone());
     let mut changes = vec![

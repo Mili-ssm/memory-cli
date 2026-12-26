@@ -95,10 +95,10 @@ fn is_run_folder(name: &str) -> bool {
         })
 }
 
-/// The run folders of earlier runs in `state` older than [`jobs::KEEP_SECONDS`] go; called before the folder of a new
+/// The run folders of earlier runs in `state` older than [`kit::KEEP_SECONDS`] go; called before the folder of a new
 /// run is made.
 pub(super) fn prune_old_runs(state: &Path, now: f64) {
-    jobs::prune_named_older(state, now, jobs::KEEP_SECONDS, is_run_folder);
+    kit::prune_named_older(state, now, kit::KEEP_SECONDS, is_run_folder);
 }
 
 /// The run folder, private (`mkdir(mode=0o700, parents=True)`): the sessions' transcripts are private.
@@ -106,11 +106,7 @@ fn make_root(env: &Env) -> Step<PathBuf> {
     let state =
         config::state_dir(env).ok_or_else(|| PyError::new("RuntimeError", "no state folder"))?;
     prune_old_runs(&state, jobs::now());
-    let root = state.join(format!(
-        "synthesize-{}-{}",
-        jobs::clock("%Y%m%d-%H%M%S")?,
-        std::process::id()
-    ));
+    let root = state.join(format!("synthesize-{}", kit::run_id()?));
     if let Some(parent) = root.parent() {
         make_dirs(parent)?;
     }

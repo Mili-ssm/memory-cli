@@ -757,7 +757,7 @@ fn start<'a>(
     claude: &'a str,
     (budget, stop_on_failure): (f64, bool),
 ) -> Step<Run<'a>> {
-    let run_id = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
+    let run_id = kit::run_id()?;
     let record = RunRecord::new(&run_id, &jobs::clock("%Y-%m-%dT%H:%M:%S%z")?);
     let root: PathBuf = places.folder.join(&run_id);
     let mut run = Run {

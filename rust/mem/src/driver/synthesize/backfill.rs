@@ -79,7 +79,7 @@ fn dry_run(due: &Due, skipped: usize, budget: f64) {
 pub(super) fn make_root(state: &Path) -> Step<PathBuf> {
     make_dirs(state)?;
     prune_old_runs(state, jobs::now());
-    let prefix = format!("backfill-{}-", jobs::clock("%Y%m%d-%H%M%S")?);
+    let prefix = format!("backfill-{}-", kit::stamp()?);
     let root = tempfile::Builder::new()
         .prefix(&prefix)
         .rand_bytes(8)

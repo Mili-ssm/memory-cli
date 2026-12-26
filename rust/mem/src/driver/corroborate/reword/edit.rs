@@ -3,6 +3,7 @@
 use super::super::applier::{Applier, Setup};
 use super::super::journal::{self, Journal, write_private};
 use super::{Host, Tool};
+use crate::driver::run as kit;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs, os};
 use mem_core::memories::Memory;
@@ -31,19 +32,6 @@ pub(super) struct Editor<'a> {
     run: Option<(PathBuf, Journal)>,
 }
 
-/// `<stamp>-<pid>` of a run folder that does not exist yet.
-fn run_folder(cdir: &Path) -> Step<PathBuf> {
-    let base = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
-    let runs = cdir.join("runs");
-    let mut run = runs.join(format!("{base}-reword"));
-    let mut n = 1;
-    while run.exists() {
-        n += 1;
-        run = runs.join(format!("{base}-{n}-reword"));
-    }
-    Ok(run)
-}
-
 impl<'a> Editor<'a> {
     pub(super) fn new(host: &'a Host<'a>, tool: &'a Tool, global: Option<&'a Path>) -> Self {
         Self {
@@ -58,7 +46,7 @@ impl<'a> Editor<'a> {
         let opened = if let Some(opened) = self.run.take() {
             opened
         } else {
-            let run = run_folder(self.host.cdir)?;
+            let run = kit::fresh_folder(&self.host.cdir.join("runs"), "reword")?;
             private_dir(&run).map_err(os(&run))?;
             // marks the run: its undo leaves the pass's `seen.json` alone
             let marker = run.join("fill");

@@ -32,6 +32,7 @@ const ONLY_IN: &[(&str, &str)] = &[
     ("take_run_lock", "driver/jobs.rs"),
     // the settings of a session, the name of a run folder and the age of a killed run are decided once
     ("disableAllHooks", "driver/run.rs"),
+    ("\"%Y%m%d-%H%M%S\"", "driver/run.rs"),
     ("run_raw", "driver/session.rs"),
     ("run_codex", "driver/codex.rs"),
     ("Command::new", "driver/mem_child.rs"),

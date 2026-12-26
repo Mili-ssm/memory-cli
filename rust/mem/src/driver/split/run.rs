@@ -60,11 +60,7 @@ impl<'a> Run<'a> {
         session: SessionCall<'a>,
     ) -> Step<Self> {
         let suffix: String = new_group()?.chars().take(6).collect();
-        let root = folder.join(format!(
-            "{}-{}-{suffix}",
-            jobs::clock("%Y%m%d-%H%M%S")?,
-            std::process::id()
-        ));
+        let root = folder.join(format!("{}-{suffix}", kit::run_id()?));
         files::private_dir(&root).map_err(os(&root))?;
         let settings = root.join("settings.json");
         kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;

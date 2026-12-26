@@ -11,6 +11,7 @@ use super::journal::write_private;
 use super::shared::{DEFAULT_BUDGET, append_log, expanded};
 use crate::driver::Stop;
 use crate::driver::env::{self, child_env};
+use crate::driver::run as kit;
 use crate::driver::start;
 use crate::driver::uninterrupted;
 use crate::driver::{Step, jobs};
@@ -201,26 +202,13 @@ fn apply_file(host: &Host<'_>, items: &OsString) -> i32 {
     code
 }
 
-/// `HH:MM:SS` stamps and `<stamp>-<pid>` of a run folder that does not exist yet.
-fn fill_run_folder(cdir: &Path) -> Step<PathBuf> {
-    let base = format!("{}-{}", jobs::clock("%Y%m%d-%H%M%S")?, std::process::id());
-    let runs = cdir.join("runs");
-    let mut run = runs.join(format!("{base}-fill"));
-    let mut n = 1;
-    while run.exists() {
-        n += 1;
-        run = runs.join(format!("{base}-{n}-fill"));
-    }
-    Ok(run)
-}
-
 fn count(n: usize) -> PyValue {
     PyValue::Int(i128::try_from(n).unwrap_or(i128::MAX))
 }
 
 fn apply_locked(host: &Host<'_>, tool: &Tool, items: &[PyValue]) -> Step<i32> {
     let start = Instant::now();
-    let run = fill_run_folder(host.cdir)?;
+    let run = kit::fresh_folder(&host.cdir.join("runs"), "fill")?;
     let done = apply::apply_fill(host, tool, items, &run, true)?;
     uninterrupted()?;
     let counts = [
