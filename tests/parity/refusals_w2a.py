@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from parity.write_cli_world import Call, Machine, execute, reset, snapshot
+from parity.write_cli_world import execute, reset, snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from parity.write_cli_world import Call, Machine
 
-def refused_natively(  # ruff: ignore[too-many-arguments]
+
+def refused_natively(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     lone: list[str],
     machine: Machine,
     tmp_path: Path,
