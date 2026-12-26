@@ -436,7 +436,7 @@ fn introduced(plan: &Plan, written: &mut Written) -> Result<Vec<Problem>, String
         }]),
         Err(Stop::Unsupported) => Err(unjudged.to_owned()),
         Ok(rendered) => {
-            keep_listings(written, &plan.root, &plan.listings);
+            keep_listings(written, &plan.listings, &rendered);
             rendered.write()?;
             check(&plan.root)
                 .map(|after| new_problems(&plan.before, after))

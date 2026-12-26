@@ -5,6 +5,7 @@ use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
 use crate::parallel;
 use crate::platform::safe_io::read_text_bounded;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// `Path.stem` of a `.md` file name: the name without the suffix, except that `.md` alone is all stem.
@@ -36,13 +37,37 @@ pub(crate) fn live_file_count(folder: &Path) -> usize {
     count
 }
 
-pub(super) fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
-    let mut memory = match read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
-        Ok(text) => parse_text(scope, handle, &text),
-        Err(failure) => Memory::failed(scope, handle, &failure),
+/// The records one load parsed, each with the text of its file.
+#[derive(Default)]
+pub(super) struct Parsed(HashMap<PathBuf, (String, Memory)>);
+
+/// The record of `path` and the text it holds; the record of `earlier` when the text is still the same.
+fn read_reusing(
+    path: &Path,
+    scope: Scope,
+    handle: &str,
+    earlier: &Parsed,
+) -> (Option<String>, Memory) {
+    let (text, mut memory) = match read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
+        Ok(text) => {
+            let memory = match earlier.0.get(path) {
+                Some((old, memory)) if *old == text => memory.clone(),
+                _ => {
+                    #[cfg(test)]
+                    files::parsed::note(path);
+                    parse_text(scope, handle, &text)
+                }
+            };
+            (Some(text), memory)
+        }
+        Err(failure) => (None, Memory::failed(scope, handle, &failure)),
     };
     memory.path = Some(path.to_path_buf());
-    memory
+    (text, memory)
+}
+
+pub(super) fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
+    read_reusing(path, scope, handle, &Parsed::default()).1
 }
 
 fn loadable(folder: &Path, scope: Scope) -> bool {
@@ -77,16 +102,35 @@ pub fn load_memories_within(
     max_files: usize,
     out_of_time: impl Fn() -> bool + Sync,
 ) -> Option<Vec<Memory>> {
-    if !loadable(folder, scope) {
-        return Some(Vec::new());
-    }
-    let names = files::glob_suffix(folder, ".md").unwrap_or_default();
+    let names = names_in(folder, scope);
     if names.len() > max_files {
         return None;
     }
     parallel::map_unless(&paths_in(names, scope), out_of_time, |(name, path)| {
         read(path, scope, stem(name))
     })
+}
+
+fn names_in(folder: &Path, scope: Scope) -> Vec<(String, PathBuf)> {
+    if !loadable(folder, scope) {
+        return Vec::new();
+    }
+    files::glob_suffix(folder, ".md").unwrap_or_default()
+}
+
+/// [`load_memories`] for a folder that may have been loaded into `parsed` before: every file is read again, and
+/// only one whose text changed is parsed again. `parsed` then holds this load.
+pub(super) fn load_reusing(folder: &Path, scope: Scope, parsed: &mut Parsed) -> Vec<Memory> {
+    let paths = paths_in(names_in(folder, scope), scope);
+    let found = parallel::map(&paths, |(name, path)| {
+        read_reusing(path, scope, stem(name), parsed)
+    });
+    parsed.0 = paths
+        .into_iter()
+        .zip(&found)
+        .filter_map(|((_, path), (text, memory))| Some((path, (text.clone()?, memory.clone()))))
+        .collect();
+    found.into_iter().map(|(_, memory)| memory).collect()
 }
 
 /// The canonical JSON the differential tests compare: an array of the records, field by field.
@@ -100,7 +144,8 @@ pub fn to_json(memories: &[Memory]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, load_memories, stem};
+    use super::{Parsed, Scope, load_memories, load_reusing, stem};
+    use crate::files;
 
     #[test]
     fn a_folder_large_enough_for_several_threads_loads_in_name_order() {
@@ -114,6 +159,30 @@ mod tests {
         let handles: Vec<&str> = found.iter().map(|m| m.handle.as_str()).collect();
         assert_eq!(handles, names);
         assert!(found.iter().all(|m| m.claim.contains(&m.handle)));
+    }
+
+    #[test]
+    fn a_second_load_sees_every_change_and_parses_only_what_changed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let write = |name: &str, claim: &str| {
+            let text = format!("---\nkind: lesson\nclaim: {claim}\n---\n");
+            std::fs::write(folder.path().join(name), text).expect("record");
+        };
+        write("kept.md", "Kept");
+        write("changed.md", "Old words");
+        write("removed.md", "Removed");
+        let mut parsed = Parsed::default();
+        load_reusing(folder.path(), Scope::Global, &mut parsed);
+        // the same length, so only the bytes tell
+        write("changed.md", "New words");
+        write("added.md", "Added");
+        std::fs::remove_file(folder.path().join("removed.md")).expect("removed");
+        let before = files::parsed::below(folder.path());
+
+        let found = load_reusing(folder.path(), Scope::Global, &mut parsed);
+
+        assert_eq!(files::parsed::below(folder.path()) - before, 2);
+        assert_eq!(found, load_memories(folder.path(), Scope::Global));
     }
 
     #[test]

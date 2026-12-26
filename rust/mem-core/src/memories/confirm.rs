@@ -15,8 +15,8 @@ use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::{self, Naming, Scopes};
 use super::command::screen::{Screened, screen_refusing};
 use super::command::{
-    Outcome, decided_then_locked, done, in_read_only_store, log_usage_line, read_only_refusal,
-    refresh_registry, refuse,
+    Outcome, done, in_read_only_store, log_usage_line, read_only_refusal, refresh_registry, refuse,
+    run_locked,
 };
 use super::search::Folders;
 use super::sightings::{Place, edge_entries};
@@ -198,7 +198,10 @@ fn write(call: &Call, decision: &Decision, plan: &Plan) -> Outcome {
 /// Runs the command.
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
-    decided_then_locked(call.env, || decide(call), |decision| apply(call, decision))
+    // no answer of a confirm is a hand-over, so nothing is loaded before the lock
+    run_locked(call.env, || {
+        decide(call).map(|decision| apply(call, decision))
+    })
 }
 
 fn decide(call: &Call) -> Result<Decision, Outcome> {
@@ -207,4 +210,51 @@ fn decide(call: &Call) -> Result<Decision, Outcome> {
         call,
         &scope::load(call.env, call.cwd, call.store, call.sandboxed)?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Call, Options, run};
+    use crate::config::Env;
+    use crate::files;
+    use crate::memories::Outcome;
+
+    #[test]
+    fn a_confirm_parses_each_record_once() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(project.join(".memory")).expect("a project");
+        for name in ["a", "b", "c"] {
+            let text = format!(
+                "---\nkind: lesson\nclaim: Claim {name}.\ncreated: 2026-12-01\nobserved: 1\nstatus: active\n---\n"
+            );
+            std::fs::write(project.join(format!(".memory/{name}.md")), text).expect("a record");
+        }
+        let at = |name: &str| dir.path().join(name).to_str().expect("UTF-8").to_owned();
+        let (root, data, config) = (at("proj"), at("data"), at("config"));
+        let env = Env::from_pairs([
+            ("MEM_PROJECT", root.as_str()),
+            ("MEM_DATA", data.as_str()),
+            ("XDG_CONFIG_HOME", config.as_str()),
+            ("MEM_USAGE_LOG", "0"),
+        ]);
+        let answer = run(&Call {
+            env: &env,
+            cwd: &project,
+            store: None,
+            command: "confirm",
+            handle: "m:a",
+            is_global: false,
+            options: Options::default(),
+            today: "2026-12-06",
+            sandboxed: false,
+        });
+
+        assert!(
+            matches!(answer, Outcome::Done { code: 0, .. }),
+            "{answer:?}"
+        );
+        // each record once, and the confirmed one again as its write reads it back
+        assert_eq!(files::parsed::below(&project), 4);
+    }
 }

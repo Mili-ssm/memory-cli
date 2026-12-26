@@ -175,9 +175,11 @@ fn swap(
     }
     safe_io::replace_file(&snap.path, new.as_bytes(), None).map_err(|e| failed(&e))?;
     written.file(&snap.path, Some(snap.original.clone()));
-    keep_listings(written, root, listings);
     match render_pending(root) {
-        Ok(rendered) => rendered.write().map(drop),
+        Ok(rendered) => {
+            keep_listings(written, listings, &rendered);
+            rendered.write().map(drop)
+        }
         Err(Stop::Message(why)) => Err(format!("the index was not updated ({why})")),
         Err(Stop::Unsupported) => Err("the index was not updated".to_owned()),
     }

@@ -407,13 +407,23 @@ fn has_stand_in(rel: &str) -> bool {
 
 /// Every README that must change, rendered; the first refusal stops the whole.
 fn pending(root: &Path, overlay: Overlay) -> Result<Vec<(Target, String)>, Stop> {
+    changed(judged_targets(root, overlay)?, overlay)
+}
+
+/// The READMEs a render looks at, from one reading of the notes.
+fn judged_targets(root: &Path, overlay: Overlay) -> Result<Vec<Target>, Stop> {
     let topics = Topics::load(root)?;
     let notes = discover_notes_over(root, overlay);
     if notes.iter().any(|n| has_stand_in(&n.rel)) {
         return Err(Stop::Unsupported);
     }
+    targets(root, &notes, &topics, overlay)
+}
+
+/// Those of `targets` whose text changes, with the new one.
+fn changed(targets: Vec<Target>, overlay: Overlay) -> Result<Vec<(Target, String)>, Stop> {
     let mut pending = Vec::new();
-    for target in targets(root, &notes, &topics, overlay)? {
+    for target in targets {
         if let Some(new) = new_text(&target, overlay)? {
             pending.push((target, new));
         }
@@ -432,6 +442,21 @@ pub(super) fn listing_paths(root: &Path) -> Result<Vec<PathBuf>, Stop> {
         .into_iter()
         .map(|target| target.path)
         .collect())
+}
+
+/// [`check_index`] and [`listing_paths`] from one reading of the notes: the paths, none when the topics or the
+/// targets are refused with a message, and [`Stop::Unsupported`] for an index this port does not judge.
+pub(super) fn judged_listing_paths(root: &Path) -> Result<Vec<PathBuf>, Stop> {
+    let targets = match judged_targets(root, &[]) {
+        Ok(targets) => targets,
+        Err(Stop::Message(_)) => return Ok(Vec::new()),
+        Err(Stop::Unsupported) => return Err(Stop::Unsupported),
+    };
+    let paths = targets.iter().map(|target| target.path.clone()).collect();
+    match changed(targets, &[]) {
+        Err(Stop::Unsupported) => Err(Stop::Unsupported),
+        Ok(_) | Err(Stop::Message(_)) => Ok(paths),
+    }
 }
 
 /// Renders every index block without writing: what [`apply_index`] would answer before its first write.
@@ -455,6 +480,11 @@ pub fn check_index_after(root: &Path, overlay: &[(String, Option<String>)]) -> R
 pub struct Rendered(Vec<(Target, String)>);
 
 impl Rendered {
+    /// The READMEs [`Rendered::write`] writes.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().map(|(target, _)| target.path.as_path())
+    }
+
     /// Writes every README; the first failure is the text of Python's `OSError`.
     ///
     /// # Errors
