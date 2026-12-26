@@ -4,7 +4,7 @@
 //!
 
 use super::{Outcome, cannot_resolve, plan_registry, refuse, refuse_unreachable};
-use crate::config::{self, Env};
+use crate::config::Env;
 use crate::memories::locations::register;
 use crate::memories::move_memory::target::relative_path;
 use crate::memories::search::MAX_PARENT_FILES;
