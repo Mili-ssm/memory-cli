@@ -7,6 +7,7 @@ use mem_core::platform::processes::spawn_detached;
 use mem_core::platform::write_lock::run_retrying;
 use mem_core::platform::{capture, executables, interrupt};
 use mem_core::py::{self, PyError};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -17,6 +18,10 @@ use std::time::{Duration, Instant};
 /// this long unless it is stuck.
 pub(crate) const MEM_LIMIT: Duration = Duration::from_secs(600);
 
+/// How long an interrupted child may still take to end by itself: it may be writing several files, and a kill in the
+/// middle leaves the store half changed.
+const GRACE: Duration = Duration::from_secs(5);
+
 /// What one `mem` child may take.
 #[derive(Clone, Copy)]
 pub(crate) struct Limits<'a> {
@@ -26,7 +31,7 @@ pub(crate) struct Limits<'a> {
     pub output: usize,
     /// Start it again while it exits busy on the write lock.
     pub retry_busy: bool,
-    /// The pending interrupt that stops it; a step that must be completed passes one that never comes.
+    /// The pending interrupt that stops it, [`GRACE`] after it is seen; a step that must be completed passes one that never comes.
     pub interrupted: &'a dyn Fn() -> Option<i32>,
 }
 
@@ -53,7 +58,7 @@ pub(crate) struct Child<'a> {
 
 /// What a `mem` child comes to besides a [`Done`].
 pub(crate) enum NotRun {
-    /// An interrupt was pending: no child started, or the child's tree was killed.
+    /// An interrupt was pending: no child started, or the child failed or was killed after it.
     Interrupted,
     /// The program could not be launched, did not end in time or wrote too much: Python's name of the error
     /// (`OSError` / `TimeoutExpired`) and its text.
@@ -90,7 +95,17 @@ fn once(child: &Child<'_>, limits: &Limits<'_>) -> Result<Done, NotRun> {
             NotRun::Failed("OSError", error.to_string())
         }
     };
+    if (limits.interrupted)().is_some() {
+        return Err(NotRun::Interrupted);
+    }
     executables::refuse_unsafe_script(child.cmd).map_err(failed)?;
+    let seen = Cell::new(None);
+    let out_of_grace = || {
+        let signal = (limits.interrupted)()?;
+        let since = seen.get().unwrap_or_else(Instant::now);
+        seen.set(Some(since));
+        (since.elapsed() >= GRACE).then_some(signal)
+    };
     let caps = capture::Caps {
         stdout: limits.output,
         stderr: limits.output,
@@ -103,7 +118,7 @@ fn once(child: &Child<'_>, limits: &Limits<'_>) -> Result<Done, NotRun> {
         limits.time,
         &Instant::now,
         caps,
-        limits.interrupted,
+        &out_of_grace,
     )
     .map_err(failed)?;
     ended(&done, limits, (limits.interrupted)().is_some())
@@ -451,6 +466,13 @@ mod tests {
         let cut = start(&["-c", "sleep 30"], 25, &during);
         assert!(matches!(cut, Err(NotRun::Interrupted)));
         assert!(started.elapsed() < Duration::from_secs(20));
+
+        asked.set(0);
+        let written = folder.join(format!("mem-child-finishes-{}", std::process::id()));
+        let write = format!("sleep 1; touch {}", written.display());
+        let done = start(&["-c", &write], 25, &during);
+        assert!(done.is_ok() && written.exists(), "a write under way ends");
+        std::fs::remove_file(written).expect("removed");
     }
 
     #[test]
@@ -531,7 +553,7 @@ mod limit_tests {
         };
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         // long enough for a loaded runner to start the grandchild
-        let limit = Duration::from_secs(if cfg!(windows) { 20 } else { 3 });
+        let limit = Duration::from_secs(if cfg!(windows) { 20 } else { 8 });
         let ended = mem.call_bounded(&args, limit);
         let Err(NotRun::Failed("TimeoutExpired", why)) = ended else {
             panic!("not a timeout");
