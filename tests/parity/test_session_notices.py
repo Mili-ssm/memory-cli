@@ -190,7 +190,7 @@ def python_notices(
         return {"unsupported": None, "notice": found, "store": lines}
 
 
-def rust_notices(
+def rust_notices(  # ruff: ignore[too-many-arguments]
     binary: Path,
     env: dict[str, str],
     cwd: Path,
