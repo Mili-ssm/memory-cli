@@ -218,7 +218,7 @@ impl Auto<'_, '_> {
         self.report.cost = format!("{:.6}", self.report.cost)
             .parse()
             .unwrap_or(self.report.cost);
-        jobs::save_status(self.host.cdir, vec![("fill", self.report.value())], false)?;
+        kit::save_status(self.host.cdir, vec![("fill", self.report.value())], false)?;
         Ok(self.report.clone())
     }
 
@@ -300,7 +300,7 @@ impl Auto<'_, '_> {
 
     fn locked(&mut self, has_claude: bool) -> Step<Report> {
         // before any session: the run could not record what it spent
-        if let Err(why) = jobs::read_status(self.host.cdir) {
+        if let Err(why) = kit::read_status(self.host.cdir) {
             self.report.stopped = Some(why);
             return Ok(self.report.clone());
         }

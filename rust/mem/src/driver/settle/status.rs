@@ -2,7 +2,8 @@
 //! Both read the status file first; a value whose Python text this port does not print leaves the call to Python.
 
 use super::plan::state_of;
-use crate::driver::jobs::{self, STALE_RUNNING_SECONDS};
+use crate::driver::jobs;
+use crate::driver::run as kit;
 use mem_core::config::Env;
 use mem_core::platform::files;
 use mem_core::platform::text_mode;
@@ -40,9 +41,7 @@ fn lines(data: &[(String, PyValue)], now: f64) -> Option<Vec<String>> {
     let get = |key: &str| data.iter().find(|(name, _)| name == key).map(|(_, v)| v);
     let started = seconds_of(get("started"))?;
     let mut shown = get("state").map_or_else(|| Some("?".to_owned()), text_of)?;
-    if get("state") == Some(&PyValue::Str("running".to_owned()))
-        && now - started > STALE_RUNNING_SECONDS
-    {
+    if kit::stale(data, now) {
         "failed (a run that did not finish)".clone_into(&mut shown);
     }
     let cost = seconds_of(get("cost"))?;
@@ -61,7 +60,7 @@ fn lines(data: &[(String, PyValue)], now: f64) -> Option<Vec<String>> {
         .filter(|v| v.truthy())
         .map_or_else(|| Some("(none)".to_owned()), text_of)?;
     out.push(format!("log: {log}"));
-    let failed = jobs::failure(data, now).is_some();
+    let failed = kit::failure(data, now).is_some();
     out.push(format!(
         "unacknowledged failure: {}",
         if failed {
@@ -80,7 +79,7 @@ fn unreadable(why: &str) -> i32 {
 
 /// `cmd_status`.
 pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
-    let data = match jobs::read_status(&state_of(store, env)?) {
+    let data = match kit::read_status(&state_of(store, env)?) {
         Ok(data) => data,
         Err(why) => return Some(unreadable(&why)),
     };
@@ -95,12 +94,12 @@ pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
 pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
     let dir = state_of(store, env)?;
     // An unwritable folder is a traceback in Python (`OSError` escapes `cmd_ack`): left to it, before any write.
-    match jobs::read_status(&dir) {
+    match kit::read_status(&dir) {
         Ok(data) if !data.is_empty() && !files::can_write(&dir) => return None,
         Ok(_) => {}
         Err(why) => return Some(unreadable(&why)),
     }
-    if let Err(error) = jobs::ack_state(&dir, jobs::now()) {
+    if let Err(error) = kit::ack(&dir, jobs::now(), true) {
         // Only a failure the check above cannot see (a full disk, a race): Python's traceback is not reproduced.
         text_mode::write_stderr(&format!("mem-settle: {}\n", error.text()));
         return Some(1);

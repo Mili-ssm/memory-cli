@@ -5,6 +5,7 @@ use super::NAME;
 use super::auto::take_lock;
 use super::cli::Parsed;
 use crate::driver::jobs;
+use crate::driver::run as kit;
 use mem_core::capture::background::LOCK_WAIT_SECONDS;
 use mem_core::capture::state;
 use mem_core::config::{Env, expand_user, state_dir};
@@ -47,7 +48,7 @@ fn exclude(env: &Env, data: &Path, transcript: &Path) -> i32 {
 }
 
 fn ack(data: &Path) -> i32 {
-    match jobs::ack(&state::capture_dir(data), jobs::now()) {
+    match kit::ack(&state::capture_dir(data), jobs::now(), false) {
         Ok(()) => {
             text_mode::write_stdout("acknowledged: the failure line is cleared\n");
             0

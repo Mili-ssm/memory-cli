@@ -5,6 +5,7 @@ use super::Host;
 use super::auto::{self, Request, count_lines, log_unusable, usable_path};
 use crate::driver::Stop;
 use crate::driver::jobs::{self, RunLock};
+use crate::driver::run as kit;
 use crate::driver::{Step, os};
 use mem_core::capture::background::{self as rules, LogLine};
 use mem_core::capture::context::Project;
@@ -63,16 +64,13 @@ pub(super) fn hook(host: &Host, input: &[u8]) -> i32 {
 
 fn record_failure(host: &Host, why: &str) {
     let now = PyValue::Float(jobs::now());
-    let failure = vec![
-        ("at".to_owned(), now.clone()),
-        ("reason".to_owned(), PyValue::Str(why.to_owned())),
-    ];
-    let _ = jobs::save_status(
+    let failure = kit::failure_entry(now.clone(), why, None);
+    let _ = kit::save_status(
         &state::capture_dir(&host.data),
         vec![
             ("state", PyValue::Str("failed".to_owned())),
             ("finished", now),
-            ("failure", PyValue::Dict(failure)),
+            ("failure", failure),
         ],
         false,
     );

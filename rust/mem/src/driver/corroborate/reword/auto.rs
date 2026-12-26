@@ -243,7 +243,7 @@ impl Run<'_, '_> {
             return Ok(());
         };
         // no paid run while the folder's status file cannot be used
-        let done = match jobs::read_status(self.host.cdir) {
+        let done = match kit::read_status(self.host.cdir) {
             Ok(_) => self.locked(),
             Err(why) => {
                 self.stop(&why);

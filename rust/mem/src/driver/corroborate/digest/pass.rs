@@ -118,7 +118,7 @@ fn guarded(params: &Params, folder: &Path, env: &Env, result: &mut Outcome) -> S
         return Ok(());
     };
     // no paid run while the folder's status file cannot be used
-    let done = match jobs::read_status(folder) {
+    let done = match kit::read_status(folder) {
         Ok(_) => locked(params, folder, env, result),
         Err(why) => {
             result.stopped = Some(why);

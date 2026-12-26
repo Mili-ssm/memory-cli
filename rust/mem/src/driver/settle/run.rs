@@ -317,12 +317,8 @@ fn finish(plan: &RunPlan, out: &Outcome) -> Step<()> {
     let reason = out.failures.join("; ");
     let Some(log_file) = &out.log_file else {
         if !out.failures.is_empty() {
-            let failure = PyValue::Dict(vec![
-                ("at".into(), PyValue::Float(finished)),
-                ("reason".into(), text(reason)),
-                ("log".into(), text("")),
-            ]);
-            jobs::save_status(&plan.dir, vec![("failure", failure)], true)?;
+            let failure = kit::failure_entry(PyValue::Float(finished), &reason, Some(text("")));
+            kit::save_status(&plan.dir, vec![("failure", failure)], true)?;
         }
         return Ok(());
     };
@@ -343,14 +339,14 @@ fn finish(plan: &RunPlan, out: &Outcome) -> Step<()> {
     if failed {
         changes.push((
             "failure",
-            PyValue::Dict(vec![
-                ("at".into(), PyValue::Float(finished)),
-                ("reason".into(), text(reason)),
-                ("log".into(), text(log_file.to_string_lossy())),
-            ]),
+            kit::failure_entry(
+                PyValue::Float(finished),
+                &reason,
+                Some(text(log_file.to_string_lossy())),
+            ),
         ));
     }
-    jobs::save_status(&plan.dir, changes, true).map(|_| ())
+    kit::save_status(&plan.dir, changes, true).map(|_| ())
 }
 
 /// `_open_job`: the run folder and the `running` status.
@@ -360,17 +356,7 @@ fn open_job<'a>(
     previous: &[(String, PyValue)],
     now: f64,
 ) -> Step<Job<'a>> {
-    let field = |key: &str| {
-        previous
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, v)| v.clone())
-    };
-    let probe: Vec<(String, PyValue)> = ["state", "started", "log"]
-        .into_iter()
-        .map(|key| (key.to_owned(), field(key).unwrap_or(PyValue::Null)))
-        .collect();
-    let stale = jobs::failure(&probe, now);
+    let killed = kit::killed_run(previous, now);
     let root = kit::open_run_folder(&plan.dir, now)?;
     let log_file = root.join("log.txt");
     out.log_file = Some(log_file.clone());
@@ -384,19 +370,17 @@ fn open_job<'a>(
         ("reason", text("")),
         ("log", text(log_file.to_string_lossy())),
     ];
-    if let Some(stale) = stale
-        && !field("failure").is_some_and(|value| value.truthy())
-    {
-        changes.push(("failure", stale));
+    if let Some(killed) = killed {
+        changes.push(("failure", killed));
     }
-    jobs::save_status(&plan.dir, changes, true)?;
+    kit::save_status(&plan.dir, changes, true)?;
     Ok(Job { plan, root })
 }
 
 /// `_attempt`.
 fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
     let now = jobs::now();
-    let previous = jobs::read_status(&plan.dir).map_err(PyError::value)?;
+    let previous = kit::read_status(&plan.dir).map_err(PyError::value)?;
     let get = |key: &str| {
         previous
             .iter()

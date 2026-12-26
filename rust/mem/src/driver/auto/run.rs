@@ -2,9 +2,10 @@
 
 use super::cli::{Args, DEFAULT_BUDGET, threshold_of};
 use super::phases::{self, Account, Phase, Run};
-use super::state::{State, Status, get, held, marked, names, window_start};
+use super::state::{State, held, marked, names, window_start};
 use crate::driver::Step;
 use crate::driver::jobs::{self, truncate_failure};
+use crate::driver::run as kit;
 use crate::driver::start;
 use mem_core::config::Env;
 use mem_core::platform::text_mode::write_stderr;
@@ -104,11 +105,7 @@ fn gates(state: &State, env: &Env, given: &Args) -> Step<Gate> {
 fn start(state: &State, account: &mut Account, full: bool) -> Step<PathBuf> {
     let now = jobs::now();
     let previous = state.status()?;
-    let probe: Status = ["state", "started", "log"]
-        .into_iter()
-        .filter_map(|key| get(&previous, key).map(|value| (key.to_owned(), value.clone())))
-        .collect();
-    let unfinished = jobs::failure(&probe, now);
+    let unfinished = kit::killed_run(&previous, now);
     let root = state.open_run(now)?;
     let log = root.join("log.txt").to_string_lossy().into_owned();
     account.log = Some(log.clone());
@@ -125,9 +122,7 @@ fn start(state: &State, account: &mut Account, full: bool) -> Step<PathBuf> {
         changes.push(("retry_held", PyValue::Bool(false)));
     }
     // a killed run leaves a `running` behind: its failure is kept here
-    if let Some(unfinished) = unfinished
-        && !get(&previous, "failure").is_some_and(PyValue::truthy)
-    {
+    if let Some(unfinished) = unfinished {
         changes.push(("failure", unfinished));
     }
     state.save(changes)?;
@@ -186,11 +181,8 @@ fn finish(state: &State, account: &Account) -> Step<()> {
     let finished = jobs::now();
     let reason = account.failures.join("; ");
     let failure = |log: &str| {
-        PyValue::Dict(vec![
-            ("at".to_owned(), PyValue::Float(finished)),
-            ("reason".to_owned(), PyValue::Str(reason.clone())),
-            ("log".to_owned(), PyValue::Str(log.to_owned())),
-        ])
+        let log = PyValue::Str(log.to_owned());
+        kit::failure_entry(PyValue::Float(finished), &reason, Some(log))
     };
     let failed = !account.failures.is_empty();
     // the run never started (the count failed): the count window must not move

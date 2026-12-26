@@ -4,7 +4,8 @@ use super::cli::threshold_of;
 use super::state::{State, get, held, marked, names};
 use crate::driver::Step;
 use crate::driver::Stop;
-use crate::driver::jobs::{self, STALE_RUNNING_SECONDS};
+use crate::driver::jobs;
+use crate::driver::run as kit;
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
 use mem_core::py::PyError;
@@ -97,7 +98,7 @@ fn report_status(state: &State) -> Step<()> {
     let now = jobs::now();
     let number = |key: &str| jobs::number(get(&data, key).filter(|value| value.truthy()));
     let mut found = get(&data, "state").map_or_else(|| "?".to_owned(), shown);
-    if found == "running" && now - number("started").unwrap_or(0.0) > STALE_RUNNING_SECONDS {
+    if kit::stale(&data, now) {
         "failed (a run that did not finish)".clone_into(&mut found);
     }
     let started = jobs::stamp(number("started").unwrap_or(0.0))
@@ -122,7 +123,7 @@ fn report_status(state: &State) -> Step<()> {
         .filter(|value| value.truthy())
         .map_or_else(|| "(none)".to_owned(), shown);
     say(&format!("log: {log}"));
-    let failure = if jobs::failure(&data, now).is_some() {
+    let failure = if kit::failure(&data, now).is_some() {
         "yes (mem-auto ack clears it)"
     } else {
         "no"
@@ -134,7 +135,7 @@ fn report_status(state: &State) -> Step<()> {
 pub(super) fn ack(store: &Path, env: &Env) -> i32 {
     ended(State::of(env, store).and_then(|state| {
         state.status()?; // a status this build cannot hold is not written over
-        jobs::ack_state(&state.dir, jobs::now())?;
+        kit::ack(&state.dir, jobs::now(), true)?;
         say("acknowledged: the failure line is cleared");
         Ok(())
     }))

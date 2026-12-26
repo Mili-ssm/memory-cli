@@ -95,7 +95,7 @@ impl Run {
     }
 
     pub(super) fn save(&self, changes: Vec<(&str, PyValue)>) -> Step<()> {
-        jobs::save_status(&self.folder, changes, true).map(|_| ())
+        kit::save_status(&self.folder, changes, true).map(|_| ())
     }
 
     /// `step_dir`: `<folder>/<name>`, with its private `work` folder.

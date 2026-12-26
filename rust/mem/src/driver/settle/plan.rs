@@ -191,7 +191,7 @@ pub(super) fn run_plan_with(
         return None;
     }
     // an unusable status file is not Python's to answer: the run itself refuses it
-    if jobs::read_status(&dir).is_ok_and(|status| !status_is_readable(&status))
+    if kit::read_status(&dir).is_ok_and(|status| !status_is_readable(&status))
         || (!dry && (!jobs::lock_possible(&dir) || !kit::runs_listable(&dir.join("runs"))))
     {
         return None;

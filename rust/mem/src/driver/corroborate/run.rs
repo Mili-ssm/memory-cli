@@ -211,14 +211,10 @@ impl<'a> Run<'a> {
             let reason: String = reason.chars().take(REASON_CAP).collect();
             end.push((
                 "failure",
-                PyValue::Dict(vec![
-                    ("at".to_owned(), PyValue::Float(now)),
-                    ("reason".to_owned(), text(&reason)),
-                    ("log".to_owned(), text(&log)),
-                ]),
+                kit::failure_entry(PyValue::Float(now), &reason, Some(text(&log))),
             ));
         }
-        jobs::save_status(&self.cdir, end, false)?;
+        kit::save_status(&self.cdir, end, false)?;
         Ok(())
     }
 
@@ -241,7 +237,7 @@ impl<'a> Run<'a> {
             ("finished", PyValue::Null),
             ("log", PyValue::Str(root.to_string_lossy().into_owned())),
         ];
-        jobs::save_status(&self.cdir, running, false)?;
+        kit::save_status(&self.cdir, running, false)?;
         Ok(root)
     }
 
@@ -286,7 +282,7 @@ impl<'a> Run<'a> {
         if self.dry_run() {
             return Ok(());
         }
-        jobs::read_status(&self.cdir).map(drop).map_err(|why| {
+        kit::read_status(&self.cdir).map(drop).map_err(|why| {
             write_stderr(&format!("{NAME}: {why}\n"));
             StopError {
                 short: "status.json unreadable",
