@@ -27,8 +27,7 @@ pub(in crate::memories) struct Scopes<'a> {
 }
 
 /// Loads both scopes; `sandboxed` (a `MEM_SANDBOX=1` session) narrows the project scope to its own `.memory/`, with no
-/// link, parents or children. `Defer` for a project root, a link Python resolves with a write (the shape is the reason) or a global folder Python resolves
-/// with side effects or differently.
+/// link, parents or children. A project root, a link or a global folder that cannot be resolved is refused.
 pub(in crate::memories) fn load<'a>(
     env: &'a Env,
     cwd: &Path,
