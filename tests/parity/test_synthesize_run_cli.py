@@ -691,6 +691,9 @@ def test_a_run_killed_with_its_tree_by_one_version_is_finished_by_the_other(
     out = replace(world, impl=second).start("--topic", "demo")
     assert out.code == 0 and (world.store / "syntheses" / "demo.md").is_file()
     assert len(list(world.state.glob("synthesize-*"))) == 2
-    assert {path.name: path.read_bytes() for path in old.rglob("*") if path.is_file()} == left
+    now = {path.name: path.read_bytes() for path in old.rglob("*") if path.is_file()}
+    # `taskkill /T` ends the session before its driver, which may still write the session's empty log as it dies
+    late = {"01-writer.jsonl": b""} if WINDOWS else {}
+    assert now in (left, left | late)
     assert not list(world.state.rglob("run.lock")) and not (world.state / sw.DONE_LIST).exists()
     assert "mem-synthesize: after demo" in " ".join(world.history())

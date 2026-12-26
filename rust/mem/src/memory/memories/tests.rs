@@ -52,12 +52,13 @@ fn quarantine_and_pretty_with_full_are_native() {
 }
 
 #[test]
-fn the_width_is_a_positive_columns_else_100() {
+fn the_width_is_a_positive_columns_else_the_terminal_else_100() {
     let with = |value: &str| Env::from_pairs([("COLUMNS", value)]);
-    assert_eq!(columns(&Env::from_pairs([])), 100);
-    assert_eq!(columns(&with("60")), 60);
-    assert_eq!(columns(&with(" 6_0 ")), 60);
+    assert_eq!(columns(&with("60"), || Some(80)), 60);
+    assert_eq!(columns(&with(" 6_0 "), || None), 60);
     for unusable in ["0", "", "-5", "abc"] {
-        assert_eq!(columns(&with(unusable)), 100, "{unusable}");
+        assert_eq!(columns(&with(unusable), || Some(80)), 80, "{unusable}");
+        assert_eq!(columns(&with(unusable), || None), 100, "{unusable}");
     }
+    assert_eq!(columns(&Env::from_pairs([]), || Some(80)), 80);
 }

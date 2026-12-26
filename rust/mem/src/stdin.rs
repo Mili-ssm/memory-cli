@@ -3,8 +3,7 @@
 //! `read_all` takes the whole input once and keeps it: when the command then defers, `main` hands the same bytes to
 //! `mem-py` (`fallback::run`), because nothing else can read them again. The kept bytes are a process-wide cell, the
 //! one hidden state of this module, because every command shares the `fn(&[OsString]) -> Option<i32>` shape.
-//! `python_text` is `sys.stdin.read()` of `common._read_body`: it answers only when Python would decode the bytes the
-//! same way, and `None` makes the caller defer.
+//! `body` is the text of a body (`common._read_body`), always UTF-8; `None` makes the caller refuse it.
 
 use mem_core::config::Env;
 use mem_core::platform::WINDOWS;

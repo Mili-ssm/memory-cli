@@ -11,11 +11,12 @@ use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Shape, Which, memories};
-use mem_core::platform::sandbox;
+use mem_core::platform::{sandbox, terminal};
 use mem_core::py;
 use std::ffi::OsString;
 
-/// A count as argparse reads it for `--limit` and `--offset`: plain ASCII digits, small enough not to overflow.
+/// A count for `--limit` and `--offset`: plain ASCII digits (`cli::canonical` rewrites other spellings), the largest
+/// number when it is beyond `usize`.
 fn count(text: &str) -> Option<usize> {
     (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
         .then(|| text.parse().unwrap_or(usize::MAX))
@@ -74,12 +75,14 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
     Some(options)
 }
 
-/// `shutil.get_terminal_size((100, 24)).columns` without measuring a terminal: a positive `COLUMNS`, else 100.
-fn columns(env: &Env) -> usize {
+/// `shutil.get_terminal_size((100, 24)).columns`: a positive `COLUMNS`, else the `measured` terminal, else 100.
+fn columns(env: &Env, measured: impl FnOnce() -> Option<usize>) -> usize {
     env.get("COLUMNS")
         .and_then(py::int::int)
         .filter(|width| *width > 0)
-        .map_or(100, |width| usize::try_from(width).unwrap_or(usize::MAX))
+        .map(|width| usize::try_from(width).unwrap_or(usize::MAX))
+        .or_else(measured)
+        .unwrap_or(100)
 }
 
 /// Runs `mem memories` and returns its exit code; `None` when the call is not one this binary answers by itself.
@@ -103,7 +106,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         cwd: &cwd,
         store,
         today: &today,
-        columns: Some(columns(&env)),
+        columns: Some(columns(&env, terminal::columns)),
         options: &options,
     };
     cli::answer(memories(&call))
