@@ -165,8 +165,8 @@ mod tests {
     fn every_session_has_the_budget_and_the_settings_and_its_cost_is_kept() {
         let mut names = Vec::new();
         let mut sessions = |call: Call<'_>, _: &mut Spend| {
-            let settings = std::fs::read_to_string(call.scratch.join("settings.json")).unwrap();
-            assert!(settings.contains("\"disableAllHooks\": true"), "{settings}");
+            let settings = call.scratch.join("settings.json");
+            assert!(crate::driver::run::hooks_are_off(&settings));
             assert!((call.limits.max_budget - 0.25).abs() < f64::EPSILON);
             #[cfg(unix)]
             {
