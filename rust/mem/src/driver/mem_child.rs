@@ -533,9 +533,8 @@ mod limit_tests {
         // long enough for a loaded runner to start the grandchild
         let limit = Duration::from_secs(if cfg!(windows) { 20 } else { 3 });
         let ended = mem.call_bounded(&args, limit);
-        let why = match ended {
-            Err(NotRun::Failed("TimeoutExpired", why)) => why,
-            _ => panic!("not a timeout"),
+        let Err(NotRun::Failed("TimeoutExpired", why)) = ended else {
+            panic!("not a timeout");
         };
         assert!(why.contains("timed out"), "{why}");
         let pids: Vec<u32> = std::fs::read_to_string(&marker)
