@@ -900,5 +900,3 @@ def test_a_run_with_no_binary_of_its_own_does_not_stop_the_other(missing, mem_bi
     assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
     ran = {p.read_text(encoding="utf-8").strip() for p in folder.glob("program-*.txt")}
     assert ran == {"mem", "mem-auto", "mem-settle"} - {missing}
-
-

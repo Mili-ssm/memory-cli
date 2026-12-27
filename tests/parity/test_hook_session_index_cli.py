@@ -390,7 +390,9 @@ def test_an_input_that_cannot_be_read_is_logged_and_the_rules_are_printed(
 def test_a_part_that_cannot_be_built_is_left_out_with_a_line(commands, shared, tmp_path):
     """A status file holding a value the text cannot carry: its line goes, the rest of the text is printed."""
     status = {"corroborate/status.json": b'{"failure": {"reason": 1.5, "at": 1}}'}
-    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=payload(shared), data_files=status)
+    out = side(
+        commands["lone"], shared, tmp_path / "run", [], stdin=payload(shared), data_files=status
+    )
     assert out[0] == 0
     assert b"memory: left out the corroboration status: " in out[1]
     assert b"Store: " in out[1]
