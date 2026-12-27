@@ -9,8 +9,9 @@
 //! With `--hook` the hook's JSON is read from standard input to its end (as `compact_log` reads it; its `cwd` locates
 //! the project), then the plugin-root record and the hook log line follow the registry and the due-count cache. On
 //! Windows the input is UTF-8 whatever the console code page. A payload that
-//! cannot be read (bytes that are not UTF-8 in a key or after a backslash) reads as `{}`. When `mem-core` cannot
-//! build the text, `--hook` logs the reason and ends with 0, and the plain call keeps the core's hand-over.
+//! cannot be read (bytes that are not UTF-8 in a key or after a backslash) reads as `{}`. When the text cannot be
+//! built (a store path that does not resolve, a current folder that is gone, locations that cannot be read), `--hook`
+//! logs the reason and ends with 0, and the plain call refuses with exit 2.
 //!
 //! `--help` comes from clap.
 
@@ -23,7 +24,6 @@ use crate::stdin::{self, Held};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
-use mem_core::memories::{Deferral, Kind};
 use mem_core::platform::WINDOWS;
 use mem_core::py::int::int;
 use mem_core::py::json::value::{PyValue, parse_value_state};
@@ -90,7 +90,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
     Some(Asked::Start { hook, limit })
 }
 
-/// What `mem session-index WORDS...` asks, `None` when Python must answer it before any store is read.
+/// What `mem session-index WORDS...` asks, `None` for a line its parser does not read.
 fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
@@ -106,7 +106,7 @@ struct Payload {
 }
 
 /// The hook's JSON object from standard input, read as `_hook_input` reads it (nothing for what it takes as `{}`).
-/// Whatever this port cannot read as Python does goes to `mem-py` with the bytes read, before anything is written.
+/// Input that is no JSON object is logged and reads as `{}`.
 fn hook_payload(env: &Env) -> Payload {
     let Some(bytes) = stdin::read_all() else {
         return Payload::default();
@@ -160,7 +160,17 @@ fn not_utf8_payload(bytes: &[u8], env: &Env) -> Payload {
     payload
 }
 
-/// Runs `mem session-index` and returns its exit code; `None` when the call is not one this binary prints by itself.
+/// The answer to a call whose text cannot be built: a hook goes on without it, a plain call is refused.
+fn without_text(hook: bool, why: &str) -> i32 {
+    if hook {
+        skipped("session-index", why);
+        0
+    } else {
+        cli::refuse(why)
+    }
+}
+
+/// Runs `mem session-index` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["session-index"]).or_not_mine()?;
     let env = Env::from_process();
@@ -168,8 +178,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Asked::Help => return Ok(cli::help(command())),
         Asked::Start { hook, limit } => (hook, limit),
     };
-    let store = cli::resolve_store(root_arg, &env)?;
-    let current = cli::current_dir()?;
+    let store = match cli::resolve_store(root_arg, &env) {
+        Ok(store) => store,
+        Err(deferral) => return Ok(without_text(hook, &deferral.why)),
+    };
+    let current = match cli::current_dir() {
+        Ok(current) => current,
+        Err(deferral) => return Ok(without_text(hook, &deferral.why)),
+    };
     let input = if hook {
         hook_payload(&env)
     } else {
@@ -191,11 +207,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         due_cache,
     } = match started {
         Ok(started) => started,
-        Err(why) if hook => {
-            skipped("session-index", &why.0);
-            return Ok(0);
-        }
-        Err(why) => return Err(Deferral::new(Kind::Unported, why.0)),
+        Err(why) => return Ok(without_text(hook, &why.0)),
     };
     text.push_str(&codex::mem_note(&env));
     if let Some(planned) = registry {
@@ -272,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn what_argparse_words_itself_is_left_to_python() {
+    fn what_argparse_words_itself_is_not_parsed() {
         for words in [
             vec!["--hook=1"],
             vec!["--hoo"],

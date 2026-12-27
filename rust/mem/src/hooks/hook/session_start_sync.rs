@@ -20,8 +20,8 @@ const COMMAND: [&str; 6] = [
     "start",
 ];
 
-/// Why a hook that starts something hands over.
-pub(super) const NO_PROGRAM: &str = "neither a native binary nor an interpreter to start";
+/// Why a start is skipped.
+pub(super) const NO_PROGRAM: &str = "the running program cannot be found";
 
 /// `env` with `MEM_STORE` / `MEM_MEMORIES` as `store_env.store_env` exports them; `Err` names a store variable that is
 /// not text (`paths::hook_store`).
@@ -36,7 +36,7 @@ pub(super) fn exported(env: &Env) -> Result<Env, &'static str> {
     Ok(out)
 }
 
-/// Runs the handler; an error is why Python must (nothing was started or written).
+/// Runs the handler; an error is why it was skipped (nothing was started or written).
 pub(super) fn run(env: &Env) -> Result<(), &'static str> {
     if sandbox::active(env) {
         return Ok(());

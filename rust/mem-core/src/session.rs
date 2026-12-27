@@ -3,8 +3,8 @@
 //! children, and the store's history, sync and review lines.
 //!
 //! Reads only: a write Python makes comes back as a plan for the caller to perform (the day's due-count cache,
-//! [`DueCache`]). Where Python would write something else (the registry while it resolves a link) or print a line,
-//! the answer is [`Unsupported`] and the caller hands the command to Python.
+//! [`DueCache`]). A part that cannot be built (a strange file, a broken `workspace.toml`) is left out, with one line
+//! in the notice that says so, and the rest of the text is built.
 
 pub mod compact_log;
 pub mod handoff;
@@ -46,10 +46,10 @@ pub struct Notices {
     pub store_due: Vec<String>,
 }
 
-/// The notices of a read-only caller: a miss of the due-count cache, which Python writes, is [`Unsupported`].
+/// The notices of a read-only caller: a miss of the due-count cache, which it cannot write, is [`Unsupported`].
 ///
 /// # Errors
-/// [`Unsupported`] for a case Python must answer.
+/// [`Unsupported`] for a missing or stale due-count cache, and where the locations cannot be read at all.
 pub fn notices(request: &Request) -> Result<Notices, Unsupported> {
     match notices_with_write(request)? {
         (_, Some(_)) => Err(Unsupported::new(
@@ -59,43 +59,77 @@ pub fn notices(request: &Request) -> Result<Notices, Unsupported> {
     }
 }
 
+/// The value of a part of the text, or `None` with a line in `left_out` saying why the part is missing.
+fn part<T>(left_out: &mut Vec<String>, what: &str, found: Result<T, Unsupported>) -> Option<T> {
+    found
+        .map_err(|why| left_out.push(format!("memory: left out {what}: {}.", why.0)))
+        .ok()
+}
+
 /// [`notices`], with the write of the due-count cache Python makes on a miss, for the caller to perform.
 ///
 /// # Errors
-/// [`Unsupported`] for a case Python must answer.
+/// [`Unsupported`] where the locations cannot be read at all.
 fn notices_with_write(request: &Request) -> Result<(Notices, Option<DueCache>), Unsupported> {
     let env = request.env;
     let folders = Folders::new(env, sandbox::active(env))?;
-    let project = folders.project_root(request.cwd, None)?;
+    let mut left_out = Vec::new();
+    let out = &mut left_out;
+    let project = part(
+        out,
+        "this project's memories and lines",
+        folders.project_root(request.cwd, None),
+    )
+    .flatten();
     let store_dir = request.store.filter(|s| is_dir(s));
-    let memories = folders.memories_root(store_dir)?;
+    let memories = part(out, "the global memories", folders.memories_root(store_dir)).flatten();
     let data = data_dir(env);
     let (data, now) = (data.as_deref(), request.now);
 
     let mut lines: Vec<String> = [
-        status::auto_line(data, request.store, now)?,
-        status::settle_line(data, request.store, now)?,
-        status::capture_line(data, now)?,
-        status::corroborate_line(data, now)?,
-        status::settled_line(memories.as_deref())?,
+        (
+            "the curation status",
+            status::auto_line(data, request.store, now),
+        ),
+        (
+            "the settling status",
+            status::settle_line(data, request.store, now),
+        ),
+        ("the capture status", status::capture_line(data, now)),
+        (
+            "the corroboration status",
+            status::corroborate_line(data, now),
+        ),
+        (
+            "the settled line",
+            status::settled_line(memories.as_deref()),
+        ),
     ]
     .into_iter()
-    .flatten()
+    .filter_map(|(what, line)| part(out, what, line).flatten())
     .collect();
 
     if let Some(project) = &project {
         // A linked folder that cannot be reached leaves out the project's leftovers only; the relatives stay
-        let folder = folders.reachable_memory_folder(project)?;
+        let folder = part(
+            out,
+            "this project's memories",
+            folders.reachable_memory_folder(project),
+        )
+        .flatten();
         if let Some(folder) = &folder {
-            lines.extend(project::leftovers_line(project, folder)?);
+            lines.extend(project::leftovers_line(project, folder));
         }
-        lines.extend(project::parents_line(&folders, request.cwd)?);
-        lines.extend(project::children_line(&folders, project)?);
+        let parents = project::parents_line(&folders, request.cwd);
+        lines.extend(part(out, "the parent projects", parents).flatten());
+        let children = project::children_line(&folders, project);
+        lines.extend(part(out, "the child projects", children).flatten());
     }
     let (store_due, write) = match store_dir {
-        Some(store) => store::due_lines(store, request.today, data, env, now)?,
+        Some(store) => store::due_lines(store, request.today, data, env, now),
         None => (Vec::new(), None),
     };
+    lines.append(&mut left_out);
     let found = Notices {
         notice: (!lines.is_empty()).then(|| lines.join("\n")),
         store_due,

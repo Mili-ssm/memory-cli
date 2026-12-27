@@ -65,6 +65,35 @@ pub(crate) fn split_args<'a>(
         .then_some((root, rest))
 }
 
+/// The usage error (exit status 2) for a leading `--root` that [`split_args`] does not take: no value, or one that
+/// starts with a dash. `None` for any other command line (`args` are canonical: an abbreviation that is read is
+/// already spelled `--root`).
+pub(crate) fn refused_root(args: &[OsString]) -> Option<i32> {
+    let first = args.first()?.to_str()?;
+    if first.len() < 3 || !"--root".starts_with(first) {
+        return None;
+    }
+    let dashed = args
+        .get(1)
+        .is_none_or(|value| value.to_string_lossy().starts_with('-'));
+    dashed.then(|| {
+        usage_refusal(&format!(
+            "argument {first}: expected a folder, which cannot start with a dash"
+        ))
+    })
+}
+
+/// The most characters of a refused command line that its usage error repeats.
+const SHOWN_LINE: usize = 160;
+
+/// `line` cut to [`SHOWN_LINE`] characters, with an ellipsis: it may hold a long body.
+fn shortened(line: &str) -> String {
+    match line.char_indices().nth(SHOWN_LINE) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
 /// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
 pub(crate) fn new_group() -> Option<String> {
     let mut bytes = [0_u8; 16];
@@ -399,7 +428,7 @@ pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> Option<i32> {
     let message = format!(
         "this command line cannot be read ({}): {}",
         why.why,
-        words.join(" ")
+        shortened(&words.join(" "))
     );
     usage_error(path, &message).or_else(|| Some(usage_refusal(&message)))
 }

@@ -62,7 +62,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
     }
 }
 
-/// What `mem signal WORDS...` asks, `None` when Python must answer it before anything is read.
+/// What `mem signal WORDS...` asks, `None` for a line its parser does not read.
 fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
@@ -99,7 +99,7 @@ impl Given {
 /// JSON object).
 ///
 /// # Errors
-/// The reason a hook's JSON is left to Python: it holds what Python reads and this port does not.
+/// The reason a hook's JSON gets no signal: it holds what cannot be judged.
 fn given(hook: bool, text: String) -> Result<Option<Given>, &'static str> {
     if !hook {
         return Ok((!mem_core::py::strip(&text).is_empty()).then_some(Given {
@@ -231,7 +231,7 @@ fn has_stand_in(text: &str) -> bool {
     text.chars().any(|c| surrogate_of(c).is_some())
 }
 
-/// Runs `mem signal` and returns its exit code; `None` when Python must answer.
+/// Runs `mem signal` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["signal"]).or_not_mine()?;
     let env = Env::from_process();

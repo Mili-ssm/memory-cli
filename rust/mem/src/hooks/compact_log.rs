@@ -55,13 +55,13 @@ fn parse(words: &[&str]) -> Option<Asked> {
     }
 }
 
-/// What `mem compact-log WORDS...` asks, `None` when Python must answer it before anything is read.
+/// What `mem compact-log WORDS...` asks, `None` for a line its parser does not read.
 fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
 }
 
-/// Runs `mem compact-log` and returns its exit code; `None` when Python must answer.
+/// Runs `mem compact-log` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["compact-log"]).or_not_mine()?;
     let env = Env::from_process();

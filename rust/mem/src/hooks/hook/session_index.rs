@@ -4,8 +4,8 @@
 //! Order, as Python: read the input (2 s at most), export the options, start the detached `mem-capture sweep` when
 //! `auto_capture` is `true`, forget a failed launcher check, then the text, with the writes Python makes (registry,
 //! due-note count, plugin-root record, hook log). Where the text cannot be built (input that is no
-//! JSON object, a store that does not resolve, what `mem-core` reports), the reason is logged and the fixed rules text
-//! is printed, as on a time-out. A current folder that is gone, with none in the input, is a line on stderr. A sweep
+//! JSON object, a store that does not resolve, locations that cannot be read), the reason is logged and the fixed rules
+//! text is printed, as on a time-out. A current folder that is gone, with none in the input, is a line on stderr. A sweep
 //! wanted with no program to start is logged and skipped.
 
 mod check_cache;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 /// `TIME_LIMIT` of `hooks/session_index.py`, counted from the start of the hook.
 const TIME_LIMIT: Duration = Duration::from_secs(4);
 
-/// Whether the call goes to Python whole. Reads the file system, writes nothing.
+/// The session text, with the writes a start makes, or why there is none.
 fn native(env: &Env, input: &str) -> Result<String, String> {
     let payload = super::payload::object(input).map_err(|_| super::post_compact::NOT_AN_OBJECT)?;
     // gone: `output` has seen that the input names an existing folder
@@ -71,7 +71,7 @@ fn native(env: &Env, input: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// The session text as bytes: native, else Python's, else nothing. As Python's worker thread, the native text is
+/// The session text as bytes, else nothing. As Python's worker thread, the text is
 /// waited for until `TIME_LIMIT` after `started` and then given up on, not waited for: the hook prints the rules and
 /// the process exit ends the thread.
 fn session_text(env: &Env, input: &str, started: Instant) -> Vec<u8> {

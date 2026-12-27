@@ -12,7 +12,7 @@ use mem_core::config::Env;
 use mem_core::session::compact_log;
 use std::time::Instant;
 
-/// Why the call goes to Python after standard input is read.
+/// The payload cannot be read.
 pub(in crate::hooks) struct Unread;
 
 pub(in crate::hooks) const NOT_AN_OBJECT: &str = "the payload is not a JSON object";

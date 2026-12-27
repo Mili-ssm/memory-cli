@@ -4,12 +4,11 @@
 //!
 //! Reads only. Python also refreshes the project's entry in the registry (`register`) and keeps the day's due-note
 //! count. Both writes come back in [`Started`] for the caller to perform ([`Index::writes_registry`] asks for the
-//! registry's), so nothing is written before every decision is made; where the registry change is not asked for,
-//! and wherever a piece of the text is [`Unsupported`], the answer is that error and the command goes to Python
-//! before it prints anything.
+//! registry's), so nothing is written before every decision is made. A part that cannot be built is left out, with
+//! one line in the text that says so.
 
 use super::project::memories_label;
-use super::{DueCache, Notices, Request, Unsupported, notices_with_write};
+use super::{DueCache, Notices, Request, Unsupported, notices_with_write, part};
 use crate::config::now;
 use crate::config::{Env, data_dir, today};
 use crate::files::{self, code_points, is_dir, subfolders};
@@ -69,8 +68,7 @@ pub struct Index<'a> {
     pub store: Option<&'a Path>,
     /// `--list`: how many of the project's newest memories to list (below zero is none).
     pub limit: i64,
-    /// Whether the caller writes the registry change a start makes (`mem session-index`) instead of handing the call
-    /// to Python when there is one (the hook).
+    /// Whether the caller writes the registry change a start makes.
     pub writes_registry: bool,
 }
 
@@ -272,32 +270,37 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
     let env = request.env;
     let sandboxed = sandbox::active(env);
     let folders = Folders::new(env, sandboxed)?;
-    let project = folders.project_root(request.cwd, None)?;
+    // what cannot be read here is named by the notices, built below from the same reads
+    let project = folders.project_root(request.cwd, None).ok().flatten();
     let store_dir = request.store.filter(|s| is_dir(s)).map(Path::to_owned);
-    let memories_root = folders.memories_root(store_dir.as_deref())?;
-    let (found, due_cache) = notices_with_write(&Request {
+    let memories_root = folders.memories_root(store_dir.as_deref()).ok().flatten();
+    let (mut found, due_cache) = notices_with_write(&Request {
         cwd: request.cwd,
         env,
         store: request.store,
         today: day,
         now: now(env),
     })?;
-    let folder = match &project {
-        Some(project) => folders.reachable_memory_folder(project)?,
-        None => None,
-    };
+    let folder = project
+        .as_ref()
+        .and_then(|project| folders.reachable_memory_folder(project).ok().flatten());
+    let mut left_out = Vec::new();
     let registry = match &project {
         // a sandboxed session writes no registry (`shared.register_project`)
         _ if sandboxed => None,
-        Some(project) if request.writes_registry => {
-            register::plan(env, project, day)?.filter(register::Planned::changes)
-        }
         Some(project) => {
-            register::refresh(env, project, day)?;
-            None
+            let planned = if request.writes_registry {
+                register::plan(env, project, day)
+            } else {
+                register::refresh(env, project, day).map(|()| None)
+            };
+            part(&mut left_out, "the project registry update", planned)
+                .flatten()
+                .filter(register::Planned::changes)
         }
         None => None,
     };
+    add_lines(&mut found.notice, left_out);
     let global_folder = memories_root.filter(|m| is_dir(m));
     // the global folder loads while this thread loads the project's and asks git which are tracked
     let (global_memories, project_memories) = std::thread::scope(|scope| {
@@ -333,6 +336,17 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         registry,
         due_cache,
     })
+}
+
+/// `more` after the notice lines.
+fn add_lines(notice: &mut Option<String>, more: Vec<String>) {
+    for line in more {
+        let text = notice.get_or_insert_with(String::new);
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&line);
+    }
 }
 
 /// The "Curation due" count of both folders (`_index_due_counts`), one pair budget for both.
@@ -386,7 +400,7 @@ pub struct Started {
 /// block.
 ///
 /// # Errors
-/// [`Unsupported`] for a case Python must answer: it would print or write what this port does not reproduce.
+/// [`Unsupported`] where the locations cannot be read at all.
 pub fn session_start(request: &Index<'_>) -> Result<Started, Unsupported> {
     // the notes are counted while the memories load: the walk and the reads touch other files
     std::thread::scope(|scope| {
@@ -414,11 +428,16 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
         store_dir,
         project,
         global,
-        notices,
+        mut notices,
         registry,
         due_cache,
     } = found;
-    let due = due_of(env, &day, &project, &global)?;
+    let mut left_out = Vec::new();
+    let due = part(
+        &mut left_out,
+        "the curation count",
+        due_of(env, &day, &project, &global),
+    );
 
     let mut mine: Vec<&Memory> = project
         .memories
@@ -438,14 +457,20 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
     if !mine.is_empty() {
         counts.push(format!("This project: {}.", memories_label(mine.len())));
     }
-    counts.extend(due_line(&due, codex));
+    counts.extend(due.iter().flat_map(|due| due_line(due, codex)));
     counts.extend(triage_line(&global.memories, &day));
     let Start {
         lines: extra,
         worse,
         stats,
-    } = rules::start(&project.memories, &global.memories, &day, env)?;
+    } = part(
+        &mut left_out,
+        "the loaded lessons",
+        rules::start(&project.memories, &global.memories, &day, env),
+    )
+    .unwrap_or_default();
     counts.extend(worse);
+    add_lines(&mut notices.notice, left_out);
 
     let lines = Lines {
         codex,
@@ -461,12 +486,12 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
     } else {
         [lines, extra].concat().join("\n")
     };
-    if text
-        .chars()
-        .any(|c| crate::py::json::surrogate_of(c).is_some())
-    {
-        return Err(Unsupported::new("a name Python cannot print"));
-    }
+    // a file name that is not UTF-8 is held as surrogates, which no text can print
+    let printable = |c| match crate::py::json::surrogate_of(c) {
+        Some(_) => char::REPLACEMENT_CHARACTER,
+        None => c,
+    };
+    let text = text.chars().map(printable).collect();
     Ok(Started {
         text,
         stats,

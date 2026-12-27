@@ -1,14 +1,11 @@
 //! The detached start the hooks share (`hooks/detached.py::start`): a background `mem` or console-script run the hook
 //! never waits on.
 //!
-//! It runs the native binary beside this executable (`driver::native_binary`), with no Python in between. Only when
-//! that file is missing does it run what Python runs, `<python> -P -m memory_cli [--bin ENTRY] ARGS...`
-//! (`resources.mem_command`), with the interpreter of the sibling `mem-py` launcher (its shebang). The environment is
-//! `child_env`'s: the folder of `memory_cli` first on `PYTHONPATH` when it is known, as a child may still hand over
-//! to Python. A hook that needs a start where neither program is known (`target` is `None`) goes to Python before it
-//! reads standard input or writes anything.
+//! It runs the native binary beside this executable (`driver::native_binary`). Where that file is missing, this
+//! executable runs itself (`driver::SELF_ENTRY`), so no interpreter is needed. The environment is `child_env`'s: the
+//! folder of `memory_cli` first on `PYTHONPATH` when it is known, as a child may still hand over to Python.
 
-use mem::driver::native_binary;
+use mem::driver::{SELF_ENTRY, native_binary};
 use mem::installation;
 use mem_core::config::Env;
 use mem_core::platform::processes::{kill_tree, spawn_detached};
@@ -16,16 +13,6 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-
-/// The arguments after the interpreter: `-P -m memory_cli [--bin ENTRY] ARGS...`.
-fn arguments<'a>(entry: Option<&'a str>, args: &[&'a str]) -> Vec<&'a str> {
-    let mut all = vec!["-P", "-m", "memory_cli"];
-    if let Some(entry) = entry {
-        all.extend(["--bin", entry]);
-    }
-    all.extend(args);
-    all
-}
 
 /// `child_env` of `core/resources.py`: the folder with `memory_cli` first on `PYTHONPATH`.
 fn python_path(package_parent: &Path, current: &str, separator: &str) -> String {
@@ -42,29 +29,29 @@ fn python_path(package_parent: &Path, current: &str, separator: &str) -> String 
 /// What a start runs, found before the hook reads or writes anything.
 pub(super) struct Target {
     program: PathBuf,
-    /// The words before the run's own: none for a native binary.
+    /// The words before the run's own: none for a native binary of its own.
     prefix: Vec<String>,
     package_parent: Option<PathBuf>,
 }
 
-/// What runs `entry` (a console script, `None` for `mem`): its native binary, else the interpreter; `None` when
-/// neither is known.
+/// The words that make this binary run `entry` itself.
+fn own_words(entry: Option<&str>) -> Vec<String> {
+    entry.map_or_else(Vec::new, |entry| {
+        vec![SELF_ENTRY.to_owned(), entry.to_owned()]
+    })
+}
+
+/// What runs `entry` (a console script, `None` for `mem`): its native binary, else this executable; `None` only when
+/// the running executable cannot be found.
 pub(super) fn target(env: &Env, entry: Option<&str>) -> Option<Target> {
-    let install = installation::install(env);
-    let package_parent = install.as_ref().map(|i| i.package_parent().to_owned());
-    if let Some(program) = native_binary(entry, env) {
-        return Some(Target {
-            program,
-            prefix: Vec::new(),
-            package_parent,
-        });
-    }
+    let package_parent = installation::install(env).map(|i| i.package_parent().to_owned());
+    let (program, prefix) = match native_binary(entry, env) {
+        Some(program) => (program, Vec::new()),
+        None => (std::env::current_exe().ok()?, own_words(entry)),
+    };
     Some(Target {
-        program: install?.interpreter().to_owned(),
-        prefix: arguments(entry, &[])
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
+        program,
+        prefix,
         package_parent,
     })
 }
@@ -164,18 +151,12 @@ pub(super) fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitSta
 
 #[cfg(test)]
 mod tests {
-    use super::{arguments, python_path};
+    use super::{own_words, python_path};
 
     #[test]
-    fn the_arguments_are_the_ones_python_passes() {
-        assert_eq!(
-            arguments(Some("mem-capture"), &["sweep"]),
-            ["-P", "-m", "memory_cli", "--bin", "mem-capture", "sweep"]
-        );
-        assert_eq!(
-            arguments(None, &["history", "commit"]),
-            ["-P", "-m", "memory_cli", "history", "commit"]
-        );
+    fn the_binary_names_the_entry_it_runs_itself() {
+        assert_eq!(own_words(Some("mem-capture")), ["__entry", "mem-capture"]);
+        assert_eq!(own_words(None), Vec::<String>::new());
     }
 
     #[test]

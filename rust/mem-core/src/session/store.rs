@@ -6,7 +6,6 @@
 
 mod keep;
 
-use super::Unsupported;
 use super::status::{REASON_CAP, read_text};
 use crate::config::Env;
 use crate::files::resolve;
@@ -86,71 +85,54 @@ fn sync_lines(store: &Path, git: &Path, env: &Env, now: f64) -> Vec<String> {
     }
 }
 
-/// `_cached`: today's counts kept for `key`, `None` on anything Python does not take as a hit. A count of any size
-/// the model holds is a hit, as Python's `type(x) is int` takes it.
-fn cached(cache: &Path, key: &str, today: &str) -> Result<Option<(i128, i128)>, Unsupported> {
-    let Some(known) = keep::read(cache)? else {
-        return Ok(None);
-    };
-    let Some((_, hit @ PyValue::Dict(_))) = known.iter().rev().find(|(name, _)| name == key) else {
-        return Ok(None);
-    };
+/// `_cached`: the sum of today's counts kept for `key`, `None` on anything that is not a hit (then they are counted
+/// again). A count of any size the model holds is a hit, as Python's `type(x) is int` takes it.
+fn cached(cache: &Path, key: &str, today: &str) -> Option<i128> {
+    let known = keep::read(cache)?;
+    let (_, hit) = known.iter().rev().find(|(name, _)| name == key)?;
     // `type(x) is int`: a boolean or a float is not a hit
     let count = |name: &str| match hit.get(name) {
         Some(PyValue::Int(n)) => Some(*n),
         _ => None,
     };
     let fresh = hit.get("date").and_then(PyValue::as_text) == Some(today);
-    Ok(match (fresh, count("retests"), count("rereads")) {
-        (true, Some(retests), Some(rereads)) => Some((retests, rereads)),
-        _ => None,
-    })
+    if !fresh {
+        return None;
+    }
+    count("retests")?.checked_add(count("rereads")?)
 }
 
-/// `cached_due_counts`: the day's counts from the cache, or counted (and the write of the cache planned) on a miss;
-/// counted without a cache when there is no data folder.
-fn due_total(
-    store: &Path,
-    today: &str,
-    data: Option<&Path>,
-) -> Result<(i128, Option<DueCache>), Unsupported> {
+/// `cached_due_counts`: the day's count from the cache, or counted (and the write of the cache planned) on a miss;
+/// counted without a cache when there is no data folder or the store's path is not text.
+fn due_total(store: &Path, today: &str, data: Option<&Path>) -> (i128, Option<DueCache>) {
     let total =
         |retests: usize, rereads: usize| i128::try_from(retests + rereads).unwrap_or(i128::MAX);
-    let Some(data) = data else {
-        let (retests, rereads) = due_counts(store, today);
-        return Ok((total(retests, rereads), None));
-    };
     let key = resolve(store);
-    let key = key
-        .to_str()
-        .ok_or_else(|| Unsupported::new("a store path that is not UTF-8"))?;
+    let (Some(data), Some(key)) = (data, key.to_str()) else {
+        let (retests, rereads) = due_counts(store, today);
+        return (total(retests, rereads), None);
+    };
     let file = data.join(DUE_CACHE_NAME);
-    if let Some((retests, rereads)) = cached(&file, key, today)? {
-        let sum = retests.checked_add(rereads);
-        return sum
-            .map(|n| (n, None))
-            .ok_or_else(|| Unsupported::new("a due count whose sum needs more than 128 bits"));
+    if let Some(sum) = cached(&file, key, today) {
+        return (sum, None);
     }
     let (retests, rereads) = due_counts(store, today);
-    let write = keep::plan(&file, key, today, (retests, rereads))?;
-    Ok((total(retests, rereads), Some(write)))
+    let write = keep::plan(&file, key, today, (retests, rereads));
+    (total(retests, rereads), Some(write))
 }
 
 /// `store_due_lines`, with the due-count cache write Python makes on a miss (for the caller to perform).
-///
-/// # Errors
-/// [`Unsupported`] where Python's cache file holds what this port does not rewrite.
 pub(super) fn due_lines(
     store: &Path,
     today: &str,
     data: Option<&Path>,
     env: &Env,
     now: f64,
-) -> Result<(Vec<String>, Option<DueCache>), Unsupported> {
+) -> (Vec<String>, Option<DueCache>) {
     let git = store.join(".git");
     let mut lines = history_lines(&git);
     lines.extend(sync_lines(store, &git, env, now));
-    let (n, write) = due_total(store, today, data)?;
+    let (n, write) = due_total(store, today, data);
     if n != 0 {
         let (verb, pronoun) = if n == 1 {
             ("note is", "its")
@@ -161,5 +143,5 @@ pub(super) fn due_lines(
             "Re-read due: {n} {verb} past {pronoun} review date: mem review."
         ));
     }
-    Ok((lines, write))
+    (lines, write)
 }

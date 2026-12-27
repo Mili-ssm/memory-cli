@@ -4,7 +4,7 @@
 //! its standard input, then ONE detached `mem hook session-end --tail [--claude PATH] [--auto] [--settle]` with its
 //! input closed (`tail`: the commit, then `mem-auto` and `mem-settle` started together).
 //!
-//! Where no program to start is known, that start is logged and skipped.
+//! A start whose program cannot be found is logged and skipped.
 
 mod tail;
 

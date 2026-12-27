@@ -3,7 +3,7 @@
 //! [--claude PATH]` detached with the hook's input on its standard input (trailing newlines dropped, one added, as the
 //! bash fed it). The input need not be JSON.
 //!
-//! A capture wanted with neither a `mem-capture` binary nor a known interpreter is logged and skipped.
+//! A capture wanted when the running program cannot be found is logged and skipped.
 
 use super::detached;
 use super::input;
@@ -19,7 +19,7 @@ fn captures(env: &Env) -> bool {
     env.get_exact(AUTO_CAPTURE) == Some("true")
 }
 
-/// Whether the capture the hook must start cannot be started by this port.
+/// What the hook prints, after it has started the capture that is asked for.
 pub(super) fn output(env: &Env, codex: bool) -> Vec<u8> {
     if captures(env) {
         let raw = input::decode(&input::read_stdin(input::DEADLINE));

@@ -116,7 +116,7 @@ fn refusal(words: &[&str], env: &Env) -> Option<String> {
     (!EVENTS.contains(&event)).then(|| format!("unknown event {}", repr(event)))
 }
 
-/// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
+/// What `mem hook WORDS...` runs, `None` for a call that `refusal` answers. `words` follows `hook`.
 fn plan(words: &[&str], env: &Env) -> Option<Native> {
     let codex = codex_host(words, env)?;
     let event = words.first().filter(|word| !word.starts_with('-'))?;
@@ -141,7 +141,7 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
     }
 }
 
-/// Runs `mem hook` natively and returns its exit code (always 0); `None` when Python must run it.
+/// Runs `mem hook` and returns its exit code (always 0).
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (hook, rest) = args.split_first().or_not_mine()?;
     if hook != "hook" {
@@ -234,8 +234,6 @@ pub(super) fn gone_folder(event: &str) {
     ));
 }
 
-/// The payload is read, so Python takes it from `main` as a child with the bytes on its stdin, and with the argv as
-/// the user wrote it, never the canonical one (`main` owns that line).
 /// The line a hook leaves in the host's log when it goes on without a part of its work.
 pub(super) fn skipped(event: &str, why: &str) {
     text_mode::write_stderr(&format!(
