@@ -123,15 +123,17 @@ impl<'a> Locations<'a> {
         }
     }
 
-    /// Whether the store holds a link that still resolves: `_stored_link` can then name a project by a slug or an
-    /// alias, which this port does not read.
+    /// Whether a live link of the store has `name` as its slug or an alias (`_stored_link`).
     ///
     /// # Errors
     /// [`Refusal`] where the links cannot be read.
-    pub fn has_live_links(&self) -> Result<bool, Refusal> {
-        Ok(self
-            .links()?
-            .is_some_and(|links| links.iter().any(|l| !l.unlinked)))
+    pub(crate) fn linked_name(&self, name: &str) -> Result<bool, Refusal> {
+        let Some(store) = self.store.as_deref().filter(|s| s.is_dir()) else {
+            return Ok(false);
+        };
+        super::project_link::stored_folder(store, name)
+            .map(|folder| folder.is_some())
+            .map_err(|()| python("the links of the store cannot be read"))
     }
 
     /// Whether the store holds a link of any kind, a tombstone included (`read_links` finds one).

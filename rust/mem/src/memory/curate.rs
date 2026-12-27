@@ -248,7 +248,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         curate_done(&call, &commit)
     } else {
         curate(&call, &|root, memory| {
-            project_curation_block(&env, &cwd, root, memory)
+            Ok(project_curation_block(&env, &cwd, root, memory))
         })
     })
 }

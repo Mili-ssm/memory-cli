@@ -303,10 +303,10 @@ fn unknown_project(env: &Env, name: &str) -> Result<Option<i32>, Deferral> {
             ));
             Ok(Some(2))
         }
-        NamedProject::UnreadableRegistry => {
-            cli::byte_exact("a registry that cannot be read: Python words the error")
+        NamedProject::Unreadable(why) => {
+            text_mode::write_stderr(&format!("mem: {why}\n"));
+            Ok(Some(1))
         }
-        NamedProject::Defer(why) => cli::unported(why),
     }
 }
 
@@ -413,7 +413,6 @@ fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Option<Part>, Def
             ..Part::default()
         }),
         ProjectPartShown::NoProject => None,
-        ProjectPartShown::Defer(why) => return cli::unported(why),
     })
 }
 

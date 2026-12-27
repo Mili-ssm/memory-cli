@@ -1,10 +1,9 @@
 //! `mem project-synthesis add` (`commands/synthesis.py` `_ps_add`, `syntheses/project.py` `write_part`): a part, with
 //! the stamp of the commit it was written at, written into one of the four syntheses of a project's memory folder.
 //!
-//! Native for a call that Python answers with success, and for the refusals it words in `ProjectSynthesisError` (paths,
-//! heading, text, a file that does not load: `mem: <message>`, exit 2). The decisions come first and any of them can
-//! hand the call to Python: the project and its folders, the text, the secret scan, the paths against the working
-//! tree, the symlink guard (`refuse_symlink_chain`, answered `mem: refused: <path> is a symlink`), the plan in `plan.rs`, the git state in `tree.rs`. Then the
+//! A refusal (paths, heading, text, a file that does not load) is `mem: <message>`, exit 2. The decisions come first:
+//! the project and its folders, the text, the secret scan, the paths against the working tree, the symlink guard
+//! (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the
 //! writes, in Python's order: the folder (a new file only), the file. Python takes no write lock, writes no usage line
 //! and refreshes no registry for this command. The warning about uncommitted files comes after the write, from what
 //! git said before it (the write touches only the memory folder, which the freshness check leaves out).
@@ -22,15 +21,12 @@ pub use show::{NamedProject, PartShown, named_project, show_part};
 
 use crate::config::Env;
 use crate::files;
-use crate::memories::locations::{Locations, Refusal, Resolved};
-use crate::memories::{
-    Outcome, Unsupported, defer_byte_exact, defer_shape, defer_unported, done, screen_refusing,
-};
+use crate::memories::locations::{Locations, Refusal};
+use crate::memories::{Outcome, done, screen_refusing};
 use crate::platform::files::exists_reads_false;
-use crate::platform::safe_io::{self, SafeIoError};
+use crate::platform::safe_io;
 use crate::platform::sandbox;
 use crate::py;
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 const NAMES: [&str; 4] = ["organization", "plans", "pending", "conventions"];
@@ -46,16 +42,15 @@ pub struct Request<'a> {
     /// `--paths`, as given.
     pub paths: &'a str,
     pub body_file: &'a str,
-    /// Standard input as Python reads it, for a body file `-`; `None` when the caller cannot vouch for the text.
+    /// Standard input, for a body file `-`; `None` when it is not text.
     pub stdin: &'a dyn Fn() -> Option<String>,
     pub today: &'a str,
 }
 
-/// `common._memory_body`: UTF-8 text with every line end read as `\n`. `Ok(None)` is standard input this port does
-/// not read (a hand-over); `Err` is the message Python's refusal carries for a file that cannot be read.
-fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<Option<String>, String> {
+/// `common._memory_body`: UTF-8 text with every line end read as `\n`; `Err` says why it cannot be read.
+fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<String, String> {
     if source == "-" {
-        return Ok(stdin());
+        return stdin().ok_or_else(|| "standard input is not UTF-8 text".to_owned());
     }
     let bytes = std::fs::read(source)
         .map_err(|error| files::io_error(Path::new(source), &error).message)?;
@@ -65,7 +60,7 @@ fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<Option<
             error.utf8_error().valid_up_to()
         )
     })?;
-    Ok(Some(py::universal_newlines(&text)))
+    Ok(py::universal_newlines(&text))
 }
 
 /// The project's memory folder and the working tree its paths are in.
@@ -73,91 +68,60 @@ struct Located {
     memory: PathBuf,
     top: PathBuf,
     head: Option<String>,
-    /// The registry write Python makes while it finds the linked folder by remote.
-    resolved: Resolved,
-    recorded: Cell<bool>,
 }
 
-impl Located {
-    /// Makes the registry write of the resolution, once the call writes (or has printed all it will).
-    fn record(&self, env: &Env, today: &str) {
-        self.resolved.record(env, today);
-        self.recorded.set(true);
-    }
+/// Why there is no project to work on.
+enum Unlocated {
+    /// The session is in no project.
+    NoProject,
+    /// `mem: <message>` and the exit status.
+    Refused(String, i32),
+}
 
-    /// The call's answer: a refusal Python gives after it recorded a link found by remote is handed over, so the
-    /// registry is written by one side only.
-    fn settle(&self, answer: Outcome) -> Outcome {
-        if self.resolved.records() && !self.recorded.get() && !matches!(answer, Outcome::Defer(_)) {
-            return Outcome::unported(
-                "a refusal after a link found by remote, which Python records",
-            );
+/// `_project_synthesis_context`: the memory folder and working tree of the project `cwd` is in. A link found by
+/// remote is recorded in the registry on the way.
+fn project_folders(env: &Env, cwd: &Path) -> Result<(PathBuf, PathBuf), Unlocated> {
+    let refused = |why: Refusal| match why {
+        Refusal::Unreachable(Some(message)) => Unlocated::Refused(message, 1),
+        Refusal::Python(why) => Unlocated::Refused(format!("cannot resolve the project: {why}"), 2),
+        Refusal::Unreachable(None) | Refusal::Records(_) => {
+            Unlocated::Refused("cannot resolve the project's memory folder".to_owned(), 1)
         }
-        answer
-    }
+    };
+    let folders = Locations::new(env, sandbox::active(env)).map_err(refused)?;
+    let root = folders
+        .project_root(cwd, None)
+        .map_err(refused)?
+        .ok_or(Unlocated::NoProject)?;
+    let memory = folders.memory_folder(&root).map_err(refused)?;
+    Ok((memory, tree::worktree(cwd, &root, env)))
 }
 
 fn locate(env: &Env, cwd: Option<&Path>) -> Result<Located, Outcome> {
-    let (Some(cwd), Ok(folders)) = (cwd, Locations::new(env, sandbox::active(env))) else {
-        return defer_unported("a place Python resolves differently");
+    let Some(cwd) = cwd else {
+        return Err(refusal("cannot read the working folder", 2));
     };
-    let Ok(Some(root)) = folders.project_root(cwd, None) else {
-        return defer_unported("no project Python resolves without side effects");
-    };
-    let resolved = match folders.resolve_folder(&root) {
-        Ok(resolved) => resolved,
-        Err(Refusal::Python(why)) => return defer_shape(Unsupported::new(why)),
-        Err(_) => return defer_unported("a linked project whose folder Python cannot reach"),
-    };
-    let top = tree::worktree(cwd, &root, env);
+    let (memory, top) = project_folders(env, cwd).map_err(|why| match why {
+        Unlocated::NoProject => refusal("not inside a project", 2),
+        Unlocated::Refused(message, code) => refusal(&message, code),
+    })?;
     let head = tree::head_commit(&top);
-    Ok(Located {
-        memory: resolved.folder.clone(),
-        top,
-        head,
-        resolved,
-        recorded: Cell::new(false),
-    })
+    Ok(Located { memory, top, head })
 }
 
-/// `_project_synthesis_context`: the memory folder and working tree of the project `cwd` is in; `Ok(None)` when it
-/// is in none (Python says so and stops), `Err` for what this port does not resolve as Python does.
-fn locate_project(env: &Env, cwd: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
-    let Ok(folders) = Locations::new(env, sandbox::active(env)) else {
-        return Err("a place Python resolves differently");
-    };
-    let Ok(root) = folders.project_root(cwd, None) else {
-        return Err("a project Python resolves with side effects");
-    };
-    let Some(root) = root else { return Ok(None) };
-    let folder = match folders.memory_folder(&root) {
-        Ok(folder) => folder,
-        Err(Refusal::Records(_)) => return Err("a link found by remote, which Python records"),
-        Err(_) => return Err("a link Python resolves with a write, a line or an error"),
-    };
-    Ok(Some((folder, tree::worktree(cwd, &root, env))))
+/// `mem: <message>` on stderr and the exit code of a refusal.
+fn refusal(message: &str, code: i32) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), code)
 }
 
-/// `safe_io.refuse_symlink_chain` of the memory folder and the file: a link anywhere on the way is refused as
-/// `mem: refused: <path> is a symlink` (`common.refusal_code`, exit 2), before anything is written.
-/// The refusal names a path as `Path::display` prints it, which is pathlib's text only when the path is already in
-/// pathlib's form (`/x//y`, `./s` or `C:/s` are not): any other path is Python's to word.
+/// A link anywhere from the memory folder to the file is refused before anything is written.
 fn refuse_links(memory: &Path, path: &Path) -> Result<(), Outcome> {
-    let pathlib_form = |p: &Path| files::path_text(p).as_deref() == p.to_str();
-    match safe_io::refuse_symlink_chain(memory, path) {
-        Ok(()) => Ok(()),
-        Err(SafeIoError::Unsafe(_)) if !(pathlib_form(memory) && pathlib_form(path)) => {
-            defer_unported("a linked path Python prints in another form")
-        }
-        Err(SafeIoError::Unsafe(message)) => {
-            Err(done(String::new(), format!("mem: refused: {message}\n"), 2))
-        }
-        Err(_) => defer_unported("a path whose test fails in a way Python words differently"),
-    }
+    safe_io::refuse_symlink_chain(memory, path)
+        .map_err(|why| refusal(&format!("refused: {why}"), 2))
 }
 
 /// What may stand where the file goes: a regular file (a part is merged in), or nothing (the file and, if need be,
-/// its folder are made). Anything else is Python's to refuse.
+/// its folder are made). Anything else is refused.
 fn target_is_usable(memory: &Path, folder: &Path, path: &Path) -> bool {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => meta.is_file(),
@@ -168,35 +132,39 @@ fn target_is_usable(memory: &Path, folder: &Path, path: &Path) -> bool {
     }
 }
 
-/// What Python says of a refusal (`mem: <message>`, exit 2), or the hand-over for a shape this port does not judge.
-fn answered(refusal: plan::Refusal) -> Outcome {
-    match refusal {
-        plan::Refusal::Python(message) => done(String::new(), format!("mem: {message}\n"), 2),
-        plan::Refusal::Unjudged(why) => Outcome::unported(why),
+/// `_check_paths` of the working tree `top`: the clean list of paths or why one is refused. Shared by `add` and
+/// `confirm`.
+fn check_paths(top: &Path, listed: &[String]) -> Result<Vec<String>, String> {
+    // a drive-relative path (`C:x`) would leave the tree
+    if cfg!(windows)
+        && let Some(path) = listed.iter().find(|p| p.contains(':'))
+    {
+        return Err(format!(
+            "invalid path {}: relative, `/`-separated",
+            py::repr::repr(path)
+        ));
     }
-}
-
-/// `_check_paths` of the working tree `top`: the clean list of paths or Python's refusal. The existence test follows
-/// what `Path.exists` ignores. Shared by `add` and `confirm`, which Python also gives the same function.
-fn check_paths(top: &Path, listed: &[String]) -> Result<Vec<String>, plan::Refusal> {
-    // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
-    if cfg!(windows) && listed.iter().any(|p| p.contains(':')) {
-        return Err("a path Python joins differently".into());
-    }
-    let Some(tree) = top.file_name().and_then(|name| name.to_str()) else {
-        return Err("a working tree whose name Python words differently".into());
-    };
+    let tree = top
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
     let exists = |p: &str| match std::fs::metadata(top.join(p)) {
         Ok(_) => Ok(true),
         Err(e) if exists_reads_false(&e) => Ok(false),
-        Err(_) => Err("a path whose test fails in a way Python words differently"),
+        Err(e) => Err(format!("cannot check the path {}: {e}", py::repr::repr(p))),
     };
-    plan::covered(tree, listed, &exists)
+    plan::covered(tree.as_deref().unwrap_or_default(), listed, &exists)
 }
 
-/// `--paths` as `_check_paths` cleans it, or Python's refusal.
+/// `--paths` as `_check_paths` cleans it.
 fn covered_paths(top: &Path, arg: &str) -> Result<Vec<String>, Outcome> {
-    check_paths(top, &plan::split_paths(arg)).map_err(answered)
+    check_paths(top, &plan::split_paths(arg)).map_err(|why| refusal(&why, 2))
+}
+
+/// The text of a synthesis file as it is on disk.
+fn file_text(path: &Path) -> Result<String, String> {
+    let shown = path.display();
+    let bytes = std::fs::read(path).map_err(|error| format!("{shown} cannot be read: {error}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{shown} is not UTF-8 text"))
 }
 
 /// The new text of the file, from what is on disk now.
@@ -208,18 +176,14 @@ fn new_text(
     today: &str,
 ) -> Result<String, Outcome> {
     if !files::is_file(path) {
-        return plan::fresh(name, block, today).or_else(defer_unported);
+        return Ok(plan::fresh(name, block, today));
     }
-    let text = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    let Some(text) = text else {
-        return defer_unported("a synthesis that cannot be read");
-    };
-    plan::merged(&format!("{name}.md"), &text, &part.handle, block, today).map_err(answered)
+    let text = file_text(path).map_err(|why| refusal(&why, 1))?;
+    plan::merged(&format!("{name}.md"), &text, &part.handle, block, today)
+        .map_err(|why| refusal(&why, 2))
 }
 
-/// Runs `mem project-synthesis add`: the answer, or `Defer` before anything was written.
+/// Runs `mem project-synthesis add`: the answer.
 #[must_use]
 pub fn add_part(call: &Request) -> Outcome {
     match add(call) {
@@ -229,27 +193,23 @@ pub fn add_part(call: &Request) -> Outcome {
 
 fn add(call: &Request) -> Result<Outcome, Outcome> {
     if !NAMES.contains(&call.name) {
-        return defer_byte_exact("a name Python refuses");
+        return Err(refusal(
+            &format!(
+                "unknown project synthesis {}; use one of: {}",
+                py::repr::repr(call.name),
+                NAMES.join(", ")
+            ),
+            2,
+        ));
     }
     let located = locate(call.env, call.cwd)?;
-    Ok(located.settle(add_located(call, &located).unwrap_or_else(|answer| answer)))
+    add_located(call, &located)
 }
 
 fn add_located(call: &Request, located: &Located) -> Result<Outcome, Outcome> {
-    let Located {
-        memory, top, head, ..
-    } = located;
-    let body = match read_body(call.body_file, call.stdin) {
-        Ok(Some(body)) => body,
-        Ok(None) => return defer_unported("a standard input this port does not read"),
-        Err(why) => {
-            return Ok(done(
-                String::new(),
-                format!("mem: cannot read the body: {why}\n"),
-                2,
-            ));
-        }
-    };
+    let Located { memory, top, head } = located;
+    let body = read_body(call.body_file, call.stdin)
+        .map_err(|why| refusal(&format!("cannot read the body: {why}"), 2))?;
     let paths = covered_paths(top, call.paths)?;
     screen_refusing(
         call.env,
@@ -262,12 +222,17 @@ fn add_located(call: &Request, located: &Located) -> Result<Outcome, Outcome> {
     let path = folder.join(format!("{}.md", call.name));
     refuse_links(memory, &path)?;
     if !target_is_usable(memory, &folder, &path) {
-        return defer_unported("a path Python refuses or cannot make");
+        return Err(refusal(
+            &format!(
+                "{} is not a file, or its folder is not a folder; move it away",
+                path.display()
+            ),
+            2,
+        ));
     }
-    let part = plan::clean_part(call.heading, &body).map_err(answered)?;
+    let part = plan::clean_part(call.heading, &body).map_err(|why| refusal(&why, 2))?;
     let block = plan::block(&part, &paths, call.today, head.as_deref());
     let text = new_text(&path, call.name, &part, &block, call.today)?;
-    located.record(call.env, call.today);
     if let Err(error) = write(&folder, &path, &text) {
         return Ok(done(
             String::new(),

@@ -104,7 +104,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             stdin: &stdin::body,
             today: &config::today(&env),
         }),
-        Call::List => list_project_parts(&env, cwd.as_deref(), &config::today(&env)),
+        Call::List => list_project_parts(&env, cwd.as_deref()),
         Call::Confirm(part) => {
             confirm_project_part(&env, cwd.as_deref(), part, &config::today(&env))
         }
