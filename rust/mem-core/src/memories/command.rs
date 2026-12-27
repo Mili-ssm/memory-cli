@@ -13,7 +13,7 @@ pub(super) mod screen;
 use super::Scope;
 use super::lifetimes::STORE_MARKER;
 #[cfg(test)]
-use super::outcome::{Deferral, Kind, defer};
+use super::outcome::{Deferral, Kind, defer, defer_byte_exact};
 pub(super) use super::outcome::{
     Outcome, cannot_resolve, defer_unported, done, refuse, refuse_unreachable,
 };
