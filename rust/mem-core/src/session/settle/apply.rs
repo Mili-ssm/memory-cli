@@ -6,12 +6,10 @@
 //! `.settle-log` line) and finally logs the pairs left and writes the state. The port does the same in the same
 //! order, a row at a time, so a row sees what the rows before it changed.
 //!
-//! Everything it cannot do as Python does is [`Outcome::Defer`], and it is decided from a read before the first
-//! lock file: a file it reads differently, a row whose merge, supersede or distinct it does not write exactly, a reason
-//! it does not clear, a state or log of a shape it does not read. Python reads the memories under the locks, so the same read
-//! is made again there, before the first write; what it finds that the port cannot do is a deferral that leaves
-//! only the lock file, which Python takes too. A missing state is the first use: written first, then the answer
-//! (every row refused, no listing is recorded). No usage line: Python writes none.
+//! What it cannot do is decided from a read before the first lock file: a file it cannot read, a row whose merge,
+//! supersede or distinct cannot be written, a reason the scans do not clear, a state or log of an unknown shape.
+//! The same read is made again under the locks, before the first write. A missing state is the first use: written
+//! first, then the answer (every row refused, no listing is recorded). No usage line.
 
 mod finish;
 mod log;
@@ -23,7 +21,10 @@ use super::first_use::{self, Init};
 use super::found::{Found, pending};
 use super::state::{State, Stored, read_state};
 use super::{Request, lock, read_log};
-use crate::memories::{Memory, Outcome, Scope, done, load_memories, run_locked, screen_refusing};
+use crate::memories::{
+    Memory, Merging, Outcome, Scope, done, load_memories, run_locked, screen_refusing,
+    with_lifetime_problems,
+};
 use crate::py::json::value::PyValue;
 use rows::Judge;
 use run::{Run, sorted_pair};
@@ -60,11 +61,22 @@ pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcom
     if let Err(deferral @ Outcome::Defer(_)) = load(folder, request, &rows) {
         return Err(deferral);
     }
-    lock::held(folder, || {
+    let outcome = lock::held(folder, || {
         Ok(run_locked(request.env, || {
             under_lock(folder, request, &rows)
         }))
-    })
+    })?;
+    Ok(with_lifetime_problems(request.env, request.store, outcome))
+}
+
+fn merging<'r>(request: &Request<'r>) -> Merging<'r> {
+    Merging {
+        env: request.env,
+        cwd: request.cwd,
+        store: request.store,
+        sandboxed: request.sandboxed,
+        today: request.today,
+    }
 }
 
 /// What Python does with both locks held: read again, judge and write, print.
@@ -99,7 +111,7 @@ fn under_lock(folder: &Path, request: &Request, rows: &PyValue) -> Result<Outcom
         .iter()
         .map(|pair| sorted_pair(&pair.a, &pair.b))
         .collect();
-    let judge = Judge::new(&loaded.memories, &listing, judged, request.store);
+    let judge = Judge::new(&loaded.memories, &listing, judged, merging(request));
     let mut run = Run::new(folder, request, judge, loaded.seq);
     for (at, raw) in rows.iter().enumerate() {
         if let Err(outcome) = run.row(at + 1, raw) {
@@ -190,7 +202,7 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r PyValue) -> Result<Loade
     let seq = last_seq(folder)?;
     let judged = state.judged().into_iter().map(str::to_owned).collect();
     let listing = listing(&memories, &state, request);
-    let judge = Judge::new(&memories, &listing, judged, request.store);
+    let judge = Judge::new(&memories, &listing, judged, merging(request));
     let none = HashSet::new();
     for (at, raw) in rows.iter().enumerate() {
         judge.judge(at + 1, raw, &none, &mut |reason| scanned(request, reason))?;

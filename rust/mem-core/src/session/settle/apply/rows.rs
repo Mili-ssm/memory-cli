@@ -5,13 +5,13 @@
 //! their `*_deferral`), or a reason the scans do not clear, is [`Outcome::Defer`]: nothing here knows of a write.
 
 use crate::memories::{
-    Memory, Outcome, distinct_deferral, flagged_words, pair_deferral, supersede_deferral,
+    Change, Memory, Merging, Outcome, distinct_deferral, flagged_words, pair_decision,
+    supersede_deferral,
 };
 use crate::py::json::value::PyValue;
 use crate::py::{squash, strip};
 use crate::session::settle::found::{Found, newer_of, sides};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 /// `verdicts.DECISIONS`.
 const DECISIONS: &str = "merge, supersede, distinct, nothing";
@@ -27,8 +27,8 @@ pub(super) struct Row {
 
 /// What a row asks of its pair, with what the port decided beforehand.
 pub(super) enum Action {
-    /// The sum of the observations the merge writes.
-    Merge(u64),
+    /// The sum of the observations the merge writes, and the changes of a record from a session.
+    Merge(u64, Vec<Change>),
     Supersede,
     Distinct,
 }
@@ -77,7 +77,7 @@ pub(super) struct Judge<'m> {
     by_handle: HashMap<&'m str, &'m Memory>,
     listed: HashSet<(String, String)>,
     judged: HashSet<String>,
-    store: Option<&'m Path>,
+    merging: Merging<'m>,
 }
 
 impl<'m> Judge<'m> {
@@ -85,7 +85,7 @@ impl<'m> Judge<'m> {
         memories: &'m [Memory],
         listing: &[Found],
         judged: HashSet<String>,
-        store: Option<&'m Path>,
+        merging: Merging<'m>,
     ) -> Self {
         Self {
             by_handle: memories.iter().map(|m| (m.handle.as_str(), m)).collect(),
@@ -97,7 +97,7 @@ impl<'m> Judge<'m> {
                 })
                 .collect(),
             judged,
-            store,
+            merging,
         }
     }
 
@@ -193,13 +193,16 @@ impl<'m> Judge<'m> {
         }
         let (newer, older) = told.unwrap_or_else(|| self.sides_of(&row.a, &row.b));
         let action = match row.decision.as_str() {
-            "merge" => Action::Merge(pair_deferral(self.store, newer, older)?),
+            "merge" => {
+                let (observed, session) = pair_decision(&self.merging, newer, older)?;
+                Action::Merge(observed, session)
+            }
             "supersede" => {
-                supersede_deferral(self.store, older, newer)?;
+                supersede_deferral(self.merging.store, older, newer)?;
                 Action::Supersede
             }
             _ => {
-                distinct_deferral(self.store, older, newer)?;
+                distinct_deferral(self.merging.store, older, newer)?;
                 Action::Distinct
             }
         };

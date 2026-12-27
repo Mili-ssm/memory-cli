@@ -62,6 +62,8 @@ pub struct Request<'a> {
     pub env: &'a Env,
     /// The store named by `--root` or the environment, when it is a folder.
     pub store: Option<&'a Path>,
+    /// The working folder, for the project keys of a merge of records from sessions.
+    pub cwd: &'a Path,
     /// Today as `YYYY-MM-DD`.
     pub today: &'a str,
     /// `MEM_SANDBOX=1` (`platform::sandbox::active`): the project scope is its own `.memory/` only.

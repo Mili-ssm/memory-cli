@@ -89,6 +89,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let request = Request {
         env: &env,
         store,
+        cwd: &cli::current_dir()?,
         today: &today,
         sandboxed: sandbox::active(&env),
         now: wall_clock(),

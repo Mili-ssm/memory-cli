@@ -121,8 +121,10 @@ impl<'a> Run<'a> {
         let (newer, older) = (act.newer, act.older);
         let now = usage::utc_stamp(self.request.env);
         let (today, now) = (self.request.today, now.as_str());
-        match act.action {
-            Action::Merge(observed) => merge_pair(newer, older, observed, &[], (today, now)),
+        match &act.action {
+            Action::Merge(observed, session) => {
+                merge_pair(newer, older, *observed, session, (today, now))
+            }
             Action::Supersede => supersede_pair(older, newer, today, now),
             Action::Distinct => distinct_pair(older, newer, today, now),
         }
