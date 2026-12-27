@@ -398,12 +398,15 @@ def test_a_requirements_file_that_cannot_be_examined_is_named_and_left_out(comma
     root = hub(tmp_path, all_three)
     (root / "docs").chmod(0)
     try:
-        code, _, err, _ = run(
+        code, out, err, _ = run(
             commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {}
         )
     finally:
         (root / "docs").chmod(0o755)
     assert code == 0 and "docs/requirements.md cannot be read" in err, (code, err)
+    _, whole, _, _ = run(commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {})
+    left = [line for line in whole.splitlines() if not line.startswith("docs/requirements.md")]
+    assert left and out.splitlines() == left
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a name that is not UTF-8")

@@ -213,5 +213,18 @@ def test_equal_sides_and_a_side_equal_to_the_base_need_no_rules(lone, beside, ma
 def test_records_that_cannot_be_merged_are_left_as_a_conflict(lone, machine, tmp_path, named):
     work = reset(machine, tmp_path / "lone")
     files(**named)(work)
+    (ours,) = work.rglob("ours")
+    before = ours.read_bytes()
     [(code, out, err)] = execute(lone, machine, work, [merge("base", "ours", "theirs")])
     assert (code, out) == (1, "") and err.startswith("mem history merge-file: "), (code, err)
+    after = ours.read_bytes()
+    if named["theirs"] is None:
+        assert after == before
+        return
+    theirs = named["theirs"]
+    theirs = theirs if isinstance(theirs, bytes) else theirs.encode()
+    kept = (
+        after.splitlines()
+    )  # git merged the text: each line of both sides is there, between its marks
+    assert b"<<<<<<< ours" in kept and b">>>>>>> theirs" in kept
+    assert not {*before.splitlines(), *theirs.splitlines()} - {*kept}

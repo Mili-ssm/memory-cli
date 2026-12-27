@@ -678,13 +678,24 @@ def test_an_odd_machine_is_reported_with_nothing_written(case, commands, tmp_pat
 @WINDOWS
 @pytest.mark.parametrize("args", [("diagnostics",), (*HOST, "claude")])
 def test_windows_reports_are_native_and_write_nothing(args, commands, tmp_path):
-    """No plugin folder: a printed path would differ between the two worlds."""
+    """No plugin folder; the value of a key that prints a path differs between the two worlds."""
     env: dict[str, str | None] = {"MEM_PLUGIN_ROOT": None}
     nothing: Setup = lambda _w: None
     python = run(commands["python"], tmp_path / "python", args, nothing, env)
     code, out, err, before, after = run(commands["lone"], tmp_path / "lone", args, nothing, env)
     assert (code, before == after) == (0, True), err
-    assert set(json.loads(out)) - {"problems"} == set(json.loads(python[1]))
+    ours, theirs = json.loads(out), json.loads(python[1])
+    ours.pop("problems", None)
+    assert ours.keys() == theirs.keys()
+    paths = {
+        key
+        for key in theirs
+        if str(tmp_path / "python")
+        in json.dumps(theirs[key], ensure_ascii=False).replace("\\\\", "\\")
+    }
+    assert {k: v for k, v in ours.items() if k not in paths} == {
+        k: v for k, v in theirs.items() if k not in paths
+    }
 
 
 @pytest.mark.parametrize("flag", ["-h", "--help"])

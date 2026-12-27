@@ -1098,7 +1098,6 @@ FORWARDED: dict[str, tuple[list[str], str, dict[str, Any]]] = {
         part("Línea."),
         {"env": {"LANG": "C", "LC_ALL": "C"}},
     ),
-    "no-store": (DASH_ADD, part(), {"env": {"MEM_STORE": "/nonexistent-store-12d2b3"}}),
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
 }
 FORWARDED.update(FORWARDED_ON_WINDOWS)
@@ -1148,6 +1147,11 @@ def test_a_text_on_standard_input_that_the_binary_defers_reaches_python(
     results = compare(beside, machine, tmp_path, [Call(args, stdin=text, **options)], setup)
     [(_, _, err)] = results
     assert "mem-py" not in err
+
+
+def test_a_store_that_does_not_exist_is_refused_by_name(lone, machine, tmp_path):
+    call = Call(DASH_ADD, stdin=part(), env={"MEM_STORE": "/nonexistent-store-12d2b3"})
+    answered(lone, machine, tmp_path, call, None, 2, "does not exist: /nonexistent-store-12d2b3")
 
 
 def test_a_large_body_with_a_fenced_heading_on_standard_input_is_added_whole(

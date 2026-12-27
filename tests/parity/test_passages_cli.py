@@ -340,7 +340,8 @@ def test_a_source_name_that_is_not_utf8_is_printed_whatever_the_streams_encoding
     _store_with_odd_names(root, chosen=True)
     env = {"PYTHONUTF8": "0", "LC_ALL": "C"}
     done = run(lone, root, ["odd", "alpha"], tmp_path / "run", env)
-    assert done[0] == 0, done
+    assert done[0] == 0 and "big\udcff" in done[1], done
+    assert done[1] == run(lone, root, ["odd", "alpha"], tmp_path / "utf8")[1]
 
 
 def test_a_name_that_is_not_utf8_and_not_chosen_changes_nothing(lone, tmp_path):

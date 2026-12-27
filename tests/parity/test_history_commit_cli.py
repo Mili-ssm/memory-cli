@@ -58,12 +58,14 @@ from parity.history_commit_world import (
     work_git,
     write,
 )
+from parity.refusals_w2a import kept
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
     execute,
     remove_tree,
     reset,
+    snapshot,
 )
 
 if TYPE_CHECKING:
@@ -505,8 +507,10 @@ def test_a_commit_that_cannot_be_made_exits_1_and_says_why(case, lone, machine, 
     work = reset(machine, tmp_path / "refused")
     if setup is not None:
         setup(work)
+    before = kept(snapshot(work))
     [(code, _, err)] = execute(lone, machine, work, [Call(args, env=env)])
     assert code == 1 and said in err, (code, err)
+    assert kept(snapshot(work)) == before
 
 
 def test_a_store_path_with_dots_is_committed(lone, machine, tmp_path):
