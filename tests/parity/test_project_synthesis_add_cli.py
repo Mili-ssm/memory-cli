@@ -18,6 +18,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.write_cli_answers import answered
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
@@ -493,11 +494,6 @@ def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], Non
 
 
 DEFERRED = {
-    "unknown-name": (add(name="notes"), {}, None),
-    "name-in-capitals": (add(name="Plans"), {}, None),
-    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
-    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
-    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
     "heading-dashes": (add(heading="--- !!"), {}, None),
@@ -507,6 +503,11 @@ DEFERRED = {
 
 
 REFUSED = {
+    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
+    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
+    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
+    "name-in-capitals": (add(name="Plans"), {}, None),
+    "unknown-name": (add(name="notes"), {}, None),
     "missing-path": (add(paths="src/nowhere.py"), {}, None),
     "one-missing-path": (add(paths="src/a.py,nowhere"), {}, None),
     "path-through-a-file": (add(paths="src/a.py/x"), {}, None),
@@ -782,8 +783,9 @@ def test_a_refusal_is_answered_natively_in_pythons_words(case, lone, machine, tm
     assert code in {2, 4} and not out and err.startswith("mem: ")
 
 
-def test_a_call_outside_a_project_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), add(body="../proj/body.txt"), where="elsewhere")
+def test_a_call_outside_a_project_is_refused(lone, machine, tmp_path):
+    call = Call(add(body="../proj/body.txt"), where="elsewhere")
+    answered(lone, machine, tmp_path, call, body_of(BODY), 2, "not inside a project")
 
 
 SECRETS = {
