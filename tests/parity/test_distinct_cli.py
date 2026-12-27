@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     TODAY,
     Call,
@@ -316,7 +317,6 @@ DEFERRED = {
     "three-handles": (["distinct", "m:alpha", "m:beta", "m:gamma"], {}),
     "same-handle": (["distinct", "m:alpha", "m:alpha"], {}),
     "same-handle-half-prefixed": (["distinct", "alpha", "m:alpha"], {}),
-    "two-bare-names-may-be-notes": (["distinct", "alpha", "beta"], {}),
     "equals-form": (["distinct", "m:alpha", "m:beta", "--global=1"], {}),
     "unknown-option": (["distinct", "m:alpha", "m:beta", "--force"], {}),
     "help": (["distinct", "--help"], {}),
@@ -347,6 +347,66 @@ def test_a_registry_with_an_integer_past_128_bits_is_written_back_as_python_writ
     run_one(
         lone, machine, tmp_path, ["distinct", "m:alpha", "m:beta"], setup=seed_registry(registry)
     )
+
+
+def note(claim: str, extra: str = "") -> str:
+    return (
+        f"---\nclaim: {claim}\ntopics: [notes]\nconfidence: high\nlevel: basic\norigin: research\n"
+        f"updated: '{day(-5)}'\n{extra}---\n\n## Claim\n\nText.\n"
+    )
+
+
+def notes(files: dict[str, str]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        folder = work / "home" / "store" / "knowledge" / "notes"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+
+    return setup
+
+
+NOTE_PAIRS = {
+    "plain": (note("First claim"), note("Second claim")),
+    "listed": (note("First claim", "distinct_from: [zeta, second]\n"), note("Second claim")),
+    "scalar": (note("First claim", "distinct_from: second\n"), note("Second claim")),
+    "crlf-and-bom": (note("First claim").replace("\n", "\r\n"), "\ufeff" + note("Second claim")),
+}
+# the time and the random id of a log group, and the digest of that id a restore marker holds
+GROUP_STAMPS = re.compile(rb'"(t|group|undone)": "[^"]*"')
+
+
+@pytest.mark.parametrize("case", list(NOTE_PAIRS))
+def test_two_notes_are_kept_apart_and_restored_as_python_does(case, lone, machine, tmp_path):
+    first, second = NOTE_PAIRS[case]
+    outcomes = compare(
+        lone,
+        machine,
+        tmp_path,
+        [
+            Call(["distinct", "first", "knowledge/notes/second.md"]),
+            Call(["restore", "knowledge/notes/first.md"]),
+        ],
+        notes({"first": first, "second": second}),
+        mask_files=GROUP_STAMPS,
+    )
+    assert [code for code, _, _ in outcomes] == [0, 0]
+    assert outcomes[0][1] == "first\tkept apart from second\n"
+
+
+REFUSED_NOTES = {
+    "same-note": (["first", "first"], {}, "two different notes"),
+    "unreadable-note": (["first", "second"], {"second": "no frontmatter\n"}, "second.md"),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_NOTES))
+def test_notes_that_cannot_be_marked_are_refused_with_nothing_written(
+    case, lone, machine, tmp_path
+):
+    args, files, said = REFUSED_NOTES[case]
+    setup = notes({"first": note("First claim"), "second": note("Second claim"), **files})
+    answered(lone, machine, tmp_path, Call(["distinct", *args]), setup, 2, said)
 
 
 LONG = (

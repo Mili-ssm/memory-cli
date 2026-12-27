@@ -2,16 +2,14 @@
 //! record that two memories of the same scope are different claims, so the curation queue stops pairing them.
 //! Each record lists the other in `distinct_from` (sorted, without repeats); nothing else changes.
 //!
-//! Native when both handles are in the scope the call names (the project's, or the global one with `--global`)
-//! and at least one is spelled `m:` (two bare names may be notes, which Python marks in its own way). Everything
-//! else (a handle in another scope, a parent or child holding it, the same handle twice, a record the port
-//! cannot write back) goes to Python before any write, as for `merge`, which this mirrors.
+//! Both handles are looked up in the scope the call names (the project's, or the global one with `--global`); two
+//! bare names that are notes never reach here (`notes::distinct_notes`), as for `merge`, which this mirrors.
 //!
 //! [`distinct_pair`] and [`distinct_deferral`] are the write core and its pre-check, apart from the argv and the
 //! lookup, for the commands that decide a pair (`settle apply`).
 
 use super::command::act::Call;
-use super::command::{Outcome, decided_then_locked, defer_unported};
+use super::command::{Outcome, decided_then_locked};
 use super::pair::{
     Pair, PairFailure, finish, locate, of_py, of_update, unwritable, writable_records,
 };
@@ -22,9 +20,6 @@ use std::path::Path;
 
 /// Everything `cmd_distinct` decides before its first write; `Err` is a deferral, or the refusal Python gives.
 fn decide(call: &Call, other: &str) -> Result<Pair, Outcome> {
-    if call.store.is_some() && !call.handle.starts_with("m:") && !other.starts_with("m:") {
-        return defer_unported("two names without `m:`: they may be notes");
-    }
     let pair = locate(call, other)?;
     rewritable([&pair.first, &pair.second])?;
     pair.planned(call)
