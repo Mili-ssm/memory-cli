@@ -514,7 +514,7 @@ def test_odd_topics_are_answered_by_the_binary(name, args, setup, rig):
         wrote = {"home/store/syntheses/queues.md": r"a\tb"}
         answered(lone, machine, tmp_path, Call(args), prepare, 0, "s:queues", wrote)
     else:
-        answered(lone, machine, tmp_path, Call(args), prepare, 2, "topics.yaml cannot be used")
+        answered(lone, machine, tmp_path, Call(args), prepare, 2, "invalid YAML in topics.yaml")
 
 
 def test_a_store_that_is_not_marked_is_refused_as_python_refuses_it(lone, machine, tmp_path):

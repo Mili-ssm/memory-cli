@@ -21,7 +21,6 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     TODAY,
     Call,
@@ -567,8 +566,10 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 
 
 def test_a_synthesis_that_does_not_load_is_named(lone, machine, tmp_path):
-    call = Call([SHOW, "s:no-summary"])
-    answered(lone, machine, tmp_path, call, None, 1, "no-summary")
+    work = reset(machine, tmp_path / "lone")
+    [(code, out, err)] = execute(lone, machine, work, [Call([SHOW, "s:no-summary"])])
+    assert (code, out) == (1, "== s:no-summary\n(not found)\n"), err
+    assert "no-summary.md" in err
 
 
 def storeless(machine: Machine) -> Machine:

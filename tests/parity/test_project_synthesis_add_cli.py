@@ -503,9 +503,6 @@ DEFERRED = {
 
 
 REFUSED = {
-    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
-    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
-    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
     "name-in-capitals": (add(name="Plans"), {}, None),
     "unknown-name": (add(name="notes"), {}, None),
     "missing-path": (add(paths="src/nowhere.py"), {}, None),
@@ -687,11 +684,6 @@ LINKED = {
 }
 
 
-# Python ends these with a traceback (an OSError or a decode error it does not catch): its text names the interpreter's
-# frames, so only the binary's side is checked: it writes nothing and leaves the call to Python.
-RAISES = {"file-is-a-folder", "syntheses-is-a-file", "memory-is-a-file"}
-
-
 @pytest.mark.parametrize(
     "args",
     [
@@ -769,8 +761,22 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         args,
         env=env,
         setup=both(*steps),
-        oracle=case not in RAISES,
     )
+
+
+UNWRITABLE = {
+    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
+    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
+    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
+}
+
+
+@pytest.mark.parametrize("case", list(UNWRITABLE))
+def test_a_file_that_cannot_be_made_is_refused(case, lone, machine, tmp_path):
+    args, _, setup = UNWRITABLE[case]
+    assert setup is not None
+    call = Call(args)
+    answered(lone, machine, tmp_path, call, both(body_of(BODY), setup), 2, "is not a file")
 
 
 @pytest.mark.parametrize("case", list(REFUSED))
