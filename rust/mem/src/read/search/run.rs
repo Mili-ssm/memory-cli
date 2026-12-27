@@ -730,7 +730,7 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Done
         _ => None,
     };
     if let Some(loaded) = loaded.as_ref() {
-        for line in skipped_lines(loaded, env) {
+        for line in skipped_lines(loaded, env).iter().chain(&loaded.unreachable) {
             sink.err(&line);
         }
         for name in &loaded.dropped {
