@@ -78,7 +78,7 @@ pub(super) fn filled(template: &str, values: &[(&str, &Path)]) -> Step<String> {
 /// A session that ends in an error is a failed answer that says why, never an error of the call.
 ///
 /// # Errors
-/// `KeyboardInterrupt`; the session's folder or input that cannot be written.
+/// An interrupt; the session's folder or input that cannot be written.
 pub fn ask<S: std::hash::BuildHasher>(
     claude: &str,
     scratch: &Path,

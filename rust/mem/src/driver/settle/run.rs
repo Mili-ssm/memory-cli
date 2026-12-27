@@ -424,8 +424,7 @@ fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
 
 /// `cmd_run`: the exit code (always 0, as Python's), or 128 plus the signal of an interrupt. An interrupt is not a
 /// failure of the run: as with Python's `KeyboardInterrupt`, which `except Exception` does not catch, the `running`
-/// status stays as it is, the lock is released, and nothing after the interrupted step starts. The entry installs the handlers, not this function: the self-check calls it
-/// too, and Ctrl+C ends that one at once.
+/// status stays as it is, the lock is released, and nothing after the interrupted step starts. The entry installs the handlers, not this function.
 pub(super) fn start(plan: &RunPlan) -> i32 {
     let lock = match jobs::take_lock(&plan.dir) {
         Ok(Some(lock)) => lock,
@@ -457,4 +456,40 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
         ));
         interrupt::exit_code(signal)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RunPlan, session_for};
+    use mem_core::headless::permission_path;
+    use mem_core::runner::Runner;
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_session_may_touch_its_work_folder_and_run_no_shell() {
+        let tmp = std::env::temp_dir();
+        let plan = RunPlan {
+            runner: Ok(Runner::Claude),
+            process: HashMap::new(),
+            store: tmp.clone(),
+            dir: tmp.clone(),
+            claude: Some("claude".to_owned()),
+            budget: 0.5,
+            minutes: 0.0,
+            env: HashMap::new(),
+            child_env: HashMap::new(),
+            mem: tmp.join("mem"),
+            brief: String::new(),
+        };
+        let work = tmp.join("w");
+        let spec = session_for(&plan, &work, "brief", &tmp.join("s.json"));
+        assert!(spec.disallowed.iter().any(|tool| tool == "Bash"));
+        let inside = format!("{}/**)", permission_path(&work));
+        assert_eq!(spec.allowed.len(), 3);
+        assert!(
+            spec.allowed
+                .iter()
+                .all(|rule| !rule.starts_with("Bash") && rule.ends_with(&inside))
+        );
+    }
 }

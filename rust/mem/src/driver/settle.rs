@@ -2,9 +2,9 @@
 //!
 //! Everything is decided before the first side effect (the lock, the state folder): [`answer`] returns `None` (a
 //! deferral that has created nothing) for what Python alone answers. Native: `run`, `status`, `ack` with the
-//! options of [`cli`], the `claude` and `codex` runners (a runner value that is no runner is a `failed` status, as Python writes it), `--dry-run`, `--self-check` (the checks of `entry/settle.py::self_check` made on this binary's own code, in a temporary folder), a protocol Python accepts, and the installation: the brief is embedded in the binary; the folder of `memory_cli`
+//! options of [`cli`], the `claude` and `codex` runners (a runner value that is no runner is a `failed` status, as Python writes it), `--dry-run`, `--self-check` (`driver::self_check`), a protocol Python accepts, and the installation: the brief is embedded in the binary; the folder of `memory_cli`
 //! for the `mem` calls' `PYTHONPATH` is read off `mem-py` when one sits beside the binary, and left out when there is none
-//! or it cannot be read (the self-check still hands over then). Left to
+//! or it cannot be read. Left to
 //! Python: every other argv form, `MEM_IMPL=python`, a state it cannot read as Python does. A clock pin that is
 //! not a day or a refused protocol is answered natively by the shared preflight ([`protocol::preflight`], exit 2 or 78),
 //! before anything is created; a valid pin changes nothing here (`entry/settle.py` never reads the day, and the `mem`
@@ -14,7 +14,6 @@ mod cli;
 mod dry_run;
 mod plan;
 mod run;
-mod self_check;
 mod status;
 mod verdicts;
 
@@ -37,7 +36,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Preflight::Defer(_) => return None,
     }
     match cli::parse(args)? {
-        Parsed::SelfCheck => self_check::answer(env, crate::driver::env::process_vars()?),
+        Parsed::SelfCheck => Some(crate::driver::self_check::command(env)),
         Parsed::Refused(why) => {
             text_mode::write_stderr(&format!("mem-settle: error: {why}\n"));
             Some(2)

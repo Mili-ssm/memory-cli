@@ -385,7 +385,7 @@ fn examine(host: &Host, now: f64, setup: &Setup) -> Step<()> {
                 project,
                 lock_wait: rules::SWEEP_LOCK_WAIT_SECONDS,
             };
-            let run = auto::run(host, &request).map_err(Stop::Interrupted)?;
+            let run = auto::run(host, &request)?;
             used += u64::from(note_run(host, now, file, &run)?);
         }
     }

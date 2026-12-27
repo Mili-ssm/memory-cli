@@ -201,7 +201,7 @@ impl Mem<'_> {
     /// `mem_child.mem`: `args` is the argv after `mem`.
     ///
     /// # Errors
-    /// `KeyboardInterrupt` once an interrupt is pending; `OSError` when the binary cannot start or runs past
+    /// An interrupt is pending; `OSError` when the binary cannot start or runs past
     /// [`MEM_LIMIT`].
     pub(crate) fn call(&self, args: &[&str]) -> Step<Done> {
         self.call_with(args, None)
@@ -275,19 +275,6 @@ pub(crate) fn start_detached(program: &Path, args: &[&str], env: &HashMap<String
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let _ = spawn_detached(&mut command);
-}
-
-/// `mem init STORE` as a child of `env` (a self-check's store); whether it succeeded.
-pub(crate) fn init_store(exe: &Path, store: &Path, env: &HashMap<String, String>) -> bool {
-    let cmd = [exe, Path::new("init"), store].map(|each| each.to_string_lossy().into_owned());
-    let child = Child {
-        cmd: &cmd,
-        cwd: Path::new("."),
-        env,
-        input: None,
-    };
-    let limits = Limits::within(MEM_LIMIT);
-    run(&child, &limits, &|_| {}, sleep).is_ok_and(|done| done.code == 0)
 }
 
 /// `mem_child.history_commit`: `mem history commit -m message` when the store is a git repository; `log` hears what

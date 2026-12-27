@@ -185,7 +185,9 @@ def test_self_check_passes_as_python_does_and_leaves_nothing_behind(tmp_path, to
     nothing of the caller's is written."""
     py, rs = rw.both(tmp_path, tools)
     outs = [each.run("--self-check", env=temp_env(each.root / "tmp")) for each in (py, rs)]
-    assert outs[0] == outs[1] == dw.Outcome(0, "self-check passed\n", "")
+    assert [(o.code, o.out.splitlines()[-1], o.err) for o in outs] == [
+        (0, "self-check passed", "")
+    ] * 2
     assert not list((rs.root / "tmp").iterdir()) and rs.fake.calls == []
     assert rs.run_folders() == [] and not list(rs.state.glob("research*"))
     assert_answered_by_rust(py, rs)

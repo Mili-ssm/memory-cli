@@ -84,7 +84,7 @@ def binaries(tmp_path_factory) -> dict[str, Path]:
         private = tmp_path_factory.mktemp("driver-start")
         found = {
             name: private / built[name].name
-            for name in (*NO_STORE, "mem-capture", "mem-corroborate")
+            for name in (*NO_STORE, "mem", "mem-capture", "mem-corroborate")
         }
         for name, copy in found.items():
             shutil.copy2(built[name], copy)
@@ -215,6 +215,8 @@ CORROBORATE_COMMANDS = {
 def test_each_corroborate_command_starts_rust_and_no_python_driver(tmp_path, binaries, command):
     install = make_install(tmp_path / "install", binaries[CORROBORATE])
     driver_install.forbid_python_entry(install.root, "corroborate")
+    if command == "self-check":  # it asks about the `mem` an installation has beside the driver
+        shutil.copy2(binaries["mem"], install.bin / binaries["mem"].name)
     args = CORROBORATE_COMMANDS[command]
     option = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"}
     routed = run(install, entry(install, CORROBORATE, *args), **option)

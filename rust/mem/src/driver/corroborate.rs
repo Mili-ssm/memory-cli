@@ -13,9 +13,9 @@ mod digest;
 pub mod fill;
 pub mod journal;
 mod judge;
+mod pass;
 pub mod reword;
 mod run;
-mod self_check;
 mod shared;
 #[cfg(test)]
 mod state_tests;
@@ -75,7 +75,7 @@ fn command() -> clap::Command {
             Arg::new("self_check")
                 .long("self-check")
                 .action(ArgAction::SetTrue)
-                .help("no model: prove the briefs, gates, lock and undo"),
+                .help("no model: check that this installation works here"),
         )
         .subcommand(run_command())
         .subcommand(
@@ -164,7 +164,7 @@ fn parse(args: &[OsString]) -> Result<Call, i32> {
 
 fn dispatch(call: &Call, env: &Env) -> i32 {
     if *call == Call::SelfCheck {
-        return self_check::command();
+        return crate::driver::self_check::command(env);
     }
     let folder = state_folder(env);
     // `auto` says nothing, whatever is missing

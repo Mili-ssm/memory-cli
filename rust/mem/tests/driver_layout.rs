@@ -20,6 +20,7 @@ const SHARED: &[&str] = &[
     "mem_child",
     "paths",
     "run",
+    "self_check",
     "session",
     "start",
 ];

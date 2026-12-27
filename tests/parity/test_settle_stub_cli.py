@@ -173,7 +173,6 @@ def test_a_start_site_reaches_the_binary_and_ends_as_python_alone(tmp_path, stub
             ["run", "--minutes=0", "--store", "a b"],
             {},
         ),  # `=` value, a space: the argv crosses unchanged
-        (["--self-check"], {}),
         (PROBE, {"MEM_REQUIRE_PROTOCOL": "2"}),
     ],
 )

@@ -1098,8 +1098,10 @@ def test_the_self_check_runs_natively_and_leaves_nothing_behind(tmp_path, tools,
         each.run(*form, env={name: str(leftovers) for name in ("TMPDIR", "TMP", "TEMP")})
         for each in (py, rs)
     ]
-    assert outs[1] == outs[0] == dw.Outcome(0, "self-check passed\n", "")
-    assert dw.snapshot(rs, outs[1]) == dw.snapshot(py, outs[0])
+    assert [(o.code, o.out.splitlines()[-1], o.err) for o in outs] == [
+        (0, "self-check passed", "")
+    ] * 2
+    assert dw.snapshot(rs) == dw.snapshot(py)
     assert not rs.deferred_to_python and not list(leftovers.iterdir())
 
 

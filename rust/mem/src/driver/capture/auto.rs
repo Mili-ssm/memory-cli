@@ -51,7 +51,7 @@ fn pause(seconds: f64) -> Step<()> {
 /// holder keeps it.
 ///
 /// # Errors
-/// The lock file cannot be made, or a signal ends the wait (`KeyboardInterrupt`).
+/// The lock file cannot be made, or a signal ends the wait.
 pub(super) fn take_lock(env: &Env, folder: &Path, wait: f64) -> Step<Option<RunLock>> {
     let wait = rules::seconds(env.get("MEM_CAPTURE_LOCK_WAIT"), wait);
     let poll = rules::seconds(env.get("MEM_CAPTURE_LOCK_POLL"), rules::LOCK_POLL_SECONDS)
@@ -131,7 +131,8 @@ pub(super) fn hook(host: &Host, trigger: &str, input: &[u8]) -> Option<i32> {
     interrupt::install();
     Some(match run(host, &request) {
         Ok(_) => 0,
-        Err(signal) => interrupt::exit_code(signal),
+        Err(Stop::Interrupted(signal)) => interrupt::exit_code(signal),
+        Err(_) => 1,
     })
 }
 
@@ -152,8 +153,8 @@ struct Job<'a> {
 /// The whole of `auto` for one transcript; the run's log line.
 ///
 /// # Errors
-/// The signal: it ended it; only what was already saved is kept.
-pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, i32> {
+/// An interrupt: it ended it; only what was already saved is kept.
+pub(super) fn run(host: &Host, request: &Request) -> Step<LogLine> {
     let session = request
         .transcript
         .file_stem()
@@ -179,11 +180,9 @@ pub(super) fn run(host: &Host, request: &Request) -> Result<LogLine, i32> {
     };
     let corroborate = match job.attempt() {
         Ok(corroborate) => corroborate,
-        Err(Stop::Interrupted(signal)) => return Err(signal),
+        Err(stop @ Stop::Interrupted(_)) => return Err(stop),
         Err(stop) => {
-            if let Some(signal) = interrupt::requested() {
-                return Err(signal);
-            }
+            uninterrupted()?;
             job.report_crash(&stop.error());
             false
         }

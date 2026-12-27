@@ -79,7 +79,7 @@ fn command() -> clap::Command {
             Arg::new("self_check")
                 .long("self-check")
                 .action(ArgAction::SetTrue)
-                .help("no model: prove the parsers, the scope guard and the budget rule"),
+                .help("no model: check that this installation works here"),
         )
 }
 
