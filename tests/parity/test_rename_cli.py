@@ -21,6 +21,7 @@ import parity.write_cli_world as world
 import pytest
 from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -623,40 +624,57 @@ DEFERRED = {
     "an-option": (rename("lonely-note", "alone-note", "--force"), {}),
     "dash-note": (rename("-lonely-note", "alone-note"), {}),
     "dash-stem": (rename("lonely-note", "-alone-note"), {}),
-    # Python's traceback names the launcher, so only the binary's side is compared
-    "stem-with-a-folder": (rename("lonely-note", "../x"), {"oracle": False}),
-    "stem-with-a-folder-below": (rename("lonely-note", "a/b"), {"oracle": False}),
     "abbreviated-command": (["renam", "lonely-note", "alone-note"], {}),
+}
+
+
+# (words, setup, what the refusal says)
+NOT_TAKEN: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
+    "stem-with-a-folder": (rename("lonely-note", "../x"), None, "cannot contain a folder"),
+    "stem-with-a-folder-below": (rename("lonely-note", "a/b"), None, "cannot contain a folder"),
     "distinct-from-with-a-number": (
         rename("retry-with-a-token", "retry-with-a-nonce"),
-        {"setup": with_mixed_distinct_from, "oracle": False},
+        with_mixed_distinct_from,
+        "distinct_from is not a list of names",
     ),
     "a-linking-file-is-a-link": (
         rename(),
-        {"setup": skip_on_windows(linked_markdown_file)},
+        skip_on_windows(linked_markdown_file),
+        "docs/alias.md is a link",
     ),
     "a-note-is-a-link": (
         rename("alias-note", "alone-note"),
-        {"setup": skip_on_windows(linked_note)},
+        skip_on_windows(linked_note),
+        "is a link",
     ),
     "the-note-is-in-a-linked-folder": (
         rename("lonely-note", "alone-note"),
-        {"setup": skip_on_windows(linked_folder)},
+        skip_on_windows(linked_folder),
+        "link",
     ),
     "the-sources-are-a-link": (
         rename("lonely-note", "alone-note"),
-        {"setup": skip_on_windows(linked_sources)},
+        skip_on_windows(linked_sources),
+        ".sources/lonely-note is a link",
     ),
     "the-new-name-is-a-broken-link": (
         rename("lonely-note", "alone-note"),
-        {"setup": skip_on_windows(linked_new_name)},
+        skip_on_windows(linked_new_name),
+        "points nowhere",
     ),
     "the-new-sources-are-a-broken-link": (
         rename("lonely-note", "alone-note"),
-        {"setup": skip_on_windows(linked_new_sources)},
+        skip_on_windows(linked_new_sources),
+        "points nowhere",
     ),
-    "log-is-a-folder": (rename(), {"setup": log_is_a_folder, "oracle": False}),
+    "log-is-a-folder": (rename(), log_is_a_folder, ".curation-log"),
 }
+
+
+@pytest.mark.parametrize("case", list(NOT_TAKEN))
+def test_what_a_rename_cannot_take_is_refused_before_any_write(case, lone, machine, tmp_path):
+    args, setup, said = NOT_TAKEN[case]
+    answered(lone, machine, tmp_path, Call(args), setup, 2, said)
 
 
 def test_a_sandboxed_rename_writes_what_python_writes(lone, machine, tmp_path):
@@ -715,8 +733,8 @@ def test_broken_topics_leave_the_rename_done_and_the_index_reported(lone, machin
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows keeps no non-searchable folders")
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root stats everywhere")
-def test_a_stat_python_raises_on_is_left_to_python_before_any_write(lone, machine, tmp_path):
-    """A sources folder that lists but cannot be searched makes `exists()` raise in Python 3.12: nothing is judged."""
+def test_a_path_that_cannot_be_checked_is_refused_before_any_write(lone, machine, tmp_path):
+    """A sources folder that lists but cannot be searched cannot be judged."""
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
     locked = store_of(work) / ".sources"
@@ -725,5 +743,5 @@ def test_a_stat_python_raises_on_is_left_to_python_before_any_write(lone, machin
         [(code, _, err)] = execute(lone, machine, work, [Call(rename("lonely-note", "alone-note"))])
     finally:
         locked.chmod(stat.S_IRWXU)
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert snapshot(work) == before, "the binary wrote before it refused"
+    assert (code, "cannot be checked" in err) == (2, True), err

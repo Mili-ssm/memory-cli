@@ -451,8 +451,13 @@ DEFERRED = {
     "two-rows-files": (["synthesis", "integrate", "a.txt", "b.txt"], None),
     "an-unknown-option": (["synthesis", "integrate", "--candidates", "--nope"], None),
     "a-group-without-its-value": (["synthesis", "integrate", "--candidates", "--group"], None),
-    "an-empty-rows-file-name": (["synthesis", "integrate", "--candidates", ""], None),
 }
+
+
+def test_an_empty_rows_file_name_is_no_rows_file(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*CANDIDATES, ""])
+    assert (code, err) == (0, "")
+    assert (code, out, err) == run_one(lone, machine, tmp_path)
 
 
 def test_an_abbreviated_option_lists_as_the_whole_option_does(lone, machine, tmp_path):

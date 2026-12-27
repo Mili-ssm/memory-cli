@@ -96,11 +96,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return cli::not_mine();
     }
     let words = parse(options).or_unparsed(&["synthesis"], rest)?;
-    if words.file == Some("") {
-        return cli::unported("an empty rows file name");
-    }
     let env = Env::from_process();
-    let file = words.file.map(|file| ("file", file));
+    // an empty name is no rows file, as `form` reads it
+    let file = words
+        .file
+        .filter(|file| !file.is_empty())
+        .map(|file| ("file", file));
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", file.as_slice()) {
         return done;
     }
