@@ -45,7 +45,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Err(done) => return done,
     };
     let lines = notes::review_lines(&root, &today);
-    let unread: String = ["topics.yaml", "docs/requirements.md"]
+    let unread: Vec<String> = ["topics.yaml", "docs/requirements.md"]
         .iter()
         .filter(|name| files::stat_raises(&root.join(name)))
         .map(|name| format!("mem: review: {name} cannot be read; what it lists is left out.\n"))
@@ -55,7 +55,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         out.push('\n');
         out
     });
-    Ok(cli::finish(out.as_bytes(), unread.as_bytes(), 0))
+    Ok(cli::finish(out.as_bytes(), unread.concat().as_bytes(), 0))
 }
 
 #[cfg(test)]

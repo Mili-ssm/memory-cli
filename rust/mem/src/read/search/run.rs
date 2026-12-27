@@ -185,7 +185,7 @@ impl Search<'_> {
             words.join(" ")
         );
         if options.detail == Detail::Paths {
-            self.sink.err(line);
+            self.sink.err(&line);
         } else {
             self.sink.out(&line);
         }
@@ -731,7 +731,7 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Done
     };
     if let Some(loaded) = loaded.as_ref() {
         for line in skipped_lines(loaded, env).iter().chain(&loaded.unreachable) {
-            sink.err(&line);
+            sink.err(line.trim_end_matches('\n'));
         }
         for name in &loaded.dropped {
             sink.err(&format!(
