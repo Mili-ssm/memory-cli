@@ -16,7 +16,7 @@ use mem_core::py::{self, dates, json};
 use mem_core::usage::Json;
 use serde_json::Value;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// `ROLES`: the Codex agents the memory plugin installs.
 const ROLES: [&str; 5] = [
@@ -140,7 +140,10 @@ fn host_of(flag: Option<Host>, env: &Env) -> Host {
 
 /// `path` in its normal form (no empty or `.` components), `.` for nothing.
 fn path_text(path: &Path) -> String {
-    let normal: PathBuf = path.components().collect();
+    let normal: PathBuf = path
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect();
     if normal.as_os_str().is_empty() {
         return ".".to_owned();
     }
@@ -527,11 +530,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, Host, command, host_of, iso_stamp, parse, path_text, truthy};
+    use super::{Asked, Host, command, host_of, iso_stamp, parse, truthy};
     use clap::error::ErrorKind;
     use mem_core::config::Env;
     use serde_json::json;
-    use std::path::Path;
 
     #[test]
     fn a_non_ascii_stamp_of_any_length_is_skipped() {
@@ -596,6 +598,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn paths_print_in_their_normal_form() {
+        use super::path_text;
+        use std::path::Path;
         for (raw, printed) in [
             ("/a/b", "/a/b"),
             ("/a//b/", "/a/b"),
