@@ -101,7 +101,7 @@ fn an_unreadable_note_is_skipped_with_a_warning() {
 }
 
 #[test]
-fn yaml_errors_are_skipped_in_pyyaml_words_and_unsure_ones_go_to_python() {
+fn a_note_with_a_yaml_error_is_skipped_with_its_reason() {
     let dir = store();
     write(
         dir.path(),
@@ -118,16 +118,24 @@ fn yaml_errors_are_skipped_in_pyyaml_words_and_unsure_ones_go_to_python() {
         &"mem: skipping knowledge/a/odd.md: invalid YAML in frontmatter: did not find expected node content"
             .to_owned()
     ));
-    // an anchor before the error: PyYAML composes while it parses, so its words are not certain
-    write(
-        dir.path(),
-        "knowledge/a/anchored.md",
-        "---\nclaim: &x [\n---\nx\n",
-    );
-    assert_eq!(
-        matching_notes(dir.path(), &Filters::default()).unwrap_err(),
-        Stop::Unsupported
-    );
+    // no YAML error may end a listing, whatever its cause
+    for (name, yaml) in [
+        ("anchor", "claim: &x ["),
+        ("alias", "claim: *x"),
+        ("tag", "claim: !foo x"),
+        ("control", "claim: \"\u{1}\""),
+        ("key", "? [a]\n: 1"),
+    ] {
+        let rel = format!("knowledge/a/{name}.md");
+        write(dir.path(), &rel, &format!("---\n{yaml}\n---\nx\n"));
+        let matched = matching_notes(dir.path(), &Filters::default()).unwrap();
+        let skipped = format!("mem: skipping {rel}: invalid YAML in frontmatter: ");
+        assert!(
+            matched.warnings.iter().any(|w| w.starts_with(&skipped)),
+            "{name}"
+        );
+        assert!(!matched.notes.is_empty(), "{name}");
+    }
 }
 
 #[test]
