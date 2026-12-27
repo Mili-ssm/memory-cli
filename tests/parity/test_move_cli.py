@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     TODAY,
@@ -600,7 +601,7 @@ UNDOS = {
 
 
 @pytest.mark.parametrize("case", list(UNDOS))
-def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, beside, machine, tmp_path):
+def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
     setup, side, wanted, words = UNDOS[case]
     project = {"MEM_PROJECT": str(machine.root / "home" / "ws")}
     call = (
@@ -608,16 +609,6 @@ def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, beside,
         if side == "source"
         else Call(["restore", "decision"], where="ws", env=project)
     )
-    if os.name == "nt":
-        # a stored reference carries `m:`, which the binary cannot tell from a drive: the undo is Python's
-        defers(
-            (lone, beside, machine, tmp_path),
-            call.args,
-            setup=setup,
-            where=call.where,
-            env=call.env,
-        )
-        return
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
     assert code == wanted and words in out + err
 
@@ -645,7 +636,6 @@ def test_a_write_that_fails_mid_undo_is_worded_with_paths_shown_from_the_project
     assert err.startswith("mem: ") and "../.memory/.curation-log" in err and "/home/" not in err
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the undo of a move is Python's on Windows")
 def test_an_undo_and_a_second_restore_leave_the_files_python_leaves(lone, machine, tmp_path):
     calls = [
         Call(["move", "decision", "--to", "parent"], where=HERE),
@@ -666,7 +656,7 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, 
     compare(lone, machine, tmp_path / "lone", calls, registry())
 
 
-def test_a_copy_an_interrupted_move_left_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_copy_an_interrupted_move_left_only_marks_the_source(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         registry()(work)
         copy = work / "home" / "ws" / ".memory" / "interrupted.md"
@@ -676,9 +666,10 @@ def test_a_copy_an_interrupted_move_left_goes_to_python(lone, beside, machine, t
             newline="\n",
         )
 
-    defers(
-        (lone, beside, machine, tmp_path), ["move", "interrupted", "--to", "parent"], setup=setup
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["move", "interrupted", "--to", "parent"], setup=setup
     )
+    assert (code, out) == (0, "m:interrupted\tmoved to ..\n")
 
 
 def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(
@@ -736,14 +727,17 @@ def registry_at(child: str) -> Callable[[Path], None]:
 
 
 @WINDOWS_ONLY
-def test_a_project_path_that_differs_only_in_case_goes_to_python(lone, beside, machine, tmp_path):
-    """The registered child is spelled in upper case below the home: Python's `relpath` calls it the same folder."""
+def test_a_project_path_that_differs_only_in_case_moves_as_in_python(lone, machine, tmp_path):
+    """The registered child is spelled in upper case below the home: it is the same folder."""
 
     def setup(work: Path) -> None:
         home = work / "home"
         registry_at(swap_case(home / "ws" / "proj" / "child", home))(work)
 
-    defers((lone, beside, machine, tmp_path), ["move", "decision", "--to", "child"], setup=setup)
+    code, _, _ = run_one(
+        lone, machine, tmp_path, ["move", "decision", "--to", "child"], setup=setup
+    )
+    assert code == 0
 
 
 @pytest.fixture
@@ -766,9 +760,7 @@ def other_drive(tmp_path_factory):
 
 
 @WINDOWS_ONLY
-def test_a_project_on_another_drive_goes_to_python(lone, beside, machine, tmp_path, other_drive):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["move", "decision", "--to", str(other_drive)],
-        setup=registry_at(str(other_drive)),
-    )
+def test_a_project_on_another_drive_is_refused(lone, machine, tmp_path, other_drive):
+    call = Call(["move", "decision", "--to", str(other_drive)], where=HERE)
+    setup = registry_at(str(other_drive))
+    answered(lone, machine, tmp_path, call, setup, 2, "is not the parent or a registered child")

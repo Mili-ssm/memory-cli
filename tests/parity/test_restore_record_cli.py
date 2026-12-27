@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -360,6 +361,6 @@ def test_a_folder_the_process_cannot_write_is_refused(case, lone, machine, tmp_p
             assert code == 2 and "[Errno 13] Permission denied" in err
 
 
-def test_a_synthesis_with_no_store_folder_is_left_to_python(lone, beside, machine, tmp_path):
-    args = ["--root", "nowhere", "restore", "s:topic-one"]
-    defers((lone, beside, machine, tmp_path), args, lambda _work: None)
+def test_a_synthesis_with_no_store_folder_is_refused(lone, machine, tmp_path):
+    call = Call(["--root", "nowhere", "restore", "s:topic-one"])
+    answered(lone, machine, tmp_path, call, None, 2, "no writable store")

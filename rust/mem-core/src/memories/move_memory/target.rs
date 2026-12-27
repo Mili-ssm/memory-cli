@@ -1,12 +1,11 @@
 //! The project a memory moves to (`memories/move.py::resolve_target`, `_target_root`, `side_folder`): the parent
 //! or a registered child of the project, its local memory folder and the paths between the two as the files carry
-//! them. A target Python refuses is the refusal of the call, worded as Python words it; one this port cannot word
-//! is the [`Outcome::Defer`].
+//! them. A target Python refuses is the refusal of the call, worded as Python words it.
 
 use crate::config::{Env, expand_user};
 use crate::files::{is_dir, is_link, resolve};
 use crate::memories::command::act::Call;
-use crate::memories::command::{Outcome, defer_byte_exact, defer_unported, refuse};
+use crate::memories::command::{Outcome, cannot_resolve, refuse};
 use crate::memories::folders::Folders;
 pub(in crate::memories) use crate::memories::scrub::{Scrub, relative_path};
 use crate::memories::{Memory, Unsupported};
@@ -24,8 +23,9 @@ pub(super) struct Target {
     pub(super) folder: PathBuf,
 }
 
-fn unsupported<T>(result: Result<T, Unsupported>) -> Result<T, Outcome> {
-    result.or_else(|_| defer_unported("a location Python resolves with side effects"))
+/// A location that cannot be resolved is the refusal of the call.
+pub(in crate::memories) fn resolved<T>(result: Result<T, Unsupported>) -> Result<T, Outcome> {
+    result.map_err(|why| cannot_resolve(&why))
 }
 
 /// `<project path>/m:<handle>`: where the memory lives, seen from the project `from`.
@@ -33,32 +33,26 @@ pub(in crate::memories) fn reference(of: &Path, from: &Path, handle: &str) -> Op
     Some(format!("{}/m:{handle}", relative_path(of, from)?))
 }
 
-/// `move.scrub`: `message` with each absolute path of `roots` (and the home folder) shown from the project. This
-/// port words only a message that names none of them, so Python's rewriting never applies; any other is the
-/// [`Outcome::Defer`] of the call.
-pub(in crate::memories) fn scrubbed(
-    env: &Env,
-    message: String,
-    roots: &[&Path],
-) -> Result<String, Outcome> {
-    let Ok(home) = expand_user("~", env) else {
-        return defer_unported("a home folder Python resolves differently");
+/// The answer `cmd_move` and `cmd_restore` give to a `ValueError`: the message with each folder of `roots` and the
+/// home folder shown from the first one (`move.scrub`), exit 2.
+pub(in crate::memories) fn refusal(env: &Env, message: &str, roots: &[&Path]) -> Outcome {
+    let scrub = Scrub {
+        roots: roots.iter().map(|root| root.to_path_buf()).collect(),
+        home: expand_user("~", env).unwrap_or_else(|_| PathBuf::from("~")),
+        start: roots
+            .first()
+            .map_or_else(PathBuf::new, |root| root.to_path_buf()),
     };
-    let names_a_root = roots
-        .iter()
-        .copied()
-        .chain([home.as_path()])
-        .any(|root| message.contains(root.to_string_lossy().as_ref()));
-    if names_a_root {
-        return defer_unported("a message that names a folder Python shows from the project");
-    }
-    Ok(message)
+    refuse(&scrub.apply(message))
 }
 
-/// The answer `cmd_move` and `cmd_restore` give to a `ValueError`: the scrubbed message and exit 2, or the
-/// hand-over when the message names a folder.
-pub(in crate::memories) fn refusal(env: &Env, message: String, roots: &[&Path]) -> Outcome {
-    scrubbed(env, message, roots).map_or_else(|deferred| deferred, |text| refuse(&text))
+/// The refusal for a project path that has no form from `start` (another drive on Windows).
+pub(in crate::memories) fn no_relative(of: &Path, start: &Path) -> Outcome {
+    refuse(&format!(
+        "the path of {} cannot be written from {}; nothing was written.",
+        of.display(),
+        start.display()
+    ))
 }
 
 /// Where a project keeps its memories.
@@ -95,13 +89,13 @@ pub(in crate::memories) fn through_symlink(root: &Path, path: &Path) -> bool {
 /// of the `ValueError` Python raises for a folder it refuses.
 ///
 /// # Errors
-/// The [`Outcome::Defer`] for a location this port leaves to Python.
+/// The refusal for a location that cannot be resolved.
 pub(in crate::memories) fn side_folder(
     folders: &Folders,
     store: Option<&Path>,
     root: &Path,
 ) -> Result<Result<(PathBuf, Keeping), &'static str>, Outcome> {
-    let folder = unsupported(folders.memory_folder(root))?;
+    let folder = resolved(folders.memory_folder(root))?;
     let (keeping, symlinked) = if linked(store, &folder) {
         (
             Keeping::Linked,
@@ -112,7 +106,9 @@ pub(in crate::memories) fn side_folder(
     } else if folder == root.join(LOCAL_FOLDER) {
         (Keeping::Local, through_symlink(root, &folder))
     } else {
-        return defer_unported("a memory folder of a shape this port does not read");
+        return Ok(Err(
+            "its memory folder is not a folder this command may write",
+        ));
     };
     if symlinked {
         return Ok(Err("its memory folder or a folder above it is a symlink"));
@@ -123,31 +119,18 @@ pub(in crate::memories) fn side_folder(
     Ok(Ok((folder, keeping)))
 }
 
-/// On Windows `Path` equality ignores case and `ntpath.relpath` raises across drives, so Python may accept a
-/// `wanted` this port compares exactly: a path that is a child's only when case is ignored, or on another drive.
-fn windows_may_match<'a>(
-    wanted: &Path,
-    here: &Path,
-    children: impl IntoIterator<Item = &'a Path>,
-) -> bool {
-    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
-    let prefix = |path: &Path| {
-        path.components()
-            .next()
-            .map(|part| folded(Path::new(part.as_os_str())))
-    };
-    cfg!(windows)
-        && (prefix(wanted) != prefix(here)
-            || children
-                .into_iter()
-                .any(|child| child != wanted && folded(child) == folded(wanted)))
+/// Python's `Path` equality: without case on Windows.
+fn same(a: &Path, b: &Path) -> bool {
+    a == b
+        || (cfg!(windows)
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
 }
 
 /// `_target_root`: the nearest parent for `parent`, else the registered child named by its path from the project
 /// or by its name.
 fn target_root(call: &Call, folders: &Folders, here: &Path, to: &str) -> Result<PathBuf, Outcome> {
     if to == PARENT {
-        let parents = unsupported(folders.parents(here))?;
+        let parents = resolved(folders.parents(here))?;
         return parents.into_iter().next().map_or_else(
             || {
                 Err(refuse(
@@ -158,25 +141,23 @@ fn target_root(call: &Call, folders: &Folders, here: &Path, to: &str) -> Result<
         );
     }
     let wanted = resolve(&here.join(to));
-    let (children, skipped) = unsupported(folders.children_and_skipped(here))?;
-    // the registry, not only the children: a child spelled in another case is no child to an exact `starts_with`
-    let registered = folders.registered_paths();
-    if windows_may_match(&wanted, here, registered.iter().map(PathBuf::as_path)) {
-        return defer_unported("a project path Windows compares without case or by drive");
-    }
+    let (children, unreachable) = resolved(folders.children_and_unreachable(here))?;
     if let Some(child) = children
         .into_iter()
-        .find(|child| child.path == wanted || child.name == to)
+        .find(|child| same(&child.path, &wanted) || child.name == to)
     {
         return Ok(child.path);
     }
-    if skipped {
-        // Python names a linked child whose folder is missing: "the child X is unreachable: ..."
-        return defer_unported("a linked child whose folder is missing");
+    if let Some(child) = unreachable
+        .iter()
+        .find(|child| same(&child.path, &wanted) || child.name == to)
+    {
+        let message = format!("the child {} is unreachable: {}", child.name, child.problem);
+        return Err(refusal(call.env, &message, &[here]));
     }
     Err(refusal(
         call.env,
-        format!(
+        &format!(
             "{to} is not the parent or a registered child project of this project: mem projects children lists them"
         ),
         &[here],
@@ -185,32 +166,27 @@ fn target_root(call: &Call, folders: &Folders, here: &Path, to: &str) -> Result<
 
 /// `resolve_target`: the project the memory goes to and its memory folder, or the refusal Python gives.
 pub(super) fn resolve_target(call: &Call, memory: &Memory, to: &str) -> Result<Target, Outcome> {
-    let folders = unsupported(Folders::new(call.env, call.sandboxed))?;
-    let Some(here) = unsupported(folders.project_root(call.cwd, None))? else {
-        return defer_unported("no project");
+    let folders = resolved(Folders::new(call.env, call.sandboxed))?;
+    let Some(here) = resolved(folders.project_root(call.cwd, None))? else {
+        return Err(refuse(&format!("m:{} is not in a project", memory.handle)));
     };
-    let source = unsupported(folders.memory_folder(&here))?;
-    let in_source = memory.path.as_deref().and_then(Path::parent) == Some(source.as_path());
-    let source_linked = linked(call.store, &source);
-    if !in_source || !(source_linked || source == here.join(LOCAL_FOLDER)) {
-        return defer_unported("a memory folder of a shape this port does not read");
-    }
+    let source = resolved(folders.memory_folder(&here))?;
     let root = target_root(call, &folders, &here, to)?;
-    if root == here {
-        return defer_byte_exact("the target is this project: Python refuses");
+    if same(&root, &here) {
+        return Err(refuse("the target is this project"));
     }
     let Some(shown) = relative_path(&root, &here) else {
-        return defer_unported("a project path that is not plain");
+        return Err(no_relative(&root, &here));
     };
     let roots = [here.as_path(), root.as_path()];
     let (folder, keeping) = match side_folder(&folders, call.store, &root)? {
         Ok(found) => found,
         Err(why) => {
             let message = format!("cannot move to {shown}: {why}");
-            return Err(refusal(call.env, message, &roots));
+            return Err(refusal(call.env, &message, &roots));
         }
     };
-    if source_linked && keeping == Keeping::Local {
+    if linked(call.store, &source) && keeping == Keeping::Local {
         return Err(refuse(
             "this project's memories are linked in the store and the target's are local: the copy would not reach the other machines",
         ));

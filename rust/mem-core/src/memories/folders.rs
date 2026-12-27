@@ -32,6 +32,23 @@ pub(crate) struct Child {
     pub(crate) folder: PathBuf,
 }
 
+/// A registered child project whose memory folder cannot be reached (`children._child` with a `problem`).
+pub(crate) struct Unreachable {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) problem: String,
+}
+
+impl Unreachable {
+    /// The line `load_child_memories` prints on standard error for a child it leaves out.
+    pub(crate) fn skipped_line(&self) -> String {
+        format!(
+            "mem: the child {} is skipped: {}\n",
+            self.name, self.problem
+        )
+    }
+}
+
 /// The resolver of one search: the environment and the locations it reads once.
 pub(crate) struct Folders<'a> {
     env: &'a Env,
@@ -296,64 +313,59 @@ impl<'a> Folders<'a> {
             .collect()
     }
 
-    /// `find_children`: the registered projects strictly inside `project` that have a memory folder, by path.
+    /// `find_children`: the registered projects strictly inside `project` whose memory folder can be reached, by
+    /// path.
     pub(crate) fn children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
-        Ok(self.children_and_skipped(project)?.0)
+        Ok(self.children_and_unreachable(project)?.0)
     }
 
-    /// `children` and whether a linked child was left out because its linked folder is missing: Python keeps it as
-    /// a child with a problem, which `load_child_memories` skips with a line on stderr.
-    pub(crate) fn children_and_skipped(
+    /// [`Folders::children`] and, by path too, the linked children whose folder is missing or cannot be resolved:
+    /// Python keeps each as a child with a problem, which a reader skips with a line on standard error.
+    pub(crate) fn children_and_unreachable(
         &self,
         project: &Path,
-    ) -> Result<(Vec<Child>, bool), Unsupported> {
-        self.gather_children(project, false)
-    }
-
-    /// `reachable_counts` over `find_children`: the children whose memory folder can be reached. Python lists a
-    /// child whose link cannot be resolved (`LinkUnreachableError`) apart; the session start leaves it out.
-    pub(crate) fn reachable_children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
-        Ok(self.gather_children(project, true)?.0)
-    }
-
-    /// The children by path and whether one was left out for want of a folder; `leave_unreachable` drops a child
-    /// whose link cannot be resolved instead of handing the command over.
-    fn gather_children(
-        &self,
-        project: &Path,
-        leave_unreachable: bool,
-    ) -> Result<(Vec<Child>, bool), Unsupported> {
+    ) -> Result<(Vec<Child>, Vec<Unreachable>), Unsupported> {
+        let (mut found, mut unreachable) = (Vec::new(), Vec::new());
         if self.sandboxed {
-            return Ok((Vec::new(), false));
+            return Ok((found, unreachable));
         }
         let root = resolve(project);
-        let mut found = Vec::new();
-        let mut skipped = false;
         for entry in self.locations.registry().unwrap_or_default() {
-            if !entry.path.starts_with(&root) || entry.path == root || !is_dir(&entry.path) {
+            if !below(&folded(&entry.path), &folded(&root)) || !is_dir(&entry.path) {
                 continue;
             }
-            let folder = if leave_unreachable {
-                let Some(folder) = self.reachable_memory_folder(&entry.path)? else {
-                    skipped = true;
+            let (name, path) = (entry.name.clone(), entry.path.clone());
+            let problem = match self.locations.memory_folder(&path) {
+                Ok(folder) if is_dir(&folder) => {
+                    found.push(Child { name, path, folder });
                     continue;
-                };
-                folder
-            } else {
-                self.memory_folder(&entry.path)?
+                }
+                // no `.memory/` of its own: not a child at all
+                Ok(folder) if folder == path.join(".memory") => continue,
+                Ok(folder) => format!("the linked folder {} is missing", folder.display()),
+                Err(Refusal::Unreachable(message)) => {
+                    message.unwrap_or_else(|| "its linked folder cannot be reached".to_owned())
+                }
+                Err(refusal) => return Err(refused(refusal)),
             };
-            if is_dir(&folder) {
-                found.push(Child {
-                    name: entry.name.clone(),
-                    path: entry.path.clone(),
-                    folder,
-                });
-            } else if folder != entry.path.join(".memory") {
-                skipped = true;
-            }
+            unreachable.push(Unreachable {
+                name,
+                path,
+                problem,
+            });
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok((found, skipped))
+        unreachable.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok((found, unreachable))
+    }
+}
+
+/// `path` as Python's `Path` equality sees it: without case on Windows.
+fn folded(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path.to_path_buf()
     }
 }
 

@@ -68,7 +68,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     if let Some(named) = named {
         let Some(store) = store else {
-            return cli::unported("a restore of a synthesis with no store folder");
+            return Ok(cli::refuse("no writable store; run mem init."));
         };
         let request = RestoreRequest {
             env: &env,
