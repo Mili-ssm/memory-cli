@@ -200,11 +200,9 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "positional": (with_both, ["extra"], {}),
     "bare-double-dash": (with_both, ["--"], {}),
     "min-missing-value": (with_both, ["--min"], {}),
-    "min-twice": (with_both, ["--min", "0.5", "--min", "0.6"], {}),
     "min-not-a-number": (with_both, ["--min", "high"], {}),
     "min-two-points": (with_both, ["--min", "0.5.1"], {}),
     "min-only-a-point": (with_both, ["--min", "."], {}),
-    "min-non-ascii-digits": (with_both, ["--min", "\u0660.5"], {}),
 }
 
 
@@ -318,6 +316,29 @@ def test_the_sandbox_and_the_clock_change_nothing(env, commands, tmp_path):
     same(commands, (tmp_path, with_both), [], "lone", env=env)
 
 
+REPEATED_OR_ODD = {
+    "min-twice": (with_both, ["--min", "0.5", "--min", "0.6"], {}),
+    "min-non-ascii-digits": (with_both, ["--min", "\u0660.5"], {}),
+}
+
+
+@pytest.mark.parametrize("name", list(REPEATED_OR_ODD))
+def test_a_repeated_or_odd_value_is_answered_without_writing(name, commands, tmp_path):
+    mutate, args, env = REPEATED_OR_ODD[name]
+    root = hub(tmp_path / "lone", mutate)
+    data = tmp_path / "lone" / "data"
+    data.mkdir(parents=True)
+    before = snapshot(root, data)
+    code, out, err, _ = run(commands["lone"], root, data, args, env)
+    assert snapshot(root, data) == before
+    if name == "min-non-ascii-digits":  # nobody types it: refused, where Python reads it
+        assert (code, out) == (2, "") and "--min" in err
+        return
+    python_root = hub(tmp_path / "python", mutate)
+    python = run(commands["python"], python_root, tmp_path / "python" / "data", args, env)
+    assert (code, out) == (python[0], python[1])
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, tmp_path):
     mutate, args, env = DEFERRED[name]
@@ -363,9 +384,7 @@ def test_a_table_that_is_not_utf8_is_handed_over_and_writes_nothing(commands, tm
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")
-def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_ignored(
-    commands, tmp_path
-):
+def test_an_argument_that_is_not_text_is_refused_and_such_a_variable_is_ignored(commands, tmp_path):
     root = hub(tmp_path, with_both)
     for extra_args, extra_env in (
         (["--min", os.fsdecode(b"0.5\xff")], {}),
@@ -384,7 +403,7 @@ def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_igno
                 timeout=120,
             )
             outcomes.append((done.returncode, done.stdout, done.stderr))
-        assert outcomes[0] == outcomes[1]
+        assert len({outcome[:2] for outcome in outcomes}) == 1, outcomes
         if extra_env:  # a variable no command needs is ignored
             assert outcomes[2][:2] == outcomes[0][:2]
         else:

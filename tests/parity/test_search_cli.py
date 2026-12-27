@@ -77,15 +77,15 @@ DEFERRED = {
     "abbreviation": ["--lim", "2"],
     "dashes-alone": ["--"],
     "dashes-then-limit": ["--", "--limit", "3"],
-    "second-dashes": ["--", "--", "retry"],
     "dashes-after-value-option": ["--also", "--", "retry"],
-    "query-before-dashes": ["retry", "--", "cache"],
     "bad-limit": ["--limit", "0"],
     "bad-offset": ["--offset", "x"],
     "bad-scope": ["--scope", "bogus"],
 }
 # Usage errors of the command itself: answered natively (a lone binary has no `mem-py` to hand them to).
 NATIVE_USAGE_ERRORS = {
+    "query-before-dashes": ["retry", "--", "cache"],
+    "second-dashes": ["--", "--", "retry"],
     "links-with-offset": ["--links", "--offset", "1"],
     "empty-word-also": ["--also", "!!!"],
 }

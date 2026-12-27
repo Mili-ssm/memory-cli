@@ -470,7 +470,6 @@ def lock_link(work: Path) -> None:
 DEFERRED = {
     "hook-point-unknown": ([*COMMIT, "--hook", "--point", "middle"], {}, touch_note),
     "message-long": ([*COMMIT, "--message", "x"], {}, touch_note),
-    "message-dash": ([*COMMIT, "-m", "-x"], {}, touch_note),
     "message-missing": ([*COMMIT, "-m"], {}, touch_note),
     "listing-count-missing": (["history", "-n"], {}, None),
     "listing-count-not-a-number": (["history", "-n", "x"], {}, None),
@@ -504,6 +503,11 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_effect(
 
 
 # --- the stores Python refuses or commits through in its own words ---------------------------------------------------
+
+
+def test_a_message_that_looks_like_an_option_is_refused(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*COMMIT, "-m", "-x"], touch_note)
+    assert (code, out) == (2, "") and "-m" in err
 
 
 def test_a_store_that_is_not_a_repository_is_refused(lone, machine, tmp_path):

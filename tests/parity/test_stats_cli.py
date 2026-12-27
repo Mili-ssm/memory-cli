@@ -258,7 +258,6 @@ def lone_run(command, machine, tmp_path, args, setup=None, **env):
 DEFERRALS = {
     "help": (["stats", "--help"], {}, None),
     "short-help": (["stats", "-h"], {}, None),
-    "path-without-orphans": (["stats", "a"], {}, None),
     "path-on-both-sides": (["stats", "a", "--orphans", "b"], {}, notes),
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
@@ -271,6 +270,14 @@ if os.name == "nt":
         "store-spelled-with-slashes": (["stats"], {"MEM_STORE": "WORK/home/store"}, notes),
         "orphans-on-windows": (["stats", "--orphans"], {}, notes),
     }
+
+
+def test_a_path_without_orphans_is_a_usage_error(native, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    before = snapshot(work)
+    [(code, out, err)] = execute(native, machine, work, [Call(["stats", "a"])])
+    assert (code, out) == (2, "") and "--orphans" in err, err
+    assert snapshot(work) == before
 
 
 @pytest.mark.parametrize("name", list(DEFERRALS))

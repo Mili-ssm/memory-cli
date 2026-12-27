@@ -217,7 +217,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "positional": (all_three, ["extra"], {}),
     "bare-double-dash": (all_three, ["--"], {}),
     "missing-value": (all_three, ["--today"], {}),
-    "twice": (all_three, ["--today", "2021-06-01", "--today", "2021-06-02"], {}),
     "not-a-date": (all_three, ["--today", "tomorrow"], {}),
     "impossible-date": (all_three, ["--today", "2021-02-30"], {}),
     "year-zero": (all_three, ["--today", "0000-01-01"], {}),
@@ -353,6 +352,28 @@ def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
     )
 
 
+REPEATED_OR_ODD = {
+    "twice": (all_three, ["--today", "2021-06-01", "--today", "2021-06-02"], {}),
+}
+
+
+@pytest.mark.parametrize("name", list(REPEATED_OR_ODD))
+def test_a_repeated_or_odd_value_is_answered_without_writing(name, commands, tmp_path):
+    mutate, args, env = REPEATED_OR_ODD[name]
+    root = hub(tmp_path / "lone", mutate)
+    data = tmp_path / "lone" / "data"
+    data.mkdir(parents=True)
+    before = snapshot(root, data)
+    code, out, err, _ = run(commands["lone"], root, data, args, env)
+    assert snapshot(root, data) == before
+    if name == "min-non-ascii-digits":  # nobody types it: refused, where Python reads it
+        assert (code, out) == (2, "") and "--min" in err
+        return
+    python_root = hub(tmp_path / "python", mutate)
+    python = run(commands["python"], python_root, tmp_path / "python" / "data", args, env)
+    assert (code, out) == (python[0], python[1])
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, tmp_path):
     mutate, args, env = DEFERRED[name]
@@ -403,9 +424,7 @@ def test_a_requirements_file_that_cannot_be_examined_is_handed_over(commands, tm
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")
-def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_ignored(
-    commands, tmp_path
-):
+def test_an_argument_that_is_not_text_is_refused_and_such_a_variable_is_ignored(commands, tmp_path):
     root = hub(tmp_path, all_three)
     for extra_args, extra_env in (
         (["--today", os.fsdecode(b"2021-06-01\xff")], {}),
@@ -424,7 +443,7 @@ def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_igno
                 timeout=120,
             )
             outcomes.append((done.returncode, done.stdout, done.stderr))
-        assert outcomes[0] == outcomes[1]
+        assert len({outcome[:2] for outcome in outcomes}) == 1, outcomes
         if extra_env:  # a variable no command needs is ignored
             assert outcomes[2][:2] == outcomes[0][:2]
         else:

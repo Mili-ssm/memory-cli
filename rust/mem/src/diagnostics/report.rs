@@ -218,6 +218,10 @@ fn iso_stamp(text: &str) -> Option<String> {
     if !text.is_ascii() {
         return None; // before any byte slicing: a cut inside a multi-byte character would panic
     }
+    if text.len() == 10 {
+        // a date alone is its midnight
+        return iso_stamp(&format!("{text}T00:00:00"));
+    }
     let (stamp, offset) = match text.len() {
         19 => (text, ""),
         20 if text.ends_with('Z') => (&text[..19], "+00:00"),
@@ -624,12 +628,12 @@ mod tests {
             ("2026-12-10T10:00:00-00:00", "2026-12-10T10:00:00+00:00"),
             ("2026-12-10T10:00:00", "2026-12-10T10:00:00"),
             ("2024-02-29T23:59:59Z", "2024-02-29T23:59:59+00:00"),
+            ("2026-12-10", "2026-12-10T00:00:00"),
         ] {
             assert_eq!(iso_stamp(raw).as_deref(), Some(printed), "{raw}");
         }
         for raw in [
             "",
-            "2026-12-10",
             "2026-12-10 10:00:00Z",
             "2026-12-10T10:00:00.5Z",
             "2026-02-30T10:00:00Z",

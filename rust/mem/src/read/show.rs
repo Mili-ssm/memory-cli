@@ -288,7 +288,7 @@ fn show_memories_only(
 }
 
 /// `_other_projects` of `--project NAME`: `Some(2)` after saying the project is unknown, `None` when it is registered.
-fn unknown_project(env: &Env, name: &str) -> Option<i32> {
+pub(super) fn unknown_project(env: &Env, name: &str) -> Option<i32> {
     match named_project(env, name) {
         NamedProject::Registered => None,
         NamedProject::Unknown => {
