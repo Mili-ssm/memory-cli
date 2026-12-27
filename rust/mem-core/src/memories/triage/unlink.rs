@@ -98,7 +98,7 @@ fn may_name(record: &Memory, handle: &str) -> bool {
 /// `_linked_in_folder`: the records of one folder whose `general` is `handle`.
 fn in_folder(folder: &Path, handle: &str) -> Result<Vec<Memory>, Outcome> {
     if std::fs::read_dir(folder).is_err() {
-        let why = format!("{} cannot be listed", folder.display());
+        let why = format!("{} cannot be read: it cannot be listed", folder.display());
         return Err(stopped(&why));
     }
     let mut found = Vec::new();
