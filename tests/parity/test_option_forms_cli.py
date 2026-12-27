@@ -142,7 +142,7 @@ def test_every_free_text_option_takes_a_value_that_starts_with_a_dash(
     *command, option = words
     home = shutil.copytree(machine.root, tmp_path / "world", symlinks=True) / "home"
     done = subprocess.run(
-        [str(lone), *command, option, "- dash value"],
+        [*lone, *command, option, "- dash value"],
         env=pinned_env(machine) | {"MEM_STORE": str(home / "store"), "HOME": str(home)},
         cwd=home / "proj",
         capture_output=True,
