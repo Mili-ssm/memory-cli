@@ -3,17 +3,15 @@
 //! the order of the writes are the shared handle-based command (`command::act`); here is only what changes in the
 //! record.
 //!
-//! All three are native. `reject` unlinks the project records of every counted project (`unlink`) before it retires
-//! the lesson, and words a failure by what was done so far. What Python refuses or words by reading a place the port
-//! cannot read as it does (a registry, a project folder, a project record that may name the lesson but fails to
-//! parse, a temporary-folder test that depends on `gettempdir()`) goes to Python before anything is written.
+//! `reject` unlinks the project records of every counted project (`unlink`) before it retires the lesson, and words
+//! a failure by what was done so far.
 
 use super::command::act::{Call, Command, Effect, Failure, Plan, run as act};
 use super::command::scope::Naming;
-use super::command::{Outcome, done, refuse, run_locked};
+use super::command::{Outcome, done, refuse, run_locked, unwritable};
 use super::model::TRIAGE_REASON_LIMIT;
 use super::sightings::{got_worse, quarantined};
-use super::{Memory, defer_unported, valid_triage_reason, writable};
+use super::{Memory, valid_triage_reason, writable};
 use crate::py::squash;
 use crate::yaml::Value;
 
@@ -99,8 +97,11 @@ fn plan(memory: &Memory, changes: Vec<(String, Option<Value>)>, said: &str) -> P
 /// either step says what was done so far.
 fn reject(memory: &Memory, call: &Call) -> Result<Plan, Outcome> {
     let records = unlink::linked(call.env, call.sandboxed, &memory.handle)?;
-    if records.iter().any(|record| writable(record).is_err()) {
-        return defer_unported("a project record whose YAML this port does not write back");
+    if let Some((record, why)) = records
+        .iter()
+        .find_map(|record| writable(record).err().map(|why| (record, why)))
+    {
+        return Err(unwritable(record, &why));
     }
     let mut done: Vec<String> = Vec::new();
     let mut effects = Vec::new();
