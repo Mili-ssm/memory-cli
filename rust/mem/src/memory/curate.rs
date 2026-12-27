@@ -74,9 +74,15 @@ fn parse(rest: &[OsString]) -> Option<Form> {
             "--global" => &mut global,
             "--notes" => &mut notes,
             "--done" => &mut done,
+            // without `apply` these two say nothing
+            "--safe" => continue,
+            "--from" => {
+                words.next()??;
+                continue;
+            }
             "--new-since" => {
                 let epoch = words.next()??;
-                let value = py::float(epoch).filter(|_| !epoch.trim().starts_with('-'))?;
+                let value = py::float(epoch)?;
                 if new_since.replace(value).is_some() {
                     return None;
                 }
@@ -117,9 +123,6 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
             "--safe" if !safe => safe = true,
             "--from" if from.is_none() => {
                 let value = words.next()??;
-                if value.starts_with('-') && value != "-" {
-                    return None;
-                }
                 from = Some(value);
             }
             _ => return None,
@@ -395,7 +398,6 @@ mod tests {
             vec!["--notes", "--notes"],
             vec!["--new-since"],
             vec!["--new-since", "abc"],
-            vec!["--new-since", "-5"],
             vec!["--new-since", "0", "--new-since", "1"],
             vec!["--new-since", "0", "--project", "--global"],
             vec!["--new-since=0"],
@@ -434,7 +436,6 @@ mod apply_tests {
             vec!["apply", "apply"],
             vec!["apply", "--safe", "--safe"],
             vec!["apply", "--from"],
-            vec!["apply", "--from", "-x"],
             vec!["apply", "--from", "a", "--from", "b"],
             vec!["apply", "--from=a"],
             vec!["apply", "--global"],

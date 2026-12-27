@@ -32,7 +32,7 @@ enum Words<'a> {
 /// A word argparse takes as a value: text that does not start with a dash.
 fn value(word: &OsString) -> Option<&str> {
     word.to_str()
-        .filter(|w| !w.is_empty() && !w.starts_with('-'))
+        .filter(|w| !w.is_empty() && !cli::is_option(w))
 }
 
 /// `None` for any shape Python's parser may read differently.

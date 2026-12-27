@@ -173,6 +173,8 @@ fn walk(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<Verdict> {
     let mut node = find(nodes, &path.join(" "))?;
     let mut seen: Vec<&Opt> = Vec::new();
     let mut positionals = 0_usize;
+    // an option followed a run of positionals: argparse has then given a `PATH...` its words
+    let mut interrupted = false;
     let mut accepted: Option<&'static str> = None;
     let mut deferred: Option<&'static str> = None;
     // the words argparse could not place: it names them once the whole line is read
@@ -224,7 +226,8 @@ fn walk(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<Verdict> {
                     return Some(refused_word(node, positionals, word, list));
                 }
                 positionals += 1;
-                if node.max_positionals.is_some_and(|most| positionals > most) {
+                let run_over = interrupted && node.max_positionals.is_none();
+                if run_over || node.max_positionals.is_some_and(|most| positionals > most) {
                     deferred = deferred.or(Some(STRAY));
                     extras.push(word.to_owned());
                 }
@@ -247,6 +250,7 @@ fn walk(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<Verdict> {
                 None => accepted.map(Verdict::accepted),
             };
         } else {
+            interrupted = node.min_positionals > 0 && positionals >= node.min_positionals;
             read_option(node, word, &mut rest)?
         };
         match verdict {
@@ -572,7 +576,7 @@ fn taken_all<'a>(opt: &'a Opt, values: &[&str], form: Option<&'static str>) -> O
 /// is `-`) is a value whatever it holds; a dash-led word is one only when it names no option or abbreviation of
 /// one and is a whole negative number (`-5`, `-.5`, `-1.5`: every Python version reads these alike) or holds a
 /// space.
-fn as_value(node: &Node, word: &str) -> Option<bool> {
+pub(super) fn as_value(node: &Node, word: &str) -> Option<bool> {
     if word == "--" {
         return None;
     }
@@ -585,22 +589,21 @@ fn as_value(node: &Node, word: &str) -> Option<bool> {
         Resolved::One(..) | Resolved::Many => return Some(false),
         Resolved::Unclear => return None,
     }
+    if !is_option(word) {
+        return Some(true);
+    }
     if !word.is_ascii() {
         return None;
-    }
-    if word.contains(' ') || is_negative_number(word) {
-        return Some(true);
     }
     // a number of another shape (`-1e3`) is read differently by the Python versions, other whitespace is not a space
     (!is_unreadable(word)).then_some(false)
 }
 
-/// Whether argparse reads the dash-led `word`, after an option of the command `path` that takes one value, as that
-/// value (see [`as_value`]): the one rule every command shares, so a command's own short options (`-m`) and its
-/// abbreviations keep their reading. `false` when it is not certain.
-pub(super) fn is_dash_value(path: &[&str], word: &str) -> bool {
-    is_option_like(word)
-        && find(NODES, &path.join(" ")).is_some_and(|node| as_value(node, word) == Some(true))
+/// Whether a command's own parser takes `word` for an option (or the `--` separator) where it could be a positional:
+/// dash-led, and neither a negative number nor a word with a space, which argparse reads as plain words. A value needs
+/// no such test: [`super::usage::refused`] has refused the line that gives an option where a value belongs.
+pub(super) fn is_option(word: &str) -> bool {
+    is_option_like(word) && !word.contains(' ') && !is_negative_number(word)
 }
 
 /// `-5`, `-.5`, `-1.5`: the negative numbers argparse reads as values in every version.
@@ -1222,15 +1225,19 @@ mod tests {
 
     #[test]
     fn a_dash_value_is_judged_against_the_options_of_its_command() {
-        let value = |word| is_dash_value(&["remember"], word);
+        let is_dash_value = |path: &str, word| {
+            is_option_like(word)
+                && find(NODES, path).is_some_and(|node| as_value(node, word) == Some(true))
+        };
+        let value = |word| is_dash_value("remember", word);
         assert!(value("-5") && value("-.5") && value("--claim x") && value("-m x"));
         assert!(
             !value("-") && !value("-x") && !value("--kind") && !value("--cl") && !value("-h x")
         );
         // `history commit` has `-m`: a spelling the command owns is not a value
-        assert!(!is_dash_value(&["history", "commit"], "-m"));
-        assert!(!is_dash_value(&["history", "commit"], "-m x"));
-        assert!(!is_dash_value(&["nope"], "-5"));
+        assert!(!is_dash_value("history commit", "-m"));
+        assert!(!is_dash_value("history commit", "-m x"));
+        assert!(!is_dash_value("nope", "-5"));
     }
 
     #[test]

@@ -7,7 +7,12 @@ fails) with Python on a read command, a write command, a memory write that logs 
 
 from __future__ import annotations
 
+import argparse
+import shutil
+import subprocess
+
 import pytest
+from memory_cli import mem
 from parity.refusals_w2a import refused_natively
 from parity.write_cli_world import (
     Call,
@@ -62,7 +67,17 @@ NATIVE = {
     ),
     "write-remember-empty-claim-refused": (["remember", "--kind", "lesson", "--claim="], 2),
     "write-abbreviated": (["confirm", "live-lesson", "--no="], 0),
-    "write-dash-led-value": (["confirm", "live-lesson", "--note=-x"], 2),
+    "write-dash-led-value-refused": (["confirm", "live-lesson", "--note", "-x"], 2),
+    # one case for each shape a value or a word that starts with a dash, a repeat or a `--` takes
+    "write-dash-value-after-equals": (["confirm", "live-lesson", "--note=--no"], 0),
+    "write-dash-value-with-a-space": (["confirm", "live-lesson", "--note", "- one"], 0),
+    "write-negative-number-value": (["confirm", "live-lesson", "--note", "-5"], 0),
+    "read-search-text-with-a-dash": (["search", "-retry cache"], 0),
+    "read-search-negative-number": (["search", "-1"], 0),
+    "read-search-after-separator": (["search", "--", "--cache"], 0),
+    "read-search-trailing-separator": (["search", "cache", "--"], 0),
+    "read-repeated-option": (["find", "--topic", "none", "--topic", "cache"], 0),
+    "read-repeated-limit": (["search", "cache", "--limit", "3", "--limit", "2"], 0),
     "read-show-section": (["show", "knowledge/cache/retry-with-a-token.md", "--section="], 0),
     "read-show-abbreviated": (["show", "knowledge/cache/retry-with-a-token.md", "--sec="], 0),
 }
@@ -92,3 +107,48 @@ UNREADABLE = {
 @pytest.mark.parametrize(("args", "named"), list(UNREADABLE.values()), ids=list(UNREADABLE))
 def test_a_line_no_parser_reads_is_a_usage_error(args, named, lone, machine, tmp_path):
     refused_natively(lone, machine, tmp_path, [Call(args)], [named])
+
+
+def free_text_options() -> list[tuple[str, ...]]:
+    """`(command..., option)` for every option of argparse that takes one value of any text."""
+    found: list[tuple[str, ...]] = []
+
+    def walk(parser: argparse.ArgumentParser, path: tuple[str, ...]) -> None:
+        for action in parser._actions:  # pyright: ignore[reportPrivateUsage]
+            if isinstance(action, argparse._SubParsersAction):  # pyright: ignore[reportPrivateUsage]
+                for name, sub in action.choices.items():  # pyright: ignore[reportUnknownVariableType]
+                    walk(sub, (*path, name))  # pyright: ignore[reportUnknownArgumentType]
+            elif (
+                action.option_strings
+                and action.nargs is None
+                and action.type is None
+                and action.choices is None
+            ):
+                found.append((*path, action.option_strings[-1]))
+
+    walk(mem.build_parser(), ())
+    return [words for words in found if words[0] not in RUNTIME]
+
+
+# their parsers are the drivers' own, not the canonical line
+RUNTIME = ("hook", "capture", "auto", "research", "corroborate", "integrate", "synthesize")
+
+
+@pytest.mark.parametrize("words", free_text_options(), ids=" ".join)
+def test_every_free_text_option_takes_a_value_that_starts_with_a_dash(
+    words, lone, machine, tmp_path
+):
+    """Whatever the command says of the rest of the line, it does not refuse to read the value."""
+    *command, option = words
+    run = shutil.copytree(machine.root, tmp_path / "world", symlinks=True)
+    done = subprocess.run(
+        [str(lone), *command, option, "- dash value"],
+        env=pinned_env(machine) | {"MEM_STORE": str(run / "store"), "HOME": str(run / "home")},
+        cwd=run / "project",
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+    said = done.stderr.decode("utf-8", "replace")
+    assert "expected one argument" not in said
+    assert "starts with a dash" not in said

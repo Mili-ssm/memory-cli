@@ -35,12 +35,12 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
         match text {
             "--body-file" => {
                 let value = given.next()?.to_str()?;
-                (body_file.is_none() && (value == "-" || !value.starts_with('-'))).then_some(())?;
+                body_file.is_none().then_some(())?;
                 body_file = Some(value);
             }
             "--drop" => (!std::mem::replace(&mut drop, true)).then_some(())?,
             "--owner-approved" => (!std::mem::replace(&mut approved, true)).then_some(())?,
-            _ if text.starts_with('-') => return None,
+            _ if cli::is_option(text) => return None,
             _ => {
                 // argparse takes the words in one block: an option between two of them is Python's
                 (!block_closed).then_some(())?;
@@ -132,7 +132,6 @@ mod tests {
             &["a", "--body-file", "x"],
             &["a", "b"],
             &["a", "b", "--body-file"],
-            &["a", "b", "--body-file", "-x"],
             &["a", "b", "--body-file", "x", "--body-file", "y"],
             &["a", "--body-file", "x", "b"],
             &["a", "b", "--drop", "--drop", "--body-file", "x"],
@@ -140,7 +139,6 @@ mod tests {
             &["a", "b", "--body", "x"],
             &["a", "b", "-h"],
             &["a", "b", "--", "--body-file", "x"],
-            &["a", "b", "-", "--body-file", "x"],
         ] {
             let call = argv(call);
             assert!(parse(&call).is_none(), "{call:?}");

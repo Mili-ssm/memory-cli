@@ -20,10 +20,10 @@ fn parse(rest: &[OsString]) -> Option<(&str, &str)> {
     while let Some(word) = words.next() {
         match word.to_str()? {
             "--to" => {
-                let value = words.next()?.to_str().filter(|v| !v.starts_with('-'))?;
+                let value = words.next()?.to_str()?;
                 to.replace(value).is_none().then_some(())?;
             }
-            text if text.starts_with('-') => return None,
+            text if cli::is_option(text) => return None,
             text => handle.replace(text).is_none().then_some(())?,
         }
     }
@@ -77,7 +77,6 @@ mod tests {
             vec!["a", "--to"],
             vec!["a", "--to=parent"],
             vec!["a", "--to", "parent", "--to", "x"],
-            vec!["a", "--to", "-x"],
             vec!["a", "--t", "parent"],
             vec!["a", "--to", "parent", "--global"],
             vec!["-h"],

@@ -37,7 +37,7 @@ struct Files<'a> {
 fn parse(words: &[OsString]) -> Option<Files<'_>> {
     let words: Vec<&str> = words
         .iter()
-        .map(|word| word.to_str().filter(|text| !text.starts_with('-')))
+        .map(|word| word.to_str().filter(|text| !cli::is_option(text)))
         .collect::<Option<_>>()?;
     match words[..] {
         [base, ours, theirs] => Some(Files {

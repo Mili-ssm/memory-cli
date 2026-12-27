@@ -34,16 +34,13 @@ fn parse_add(rest: &[OsString]) -> Option<Words<'_>> {
         let slot = match word {
             "--paths" => &mut paths,
             "--body-file" => &mut body_file,
-            _ if word.starts_with('-') => return None,
+            _ if cli::is_option(word) => return None,
             _ => {
                 plain.push(word);
                 continue;
             }
         };
-        let value = words
-            .next()?
-            .to_str()
-            .filter(|text| !text.starts_with('-') || (word == "--body-file" && *text == "-"))?;
+        let value = words.next()?.to_str()?;
         slot.replace(value).is_none().then_some(())?;
     }
     let [name, heading] = plain.as_slice() else {
@@ -72,7 +69,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
         ("list", []) => Some(Call::List),
         ("confirm", [part]) => part
             .to_str()
-            .filter(|part| !part.starts_with('-'))
+            .filter(|part| !cli::is_option(part))
             .map(Call::Confirm),
         _ => None,
     }
@@ -169,25 +166,6 @@ mod tests {
             with(&["--path=a"]),
             with(&["--pa", "a"]),
             argv(&["add", "plans", "-H", "--paths", "a", "--body-file", "b.md"]),
-            argv(&[
-                "add",
-                "plans",
-                "Head",
-                "--paths",
-                "-a",
-                "--body-file",
-                "b.md",
-            ]),
-            argv(&["add", "plans", "Head", "--paths", "a", "--body-file", "-x"]),
-            argv(&[
-                "add",
-                "plans",
-                "Head",
-                "--paths",
-                "-",
-                "--body-file",
-                "b.md",
-            ]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }

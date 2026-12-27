@@ -3,7 +3,7 @@
 remember --clai x --kin fact	remember --claim x --kind fact
 remember --claim=x --kind=fact	remember --claim x --kind fact
 remember --cla=x	remember --claim x
-remember --claim=-x	remember --claim=-x
+remember --claim=-x	remember --claim -x
 remember --claim=	remember --claim ''
 remember --cla= --kind=fact	remember --claim '' --kind fact
 show --sec= name	show --section '' name
@@ -32,7 +32,7 @@ memories --a	memories --all
 memories --nam --glo	memories --names --global
 remember --bogus=x --clai y	remember --bogus=x --clai y
 remember --claim -5	remember --claim -5
-remember --claim x -5 --kin y	remember --claim x -5 --kin y
+remember --claim x -5 --kin y	remember --claim x -5 --kind y
 synthesis split --hel	synthesis split --hel
 remember --kind lesson --claim x --claim=y --kind pitfall	remember --claim y --kind pitfall
 remember --kind lesson --global --claim x --glo --kind pitfall	remember --claim x --global --kind pitfall
@@ -76,7 +76,7 @@ forget -- -x	forget -- -x
 forget -- -	forget -- -
 forget -- --	forget -- --
 forget --	forget --
-forget live-lesson --	forget live-lesson --
+forget live-lesson --	forget live-lesson
 forget a -- b	forget a -- b
 forget -- a b	forget -- a b
 forget -- a -- b	forget -- a -- b

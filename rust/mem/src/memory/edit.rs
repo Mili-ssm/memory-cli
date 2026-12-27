@@ -29,15 +29,12 @@ struct Words<'a> {
 
 /// The value after a text option: the next word, unless it starts with a dash.
 fn value<'a>(given: &mut std::slice::Iter<'a, OsString>) -> Option<&'a str> {
-    given.next()?.to_str().filter(|text| !text.starts_with('-'))
+    given.next()?.to_str()
 }
 
 /// The value after `--body-file`: a path, or `-` for standard input.
 fn body_value<'a>(given: &mut std::slice::Iter<'a, OsString>) -> Option<&'a str> {
-    given
-        .next()?
-        .to_str()
-        .filter(|text| *text == "-" || !text.starts_with('-'))
+    given.next()?.to_str()
 }
 
 const NOTHING_ASKED: &str = "memory edit needs --claim, --context, --body-file, --short, --topic, --no-load, --index-only or --load";
@@ -69,7 +66,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
             "--shrink" => !std::mem::replace(&mut options.shrink, true),
             "--owner-approved" => !std::mem::replace(&mut words.approved, true),
             "--global" => !std::mem::replace(&mut words.is_global, true),
-            text if text.starts_with('-') => false,
+            text if cli::is_option(text) => false,
             text => handle.replace(text).is_none(),
         }
         .then_some(())?;
@@ -144,10 +141,8 @@ mod tests {
             vec![],
             vec!["a", "b"],
             vec!["a", "--body-file"],
-            vec!["a", "--body-file", "-x"],
             vec!["a", "--reword-failed", "--reword-failed"],
             vec!["a", "--claim"],
-            vec!["a", "--claim", "-x"],
             vec!["a", "--claim=x"],
             vec!["a", "--clai", "x"],
             vec!["a", "--claim", "x", "--claim", "y"],

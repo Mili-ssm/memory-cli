@@ -17,7 +17,7 @@ fn words(rest: &[OsString]) -> Option<(&str, &str)> {
         return None;
     };
     let (note, stem) = (note.to_str()?, stem.to_str()?);
-    (!note.starts_with('-') && !stem.starts_with('-')).then_some((note, stem))
+    (!cli::is_option(note) && !cli::is_option(stem)).then_some((note, stem))
 }
 
 /// Runs `mem rename` and returns its exit code; `None` when the call is not one this binary answers by itself.

@@ -15,11 +15,7 @@ use std::ffi::OsString;
 fn parse(rest: &[OsString]) -> Result<Option<&str>, ()> {
     match rest {
         [] => Ok(None),
-        [option, value] if option == "--drop" => value
-            .to_str()
-            .filter(|v| !v.starts_with('-'))
-            .map(Some)
-            .ok_or(()),
+        [option, value] if option == "--drop" => value.to_str().map(Some).ok_or(()),
         _ => Err(()),
     }
 }
@@ -65,7 +61,6 @@ mod tests {
     fn any_other_shape_goes_to_python() {
         for other in [
             &["--drop"][..],
-            &["--drop", "-x"],
             &["--drop=a"],
             &["--dro", "a"],
             &["--drop", "a", "--drop", "b"],

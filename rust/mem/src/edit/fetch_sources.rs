@@ -32,7 +32,7 @@ fn parse(rest: &[OsString]) -> Option<Words> {
         match word.to_str()? {
             "--force" => (words.force, flagged) = (true, true),
             "--text-only" => (words.text_only, flagged) = (true, true),
-            text if text.starts_with('-') || flagged => return None,
+            text if cli::is_option(text) || flagged => return None,
             text => words.paths.push(text.to_owned()),
         }
     }
@@ -111,7 +111,6 @@ mod tests {
             &["--help"],
             &["--"],
             &["-x"],
-            &["-"],
         ] {
             let call = argv(call);
             assert!(parse(&call).is_none(), "{call:?}");

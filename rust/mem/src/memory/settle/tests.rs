@@ -33,7 +33,6 @@ fn only_the_spellings_of_python_in_full_are_native() {
         &["log", "--al"][..],
         &["apply"],
         &["apply", "--verdicts"],
-        &["apply", "--verdicts", "-v.json"],
         &["apply", "--verdicts=v.json"],
         &["apply", "--verdict", "v.json"],
         &["apply", "v.json"],

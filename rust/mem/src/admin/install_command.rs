@@ -38,7 +38,7 @@ fn parse(rest: &[OsString]) -> Option<Request<'_>> {
         match word.to_str()? {
             "--remove" => request.remove = true,
             "--bin-dir" => {
-                let value = words.next()?.to_str().filter(|v| !v.starts_with('-'))?;
+                let value = words.next()?.to_str()?;
                 request.bin_dir = Some(value);
             }
             _ => return None,
@@ -201,7 +201,6 @@ mod tests {
         for other in [
             &["--help"][..],
             &["--bin-dir"],
-            &["--bin-dir", "-x"],
             &["--bin-dir=a"],
             &["--rem"],
             &["stray"],

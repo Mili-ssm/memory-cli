@@ -129,14 +129,17 @@ fn main() {
         match preflight(&env) {
             // the native commands read the canonical spelling; Python gets the original line below
             Preflight::Go => {
+                if let Some(code) = cli::usage_refused(&args) {
+                    std::process::exit(code);
+                }
                 let canonical = cli::canonical(&args);
                 match ported(&canonical) {
                     Ok(code) => std::process::exit(code),
                     // a line argparse refuses, or a help request: answered with this binary's own text
                     Err(why) => cli::refused_root(&canonical)
-                        .or_else(|| cli::usage_answer(&canonical))
+                        .or_else(|| cli::usage_answer(&args))
                         .or_else(|| cli::refused_input(&why, &env))
-                        .or_else(|| cli::refused_form(&why, &canonical))
+                        .or_else(|| cli::refused_form(&why, &args))
                         .map_or(why, |code| std::process::exit(code)),
                 }
             }

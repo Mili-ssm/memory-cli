@@ -23,6 +23,7 @@ use crate::cli::{self, BROKEN_PIPE, Parsed, Step};
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::Env;
+use mem_core::files;
 use mem_core::memories::tokenize;
 use mem_core::notes::Detail;
 use mem_core::platform::text_mode;
@@ -32,45 +33,6 @@ use std::ffi::OsString;
 use std::io::Write;
 
 const NOTE_LIMIT: usize = 10;
-
-/// The options that take no value: after one of these a `--` starts the query; after any other option argparse
-/// reads the `--` its own way.
-const SWITCHES: [&str; 8] = [
-    "--links",
-    "--deep",
-    "--all-memories",
-    "--all-notes",
-    "--all-projects",
-    "--children",
-    "--superseded",
-    "--handles",
-];
-
-/// Every long option of the argparse parser: an argument that starts with a dash and is none of these is argparse's
-/// to read (an abbreviation, a negative number, a typo).
-const KNOWN_FLAGS: [&str; 21] = [
-    "--limit",
-    "--offset",
-    "--also",
-    "--links",
-    "--scope",
-    "--deep",
-    "--all-memories",
-    "--all-notes",
-    "--project",
-    "--all-projects",
-    "--children",
-    "--type",
-    "--topic",
-    "--kind",
-    "--status",
-    "--confidence",
-    "--level",
-    "--superseded",
-    "--handles",
-    "--detail",
-    "--help",
-];
 
 fn command() -> Command {
     let limit_help = format!(
@@ -269,35 +231,12 @@ impl Options {
 
 /// What `mem search WORDS...` asks, `None` when Python must answer it before any store is read.
 fn plan(rest: &[OsString]) -> Option<Step<Options>> {
-    let mut words = Vec::with_capacity(rest.len());
-    let mut after_dashes = 0;
-    for word in rest {
-        let word = word.to_str()?;
-        if words.contains(&"--") {
-            // everything after the first `--` is positional for argparse; only the one query is native
-            after_dashes += 1;
-            words.push(word);
-            continue;
-        }
-        let name = word.split('=').next().unwrap_or(word);
-        let dashes = word == "--";
-        // `--` after an option that wants a value is argparse's to read
-        let after_value = dashes
-            && words.last().is_some_and(|last| {
-                last.starts_with("--") && !last.contains('=') && !SWITCHES.contains(last)
-            });
-        if after_value
-            || (!dashes && word.starts_with('-') && word != "-h" && !KNOWN_FLAGS.contains(&name))
-        {
-            return None;
-        }
-        words.push(word);
-    }
-    if words.contains(&"--")
-        && (after_dashes != 1 || words.iter().filter(|w| **w == "--").count() != 1)
-    {
-        return None;
-    }
+    // a query that is not UTF-8 is searched and logged with its bytes, as a file name is read
+    let words: Vec<String> = rest
+        .iter()
+        .map(|word| files::name_text(word))
+        .collect::<Option<_>>()?;
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match cli::parse(command(), &words) {
         Parsed::Help(error) => Some(Step::Help(error)),
         Parsed::Matches(matches) => Options::from_matches(&matches).map(Step::Run),

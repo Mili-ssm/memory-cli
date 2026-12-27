@@ -129,10 +129,9 @@ struct Options<'a> {
 }
 
 impl<'a> Options<'a> {
-    /// `None` for a repeated, unknown, abbreviated or `=` option, a value that starts with a dash or is missing.
-    /// `valued` take a value; `flags` take none.
-    fn read(words: &'a [OsString], path: &[&str], valued: &[&str], flags: &[&str]) -> Option<Self> {
-        let dashed = |text: &str| cli::is_dash_value(path, text);
+    /// `None` for a repeated, unknown, abbreviated or `=` option and a missing value. `valued` take a value, any
+    /// word; `flags` take none.
+    fn read(words: &'a [OsString], valued: &[&str], flags: &[&str]) -> Option<Self> {
         let mut options = Options {
             given: Vec::new(),
             plain: Vec::new(),
@@ -143,7 +142,7 @@ impl<'a> Options<'a> {
         while let Some(word) = words.next() {
             let word = word.to_str()?;
             let Some(name) = word.strip_prefix("--") else {
-                (!word.starts_with('-') || dashed(word)).then_some(())?;
+                (!cli::is_option(word)).then_some(())?;
                 options.plain.push(word);
                 continue;
             };
@@ -158,11 +157,11 @@ impl<'a> Options<'a> {
                 options.flags.push(name);
                 continue;
             }
-            let value = words.next()?.to_str().filter(|text| {
-                !text.starts_with('-')
-                    || (*text == "-" && matches!(name, "body-file" | "summary-file"))
-                    || dashed(text)
-            })?;
+            // `-` reads standard input for a body, which the note's body does not
+            let value = words
+                .next()?
+                .to_str()
+                .filter(|text| *text != "-" || name != "note-body-file")?;
             let fresh = valued.contains(&name) && options.find(name).is_none();
             fresh.then_some(())?;
             options.given.push((name, value));
@@ -181,10 +180,9 @@ impl<'a> Options<'a> {
 fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     let (verb, options) = rest.split_first()?;
     let verb_name = verb.to_str()?;
-    let path = ["synthesis", verb_name];
     match verb_name {
         "new" => {
-            let read = Options::read(options, &path, &NEW_OPTIONS, &[])?;
+            let read = Options::read(options, &NEW_OPTIONS, &[])?;
             read.plain.is_empty().then_some(())?;
             Some(Call::New(NewWords {
                 title: read.find("title")?,
@@ -194,21 +192,18 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
                 approved: read.approved,
             }))
         }
-        "add" => parse_add(options, &path),
-        "append" => part(
-            Verb::Append,
-            &Options::read(options, &path, &["body-file"], &[])?,
-        ),
+        "add" => parse_add(options),
+        "append" => part(Verb::Append, &Options::read(options, &["body-file"], &[])?),
         "attach" => {
             let words: Vec<&str> = options.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
             let &[note, target] = words.as_slice() else {
                 return None;
             };
-            let plain = |w: &str| !w.starts_with('-');
+            let plain = |w: &str| !cli::is_option(w);
             (plain(note) && plain(target)).then_some(Call::Attach(note, target))
         }
         "list" => {
-            let read = Options::read(options, &path, &["topic"], &[])?;
+            let read = Options::read(options, &["topic"], &[])?;
             (read.plain.is_empty() && !read.approved).then_some(())?;
             Some(Call::List(read.find("topic")))
         }
@@ -217,11 +212,11 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             let &[target, topics] = words.as_slice() else {
                 return None;
             };
-            let plain = |w: &str| !w.starts_with('-');
+            let plain = |w: &str| !cli::is_option(w);
             (plain(target) && plain(topics)).then_some(Call::Topics(target, topics))
         }
         "rename" => {
-            let read = Options::read(options, &path, &[], &[])?;
+            let read = Options::read(options, &[], &[])?;
             let &[target, heading] = read.plain.as_slice() else {
                 return None;
             };
@@ -232,7 +227,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             })
         }
         "remove" | "detach" => {
-            let read = Options::read(options, &path, &[], &[])?;
+            let read = Options::read(options, &[], &[])?;
             let &[word] = read.plain.as_slice() else {
                 return None;
             };
@@ -249,15 +244,10 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
         }
         "edit" => part(
             Verb::Edit,
-            &Options::read(
-                options,
-                &path,
-                &["body-file"],
-                &["shrink", "drop-references"],
-            )?,
+            &Options::read(options, &["body-file"], &["shrink", "drop-references"])?,
         ),
         "refs" => {
-            let read = Options::read(options, &path, &["file"], &[])?;
+            let read = Options::read(options, &["file"], &[])?;
             let &[target] = read.plain.as_slice() else {
                 return None;
             };
@@ -301,10 +291,9 @@ fn note_words<'a>(read: &Options<'a>) -> Result<Option<NoteWords<'a>>, ()> {
 }
 
 /// `add`: its options, and the note options that go with them.
-fn parse_add<'a>(options: &'a [OsString], path: &[&str]) -> Option<Call<'a>> {
+fn parse_add(options: &[OsString]) -> Option<Call<'_>> {
     let read = Options::read(
         options,
-        path,
         &[
             "section",
             "body-file",
@@ -855,7 +844,6 @@ mod tests {
             argv(&["edit", "s:a#h", "--body-file", "b.md", "--shrink=1"]),
             argv(&["edit", "s:a#h", "--body-file", "b.md", "--shr"]),
             argv(&["append", "s:a#h", "--body-file", "b.md", "--shrink"]),
-            argv(&["edit", "s:a#h", "--body-file", "--shrink"]),
             argv(&["edit", "--body-file", "b.md"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
@@ -894,7 +882,6 @@ mod tests {
             argv(&["add", "--title", "T"]),
             argv(&CALL[..5]),
             with(&["--summary-file", "x", "--summary-file", "y"]),
-            with(&["--summary-file", "-x"]),
             add_with(&["--summary-file", "x"]),
             with(&["--slug", "again"]),
             with(&["--owner-approved", "--owner-approved"]),
@@ -902,11 +889,7 @@ mod tests {
             with(&["--sl", "x"]),
             with(&["--help"]),
             with(&["extra"]),
-            argv(&["add", "s:a", "--section", "-H", "--body-file", "b.md"]),
-            argv(&["add", "s:a", "--section", "H", "--body-file", "-x"]),
-            argv(&["add", "s:a", "--section", "-", "--body-file", "b.md"]),
             argv(&["append", "s:a#h", "-", "--body-file", "b.md"]),
-            argv(&["new", "--title", "-t", "--topics", "a", "--slug", "s"]),
             argv(&["new", "--title", "T", "--topics", "a", "--slug"]),
             argv(&ADD[..5]),
             argv(&["add", "s:a", "--body-file", "b.md"]),

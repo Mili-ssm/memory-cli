@@ -24,7 +24,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
     let mut words = Words::default();
     let mut rest = rest.iter();
     while let Some(option) = rest.next() {
-        let value = rest.next()?.to_str().filter(|v| !v.starts_with('-'))?;
+        let value = rest.next()?.to_str()?;
         match option.to_str()? {
             "--name" if words.name.is_none() => words.name = Some(value),
             "--alias" => words.aliases.push(value),
@@ -95,7 +95,6 @@ mod tests {
         for other in [
             &["--name"][..],
             &["--name", "a", "--name", "b"],
-            &["--name", "-a"],
             &["--name=a"],
             &["--nam", "a"],
             &["--help"],

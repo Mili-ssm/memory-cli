@@ -30,15 +30,15 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
     let mut ended = false;
     while let Some(word) = given.next() {
         let text = word.to_str()?;
-        ended |= !words.handles.is_empty() && text.starts_with('-');
+        ended |= !words.handles.is_empty() && cli::is_option(text);
         match text {
             "--no" if !words.no => words.no = true,
             "--done" if !words.done => words.done = true,
             "--to" => {
-                let value = given.next()?.to_str().filter(|v| !v.starts_with('-'))?;
+                let value = given.next()?.to_str()?;
                 words.to.replace(value).is_none().then_some(())?;
             }
-            text if text.starts_with('-') => return None,
+            text if cli::is_option(text) => return None,
             _ if ended => return None,
             text => words.handles.push(text),
         }
@@ -99,7 +99,6 @@ mod tests {
             vec!["a", "--no", "b"],
             vec!["a", "--to", "g", "b"],
             vec!["a", "--to"],
-            vec!["a", "--to", "-x"],
             vec!["a", "--to", "x", "--to", "y"],
             vec!["a", "--to=x"],
             vec!["a", "--don"],

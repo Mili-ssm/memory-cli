@@ -26,7 +26,10 @@ mod usage_table;
 
 pub(crate) use canonical::canonical;
 pub(crate) use unparsed::unparsed;
-pub(crate) use usage::{answer as usage_answer, error as usage_error, refusal as usage_refusal};
+pub(crate) use usage::{
+    answer as usage_answer, error as usage_error, refusal as usage_refusal,
+    refused as usage_refused,
+};
 
 use crate::stdin;
 use clap::{ArgMatches, Command, error::ErrorKind};
@@ -138,12 +141,9 @@ impl<T> OrDefer<T> for Option<T> {
 /// refuses it: an option form the port does not read, so the gap is never hidden as byte-only.
 pub(crate) const UNPARSED: &str = "an option form this command does not parse";
 
-/// Whether argparse reads a dash-led `word` after an option of the command `path` that takes one value as that value
-/// (a whole negative number, a word with a space), judged against the command's own options in the generated table.
-/// `false` when that is not certain, so the caller hands the call over. (`--opt=-x` needs no check: the value is
-/// whatever follows the `=`.)
-pub(crate) fn is_dash_value(path: &[&str], word: &str) -> bool {
-    unparsed::is_dash_value(path, word)
+/// Whether a command's parser takes `word` for an option where it could be a positional.
+pub(crate) fn is_option(word: &str) -> bool {
+    unparsed::is_option(word)
 }
 
 /// "Not this command's call": see [`OrDefer`].
@@ -453,6 +453,16 @@ pub(crate) fn plain_words(rest: &[OsString]) -> Option<Vec<&str>> {
 /// Parses `words` (after the command) with `command`, whose `bin_name` heads the argv clap sees.
 pub(crate) fn parse(command: Command, words: &[&str]) -> Parsed {
     let bin = command.get_bin_name().unwrap_or_default().to_owned();
+    // a value or a positional may start with a dash: `usage::refused` has refused the lines where that is an option.
+    // A positional would swallow the flags after it, so it takes such words only on a line without an option
+    let flagged = words.iter().any(|word| is_option(word));
+    let command = command.mut_args(|arg| {
+        if arg.get_action().takes_values() && !(arg.is_positional() && flagged) {
+            arg.allow_hyphen_values(true)
+        } else {
+            arg
+        }
+    });
     match command.try_get_matches_from(std::iter::once(bin.as_str()).chain(words.iter().copied())) {
         Ok(matches) => Parsed::Matches(matches),
         Err(error) if error.kind() == ErrorKind::DisplayHelp => Parsed::Help(error),
