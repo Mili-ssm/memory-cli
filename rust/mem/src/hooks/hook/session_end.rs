@@ -47,7 +47,7 @@ fn tail_arguments<'a>(env: &'a Env, claude: &'a str) -> Vec<&'a str> {
     args
 }
 
-/// Runs the handler; an error is why Python must (nothing was read, started or written).
+/// Runs the handler; an error is why it was skipped (nothing was read, started or written).
 pub(super) fn run(env: &Env) -> Result<(), &'static str> {
     let exported = match exported(env) {
         Ok(exported) => exported,

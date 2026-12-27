@@ -1,9 +1,8 @@
 //! The failure lines of the background runs and the settled line (`core/auto_state.py`, `core/jobs.py`,
 //! `settle/state.py`, `capture/state.py`, `hooks._corroborate_failure_line`).
 //!
-//! Python keeps going with a line missing when building one raises (`_session_notice`): that is `Ok(None)` here.
-//! Values whose Python `str()` this port does not reproduce (floats, lists, a text where a number is read) are
-//! [`Unsupported`].
+//! A line that cannot be built is left out (`Ok(None)`). A value the lines cannot print (a float, a list, a text
+//! where a number is read) is [`Unsupported`], and the session text names the missing part.
 
 use super::Unsupported;
 use crate::files::is_file;
@@ -28,8 +27,8 @@ const LATEST_SECONDS: f64 = 253_402_214_400.0;
 /// `json.loads` of a text: `None` when Python would also fail. Python reads `NaN`, `Infinity` and numbers past
 /// the float range, which serde does not.
 ///
-/// Not `py::json::parse`: that one also defers a lone surrogate escape and nesting past 128, which here read as not
-/// JSON. Merging them would widen what this command defers to Python.
+/// Not `py::json::parse`: that one also reports a lone surrogate escape and nesting past 128, which here read as not
+/// JSON.
 pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
     match serde_json::from_str::<Value>(text) {
         Ok(value) => Ok(Some(value)),

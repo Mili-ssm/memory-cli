@@ -3,8 +3,8 @@
 //! memories, cut to 1,500 characters.
 //!
 //! Reads only. Python also refreshes the project's entry in the registry (`register`) and keeps the day's due-note
-//! count. Both writes come back in [`Started`] for the caller to perform ([`Index::writes_registry`] asks for the
-//! registry's), so nothing is written before every decision is made. A part that cannot be built is left out, with
+//! count. Both writes come back in [`Started`] for the caller to perform, so nothing is written before every decision
+//! is made. A part that cannot be built is left out, with
 //! one line in the text that says so.
 
 use super::project::memories_label;
@@ -68,8 +68,6 @@ pub struct Index<'a> {
     pub store: Option<&'a Path>,
     /// `--list`: how many of the project's newest memories to list (below zero is none).
     pub limit: i64,
-    /// Whether the caller writes the registry change a start makes.
-    pub writes_registry: bool,
 }
 
 /// `bytes` as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
@@ -289,11 +287,7 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         // a sandboxed session writes no registry (`shared.register_project`)
         _ if sandboxed => None,
         Some(project) => {
-            let planned = if request.writes_registry {
-                register::plan(env, project, day)
-            } else {
-                register::refresh(env, project, day).map(|()| None)
-            };
+            let planned = register::plan(env, project, day);
             part(&mut left_out, "the project registry update", planned)
                 .flatten()
                 .filter(register::Planned::changes)

@@ -1,9 +1,8 @@
 //! The signal behind `mem signal` (`commands/hooks.py`: `_signal_related`, `signal_text`): the memories of the
 //! project and the global folder a subagent's brief is about, and the block appended to the brief that names them.
 //!
-//! Reads only. Where Python would write or print something this port does not reproduce (a link found by remote that
-//! it records, a linked folder it cannot reach, a character class it lacks) the answer is [`Unsupported`] and the
-//! caller hands the command to Python.
+//! Reads only. A case the reading cannot answer (a folder that cannot be reached, a memory with no handle) is
+//! [`Unsupported`], and the caller skips the signal.
 
 use crate::config::Env;
 use crate::files::is_dir;
@@ -32,7 +31,7 @@ pub struct Request<'a> {
 /// quarantined.
 ///
 /// # Errors
-/// [`Unsupported`] for a case Python must answer.
+/// [`Unsupported`] for a case the reading cannot answer.
 pub fn related(
     request: &Request,
     brief: &str,

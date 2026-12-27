@@ -30,6 +30,11 @@ pub(crate) fn read_all() -> Option<&'static [u8]> {
     Some(KEPT.get_or_init(|| bytes))
 }
 
+/// Why [`read_all`] gave nothing to a hook, for its `skipped` line: `None` for a terminal, which stays silent.
+pub(crate) fn unreadable() -> Option<&'static str> {
+    (!std::io::stdin().is_terminal()).then_some("standard input cannot be read")
+}
+
 /// The text of a body on standard input: UTF-8, without a byte order mark, with LF line ends; `None` when it cannot
 /// be read or is not UTF-8, which [`refused_body`] then reports. The locale does not change the reading: a store is
 /// UTF-8.

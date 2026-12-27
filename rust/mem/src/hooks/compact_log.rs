@@ -75,6 +75,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(0);
     }
     let Some(bytes) = stdin::read_all() else {
+        if let Some(why) = stdin::unreadable() {
+            skipped("compact-log", why);
+        }
         return Ok(0);
     };
     let text = if WINDOWS {

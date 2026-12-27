@@ -42,7 +42,6 @@ fn native(env: &Env, input: &str) -> Result<String, String> {
         env,
         store: store.as_deref(),
         limit: 0,
-        writes_registry: true,
     })
     .map_err(|why| why.0.to_string())?;
     text.push_str(&codex::mem_note(env));
@@ -92,6 +91,7 @@ fn text_within(
         let _ = done.send(native(&worker.0, &worker.1));
     });
     let Ok(answer) = finished.recv_timeout(limit.saturating_sub(started.elapsed())) else {
+        super::skipped("session-index", "the session text took too long");
         return Vec::new();
     };
     answer.map_or_else(

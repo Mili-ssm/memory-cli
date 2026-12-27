@@ -242,6 +242,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let store = cli::resolve_store(root_arg, &env)?;
     let started = Instant::now();
     let Some(bytes) = stdin::read_all() else {
+        if let Some(why) = stdin::unreadable() {
+            skipped("signal", why);
+        }
         return Ok(0);
     };
     let held = WINDOWS

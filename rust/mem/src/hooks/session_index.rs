@@ -198,7 +198,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         env: &env,
         store: store.as_deref(),
         limit,
-        writes_registry: true,
     });
     let Started {
         mut text,

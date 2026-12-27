@@ -1,4 +1,4 @@
-use super::{Registry, dump, plan, refresh, usable, write};
+use super::{Registry, dump, plan, usable, write};
 use crate::config::Env;
 use crate::py::json::value::parse_value_wide;
 use std::path::Path;
@@ -27,6 +27,14 @@ fn file_for(project: &Path, seen: &str) -> String {
     text
 }
 
+/// `Ok` when a start would leave the registry as it is.
+fn unchanged(env: &Env, project: &Path) -> Result<(), crate::memories::Unsupported> {
+    match plan(env, project, TODAY)? {
+        Some(planned) if planned.changes => Err(crate::memories::Unsupported::new("changes")),
+        _ => Ok(()),
+    }
+}
+
 fn run(root: &Path, text: Option<&str>) -> Result<(), crate::memories::Unsupported> {
     let data = root.join("data");
     std::fs::create_dir_all(&data).expect("data");
@@ -34,7 +42,7 @@ fn run(root: &Path, text: Option<&str>) -> Result<(), crate::memories::Unsupport
         registry_of(&data, text);
     }
     let env = Env::from_pairs([("MEM_DATA", data.to_str().expect("utf-8"))]);
-    refresh(&env, &root.join("demo"), TODAY)
+    unchanged(&env, &root.join("demo"))
 }
 
 #[test]
@@ -153,7 +161,7 @@ fn a_registry_python_cannot_read_is_not_written_by_python_either() {
         "MEM_DATA",
         root.path().join("data").to_str().expect("utf-8"),
     )]);
-    assert_eq!(refresh(&env, &root.path().join("demo"), TODAY), Ok(()));
+    assert_eq!(unchanged(&env, &root.path().join("demo")), Ok(()));
     // a folder where the file should be: reading it fails, Python raises, nothing is written
     let folder = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(folder.path().join("data").join("projects.json")).expect("folder");
@@ -161,7 +169,7 @@ fn a_registry_python_cannot_read_is_not_written_by_python_either() {
         "MEM_DATA",
         folder.path().join("data").to_str().expect("utf-8"),
     )]);
-    assert_eq!(refresh(&env, &folder.path().join("demo"), TODAY), Ok(()));
+    assert_eq!(unchanged(&env, &folder.path().join("demo")), Ok(()));
 }
 
 #[test]
