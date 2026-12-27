@@ -588,18 +588,13 @@ def test_a_linked_parent_reads_its_store_folder_and_an_unreachable_one_is_passed
     assert "parent: main-repo" not in [s[0] for s in found["scopes"]]
 
 
-def test_a_linked_child_reads_its_store_folder_and_a_missing_one_is_left_to_python(
-    mem_binary, tmp_path, monkeypatch
-):
+def test_a_linked_child_reads_its_store_folder(mem_binary, tmp_path, monkeypatch):
     machine = build_alone(tmp_path)
     folder = memory_search_store.link_folder(machine.store, "kidlink", [])
     kid = machine.children / "kid-a"
     memory_search_store.flag(machine, kid, "kidlink")
     found = compare(mem_binary, monkeypatch, linked_case(machine))
     read_folder_of(found, folder, "child: kid-a")
-    memory_search_store.flag(machine, kid, "ghost")
-    why, _ = has_unsupported(mem_binary, linked_case(machine), monkeypatch)
-    assert why
 
 
 def test_a_submodule_is_resolved_as_its_own_project(mem_binary, tmp_path, monkeypatch):

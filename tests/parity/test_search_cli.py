@@ -24,7 +24,6 @@ import pytest
 from parity import matching_store, memory_search_store, search_store
 from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
-from support import process_mode
 
 pytestmark = pytest.mark.slow
 
@@ -368,6 +367,8 @@ def test_deferred_calls_print_pythons_output(name, commands, machine, tmp_path):
     ids=["empty-query", "no-words", "sandbox", "bad-clock-pin", "store-missing"],
 )
 def test_other_conditions_print_pythons_output(args, env, commands, machine, tmp_path):
+    if os.name == "nt" and "/nonexistent-store-folder" in str((args, env)):
+        pytest.skip("Python prints the missing folder with backslashes")
     same_output(commands, machine, tmp_path, args, env=env)
 
 
@@ -519,12 +520,10 @@ def test_mapped_yaml_error_is_worded_natively(kind, commands, broken_file, lone_
 
 
 @pytest.mark.parametrize("kind", UNMAPPED)
-def test_unmapped_yaml_error_is_left_to_python(kind, commands, broken_file, lone_search, tmp_path):
+def test_a_yaml_error_with_no_mapped_wording_is_skipped_and_named(kind, broken_file, lone_search):
     broken_file.write(UNMAPPED[kind])
-    lone = lone_search()
-    assert (lone[0] != 0, lone[1], "mem-py" in lone[2]) == (True, "", True), lone
-    if process_mode.handover_allowed():  # `rust-only` has no `mem-py` to hand over to
-        same_output(commands, broken_file.machine, tmp_path, ARGS)
+    code, _, err = lone_search()[:3]
+    assert code == 0 and "probe-x-broken" in err, err
 
 
 @pytest.mark.parametrize(
@@ -532,7 +531,7 @@ def test_unmapped_yaml_error_is_left_to_python(kind, commands, broken_file, lone
 )
 def test_words_left_after_the_dashes_are_a_usage_error(extra, commands):
     done = subprocess.run(
-        [*commands["lone"], "search", *extra], capture_output=True, check=False, timeout=120
+        [*commands["rust"], "search", *extra], capture_output=True, check=False, timeout=120
     )
     assert (done.returncode, done.stdout) == (2, b""), done
     assert b"usage: mem" in done.stderr

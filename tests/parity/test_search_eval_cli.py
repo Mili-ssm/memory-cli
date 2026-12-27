@@ -360,26 +360,13 @@ def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, 
     assert snapshot(lone_root, lone_data) == before
 
 
-def test_a_table_that_is_not_utf8_is_handed_over_and_writes_nothing(commands, tmp_path):
-    """Python dies with a traceback (its paths differ per launcher), so only the outcome is compared."""
-
-    def mutate(root: Path) -> None:
-        write(root, EVAL, HEAD.encode() + b"| \xff | x |\n")
-
-    root = hub(tmp_path / "both", mutate)
-    data = tmp_path / "both" / "data-rust"
-    data.mkdir(parents=True)
+def test_a_table_that_is_not_utf8_is_refused_and_writes_nothing(commands, tmp_path):
+    root = hub(tmp_path, lambda r: write(r, EVAL, HEAD.encode() + b"| \xff | x |\n"))
+    data = tmp_path / "data"
+    data.mkdir()
     before = snapshot(root, data)
-    handed = run(commands["rust"], root, data, [], {})
-    assert snapshot(root, data) == before
-    python = run(
-        commands["python"], hub(tmp_path / "python", mutate), tmp_path / "python" / "d", [], {}
-    )
-    assert (handed[0], handed[1]) == (python[0], python[1]) == (1, "")
-    assert "UnicodeDecodeError" in handed[2]
-    lone = run(commands["lone"], root, data, [], {})
-    assert lone[0] != 0
-    assert "mem-py" in lone[2]
+    code, out, err, _ = run(commands["lone"], root, data, [], {})
+    assert (code, out) == (2, "") and err.startswith("mem: "), (code, err)
     assert snapshot(root, data) == before
 
 
