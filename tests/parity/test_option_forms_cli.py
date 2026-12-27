@@ -79,3 +79,16 @@ def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
 def test_an_empty_value_python_refuses_is_refused_natively(lone, machine, tmp_path):
     calls = [Call(["confirm", "live-lesson", "--for="])]
     refused_natively(lone, machine, tmp_path, calls, ["--for: ''"])
+
+
+# case: (argv, what the usage error names)
+UNREADABLE = {
+    "root-that-starts-with-a-dash": (["--root", "-x", "memories"], "--root: expected a folder"),
+    "abbreviated-root-without-a-value": (["--ro"], "--ro: expected a folder"),
+    "a-long-line-is-cut": (["confirm", "--", "-" + "x" * 2000], "xxx…"),
+}
+
+
+@pytest.mark.parametrize(("args", "named"), list(UNREADABLE.values()), ids=list(UNREADABLE))
+def test_a_line_no_parser_reads_is_a_usage_error(args, named, lone, machine, tmp_path):
+    refused_natively(lone, machine, tmp_path, [Call(args)], [named])

@@ -362,10 +362,10 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
     assert expected[1] and blocked(tmp_path / "lone", commands["lone"]) == expected
 
 
-# What the binary hands to Python: `before` is true when it decides before standard input is read.
+# Command lines the parser does not read: `before` is true when it decides before standard input is read.
 UNICODE_BRIEF = "Zebra quokka narwhal ibex"
 CAFE = "café retries need idempotency keys on every payment call"
-DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
+UNREAD: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "unknown-option": (HOOKS["strong-and-possible"], {"args": ("signal", "--bogus")}, True),
     "stray-word": (HOOKS["strong-and-possible"], {"args": (*HOOK, "extra")}, True),
     "equals-form": (HOOKS["strong-and-possible"], {"args": ("signal", "--hook=1")}, True),
@@ -462,9 +462,9 @@ def test_a_lone_surrogate_is_printed_and_logged_as_python_prints_it(commands, tm
 
 
 @POSIX
-@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
-def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
-    data, kw, _ = DEFERRED[case]
+@pytest.mark.parametrize("case", UNREAD, ids=list(UNREAD))
+def test_a_line_the_parser_does_not_read_writes_nothing(case, commands, tmp_path):
+    data, kw, _ = UNREAD[case]
     line = kw.get("args", HOOK)
     expected = side(commands["python"], tmp_path / "python", data, **kw)
     beside = side(commands["rust"], tmp_path / "rust", data, **kw)

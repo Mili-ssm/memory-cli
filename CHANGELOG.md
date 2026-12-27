@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- Hooks no longer start Python: what one cannot use is a line in the host's log and it goes on. A command line the native parser cannot read is a usage error (exit 2).
+- Hooks no longer start Python: what one cannot use is a line in the host's log and it goes on, and a part of the session text that cannot be built is left out with a line saying why. A command line the native parser cannot read is a usage error (exit 2).
 
 ### Fixed
 
