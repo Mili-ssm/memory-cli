@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Hooks no longer start Python: what one cannot use is a line in the host's log and it goes on. A command line the native parser cannot read is a usage error (exit 2).
+
 ### Fixed
 
 - Rust port: `ack` of every background command also closes a `running` status that names no start, which its status already reads as a run that did not finish.
