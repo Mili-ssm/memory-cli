@@ -264,8 +264,7 @@ pub fn mark_note(call: &Request) -> Outcome {
     };
     let decision = decide(call, store, marks.as_ref());
     // Python makes the forbidden-terms list in its scan, before it looks at the note.
-    if !matches!(decision, Err(Outcome::Defer(_)))
-        && let Some(screened) = screened
+    if let Some(screened) = screened
         && let Err(outcome) = screened.make_list()
     {
         return outcome;

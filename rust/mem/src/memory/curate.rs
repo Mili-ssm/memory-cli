@@ -166,7 +166,7 @@ struct Notes<'a> {
 }
 
 impl CurateAttach for Notes<'_> {
-    fn judge(&self, note: &str, target: &str) -> Result<Option<String>, Outcome> {
+    fn judge(&self, note: &str, target: &str) -> Option<String> {
         judge_attach(self.store, note, target)
     }
 

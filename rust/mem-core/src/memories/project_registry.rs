@@ -327,7 +327,6 @@ mod tests {
                 stderr,
                 code,
             } => (stdout, stderr, code),
-            Outcome::Defer(why) => panic!("handed over: {why:?}"),
         }
     }
 

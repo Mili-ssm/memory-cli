@@ -122,7 +122,6 @@ fn what_an_outcome_said_is_given_back_without_the_prefix() {
         1,
     );
     assert_eq!(reason(&said), "the note has 1 problems");
-    assert_eq!(reason(&Outcome::unported("a store")), "a store");
 }
 
 /// A listing the discard has to write sits in a folder closed for writing.

@@ -42,7 +42,7 @@ fn warned(outcome: Outcome, lines: &str) -> Outcome {
             stderr,
             code: 0,
         } => done(stdout, stderr + lines, 0),
-        other => other,
+        other @ Outcome::Done { .. } => other,
     }
 }
 

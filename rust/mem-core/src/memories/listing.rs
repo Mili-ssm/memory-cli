@@ -41,8 +41,7 @@ pub(in crate::memories) fn skipped<'a>(
 
 /// `outcome` with `warnings` ahead of what it prints on stderr.
 fn warned(mut outcome: Outcome, warnings: &str) -> Outcome {
-    if let Outcome::Done { stderr, .. } = &mut outcome {
-        stderr.insert_str(0, warnings);
-    }
+    let Outcome::Done { stderr, .. } = &mut outcome;
+    stderr.insert_str(0, warnings);
     outcome
 }

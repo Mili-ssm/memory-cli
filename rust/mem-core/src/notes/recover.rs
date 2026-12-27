@@ -87,14 +87,12 @@ mod tests {
     }
 
     fn text(outcome: Outcome) -> (String, String, i32) {
-        match outcome {
-            Outcome::Done {
-                stdout,
-                stderr,
-                code,
-            } => (stdout, stderr, code),
-            Outcome::Defer(why) => panic!("deferred: {why:?}"),
-        }
+        let Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } = outcome;
+        (stdout, stderr, code)
     }
 
     #[test]

@@ -143,9 +143,7 @@ mod tests {
     fn the_draft_squashes_the_claim_and_the_context() {
         let text = "---\nkind: lesson\nclaim: 'A   spaced\tclaim '\ncreated: 2026-11-01\nobserved: 3\nstatus: active\ncontext: 'two   words'\n---\nBody\n";
         let memory = parse_text(Scope::Project, "a", text);
-        let Outcome::Done { stdout, code, .. } = draft(&[memory]) else {
-            panic!("a draft is an answer");
-        };
+        let Outcome::Done { stdout, code, .. } = draft(&[memory]);
         assert_eq!(code, 0);
         assert!(stdout.contains("m:a\tA spaced claim\n  context: two words\n"));
         assert!(

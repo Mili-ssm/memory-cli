@@ -84,7 +84,6 @@ pub(super) fn carry_out(call: &Call, cwd: &Path) -> Result<Option<String>, Outco
         // a refusal: `link_here` raises ValueError or OSError and Python goes on in `.memory/`
         Outcome::Done { code: 2, .. } => Ok(None),
         stopped @ Outcome::Done { .. } => Err(stopped),
-        defer @ Outcome::Defer(_) => Err(defer),
     }
 }
 

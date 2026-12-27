@@ -70,10 +70,7 @@ mod flow {
         let out = fetch_sources(&call);
         let crate::memories::Outcome::Done {
             stdout: text, code, ..
-        } = out
-        else {
-            panic!("a hand-over");
-        };
+        } = out;
         assert_eq!(code, 1);
         assert_eq!(
             text,

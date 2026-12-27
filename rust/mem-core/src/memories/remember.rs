@@ -433,8 +433,7 @@ fn check_files(call: &Call, target: &Target) -> Result<Checked, Outcome> {
     };
     let (end, end_refusal) = match end_choice(call.end_flags(), call.kind, call.today, &lifetimes) {
         Ok(end) => (end, None),
-        Err(refusal @ Outcome::Done { .. }) => (End::not_chosen(), Some(refusal)),
-        Err(deferral) => return Err(deferral),
+        Err(refusal) => (End::not_chosen(), Some(refusal)),
     };
     // no flag: the end is the lifetime of the kind, with no mark (`write_memory` computes it)
     let end = if end.chosen || end_refusal.is_some() {

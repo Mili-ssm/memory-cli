@@ -13,7 +13,7 @@ pub(super) mod screen;
 use super::Scope;
 use super::lifetimes::STORE_MARKER;
 #[cfg(test)]
-use super::outcome::{Deferral, Kind, defer, defer_byte_exact};
+use super::outcome::{Deferral, Kind};
 pub(super) use super::outcome::{Outcome, cannot_resolve, done, refuse, refuse_unreachable};
 use crate::config::Env;
 use crate::files::{os_message, resolve};
@@ -22,10 +22,10 @@ use crate::platform::write_lock::{self, LockError};
 use crate::usage::{self, Json};
 use std::path::Path;
 
-/// The store to write to, or the deferral when there is none or it lacks the marker.
+/// The store to write to.
 ///
 /// # Errors
-/// The [`Outcome::Defer`] for a missing or unmarked store.
+/// The refusal when there is none or it lacks the marker.
 pub fn writable_store(store: Option<&Path>) -> Result<&Path, Outcome> {
     match store {
         Some(root) if crate::config::is_store(root) => Ok(root),
@@ -56,9 +56,7 @@ pub(super) fn bad_value(option: &str, value: &str, takes: &str) -> Outcome {
     refuse(&format!("{option}: '{value}' is not valid; give {takes}."))
 }
 
-/// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the
-/// answer is [`Outcome::Defer`]. Callers settle every deferral before this; one reached here means another writer
-/// changed the record in between, and the lock file it leaves is the one `mem-py` then takes anyway.
+/// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`.
 pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) -> Outcome {
     match write_lock::held_in_state(env, None, || decide().unwrap_or_else(|outcome| outcome)) {
         Ok(outcome) => outcome,
@@ -73,19 +71,6 @@ pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) 
         )),
         Err(LockError::NoStateFolder) => refuse(write_lock::NO_STATE_FOLDER),
     }
-}
-
-/// The shape every locked command shares: `decide` once, so a deferral leaves no lock file, then again under the
-/// write lock (another writer may have changed a record), then `apply` the decision.
-pub(super) fn decided_then_locked<D>(
-    env: &Env,
-    decide: impl Fn() -> Result<D, Outcome>,
-    apply: impl FnOnce(D) -> Outcome,
-) -> Outcome {
-    if let Err(Outcome::Defer(why)) = decide() {
-        return Outcome::Defer(why);
-    }
-    run_locked(env, || decide().map(apply))
 }
 
 /// `date + days` as an ISO date; `None` past year 9999 (Python raises there).

@@ -29,8 +29,7 @@ impl Lifetimes {
         self.problems.is_empty()
     }
 
-    /// The answer with what Python printed when it loaded these settings put before its standard error (a
-    /// deferral is Python's to print).
+    /// The answer with what loading these settings printed put before its standard error.
     pub(in crate::memories) fn announced(&self, outcome: Outcome) -> Outcome {
         match outcome {
             Outcome::Done {
@@ -44,7 +43,7 @@ impl Lifetimes {
                 }
                 done(stdout, lines + &stderr, code)
             }
-            other => other,
+            other @ Outcome::Done { .. } => other,
         }
     }
 
@@ -53,8 +52,8 @@ impl Lifetimes {
         self.days.get(key).copied().flatten()
     }
 
-    /// `Lifetimes.end(key, today)`: the date `days` after `today` (an ISO date), `None` for ever; the answer is a
-    /// deferral past the year 9999, where Python raises.
+    /// `Lifetimes.end(key, today)`: the date `days` after `today` (an ISO date), `None` for ever; a refusal past
+    /// the year 9999.
     pub(in crate::memories) fn end(
         &self,
         key: &str,
@@ -70,8 +69,7 @@ impl Lifetimes {
     }
 }
 
-/// The effective lifetimes of a memory of `scope` with the problems Python prints about them, or `None` when a
-/// problem is one only Python can word.
+/// The effective lifetimes of a memory of `scope` with the problems Python prints about them.
 /// `folder` is the memory folder of the current project (read only for a project memory).
 #[expect(clippy::unnecessary_wraps, reason = "`merge` reads the option")]
 pub(in crate::memories) fn load_for(
@@ -123,9 +121,7 @@ mod tests {
         let lapsed = load_for(&env, Some(store.path()), None, Scope::Global).expect("worded");
         assert!(!lapsed.is_clean());
         let announced = lapsed.announced(done(String::new(), "mem: x\n".to_owned(), 2));
-        let Outcome::Done { stderr, .. } = announced else {
-            panic!("a deferral")
-        };
+        let Outcome::Done { stderr, .. } = announced;
         assert!(
             stderr.starts_with("mem: ") && stderr.ends_with("\nmem: x\n"),
             "{stderr}"

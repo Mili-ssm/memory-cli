@@ -2,7 +2,7 @@ use super::finish::check;
 use super::log::{Settling, line};
 use super::rows::Judge;
 use crate::config::Env;
-use crate::memories::{Memory, Merging, Outcome, Scope, parse_text};
+use crate::memories::{Memory, Merging, Outcome, Scope, done, parse_text};
 use crate::py::json::value::PyValue;
 use crate::session::settle::found::pending;
 use crate::session::settle::state::State;
@@ -65,14 +65,14 @@ fn a_reason_the_scans_refuse_is_python_s() {
         today: TODAY,
     };
     let judge = Judge::new(&memories, &listing, judged.clone(), merging);
-    let mut hit = |_: &str| Err(Outcome::unported("a hit"));
+    let mut hit = |_: &str| Err(done(String::new(), "a hit".to_owned(), 2));
     let outcome = judge.judge(
         1,
         &row("old-m", "new-m", "merge", "r"),
         &HashSet::new(),
         &mut hit,
     );
-    assert!(matches!(outcome, Err(Outcome::Defer(_))));
+    assert!(matches!(outcome, Err(Outcome::Done { code: 2, .. })));
 }
 
 #[test]
@@ -229,9 +229,7 @@ fn an_error_after_a_barred_row_keeps_the_scan_message_python_printed_first() {
         "mem: refused: a secret\n",
         crate::memories::done(String::new(), "mem: boom\n".to_owned(), 1),
     );
-    let crate::memories::Outcome::Done { stderr, code, .. } = ended else {
-        panic!("a done outcome stays done");
-    };
+    let crate::memories::Outcome::Done { stderr, code, .. } = ended;
     assert_eq!(
         (stderr.as_str(), code),
         ("mem: refused: a secret\nmem: boom\n", 1)

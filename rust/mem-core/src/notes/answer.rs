@@ -8,8 +8,6 @@ pub(super) fn refused(message: &str) -> Outcome {
 
 /// What an outcome that ended the call says, for a message that adds to it.
 pub(in crate::notes) fn reason(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Defer(deferral) => deferral.why.to_string(),
-        Outcome::Done { stderr, .. } => stderr.trim_end().trim_start_matches("mem: ").to_owned(),
-    }
+    let Outcome::Done { stderr, .. } = outcome;
+    stderr.trim_end().trim_start_matches("mem: ").to_owned()
 }

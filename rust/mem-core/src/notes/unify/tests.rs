@@ -43,9 +43,7 @@ fn a_second_file_that_cannot_be_written_leaves_every_file_as_it_was() {
     std::fs::create_dir_all(second.join("inside")).expect("folder");
     let before = files_below(dir.path());
 
-    let Outcome::Done { stderr, code, .. } = write_and_report(&call, &plan) else {
-        panic!("an answer");
-    };
+    let Outcome::Done { stderr, code, .. } = write_and_report(&call, &plan);
 
     assert_eq!(code, 1);
     assert!(stderr.contains("other.md"), "{stderr}");

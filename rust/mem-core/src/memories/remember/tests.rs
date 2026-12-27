@@ -73,7 +73,6 @@ fn run(call: &Call) -> Outcome {
             stderr: answer.announced + &stderr,
             code,
         },
-        deferred @ Outcome::Defer(_) => deferred,
     }
 }
 
@@ -84,7 +83,6 @@ fn done(outcome: Outcome) -> (String, String, i32) {
             stderr,
             code,
         } => (stdout, stderr, code),
-        Outcome::Defer(why) => panic!("deferred: {why:?}"),
     }
 }
 

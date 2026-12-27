@@ -11,7 +11,7 @@
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::Naming;
-use super::command::{Outcome, decided_then_locked, refuse};
+use super::command::{Outcome, refuse, run_locked};
 use super::edges::{Place, edge_entries};
 use super::mark::with_note;
 use super::matching::flagged_words;
@@ -290,11 +290,9 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
 /// [`Outcome::Defer`].
 #[must_use]
 pub fn merge(call: &Call, drop: &str, force: bool) -> Outcome {
-    decided_then_locked(
-        call.env,
-        || decide(call, drop, force),
-        |decision| apply(call, &decision),
-    )
+    run_locked(call.env, || {
+        decide(call, drop, force).map(|decision| apply(call, &decision))
+    })
 }
 
 /// The two records of `_memory_of(args, [keep, drop])` as `mem curate apply` calls it (a command outside

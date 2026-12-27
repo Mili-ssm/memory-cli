@@ -119,7 +119,6 @@ mod tests {
                 assert_eq!((stderr.as_str(), code), ("", 0));
                 stdout
             }
-            Outcome::Defer(why) => panic!("handed over: {why:?}"),
         }
     }
 

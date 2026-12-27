@@ -513,20 +513,22 @@ pub(crate) fn finish(stdout: &[u8], stderr: &[u8], code: i32) -> i32 {
     emit(stdout, stderr).err().unwrap_or(code)
 }
 
-/// Prints what the engine answered and returns its exit code, or the deferral with its reason.
+/// Prints what the engine answered and returns its exit code.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every command ends with it as its `Handled`"
+)]
 pub(crate) fn answer(outcome: Outcome) -> Handled {
     // a body on standard input that is not UTF-8 is a refused input, whatever the command made of it
     if stdin::refused_body() {
         return Ok(refuse("standard input is not UTF-8 text."));
     }
-    match outcome {
-        Outcome::Defer(why) => Err(why),
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Ok(finish(stdout.as_bytes(), stderr.as_bytes(), code)),
-    }
+    let Outcome::Done {
+        stdout,
+        stderr,
+        code,
+    } = outcome;
+    Ok(finish(stdout.as_bytes(), stderr.as_bytes(), code))
 }
 
 /// Test helper shared by every unit test that builds an argv.

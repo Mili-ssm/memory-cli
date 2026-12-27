@@ -78,9 +78,7 @@ pub use matching::{
 };
 pub use merge::{Change, Merging, merge, merge_pair, pair_decision, with_lifetime_problems};
 pub use merge3::{Merge, merge_texts};
-pub use outcome::{
-    Deferral, Kind, Outcome, defer, defer_byte_exact, defer_shape, defer_unported, done,
-};
+pub use outcome::{Deferral, Kind, Outcome, done};
 pub use pair::PairFailure;
 
 use model::SHORT_LIMIT;

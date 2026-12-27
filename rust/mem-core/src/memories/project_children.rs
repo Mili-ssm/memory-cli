@@ -244,7 +244,6 @@ mod tests {
                 assert_eq!(code, 0);
                 stdout
             }
-            Outcome::Defer(why) => panic!("handed over: {why:?}"),
         }
     }
 

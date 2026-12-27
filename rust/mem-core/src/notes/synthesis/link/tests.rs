@@ -64,10 +64,7 @@ fn a_note_with_no_frontmatter_is_logged_and_then_refused_as_python_does() {
         stdout,
         stderr,
         code,
-    } = attach(dir.path(), "n", "s:t#basics")
-    else {
-        panic!("answered");
-    };
+    } = attach(dir.path(), "n", "s:t#basics");
     assert_eq!(
         (stdout.as_str(), stderr.as_str(), code),
         ("", "mem: the note has no frontmatter\n", 2)
@@ -109,9 +106,7 @@ fn a_synthesis_that_does_not_load_is_refused_with_the_error_python_gives_it() {
 #[test]
 fn the_note_gets_the_link_and_the_log_the_old_text() {
     let dir = store(NOTE.as_bytes());
-    let Outcome::Done { stdout, code, .. } = attach(dir.path(), "n", "s:t#basics") else {
-        panic!("answered");
-    };
+    let Outcome::Done { stdout, code, .. } = attach(dir.path(), "n", "s:t#basics");
     assert_eq!((stdout.as_str(), code), ("n\tpart of s:t#basics\n", 0));
     let text = std::fs::read_to_string(dir.path().join("knowledge/a/n.md")).expect("note");
     assert!(text.starts_with(
@@ -126,9 +121,7 @@ fn a_note_that_cannot_be_read_is_refused_and_left_unwritten() {
     let note = b"---\nclaim: \xff\n---\n".to_vec();
     {
         let dir = store(&note);
-        let Outcome::Done { stderr, code, .. } = attach(dir.path(), "n", "s:t#basics") else {
-            panic!("answered");
-        };
+        let Outcome::Done { stderr, code, .. } = attach(dir.path(), "n", "s:t#basics");
         assert_eq!(code, 2);
         assert!(stderr.contains("knowledge/a/n.md"), "{stderr}");
         assert_eq!(

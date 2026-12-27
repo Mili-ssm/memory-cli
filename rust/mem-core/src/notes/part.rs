@@ -336,13 +336,9 @@ fn write_all(
 /// The answer once a write of the synthesis or its note failed: both files are put back first, and one that cannot
 /// be is named.
 fn after_failed_note(written: &Written, outcome: Outcome) -> Outcome {
-    let why = reason(&outcome);
     match written.put_back() {
-        Ok(()) => match outcome {
-            Outcome::Defer(_) => failed(&format!("{why}; nothing was written")),
-            done @ Outcome::Done { .. } => done,
-        },
-        Err(left) => failed(&format!("{why}; could not put back: {left}")),
+        Ok(()) => outcome,
+        Err(left) => failed(&format!("{}; could not put back: {left}", reason(&outcome))),
     }
 }
 

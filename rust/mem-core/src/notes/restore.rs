@@ -462,19 +462,10 @@ fn apply(req: &Request, plan: &Plan) -> Outcome {
     )
 }
 
-/// `mem restore` of a synthesis or a note of the store. Nothing is written, and no lock is taken, when the answer
-/// is [`Outcome::Defer`].
+/// `mem restore` of a synthesis or a note of the store.
 #[must_use]
 pub fn restore_record(req: &Request) -> Outcome {
-    if let Err(Outcome::Defer(why)) = decide(req) {
-        return Outcome::Defer(why);
-    }
-    // A deferral that only shows under the lock (another writer changed the record in between) is the pattern of
-    // `run_locked`, which documents it.
-    run_locked(req.env, || match decide(req) {
-        Ok(plan) => Ok(apply(req, &plan)),
-        Err(answer) => Ok(answer),
-    })
+    run_locked(req.env, || decide(req).map(|plan| apply(req, &plan)))
 }
 
 #[cfg(test)]
@@ -492,13 +483,9 @@ mod tests {
     }
 
     fn refused(outcome: Outcome) -> String {
-        match outcome {
-            Outcome::Done { stderr, code, .. } => {
-                assert_eq!(code, 2);
-                stderr
-            }
-            Outcome::Defer(why) => panic!("handed over: {why:?}"),
-        }
+        let Outcome::Done { stderr, code, .. } = outcome;
+        assert_eq!(code, 2);
+        stderr
     }
 
     fn store() -> tempfile::TempDir {

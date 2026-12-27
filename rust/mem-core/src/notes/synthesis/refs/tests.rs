@@ -85,9 +85,7 @@ fn a_synthesis_changed_since_it_was_read_stops_the_group_and_leaves_no_log() {
         today: "2026-12-13",
         new_group: &group,
     });
-    let Outcome::Done { stderr, code, .. } = outcome else {
-        panic!("handed over");
-    };
+    let Outcome::Done { stderr, code, .. } = outcome;
     assert_eq!(
         (stderr.as_str(), code),
         (

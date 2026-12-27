@@ -52,7 +52,6 @@ fn run(dir: &Path, action: Action, target: &str) -> (String, String, i32) {
             stderr,
             code,
         } => (stdout, stderr, code),
-        Outcome::Defer(_) => ("defer".into(), String::new(), -1),
     }
 }
 

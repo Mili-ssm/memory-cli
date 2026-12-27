@@ -34,7 +34,6 @@ fn run(dir: &tempfile::TempDir, target: &str, topics: &str) -> (String, String, 
             stderr,
             code,
         } => (stdout, stderr, code),
-        Outcome::Defer(_) => ("defer".into(), String::new(), -1),
     }
 }
 

@@ -9,8 +9,8 @@ use super::scope::{self, Naming, Scopes};
 use super::screen::{Screened, screen_refusing};
 use super::unwritable;
 use super::{
-    Outcome, decided_then_locked, done, in_read_only_store, log_usage_line, read_only_refusal,
-    refresh_registry,
+    Outcome, done, in_read_only_store, log_usage_line, read_only_refusal, refresh_registry,
+    run_locked,
 };
 use crate::config::Env;
 use crate::files::{io_error, oserror_text};
@@ -185,10 +185,7 @@ where
     }
     (steps.checks)(memory)?;
     let screened = scanned(call, memory, steps.texts)?;
-    let plan = match (steps.plan)(memory) {
-        Err(outcome @ Outcome::Defer(_)) => return Err(outcome),
-        other => other,
-    };
+    let plan = (steps.plan)(memory);
     let root = scopes.root.clone();
     let mut registry = None;
     if let (Ok(plan), true) = (&plan, steps.registers) {
@@ -437,7 +434,9 @@ where
             steps,
         )
     };
-    decided_then_locked(call.env, decide, |decision| apply(call, command, decision))
+    run_locked(call.env, || {
+        decide().map(|decision| apply(call, command, decision))
+    })
 }
 
 /// What a command that names several handles decided: the memories it writes in order, and the refusal that
@@ -462,7 +461,6 @@ where
         let one = Call { handle, ..*call };
         match prepare(&one, command, &scopes, steps) {
             Ok(decision) => decisions.push(decision),
-            Err(outcome @ Outcome::Defer(_)) => return Err(outcome),
             Err(refusal) => return Ok((decisions, Some(refusal))),
         }
     }
@@ -474,21 +472,15 @@ where
 fn apply_each(call: &Call, command: &Command, (decisions, stopped): Decided) -> Outcome {
     let (mut stdout, mut stderr) = (String::new(), String::new());
     for decision in decisions {
-        match apply(call, command, decision) {
-            Outcome::Done {
-                stdout: out,
-                stderr: err,
-                code,
-            } => {
-                stdout += &out;
-                stderr += &err;
-                if code != 0 {
-                    return done(stdout, stderr, code);
-                }
-            }
-            // unreachable: every deferral is decided before the first write (`apply` defers only for a terms list
-            // to make, which a command with no text to scan never has)
-            deferred @ Outcome::Defer(_) => return deferred,
+        let Outcome::Done {
+            stdout: out,
+            stderr: err,
+            code,
+        } = apply(call, command, decision);
+        stdout += &out;
+        stderr += &err;
+        if code != 0 {
+            return done(stdout, stderr, code);
         }
     }
     match stopped {
@@ -497,8 +489,7 @@ fn apply_each(call: &Call, command: &Command, (decisions, stopped): Decided) -> 
             stderr: err,
             code,
         }) => done(stdout + &out, stderr + &err, code),
-        // a refusal is an answer: `decide_each` returns a deferral as an error
-        _ => done(stdout, stderr, 0),
+        None => done(stdout, stderr, 0),
     }
 }
 
@@ -518,11 +509,10 @@ pub(in crate::memories) fn run_each(
         checks: |_: &Memory| Ok(()),
         plan,
     };
-    decided_then_locked(
-        call.env,
-        || decide_each(call, command, handles, (first, &steps)),
-        |decided| apply_each(call, command, decided),
-    )
+    run_locked(call.env, || {
+        decide_each(call, command, handles, (first, &steps))
+            .map(|decided| apply_each(call, command, decided))
+    })
 }
 
 /// [`run_each`] for a command that writes nothing (and logs no usage): `finish` answers from the memories named,
@@ -547,13 +537,11 @@ pub(in crate::memories) fn read_each(
             })
         },
     };
-    decided_then_locked(
-        call.env,
-        || decide_each(call, command, handles, (first, &steps)),
-        |(decisions, stopped)| {
+    run_locked(call.env, || {
+        decide_each(call, command, handles, (first, &steps)).map(|(decisions, stopped)| {
             stopped.unwrap_or_else(|| finish(decisions.into_iter().map(|d| d.memory).collect()))
-        },
-    )
+        })
+    })
 }
 
 #[cfg(test)]

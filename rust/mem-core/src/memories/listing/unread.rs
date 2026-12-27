@@ -6,7 +6,7 @@
 //! deferral leaves no lock file, and again under it.
 
 use super::super::command::scope::{self, Scopes};
-use super::super::command::{decided_then_locked, in_read_only_store, read_only_refusal, refuse};
+use super::super::command::{in_read_only_store, read_only_refusal, refuse, run_locked};
 use super::super::{Memory, Outcome, Scope, done, log_before, update, writable};
 use super::{skipped, warned};
 use crate::config::Env;
@@ -175,9 +175,7 @@ pub fn rules_unread(call: &Call<'_>) -> Outcome {
             |(warnings, unread)| warned(listing(&unread), &warnings),
         );
     }
-    decided_then_locked(
-        call.env,
-        || decide(call),
-        |(warnings, targets)| warned(mark_read(call, &targets), &warnings),
-    )
+    run_locked(call.env, || {
+        decide(call).map(|(warnings, targets)| warned(mark_read(call, &targets), &warnings))
+    })
 }

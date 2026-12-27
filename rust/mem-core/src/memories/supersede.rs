@@ -6,7 +6,7 @@
 //! port cannot write back) goes to Python before any write, as for `merge`, which this mirrors.
 
 use super::command::act::Call;
-use super::command::{Outcome, decided_then_locked};
+use super::command::{Outcome, run_locked};
 use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
 use crate::memories::command::unwritable;
@@ -74,5 +74,7 @@ fn apply(call: &Call, pair: &Pair) -> Outcome {
 /// `mem supersede OLD NEW`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn supersede(call: &Call, new: &str) -> Outcome {
-    decided_then_locked(call.env, || decide(call, new), |pair| apply(call, &pair))
+    run_locked(call.env, || {
+        decide(call, new).map(|pair| apply(call, &pair))
+    })
 }

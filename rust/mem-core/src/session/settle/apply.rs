@@ -57,10 +57,6 @@ pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcom
         Read::Unreadable(outcome) => return Ok(outcome),
         Read::Rows(rows) => rows,
     };
-    // a refusal is answered under the locks, which Python takes first; only a hand-over is decided here
-    if let Err(deferral @ Outcome::Defer(_)) = load(folder, request, &rows) {
-        return Err(deferral);
-    }
     let outcome = lock::held(folder, || {
         Ok(run_locked(request.env, || {
             under_lock(folder, request, &rows)
@@ -127,17 +123,15 @@ fn under_lock(folder: &Path, request: &Request, rows: &PyValue) -> Result<Outcom
 /// A command that ends after some rows: Python already printed each barred row's scan message on stderr during
 /// the loop, so it comes before the error that ended the run.
 fn after_printed(printed: &str, outcome: Outcome) -> Outcome {
-    match outcome {
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Outcome::Done {
-            stdout,
-            stderr: format!("{printed}{stderr}"),
-            code,
-        },
-        deferral @ Outcome::Defer(_) => deferral,
+    let Outcome::Done {
+        stdout,
+        stderr,
+        code,
+    } = outcome;
+    Outcome::Done {
+        stdout,
+        stderr: format!("{printed}{stderr}"),
+        code,
     }
 }
 
@@ -205,7 +199,9 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r PyValue) -> Result<Loade
     let judge = Judge::new(&memories, &listing, judged, merging(request));
     let none = HashSet::new();
     for (at, raw) in rows.iter().enumerate() {
-        judge.judge(at + 1, raw, &none, &mut |reason| scanned(request, reason))?;
+        judge.judge(at + 1, raw, &none, &mut |reason| {
+            Ok(scanned(request, reason))
+        })?;
     }
     Ok(Loaded {
         memories,
@@ -217,11 +213,10 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r PyValue) -> Result<Loade
 }
 
 /// The scan of a reason without the list of terms Python makes: what the scans refuse is answered by the run.
-fn scanned(request: &Request, reason: &str) -> Result<Option<String>, Outcome> {
+fn scanned(request: &Request, reason: &str) -> Option<String> {
     match screen_refusing(request.env, (&[reason], &[reason]), "lesson", true, false) {
-        Ok(_) => Ok(None),
-        Err(Outcome::Done { stderr, .. }) => Ok(Some(stderr)),
-        Err(other) => Err(other),
+        Ok(_) => None,
+        Err(Outcome::Done { stderr, .. }) => Some(stderr),
     }
 }
 

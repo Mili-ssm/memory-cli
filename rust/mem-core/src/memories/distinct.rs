@@ -9,7 +9,7 @@
 //! lookup, for the commands that decide a pair (`settle apply`).
 
 use super::command::act::Call;
-use super::command::{Outcome, decided_then_locked};
+use super::command::{Outcome, run_locked};
 use super::pair::{
     Pair, PairFailure, finish, locate, of_py, of_update, unwritable, writable_records,
 };
@@ -94,7 +94,9 @@ fn apply(call: &Call, pair: &Pair) -> Outcome {
 /// `mem distinct A B`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn distinct(call: &Call, other: &str) -> Outcome {
-    decided_then_locked(call.env, || decide(call, other), |pair| apply(call, &pair))
+    run_locked(call.env, || {
+        decide(call, other).map(|pair| apply(call, &pair))
+    })
 }
 
 #[cfg(test)]

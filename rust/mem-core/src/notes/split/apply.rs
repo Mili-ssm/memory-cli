@@ -214,7 +214,6 @@ fn locked(
     let plan = match prepare(root, proposal, req.today, req.env) {
         Ok(plan) => plan,
         Err(Outcome::Done { stderr, .. }) => return Step::Stop(stderr),
-        Err(Outcome::Defer(why)) => return Step::stop(&why.why),
     };
     left_out.clone_from(&plan.left_out);
     if !plan.conflicts.is_empty() {

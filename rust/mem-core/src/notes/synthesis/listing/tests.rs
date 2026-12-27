@@ -26,7 +26,7 @@ fn stdout(outcome: Outcome) -> String {
         Outcome::Done {
             stdout, code: 0, ..
         } => stdout,
-        _ => panic!("answered"),
+        Outcome::Done { .. } => panic!("answered"),
     }
 }
 
@@ -87,10 +87,7 @@ fn a_broken_file_is_skipped_with_its_error() {
         stdout,
         stderr,
         code,
-    } = list_syntheses(dir.path(), None)
-    else {
-        panic!("answered");
-    };
+    } = list_syntheses(dir.path(), None);
     assert_eq!((stdout.as_str(), code), ("", 0));
     assert!(stderr.starts_with("mem: skipped "), "{stderr}");
     assert!(
@@ -103,9 +100,7 @@ fn a_broken_file_is_skipped_with_its_error() {
     )
     .expect("write");
     // A lone CR is a YAML line break: `title: T` and `x: 1` are two fields and `topics` is missing.
-    let Outcome::Done { stderr, code, .. } = list_syntheses(dir.path(), None) else {
-        panic!("answered");
-    };
+    let Outcome::Done { stderr, code, .. } = list_syntheses(dir.path(), None);
     assert_eq!(code, 0);
     assert!(
         stderr.ends_with("x.md: ValueError: topics must be a list of topic ids\n"),
@@ -117,9 +112,7 @@ fn a_broken_file_is_skipped_with_its_error() {
 fn a_topic_tree_that_cannot_be_read_is_said_and_the_topic_is_only_itself() {
     let dir = store(&[("a.md", synthesis("A", "[queue]", "2026-12-02", ""))]);
     std::fs::write(dir.path().join("topics.yaml"), "a: [\n").expect("topics");
-    let Outcome::Done { stdout, stderr, .. } = list_syntheses(dir.path(), Some("queue")) else {
-        panic!("answered");
-    };
+    let Outcome::Done { stdout, stderr, .. } = list_syntheses(dir.path(), Some("queue"));
     assert!(stdout.starts_with("s:a\t"), "{stdout}");
     assert!(stderr.contains("listed without the topic tree"), "{stderr}");
 }

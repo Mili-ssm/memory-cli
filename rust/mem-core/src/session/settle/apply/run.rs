@@ -39,12 +39,11 @@ pub(super) struct Run<'a> {
 /// `Some` is the refusal Python prints on standard error.
 ///
 /// # Errors
-/// [`Outcome::Defer`] for what the scans cannot judge or a list that cannot be made.
+/// The refusal when the list of terms cannot be made.
 pub(super) fn reason_ok(request: &Request, reason: &str) -> Result<Option<String>, Outcome> {
     match screen_refusing(request.env, (&[reason], &[reason]), "lesson", true, false) {
         Ok(screened) => screened.make_list().map(|()| None),
         Err(Outcome::Done { stderr, .. }) => Ok(Some(stderr)),
-        Err(other) => Err(other),
     }
 }
 
