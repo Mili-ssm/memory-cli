@@ -5,9 +5,7 @@
 //!
 //! A bad `--host` and an unknown or missing event are Python's usage refusals, answered here (`refusal`).
 //!
-//! The binary chooses native or Python from the argv and the environment BEFORE it reads standard input: a call
-//! handed over (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Only what a module
-//! hands over is left, and a `post-compact` payload only Python reads, handed over after the read (`hand_over`). A
+//! Nothing is handed over: what a handler cannot use is a line on stderr (`skipped`) and the rest goes on. A
 //! variable that is not text reads as unset (`paths::hook_store` chooses no store for one of the store's).
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
@@ -160,7 +158,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         text_mode::write_stderr(&format!("memory: hook: {message}\n")); // a hook never fails the host: exit 0
         return Ok(0);
     }
-    let native = plan(&words, &env).or_unported(cli::UNPARSED)?;
+    let Some(native) = plan(&words, &env) else {
+        return Ok(0); // `refusal` has answered every other shape
+    };
     let codex = codex_host(&words, &env) == Some(true);
     let env = if codex && native.takes_options() {
         codex::applied(&env)
@@ -170,8 +170,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
         Native::SessionEnd => {
-            // never reads standard input before it knows: Python answers where the store or the program is unknown
-            return session_end::run(&env).map_or_else(cli::unported, |()| Ok(0));
+            if let Err(why) = session_end::run(&env) {
+                skipped("session-end", why);
+            }
+            return Ok(0);
         }
         Native::SessionEndTail => {
             session_end::run_tail(&env, &words); // reads no standard input, prints nothing
@@ -185,19 +187,17 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             }
             return Ok(0);
         }
-        Native::SessionIndex => {
-            if session_index::needs_python(&env) {
-                return cli::unported("a hook state this port leaves to Python"); // before standard input is read or anything is written
-            }
-            session_index::output(&env, started, codex)
-        }
+        Native::SessionIndex => session_index::output(&env, started, codex),
         Native::SessionIndexStatus => {
             input::drain_stdin(input::DEADLINE);
             status::output(&env)
         }
         Native::SessionStartSync => {
-            // never reads standard input; Python answers where the store or the program is unknown
-            return session_start_sync::run(&env).map_or_else(cli::unported, |()| Ok(0));
+            // never reads standard input
+            if let Err(why) = session_start_sync::run(&env) {
+                skipped("session-start-sync", why);
+            }
+            return Ok(0);
         }
         Native::PostCompact => {
             let raw = input::read_stdin(input::DEADLINE);
@@ -205,17 +205,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 gone_folder("post-compact");
                 return Ok(0);
             }
-            match post_compact::output(&env, &raw) {
-                Ok(output) => output,
-                Err(post_compact::Forward) => return hand_over(raw),
-            }
+            post_compact::output(&env, &raw).unwrap_or_else(|post_compact::Unread| {
+                skipped("post-compact", post_compact::NOT_AN_OBJECT);
+                Vec::new()
+            })
         }
-        Native::PreCompact => {
-            if pre_compact::needs_python(&env) {
-                return cli::unported("a hook state this port leaves to Python"); // before standard input is read
-            }
-            pre_compact::output(&env, codex)
-        }
+        Native::PreCompact => pre_compact::output(&env, codex),
         Native::SubagentStart { codex } => {
             let command = subagent_start::command(&env, codex);
             let raw = input::read_stdin(input::DEADLINE);
@@ -241,9 +236,11 @@ pub(super) fn gone_folder(event: &str) {
 
 /// The payload is read, so Python takes it from `main` as a child with the bytes on its stdin, and with the argv as
 /// the user wrote it, never the canonical one (`main` owns that line).
-fn hand_over(raw: Vec<u8>) -> Handled {
-    crate::stdin::keep(raw);
-    cli::unported("a hook payload this port does not answer")
+/// The line a hook leaves in the host's log when it goes on without a part of its work.
+pub(super) fn skipped(event: &str, why: &str) {
+    text_mode::write_stderr(&format!(
+        "memory: hook: {event}: {why}, so it was skipped\n"
+    ));
 }
 
 #[cfg(test)]

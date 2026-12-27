@@ -9,24 +9,18 @@
 //! The related memories are those of the project of the hook's `cwd` and the global folder
 //! (`mem_core::session::signal`).
 //!
-//! Handed over to `mem-py` before standard input is read: a store the port cannot resolve, a parse error or any option
-//! shape but the exact `--hook`, a current folder that is gone, and a terminal on standard input. After the read (`main`
-//! runs `mem-py` with the kept bytes on its standard input), before anything is logged or printed: a project whose
-//! memory folder this port cannot locate (a link found by remote, an unreachable linked folder); a non-ASCII character
-//! beside a memory handle in the brief whose `\w` class this port lacks; a memory handle that is not text; and,
-//! without `--hook` outside Windows, a block that is not ASCII (Python prints it in the encoding of its standard
-//! output). On Windows the input and the output are UTF-8. A variable that is not text reads as unset, and a payload
-//! this port cannot hold (a bad byte in a key or after a backslash) gets no signal.
+//! What the command cannot judge (a memory folder that cannot be located, text that is not Unicode) is one line on
+//! stderr and no signal. On Windows the input and the output are UTF-8. A variable that is not text reads as unset,
+//! and a payload that cannot be held (a bad byte in a key or after a backslash) gets no signal.
 //!
 //! `--help` comes from clap.
 
-use super::hook::{gone_folder, input, payload};
+use super::hook::{gone_folder, input, payload, skipped};
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin::{self, Held};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{Env, today};
-use mem_core::memories::{Deferral, Kind};
 use mem_core::platform::WINDOWS;
 use mem_core::py::json::value::{PyValue, parse_value_state};
 use mem_core::py::json::{Mode, surrogate_of};
@@ -222,17 +216,14 @@ fn entry(
 
 /// Whether the brief, the block or the logged subagent type holds what Python holds differently, or what it prints in
 /// the encoding of its standard output (without `--hook`, a block that is not ASCII unless that is UTF-8).
-fn held_differently(given: &Given, block: &str, utf8_out: bool) -> bool {
+fn held_differently(given: &Given, block: &str) -> bool {
     let kind = given
         .tool
         .as_ref()
         .and_then(subagent_type)
         .and_then(PyValue::as_text)
         .unwrap_or_default();
-    has_stand_in(&given.text())
-        || has_stand_in(block)
-        || has_stand_in(kind)
-        || (given.tool.is_none() && !block.is_ascii() && !utf8_out)
+    has_stand_in(&given.text()) || has_stand_in(block) || has_stand_in(kind)
 }
 
 /// Whether `text` holds a stand-in character of an invalid file-name byte, which Python holds as a lone surrogate.
@@ -250,7 +241,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let store = cli::resolve_store(root_arg, &env)?;
     let started = Instant::now();
-    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
+    let Some(bytes) = stdin::read_all() else {
+        return Ok(0);
+    };
     let held = WINDOWS
         .then(|| input::windows_text(bytes).map(Held::Text))
         .flatten()
@@ -276,7 +269,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     }
     let current = std::env::current_dir().unwrap_or_default();
     let cwd = payload::folder_named(named, &current);
-    let (strong, possible) = signal::related(
+    let (strong, possible) = match signal::related(
         &Request {
             cwd: &cwd,
             env: &env,
@@ -284,17 +277,22 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             today: &today(&env),
         },
         &given.text(),
-    )
-    .map_err(|why| Deferral::new(Kind::Unported, why.0))?;
+    ) {
+        Ok(found) => found,
+        Err(why) => {
+            skipped("signal", &why.0);
+            return Ok(0);
+        }
+    };
     let block = signal::text(&strong, &possible);
     let output = if block.is_empty() {
         Vec::new()
     } else {
         printed(&given, &block)
     };
-    // on Windows the output is UTF-8, as the input
-    if held_differently(&given, &block, WINDOWS || stdin::prints_utf8(&env)) {
-        return cli::unported("text Python holds differently from this port");
+    if held_differently(&given, &block) {
+        skipped("signal", "the brief holds text that is not Unicode");
+        return Ok(0);
     }
     if let Some(tool) = &given.tool {
         hook_log::append(

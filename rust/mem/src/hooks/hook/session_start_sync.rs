@@ -4,8 +4,7 @@
 //!
 //! The store is the one `store_env.store_env` exports: the option, else the first line of the `store` config file,
 //! else the marked default store (spelled as `Path` does, `paths`); a store already in `MEM_STORE` also counts. Where
-//! neither a `mem` binary nor the interpreter is known, the call goes to Python before anything starts (`run` returns
-//! why).
+//! neither is known, the reason is logged and nothing starts.
 
 use super::{detached, paths};
 use mem_core::config::Env;

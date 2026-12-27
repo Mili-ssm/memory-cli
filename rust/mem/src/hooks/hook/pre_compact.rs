@@ -3,8 +3,7 @@
 //! [--claude PATH]` detached with the hook's input on its standard input (trailing newlines dropped, one added, as the
 //! bash fed it). The input need not be JSON.
 //!
-//! A capture wanted with neither a `mem-capture` binary nor a known interpreter goes to Python before standard input
-//! is read (`needs_python`).
+//! A capture wanted with neither a `mem-capture` binary nor a known interpreter is logged and skipped.
 
 use super::detached;
 use super::input;
@@ -21,11 +20,6 @@ fn captures(env: &Env) -> bool {
 }
 
 /// Whether the capture the hook must start cannot be started by this port.
-pub(super) fn needs_python(env: &Env) -> bool {
-    captures(env) && detached::target(env, Some(ENTRY)).is_none()
-}
-
-/// The text the hook prints; it reads standard input and starts the capture first when one is wanted.
 pub(super) fn output(env: &Env, codex: bool) -> Vec<u8> {
     if captures(env) {
         let raw = input::decode(&input::read_stdin(input::DEADLINE));
@@ -44,6 +38,8 @@ pub(super) fn output(env: &Env, codex: bool) -> Vec<u8> {
                 Some(&text),
                 &[("MEM_RUNNER_OPTION", runner)],
             );
+        } else {
+            super::skipped("pre-compact", super::session_start_sync::NO_PROGRAM);
         }
     } else {
         input::drain_stdin(input::DEADLINE);

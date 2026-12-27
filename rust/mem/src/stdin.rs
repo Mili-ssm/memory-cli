@@ -30,14 +30,6 @@ pub(crate) fn read_all() -> Option<&'static [u8]> {
     Some(KEPT.get_or_init(|| bytes))
 }
 
-/// Keeps `bytes` already read (by a reader with its own deadline) for the process that takes over from this one.
-///
-/// Called at most once per process, and never after `read_all` kept its own read: the bytes already kept win.
-pub(crate) fn keep(bytes: Vec<u8>) {
-    let fresh = KEPT.set(bytes).is_ok();
-    debug_assert!(fresh, "standard input was already kept");
-}
-
 /// The text of a body on standard input: UTF-8, without a byte order mark, with LF line ends; `None` when it cannot
 /// be read or is not UTF-8, which [`refused_body`] then reports. The locale does not change the reading: a store is
 /// UTF-8.
@@ -125,11 +117,6 @@ pub(crate) fn errors(env: &Env) -> Option<Errors> {
         };
     }
     utf8_mode(env).then_some(Errors::Escape)
-}
-
-/// Whether a text Python prints reaches the output as UTF-8: the same environment that decides how it reads.
-pub(crate) fn prints_utf8(env: &Env) -> bool {
-    decodes_utf8(env)
 }
 
 /// Whether a `PYTHONIOENCODING` value (`name[:errors]`) names UTF-8 itself; any other codec (utf-16, cp037, ...) reads

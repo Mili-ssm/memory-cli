@@ -3,17 +3,12 @@
 //!
 //! Order, as Python: read the input (2 s at most), export the options, start the detached `mem-capture sweep` when
 //! `auto_capture` is `true`, forget a failed launcher check, then the text, with the writes Python makes (registry,
-//! due-note count, plugin-root record, hook log). Where the engine's reads cannot answer (JSON only Python reads, a
-//! `~user` store, what `mem-core` returns `Unsupported` for), `mem-py session-index --hook` runs as a child of the
-//! binary, given the same input and exports, and the hook waits for it as long as is left of `TIME_LIMIT`; on a
-//! time-out, or when the child fails, the fixed rules text is printed, as Python prints it. A current folder that is
-//! gone, with none in the input, is a line on stderr.
-//!
-//! Handed to Python whole, before the input is read (`needs_python`): a sweep wanted with neither a `mem-capture`
-//! binary nor a known interpreter.
+//! due-note count, plugin-root record, hook log). Where the text cannot be built (input that is no
+//! JSON object, a store that does not resolve, what `mem-core` reports), the reason is logged and the fixed rules text
+//! is printed, as on a time-out. A current folder that is gone, with none in the input, is a line on stderr. A sweep
+//! wanted with no program to start is logged and skipped.
 
 mod check_cache;
-mod child;
 pub(in crate::hooks) mod log;
 mod options;
 pub(in crate::hooks) mod record;
@@ -30,18 +25,12 @@ use std::time::{Duration, Instant};
 const TIME_LIMIT: Duration = Duration::from_secs(4);
 
 /// Whether the call goes to Python whole. Reads the file system, writes nothing.
-pub(super) fn needs_python(env: &Env) -> bool {
-    env.get_exact(options::AUTO_CAPTURE) == Some("true")
-        && detached::target(env, Some(sweep::ENTRY)).is_none()
-}
-
-/// The text the engine's reads answer, with the log line written for it; `None` when Python must give it.
-fn native(env: &Env, input: &str) -> Option<String> {
-    let payload = super::payload::object(input).ok()?;
+fn native(env: &Env, input: &str) -> Result<String, String> {
+    let payload = super::payload::object(input).map_err(|_| super::post_compact::NOT_AN_OBJECT)?;
     // gone: `output` has seen that the input names an existing folder
     let current = std::env::current_dir().unwrap_or_default();
     let cwd = super::payload::project_folder(payload.as_ref(), &current);
-    let store = config::resolve_store(None, env).ok()?;
+    let store = config::resolve_store(None, env).map_err(|_| "the store path does not resolve")?;
     let began = Instant::now();
     let Started {
         mut text,
@@ -55,7 +44,7 @@ fn native(env: &Env, input: &str) -> Option<String> {
         limit: 0,
         writes_registry: true,
     })
-    .ok()?;
+    .map_err(|why| why.0.to_string())?;
     text.push_str(&codex::mem_note(env));
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
@@ -79,7 +68,7 @@ fn native(env: &Env, input: &str) -> Option<String> {
             stats,
         },
     );
-    Some(text)
+    Ok(text)
 }
 
 /// The session text as bytes: native, else Python's, else nothing. As Python's worker thread, the native text is
@@ -95,7 +84,7 @@ fn text_within(
     limit: Duration,
     env: &Env,
     input: &str,
-    native: impl FnOnce(&Env, &str) -> Option<String> + Send + 'static,
+    native: impl FnOnce(&Env, &str) -> Result<String, String> + Send + 'static,
 ) -> Vec<u8> {
     let (done, finished) = mpsc::channel();
     let worker = (env.clone(), input.to_owned());
@@ -106,15 +95,14 @@ fn text_within(
         return Vec::new();
     };
     answer.map_or_else(
-        || {
-            let left = limit.saturating_sub(started.elapsed());
-            child::text(env, input, left).unwrap_or_default()
+        |why| {
+            super::skipped("session-index", &why);
+            Vec::new()
         },
         String::into_bytes,
     )
 }
 
-/// What the hook prints for `started` (the instant it began) and `env`; reads standard input.
 pub(super) fn output(env: &Env, started: Instant, codex: bool) -> Vec<u8> {
     let input = super::payload::decode(&input::read_stdin(input::DEADLINE));
     if super::payload::folder_is_gone(&input) {
@@ -124,10 +112,13 @@ pub(super) fn output(env: &Env, started: Instant, codex: bool) -> Vec<u8> {
     let exported = options::exported(env);
     if let Ok(env) = &exported
         && env.get_exact(options::AUTO_CAPTURE) == Some("true")
-        && let Some(target) = detached::target(env, Some(sweep::ENTRY))
     {
-        let runner = env.get_exact(options::RUNNER).unwrap_or_default();
-        sweep::start(env, &target, &input, runner);
+        if let Some(target) = detached::target(env, Some(sweep::ENTRY)) {
+            let runner = env.get_exact(options::RUNNER).unwrap_or_default();
+            sweep::start(env, &target, &input, runner);
+        } else {
+            super::skipped("session-index", super::session_start_sync::NO_PROGRAM);
+        }
     }
     check_cache::forget_failed(env);
     // without a store the hook knows, neither the sweep nor the session text may read or write one: the rules alone
@@ -161,13 +152,13 @@ mod tests {
     fn a_native_text_that_outlasts_the_limit_is_given_up_on() {
         let slow = |_: &Env, _: &str| {
             std::thread::sleep(Duration::from_secs(30));
-            Some("late".to_owned())
+            Ok("late".to_owned())
         };
         let began = Instant::now();
         let text = text_within(began, Duration::from_millis(200), &Env::default(), "", slow);
         assert_eq!(text, Vec::<u8>::new());
         assert!(began.elapsed() < Duration::from_secs(5));
-        let quick = |_: &Env, input: &str| Some(format!("text of {input}"));
+        let quick = |_: &Env, input: &str| Ok(format!("text of {input}"));
         let text = text_within(
             Instant::now(),
             Duration::from_secs(5),

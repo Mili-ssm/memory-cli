@@ -4,8 +4,7 @@
 //! its standard input, then ONE detached `mem hook session-end --tail [--claude PATH] [--auto] [--settle]` with its
 //! input closed (`tail`: the commit, then `mem-auto` and `mem-settle` started together).
 //!
-//! Where neither a native binary nor the interpreter for a start is known, the call goes to Python before standard
-//! input is read (`run` returns why).
+//! Where no program to start is known, that start is logged and skipped.
 
 mod tail;
 
@@ -57,17 +56,17 @@ pub(super) fn run(env: &Env) -> Result<(), &'static str> {
             return Ok(());
         }
     };
-    let capture = if is_true(&exported, AUTO_CAPTURE) {
-        Some(detached::target(&exported, Some("mem-capture")).ok_or(NO_PROGRAM)?)
-    } else {
-        None
-    };
+    let capture =
+        is_true(&exported, AUTO_CAPTURE).then(|| detached::target(&exported, Some("mem-capture")));
+    if matches!(capture, Some(None)) {
+        super::skipped("session-end", NO_PROGRAM); // the capture only: the tail still runs
+    }
     let tail = detached::target(&exported, None).ok_or(NO_PROGRAM)?;
     let raw = input::decode(&input::read_stdin(input::DEADLINE));
     let claude = find_claude(exported.vars());
     let runner = exported.get_exact(RUNNER).unwrap_or_default();
     let extra = [("MEM_RUNNER_OPTION", runner)];
-    if let Some(capture) = capture {
+    if let Some(Some(capture)) = capture {
         let mut args = vec!["auto", "--trigger", "session-end"];
         if !claude.is_empty() {
             args.extend(["--claude", &claude]);
