@@ -331,7 +331,7 @@ impl<'a> Folders<'a> {
         }
         let root = resolve(project);
         for entry in self.locations.registry().unwrap_or_default() {
-            if !entry.path.starts_with(&root) || entry.path == root || !is_dir(&entry.path) {
+            if !below(&folded(&entry.path), &folded(&root)) || !is_dir(&entry.path) {
                 continue;
             }
             let (name, path) = (entry.name.clone(), entry.path.clone());
@@ -357,6 +357,15 @@ impl<'a> Folders<'a> {
         found.sort_by(|a, b| a.path.cmp(&b.path));
         unreachable.sort_by(|a, b| a.path.cmp(&b.path));
         Ok((found, unreachable))
+    }
+}
+
+/// `path` as Python's `Path` equality sees it: without case on Windows.
+fn folded(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path.to_path_buf()
     }
 }
 

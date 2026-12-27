@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     TODAY,
@@ -726,14 +727,17 @@ def registry_at(child: str) -> Callable[[Path], None]:
 
 
 @WINDOWS_ONLY
-def test_a_project_path_that_differs_only_in_case_goes_to_python(lone, beside, machine, tmp_path):
-    """The registered child is spelled in upper case below the home: Python's `relpath` calls it the same folder."""
+def test_a_project_path_that_differs_only_in_case_moves_as_in_python(lone, machine, tmp_path):
+    """The registered child is spelled in upper case below the home: it is the same folder."""
 
     def setup(work: Path) -> None:
         home = work / "home"
         registry_at(swap_case(home / "ws" / "proj" / "child", home))(work)
 
-    defers((lone, beside, machine, tmp_path), ["move", "decision", "--to", "child"], setup=setup)
+    code, _, _ = run_one(
+        lone, machine, tmp_path, ["move", "decision", "--to", "child"], setup=setup
+    )
+    assert code == 0
 
 
 @pytest.fixture
@@ -756,9 +760,7 @@ def other_drive(tmp_path_factory):
 
 
 @WINDOWS_ONLY
-def test_a_project_on_another_drive_goes_to_python(lone, beside, machine, tmp_path, other_drive):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["move", "decision", "--to", str(other_drive)],
-        setup=registry_at(str(other_drive)),
-    )
+def test_a_project_on_another_drive_is_refused(lone, machine, tmp_path, other_drive):
+    call = Call(["move", "decision", "--to", str(other_drive)], where=HERE)
+    setup = registry_at(str(other_drive))
+    answered(lone, machine, tmp_path, call, setup, 2, "is not the parent or a registered child")

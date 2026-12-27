@@ -377,13 +377,13 @@ REFUSED = {
         ),
         "../outside.md, which is not a file of the store",
     ),
-}
-
-DEFERRED = {
-    "member-with-an-origin-that-is-no-text": stored_log(
-        line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), **{"from": 3})
+    "member-with-an-origin-that-is-no-text": (
+        stored_log(line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), **{"from": 3})),
+        "origin is not text",
     ),
 }
+
+DEFERRED = {}
 
 
 def test_a_log_line_only_pythons_json_reads_is_skipped(lone, machine, tmp_path):
