@@ -7,9 +7,7 @@ binary after it has gathered every line); Python warms every data folder first (
 refreshes the project's `seen` date), so a case that wants no write starts from a warmed registry. A miss of the
 due-note count cache is written by both sides: the cases of it compare the file's bytes and mode too.
 
-A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
-cases the binary hands over (a due-count cache Python rewrites with floats, a parse error) run against the binary with
-`mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
+A binary with no `mem-py` beside it (`lone_commands`) runs every case: the command answers everything itself.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
@@ -27,7 +25,6 @@ import pytest
 from memory_cli.digest import lessons as digest_lessons
 from parity import matching_store, memory_search_store, rules_store, search_store
 from parity.usage_parity import assert_same_outcome
-from parity.usage_parity import handed_over as lone_handed_over
 from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
@@ -167,14 +164,6 @@ def native(lone_commands, machine, tmp_path, args=None, **where) -> str:
     assert before == after
     assert out.startswith("memory: the mem command searches notes and memories")
     return out
-
-
-def handed_over(commands, lone_commands, machine, tmp_path, args=None, **where) -> Result:
-    """The binary with `mem-py` prints Python's text; with none beside it, it refuses and names the launcher."""
-    expected = compare(commands, machine, tmp_path / "with", args, **where)
-    lone = side(lone_commands["rust"], machine, tmp_path / "lone", args or [], **where)
-    assert lone_handed_over(["session-index", *(args or [])], lone[0], lone[2])
-    return expected
 
 
 # --- the matrix of the plain call --------------------------------------------------------------------------------
@@ -644,7 +633,7 @@ def test_a_registry_with_an_integer_past_128_bits_is_read_natively(lone_commands
     ids=["link", "null-link", "scalars", "nested", "float", "nan-inf-negative-zero"],
 )
 def test_extra_keys_stay_and_the_ones_python_writes_back_are_native(
-    extra, commands, lone_commands, shared, tmp_path
+    extra, lone_commands, shared, tmp_path
 ):
     def decorate(registry: dict[str, Any], name: str) -> dict[str, Any]:
         registry[name] = {**registry[name], **extra}
@@ -652,8 +641,13 @@ def test_extra_keys_stay_and_the_ones_python_writes_back_are_native(
 
     mutate = rewrite(decorate, shared)
     if "link" in extra and extra["link"] == "elsewhere":
-        # a flag for a link the store lacks: Python cannot reach the folder, the project is left out of the text
-        handed_over(commands, lone_commands, shared, tmp_path, mutate=mutate)
+        # a flag for a link the store lacks: the folder cannot be reached, and a line says what is missing
+        code, out, err, before, after = side(
+            lone_commands["rust"], shared, tmp_path / "run", [], mutate=mutate
+        )
+        assert (code, err) == (0, "")
+        assert "memory: left out the parent projects: " in out
+        assert before == after
     else:
         results = compare(lone_commands, shared, tmp_path, mutate=mutate)
         assert results[3] == results[4]
@@ -696,9 +690,10 @@ def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
     assert f"{project.name}-2" in written
 
 
-# --- what is left to Python ---------------------------------------------------------------------------------------
+# --- lines the parser does not read ------------------------------------------------------------------------------
 
-DEFERRED = {
+
+UNREAD = {
     "text-limit": ["--list", "many"],
     "missing-value": ["--list"],
     "stray-word": ["extra"],
@@ -713,24 +708,16 @@ def test_an_abbreviated_list_option_is_answered_natively(args, lone_commands, sh
     native(lone_commands, shared, tmp_path, args)
 
 
-@pytest.mark.parametrize("name", DEFERRED)
-def test_a_call_the_binary_does_not_answer_goes_to_python(
-    name, commands, lone_commands, shared, tmp_path
-):
-    # `handed_over` proves the lone binary refuses (non-zero, names mem-py) and the full one equals Python
-    code, out, err, _, _ = handed_over(
-        commands,
-        lone_commands,
-        shared,
-        tmp_path,
-        DEFERRED[name],
+@pytest.mark.parametrize("name", UNREAD)
+def test_a_line_the_parser_does_not_read_is_answered(name, lone_commands, shared, tmp_path):
+    code, out, err, before, after = side(
+        lone_commands["rust"], shared, tmp_path / "run", UNREAD[name]
     )
-    if code == 0:
-        assert out
-        assert not err
+    if name == "help-and-list":
+        assert (code, err) == (0, "") and out
     else:
-        assert code == 2
-        assert err
+        assert (code, out) == (2, "") and err
+    assert before == after
 
 
 def test_a_served_protocol_pin_is_native(lone_commands, shared, tmp_path):
@@ -974,36 +961,26 @@ def test_a_count_past_64_bits_is_a_hit_and_the_cache_is_left_alone(lone_commands
         assert json.loads((tmp_path / side_name / "due-counts.json").read_text("utf-8")) == cache
 
 
-def test_a_lone_surrogate_in_the_due_cache_goes_to_python(
-    commands, lone_commands, shared, tmp_path
+@pytest.mark.parametrize(
+    "extra", [{"x": "\ud800"}, {"ratio": 1.5}], ids=["lone-surrogate", "float"]
+)
+def test_a_due_cache_that_cannot_be_written_back_is_recounted(
+    extra, lone_commands, shared, tmp_path
 ):
-    """Python reads it and keeps it when it rewrites the file; the model cannot hold it, so the call is handed over."""
-    cache = (
-        '{"/other": {"date": "'
-        + TODAY.isoformat()
-        + '", "retests": 1, "rereads": 0, "x": "\\ud800"}}'
+    """It is a cache: the entry that cannot be rewritten is dropped, and this store is counted and written again."""
+    stored = entry(TODAY.isoformat(), 1, 2, **extra)
+    done = side(
+        lone_commands["rust"],
+        shared,
+        tmp_path / "run",
+        [],
+        mutate=put_cache({store_key(shared) + "-x": stored}),
     )
-    _, out, _, _, _ = handed_over(
-        commands, lone_commands, shared, tmp_path, mutate=put_cache(cache)
-    )
-    assert "Re-read due: " in out
-    assert (tmp_path / "lone" / "due-counts.json").read_text(
-        "utf-8"
-    ) == cache  # the refused call wrote nothing
-    python = (tmp_path / "with" / "python" / "due-counts.json").read_text("utf-8")
-    assert "\\ud800" in python  # Python kept the entry: a rewrite that dropped it would diverge
-
-
-def test_a_due_cache_python_rewrites_with_floats_goes_to_python(
-    commands, lone_commands, shared, tmp_path
-):
-    cache = {store_key(shared) + "-x": entry(TODAY.isoformat(), 1, 2, ratio=1.5)}
-    _, out, _, _, _ = handed_over(
-        commands, lone_commands, shared, tmp_path, mutate=put_cache(cache)
-    )
-    assert "Re-read due: " in out
-    kept = json.loads((tmp_path / "lone" / "due-counts.json").read_text("utf-8"))
-    assert kept == cache  # the refused call wrote nothing
+    assert (done[0], done[2]) == (0, "")
+    assert "Re-read due: " in done[1]
+    written = json.loads((tmp_path / "run" / "due-counts.json").read_text("utf-8"))
+    assert list(written) == [store_key(shared)]
+    assert written[store_key(shared)]["date"] == TODAY.isoformat()
 
 
 def test_help_is_clap_s(lone_commands, tmp_path):

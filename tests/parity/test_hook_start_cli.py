@@ -1,15 +1,13 @@
 """The native `mem hook session-start-sync`, `mem hook pre-compact` and `mem hook session-end`, its `--tail` included
 (Tasks 11d and Z1 of the Rust port plan).
 
-A start runs the native binary beside the one under test (`mem`, `mem-capture`, ...), and only when that file is missing
-the interpreter of the sibling `mem-py` launcher, as Python's `detached.start` does
-(`<python> -P -m memory_cli [--bin ENTRY] ARGS`, `child_env`). The binary under test is named `mem-hook`, so that its
-sibling `mem` is a recorder too: every recorder writes the arguments as Python would pass them, the environment, the
-standard input and which program ran. Python is run with its `sys.executable` set to the fake interpreter. The exit
-code, the output, the argument list, the working folder, the whole environment, the standard input and the files left in
-the data folder of each start are compared with what Python does. A call the binary hands over (Codex, a pinned
-protocol, neither a binary nor an interpreter to start) must start nothing and fail on the missing `mem-py`. The starts
-run on POSIX only (the recorders are POSIX scripts). Skipped when the launcher is missing.
+A start runs the native binary beside the one under test (`mem`, `mem-capture`, ...); where that file is missing the
+binary runs itself (the lone cases, on every system). The binary under test is named `mem-hook`, so that its sibling
+`mem` is a recorder too: every recorder writes the arguments as Python would pass them, the environment, the standard
+input and which program ran. Python is run with its `sys.executable` set to the fake interpreter. The exit code, the
+output, the argument list, the working folder, the whole environment, the standard input and the files left in the data
+folder of each start are compared with what Python does. The recorded starts run on POSIX only (the recorders are POSIX
+scripts). Skipped when the launcher is missing.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 from memory_cli.core.resources import PACKAGE_DIR
 from memory_cli.session import handoff
-from parity.write_cli_world import MEM_NAME, drop_launcher, place_launcher, write_launcher
+from parity.write_cli_world import MEM_NAME, drop_launcher, write_launcher
 from support import process_mode
 
 if TYPE_CHECKING:
@@ -36,7 +34,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 POSIX = pytest.mark.skipif(os.name == "nt", reason="the starts are recorded by POSIX scripts")
-WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of a start is Windows-only")
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 SYNC = ["hook", "session-start-sync"]
@@ -123,9 +120,7 @@ def install(
         executable(folder / name, recorder(name))
     interpreter = folder / "fake-python"
     executable(interpreter, recorder("fake-python"))
-    # with no sibling to start, `mem-py` only names the interpreter: it is laid out in `rust-only` too
-    launcher = write_launcher if siblings else executable
-    launcher(folder / "mem-py", f"#!{interpreter}\n")
+    write_launcher(folder / "mem-py", f"#!{interpreter}\n")
     if package:
         core = (
             folder.parent / "lib" / "python3.12" / "site-packages" / "memory_cli" / "core"
@@ -490,48 +485,35 @@ def test_a_sync_with_an_unknown_interpreter_starts_the_sibling_mem(mem_binary, t
     assert program_of(folder) == "mem"
 
 
-@POSIX
 @pytest.mark.parametrize(
-    ("event", "args"),
-    [(SYNC, "history commit --hook"), (PRE, "--bin mem-capture auto --trigger pre-compact")],
-    ids=["session-start-sync", "pre-compact"],
+    ("event", "trigger"),
+    [(PRE, "pre-compact"), (["hook", "session-end"], "session-end")],
+    ids=["pre-compact", "session-end"],
 )
-def test_without_the_sibling_binary_the_interpreter_runs_the_start(
-    event, args, mem_binary, tmp_path
+def test_with_no_sibling_binary_and_no_python_the_binary_starts_the_capture_itself(
+    event, trigger, mem_binary, tmp_path
 ):
-    folder = tmp_path / "prefix" / "bin"
-    command = install(folder, mem_binary, siblings=())
-    rig = folder, command, tmp_path / "run"
-    done = both(
-        rig,
-        event,
-        "{}",
-        CLAUDE_PLUGIN_OPTION_STORE="/s",
-        CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true",
-    )
-    assert done.program == "fake-python"
-    assert done.child is not None
-    assert args in done.child
+    """A lone binary under another name: the capture runs, and logs that the input names no transcript."""
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    under_test = lone / (UNDER_TEST + Path(MEM_NAME).suffix)
+    shutil.copy2(mem_binary, under_test)
+    root = tmp_path / "run"
+    root.mkdir()
+    done = call([str(under_test)], event, root, "{}", CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true")
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert f'"trigger": "{trigger}"' in logged(root / "data" / "capture")
 
 
-@POSIX
-@pytest.mark.parametrize("event", [SYNC, PRE], ids=["session-start-sync", "pre-compact"])
-def test_with_neither_a_binary_nor_an_interpreter_the_call_goes_to_python_unread(
-    event, mem_binary, tmp_path
-):
-    folder = tmp_path / "prefix" / "nopackage"
-    command = install(folder, mem_binary, package=False, siblings=())
-    done = native_alone(
-        folder,
-        command,
-        tmp_path / "run",
-        event,
-        CLAUDE_PLUGIN_OPTION_STORE="/s",
-        CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true",
-    )
-    assert b"mem-py" in done.stderr
-    assert done.returncode != 0
-    assert_nothing_started(folder)
+def logged(folder: Path, seconds: float = 10) -> str:
+    """The text of the files a detached capture left in `folder`, once one names what it skipped."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        text = "".join(p.read_text(encoding="utf-8") for p in folder.glob("*.jsonl"))
+        if "skipped" in text:
+            return text
+        time.sleep(0.02)
+    pytest.fail("the capture never ran")
 
 
 @pytest.mark.parametrize("value", [None, "", "false", "TRUE", "1"])
@@ -615,15 +597,6 @@ class Children(NamedTuple):
     children: dict[str, tuple[str, bytes]]  # the args line -> (what it saw, its standard input)
     data: dict[str, bytes]
     programs: dict[str, str] | None = None  # the args line -> the program that ran
-
-
-def tree(*folders: Path) -> dict[str, bytes | None]:
-    """Every file (its bytes) and folder (None) under the folders: a deferral must leave them as they were."""
-    return {
-        str(path): None if path.is_dir() else path.read_bytes()
-        for top in folders
-        for path in [top, *sorted(top.rglob("*"))]
-    }
 
 
 def finished(folder: Path, count: int, seconds: float) -> list[Path]:
@@ -859,33 +832,6 @@ def test_session_end_with_an_unknown_interpreter_starts_the_sibling_binaries(mem
     ]
 
 
-@POSIX
-def test_session_end_without_sibling_binaries_starts_through_the_interpreter(mem_binary, tmp_path):
-    folder = tmp_path / "prefix" / "bin"
-    command = install(folder, mem_binary, siblings=(), recorder=keyed_start)
-    done = both_end((folder, command, tmp_path / "run"), "{}", count=2, env=FULL)
-    assert set((done.programs or {}).values()) == {"fake-python"}
-
-
-@POSIX
-@pytest.mark.parametrize("missing", ["mem", "mem-capture"])
-def test_session_end_with_a_start_nothing_can_run_goes_to_python_unread(
-    missing, mem_binary, tmp_path
-):
-    folder = tmp_path / "prefix" / "nopackage"
-    siblings = tuple(name for name in SIBLINGS if name != missing)
-    command = install(folder, mem_binary, package=False, siblings=siblings, recorder=keyed_start)
-    root = tmp_path / "run"
-    root.mkdir()
-    drop_launcher(folder)
-    before = tree(root, folder)
-    done = call([str(command)], END, root, **FULL)
-    assert b"mem-py" in done.stderr
-    assert done.returncode != 0
-    assert not finished(folder, 1, GRACE)
-    assert tree(root, folder) == before
-
-
 # --- session-end --tail: the commit, then the automatic runs together ---------------------------------------------
 
 TAIL = [*END, "--tail"]
@@ -944,7 +890,7 @@ def test_the_runs_start_together_after_the_commit_and_are_waited_for(end_rig, tm
 
 @POSIX
 @pytest.mark.parametrize("missing", ["mem-auto", "mem-settle"])
-def test_a_run_with_no_program_does_not_stop_the_other(missing, mem_binary, tmp_path):
+def test_a_run_with_no_binary_of_its_own_does_not_stop_the_other(missing, mem_binary, tmp_path):
     folder = tmp_path / "prefix" / "nopackage"
     siblings = tuple(name for name in SIBLINGS if name != missing)
     command = install(folder, mem_binary, package=False, siblings=siblings, recorder=keyed_start)
@@ -956,60 +902,3 @@ def test_a_run_with_no_program_does_not_stop_the_other(missing, mem_binary, tmp_
     assert ran == {"mem", "mem-auto", "mem-settle"} - {missing}
 
 
-# --- Windows: a lone binary with no sibling and no interpreter hands every call that must start a child to Python
-
-
-@pytest.fixture(scope="module")
-def windows_commands(mem_binary, tmp_path_factory):
-    """Python's launcher, the binary with its `mem-py.exe` beside it, and the lone binary."""
-    if not LAUNCHER.is_file():
-        pytest.skip("no mem-py launcher in this environment")
-    beside, lone = tmp_path_factory.mktemp("win-bin"), tmp_path_factory.mktemp("win-lone")
-    shutil.copy2(mem_binary, beside / MEM_NAME)
-    place_launcher(beside)
-    under_test = UNDER_TEST + ".exe"
-    shutil.copy2(mem_binary, lone / under_test)
-    return {
-        "python": [str(LAUNCHER)],
-        "rust": [str(beside / MEM_NAME)],
-        "lone": [str(lone / under_test)],
-    }
-
-
-STORE = "C:/nowhere/store"  # a store the child Python starts finds nothing in
-STARTS = {
-    "session-start-sync": (SYNC, {"CLAUDE_PLUGIN_OPTION_STORE": STORE}),
-    "session-end": (END, {"CLAUDE_PLUGIN_OPTION_STORE": STORE}),
-    "pre-compact-capture": (PRE, {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"}),
-}
-
-
-@WINDOWS
-@pytest.mark.parametrize("case", STARTS, ids=list(STARTS))
-def test_a_start_goes_to_python_and_nothing_is_written_before(case, windows_commands, tmp_path):
-    args, env = STARTS[case]
-    root = tmp_path / "lone"
-    root.mkdir()
-    done = call(windows_commands["lone"], args, root, **env)
-    assert done.returncode != 0 and done.stdout == b"" and b"mem-py" in done.stderr
-    assert not any(root.rglob("*"))
-
-
-@WINDOWS
-@pytest.mark.parametrize("case", ["session-start-sync", "session-end"])
-def test_a_start_that_python_answers_has_python_s_output(case, windows_commands, tmp_path):
-    """Both print nothing and exit 0; the call that starts a capture is left out, Python would run `claude` for it.
-    `rust` runs the binary with `mem-py.exe` beside it, so equality alone cannot tell a hand-over from a bypass: the
-    lone binary, which only hands over, must also fail naming `mem-py`."""
-    args, env = STARTS[case]
-    answers = {}
-    for name in ("python", "rust"):
-        root = tmp_path / name
-        root.mkdir()
-        done = call(windows_commands[name], args, root, **env)
-        answers[name] = (done.returncode, done.stdout, done.stderr)
-    assert answers["rust"] == answers["python"] == (0, b"", b"")
-    root = tmp_path / "lone"
-    root.mkdir()
-    lone = call(windows_commands["lone"], args, root, **env)
-    assert lone.returncode != 0 and lone.stdout == b"" and b"mem-py" in lone.stderr
