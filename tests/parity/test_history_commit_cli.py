@@ -6,7 +6,7 @@ file and folder of the machine, and the repository (the commits with their trees
 and the files `mem` keeps under `.git`). The native cases run a binary with no `mem-py` beside it, so a deferral
 fails them; the deferral cases show that the binary changes neither the machine nor the repository and hands the call
 over. The session hook's form (`--hook`, `--point`, `--detached`) is native, also as an abbreviated option or `--point=start`: the hook log and
-the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a store `mem check` cannot judge, no git.
+the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words.
 
 A store listed in the `push` file is synced after the commit (the last section): each case builds a bare remote beside the
 store (`home/remote/.git`, which the snapshot skips, so `remote_log` compares what the push left there). A sync that
@@ -15,7 +15,7 @@ driver the sync registers names the running binary where Python's names its inte
 compared exactly while the driver value is masked down to its `history merge-file %O %A %B %P` tail (`sync_config`),
 as are `.git/info/attributes` and `merge.mem-memory.name`. A stopped merge's marker is compared unmasked in meaning
 (`merge_marker`: the old head and the merge commit of HEAD and the upstream). A sync that finds a merge or
-rebase in progress is Python's and handed over before any effect.
+rebase in progress pushes nothing: the commit says so and exits 1.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from parity.history_commit_world import (
     merge_marker,
     odd_name,
     release_held,
+    remote_log,
     remote_of,
     store_of,
     sync_compare,
@@ -474,22 +475,9 @@ DEFERRED = {
     "listing-count-missing": (["history", "-n"], {}, None),
     "listing-count-not-a-number": (["history", "-n", "x"], {}, None),
     "listing-flag-after-commit": ([*COMMIT, "-n", "2"], {}, touch_note),
-    "listing-without-git": (["history"], {"PATH": "/nonexistent"}, None),
     "unknown-flag": ([*COMMIT, "--bogus"], {}, touch_note),
     "help": ([*COMMIT, "--help"], {}, None),
-    "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
-    # the lock fails and names a path under the store, which pathlib prints as `../store`
-    "lock-failure-under-a-store-path-pathlib-rewrites": (
-        ["--root", "./../store", *COMMIT],
-        {},
-        chain(gitfile, touch_note),
-    ),
 }
-# Windows hands over only a lock known to fail (history_commit.rs `decide`)
-if sys.platform != "win32":
-    DEFERRED["store-path-pathlib-rewrites"] = (["--root", "./../store", *COMMIT], {}, touch_note)
-if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
-    DEFERRED["name-that-is-not-text"] = (COMMIT, {}, odd_name)
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
@@ -497,9 +485,35 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_effect(
     case, lone, beside, machine, tmp_path
 ):
     args, env, setup = DEFERRED[case]
-    # Python itself fails there, in words of its own: a traceback for a name that is not text, git missing
-    oracle = case not in {"no-git-on-path", "name-that-is-not-text", "listing-without-git"}
-    defers((lone, beside, machine, tmp_path), args, setup=setup, oracle=oracle, env=env)
+    defers((lone, beside, machine, tmp_path), args, setup=setup, env=env)
+
+
+NO_GIT = {"PATH": "/nonexistent"}
+REFUSED = {
+    "listing-without-git": (["history"], NO_GIT, None, "git is not on the PATH"),
+    "no-git-on-path": (COMMIT, NO_GIT, touch_note, "git is not on the PATH"),
+    # the store's `.git` is a file, so the commit lock under it cannot be opened
+    "lock-failure": (["--root", "./../store", *COMMIT], {}, chain(gitfile, touch_note), "lock"),
+}
+if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
+    REFUSED["name-that-is-not-text"] = (COMMIT, {}, odd_name, "not UTF-8 text")
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_commit_that_cannot_be_made_exits_1_and_says_why(case, lone, machine, tmp_path):
+    args, env, setup, said = REFUSED[case]
+    work = reset(machine, tmp_path / "refused")
+    if setup is not None:
+        setup(work)
+    [(code, _, err)] = execute(lone, machine, work, [Call(args, env=env)])
+    assert code == 1 and said in err, (code, err)
+
+
+def test_a_store_path_with_dots_is_committed(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "dots")
+    touch_note(work)
+    [(code, out, _)] = execute(lone, machine, work, [Call(["--root", "./../store", *COMMIT])])
+    assert code == 0 and out != "nothing to commit\n" and out
 
 
 # --- the stores Python refuses or commits through in its own words ---------------------------------------------------
@@ -998,7 +1012,10 @@ def test_a_marker_of_another_head_is_dropped(lone, machine, tmp_path):
 # --- what Python answers ---------------------------------------------------------------------------------------------
 
 
-def test_a_sync_that_finds_a_merge_in_progress_is_left_to_python_before_any_effect(
-    lone, beside, machine, tmp_path
-):
-    defers((lone, beside, machine, tmp_path), COMMIT, setup=chain(ahead, merge_head))
+def test_a_sync_that_finds_a_merge_in_progress_commits_and_pushes_nothing(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "merging")
+    chain(ahead, merge_head)(work)
+    before = remote_log(work)
+    [(code, _, err)] = execute(lone, machine, work, [Call(COMMIT)])
+    assert code == 1 and "a merge or rebase is in progress" in err and "push" not in err, err
+    assert remote_log(work) == before

@@ -2,9 +2,8 @@
 
 Each case writes BASE, OURS and THEIRS into a folder of a copy of the machine and runs the driver through `mem-py`,
 then through the Rust binary beside it; the exit code, both streams and every file (OURS holds the merge or the
-conflict markers) must be equal. A native case also passes with the binary alone (`lone`). A call that Python words
-(an unreadable file, bytes that are not UTF-8, a counter beyond 128 bits) is handed over before any write: the lone
-binary names `mem-py` and leaves the files as they were.
+conflict markers) must be equal. A native case also passes with the binary alone (`lone`). Records the binary cannot
+merge (an unreadable file, bytes that are not UTF-8, a counter beyond 128 bits) end with exit 1 and its own words.
 """
 
 from __future__ import annotations
@@ -77,18 +76,6 @@ def native(lone, beside, machine, tmp_path, calls, setup):  # ruff: ignore[too-m
     assert execute(lone, machine, work, calls) == results
     # the binary alone must leave the same files as Python (OURS holds the merge or the markers)
     assert snapshot(work) == snapshot(tmp_path / "beside" / "m")
-    return results
-
-
-def handed_over(lone, beside, machine, tmp_path, calls, setup):  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
-    """The call compared with Python; the lone binary hands it over and leaves every file as it was."""
-    results = compare(beside, machine, tmp_path / "beside", calls, setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, out, err)] = execute(lone, machine, work, calls)
-    assert code != 0 and not out and "mem-py" in err
-    assert snapshot(work) == before
     return results
 
 
@@ -223,5 +210,8 @@ def test_equal_sides_and_a_side_equal_to_the_base_need_no_rules(lone, beside, ma
         ),
     ],
 )
-def test_what_python_words_goes_to_python_before_any_write(lone, beside, machine, tmp_path, named):
-    handed_over(lone, beside, machine, tmp_path, [merge("base", "ours", "theirs")], files(**named))
+def test_records_that_cannot_be_merged_are_left_as_a_conflict(lone, machine, tmp_path, named):
+    work = reset(machine, tmp_path / "lone")
+    files(**named)(work)
+    [(code, out, err)] = execute(lone, machine, work, [merge("base", "ours", "theirs")])
+    assert (code, out) == (1, "") and err.startswith("mem history merge-file: "), (code, err)
