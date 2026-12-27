@@ -217,6 +217,14 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["stats"]).or_not_mine()?;
     let env = Env::from_process();
+    // canonical words: a plain one is a PATH, which `plan` takes only beside `--orphans`
+    if !rest.iter().any(|word| word == "--orphans")
+        && rest
+            .iter()
+            .any(|word| !cli::is_option(&word.to_string_lossy()))
+    {
+        return Ok(cli::usage_refusal("PATH needs --orphans"));
+    }
     let request = plan(rest).or_unparsed(&["stats"], rest)?;
     if let Some(code) = cli::refuse_unreadable(&env, &[]) {
         return Ok(code);
