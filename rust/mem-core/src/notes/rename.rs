@@ -28,9 +28,7 @@ use super::meta::get;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::{linked_log_refusal, log_is_usable};
 use crate::files::{self, Win32Error};
-use crate::memories::{
-    Outcome, defer_byte_exact, defer_unported, done, moved_group_line, writable_store,
-};
+use crate::memories::{Outcome, done, moved_group_line, writable_store};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::store_write::Written;
 use crate::platform::{files as platform_files, safe_io};
@@ -41,10 +39,14 @@ use std::path::{Path, PathBuf};
 const SOURCES_DIR: &str = ".sources";
 use crate::platform::store_write::CURATION_LOG;
 const LISTED: usize = 10;
+pub(super) const UNRESOLVED: &str = "the store path cannot be resolved";
+pub(super) const UNUSABLE_LOG: &str = ".curation-log cannot be appended to, check the file";
+pub(super) const NO_GROUP: &str = "the system gave no random id for the log";
+pub(super) const UNLISTABLE: &str = "the index of the store cannot be rebuilt, run mem check";
 /// `<folder>/<domain>/<file>.md`
 const NOTE_PATH_PARTS: usize = 3;
 
-/// What this port does not judge as Python does: the reason, and the call goes to Python.
+/// Why a file cannot be rewritten.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Unjudged(pub(super) &'static str);
 
@@ -88,8 +90,18 @@ struct Plan {
     group: String,
 }
 
-pub(super) fn unjudged<T>(Unjudged(why): Unjudged) -> Result<T, Outcome> {
-    defer_unported(why)
+/// The refusal for a file or state the change cannot take: exit 2, nothing written.
+pub(super) fn cannot<T>(why: impl std::fmt::Display) -> Result<T, Outcome> {
+    Err(done(
+        String::new(),
+        format!("mem: {why}; nothing was written.\n"),
+        2,
+    ))
+}
+
+/// The refusal for a file whose links or fields this program cannot rewrite.
+pub(super) fn unjudged<T>(rel: &str, Unjudged(why): Unjudged) -> Result<T, Outcome> {
+    cannot(format!("{rel}: {why}"))
 }
 
 /// `path.relative_to(root).as_posix()` of a path below the root.
@@ -99,7 +111,12 @@ pub(super) fn below(root: &Path, path: &Path) -> Result<String, Outcome> {
         .ok()
         .and_then(|rel| rel.components().map(|c| c.as_os_str().to_str()).collect());
     parts.map(|parts| parts.join("/")).map_or_else(
-        || defer_byte_exact("a path Python words in its own way"),
+        || {
+            cannot(format!(
+                "{}: the file name is not UTF-8 text, rename it first",
+                path.display()
+            ))
+        },
         Ok,
     )
 }
@@ -151,18 +168,19 @@ fn name_refusal(root: &Path, old: &Path, rel: &str, stem: &str) -> Result<Option
         let note = read_note("literature", old, rel.to_owned());
         let old_stem = handle(rel);
         let prefix = prefix_problem(old_stem, stem, get(&note.meta, "authors"));
-        match prefix {
-            Ok(Some(problem)) => return Ok(Some(problem)),
-            Ok(None) => {}
-            Err(why) => return unjudged(why),
+        if prefix.is_some() {
+            return Ok(prefix);
         }
     }
     let new = old.with_file_name(format!("{stem}.md"));
     if files::stat_raises(&new) {
-        return defer_byte_exact("a stat Python raises on");
+        return cannot(format!("{} cannot be checked", new.display()));
     }
     if dangles(&new) {
-        return defer_unported("a link where the note is to go");
+        return cannot(format!(
+            "{} is a link that points nowhere, remove it first",
+            new.display()
+        ));
     }
     let taken = new.exists()
         || note_files(root)
@@ -179,31 +197,37 @@ fn link_plan(
     stem: &str,
 ) -> Result<(Vec<(PathBuf, String)>, usize), Outcome> {
     let Ok(markdown) = markdown_files(root) else {
-        return defer_unported("a store Python walks differently");
+        return cannot("the notes of the store cannot be listed, check their permissions");
     };
     let copy = format!("{SOURCES_DIR}/{old_stem}/");
     let new_copy = format!("{SOURCES_DIR}/{stem}/");
     let new_name = format!("{stem}.md");
     let (mut edits, mut links) = (Vec::new(), 0);
     for path in markdown {
-        if files::is_link(&path) {
-            return defer_unported("a link among the notes");
-        }
+        let link = files::is_link(&path);
         let rel = below(root, &path)?;
         let text = match read_text(&path) {
             Ok(text) => text,
+            // a link with nothing readable behind it has nothing to rewrite
+            Err(_) if link => continue,
             Err(why) => {
                 return Err(refused(&format!(
                     "cannot read {rel} to rewrite its links ({why}): fix it, then rename"
                 )));
             }
         };
-        let (edited, mut count) =
-            link_edits(&text, &path, old, &new_name, cfg!(windows)).or_else(unjudged)?;
+        let (edited, mut count) = link_edits(&text, &path, old, &new_name, cfg!(windows))
+            .or_else(|why| unjudged(&rel, why))?;
         count += edited.matches(&copy).count();
-        let (edited, named) = handle_fields(&edited, old_stem, stem).or_else(unjudged)?;
+        let (edited, named) =
+            handle_fields(&edited, old_stem, stem).or_else(|why| unjudged(&rel, why))?;
         count += named;
         if count > 0 {
+            if link {
+                return cannot(format!(
+                    "{rel} is a link and names the note, replace it with the file first"
+                ));
+            }
             edits.push((path, edited.replace(&copy, &new_copy)));
             links += count;
         }
@@ -221,17 +245,19 @@ pub(super) fn locked_refusal(root: &Path, paths: &[&Path]) -> Result<Option<Stri
 }
 
 pub(super) fn read_held(path: &Path) -> Result<Vec<u8>, Outcome> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return defer_unported("a file this port cannot read as Python does");
-    };
+    let bytes =
+        std::fs::read(path).or_else(|error| cannot(files::io_error(path, &error).message))?;
     if std::str::from_utf8(&bytes).is_err() {
-        return defer_unported("a file that is not UTF-8");
+        return cannot(format!(
+            "{} is not UTF-8 text, fix it first",
+            path.display()
+        ));
     }
     Ok(bytes)
 }
 
 /// The sources folder of the note and where it moves to, when it has one; a refusal when the new place is
-/// taken, `Defer` for a link in the way.
+/// taken or a link is in the way.
 fn sources_of(
     root: &Path,
     (old_stem, stem): (&str, &str),
@@ -242,10 +268,12 @@ fn sources_of(
         .into_iter()
         .any(|path| files::stat_raises(path))
     {
-        return defer_byte_exact("a stat Python raises on");
+        return cannot(format!("the sources in {SOURCES_DIR} cannot be checked"));
     }
     if dangles(&moved) {
-        return defer_unported("a link where the sources are to go");
+        return cannot(format!(
+            "{SOURCES_DIR}/{stem} is a link that points nowhere, remove it first"
+        ));
     }
     if moved.exists() {
         return Err(refused(&format!("{SOURCES_DIR}/{stem} already exists")));
@@ -254,7 +282,9 @@ fn sources_of(
         return Ok(None);
     }
     if safe_io::refuse_symlink_chain(root, &sources).is_err() {
-        return defer_unported("a link among the sources");
+        return cannot(format!(
+            "{SOURCES_DIR}/{old_stem} is a link and cannot be moved, replace it with the folder first"
+        ));
     }
     Ok(sources.is_dir().then_some((sources, moved)))
 }
@@ -263,22 +293,26 @@ fn sources_of(
 fn decide(call: &Request) -> Result<Plan, Outcome> {
     let root = writable_store(call.store)?;
     let Ok(root) = files::real_path(root) else {
-        return defer_unported("a store Python resolves differently");
+        return cannot(UNRESOLVED);
     };
     if let Some(problem) = unlisted_folder(&root) {
         return Err(refused(&problem));
     }
     let (old, old_rel) = source(&root, call.note)?;
     if safe_io::refuse_symlink_chain(&root, &old).is_err() {
-        return defer_unported("a link among the notes");
+        return cannot(format!(
+            "{old_rel} is a link or in a linked folder, rename the file itself"
+        ));
     }
     let stem = call.new_stem.strip_suffix(".md").unwrap_or(call.new_stem);
     // `Path.with_name` raises `ValueError` for a name with a folder in it: Python's traceback
     if stem.contains('/') || (cfg!(windows) && stem.contains(['\\', ':'])) {
-        return defer_byte_exact("a name Python refuses with a traceback");
+        return cannot(format!("the new name {stem} cannot contain a folder"));
     }
     if cfg!(windows) && windows_device(stem) {
-        return defer_unported("a name Windows reads as a device");
+        return cannot(format!(
+            "{stem} is a device name on Windows, choose another"
+        ));
     }
     let old_stem = handle(&old_rel).to_owned();
     if let Some(problem) = name_refusal(&root, &old, &old_rel, stem)? {
@@ -311,10 +345,10 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
         return Err(refusal);
     }
     if !log_is_usable(&root.join(CURATION_LOG)) {
-        return defer_unported("a curation log Python cannot append to");
+        return cannot(UNUSABLE_LOG);
     }
     let Some(group) = (call.new_group)() else {
-        return defer_unported("no random id for the log group");
+        return cannot(NO_GROUP);
     };
     Ok(Plan {
         root,
@@ -333,8 +367,7 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
 }
 
 /// The verdict on the index of the store as the rename leaves it, before the first write: the refusal Python words
-/// after the rename, or `None`. The files it hides (`.sources`) are no part of the index. An index only Python can
-/// word goes to Python.
+/// after the rename, or `None`. The files it hides (`.sources`) are no part of the index.
 fn index_after(
     root: &Path,
     (old_rel, new_rel): (&str, &str),
@@ -361,17 +394,15 @@ fn index_after(
     match check_index_after(root, &overlay) {
         Ok(()) => Ok(None),
         Err(Stop::Message(why)) => Ok(Some(why)),
-        Err(Stop::Unsupported) => defer_unported("an index this port does not judge"),
+        Err(Stop::Unsupported) => cannot(UNLISTABLE),
     }
 }
 
 /// The README listings of the store as they are now.
 pub(super) fn listings_of(root: &Path) -> Result<Held, Outcome> {
-    // Python writes first and refuses after (exit 1, "renamed but the index was not updated"): a refusal it words is
-    // answered by the write path (which lists none here, as `_index_files` does); what only Python can word is
-    // handed over.
+    // A refusal with a message is answered by the write path, which lists no README here.
     let Ok(paths) = judged_listing_paths(root) else {
-        return defer_unported("an index this port does not judge");
+        return cannot(UNLISTABLE);
     };
     read_listings(paths)
 }
@@ -382,7 +413,7 @@ fn held_listings(root: &Path) -> Result<Held, Outcome> {
     let paths = match listing_paths(root) {
         Ok(paths) => paths,
         Err(Stop::Message(_)) => Vec::new(),
-        Err(Stop::Unsupported) => return defer_unported("an index Python words itself"),
+        Err(Stop::Unsupported) => return cannot(UNLISTABLE),
     };
     read_listings(paths)
 }
@@ -538,7 +569,7 @@ fn write_and_report(plan: &Plan) -> Outcome {
     )
 }
 
-/// Runs `mem rename`: the answer, or `Defer` before anything was written.
+/// Runs `mem rename`: every refusal comes before the first write.
 #[must_use]
 pub fn rename_note(call: &Request) -> Outcome {
     match decide(call) {
@@ -580,7 +611,7 @@ mod tests {
     /// The index is judged on the store as the rename leaves it: a new name Python reads as lone surrogates
     /// cannot be indexed, and the call goes to Python before any write.
     #[test]
-    fn a_new_name_the_index_cannot_judge_is_handed_over_before_the_writes() {
+    fn a_new_name_the_index_cannot_judge_is_refused_before_the_writes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("topics.yaml"), "a: {}\n").unwrap();
         let (old_rel, text) = ("knowledge/a/old.md", "---\nclaim: x\n---\n\nbody\n");
@@ -594,7 +625,7 @@ mod tests {
             let verdict = index_after(dir.path(), (old_rel, rel), &[], &held, &new);
             let stood_in = stem == "n";
             assert!(
-                matches!(&verdict, Err(Outcome::Defer { .. })) == stood_in,
+                matches!(&verdict, Err(Outcome::Done { code: 2, .. })) == stood_in,
                 "{rel}: {}",
                 verdict.is_ok()
             );

@@ -157,11 +157,7 @@ impl<'a> Options<'a> {
                 options.flags.push(name);
                 continue;
             }
-            // `-` reads standard input for a body, which the note's body does not
-            let value = words
-                .next()?
-                .to_str()
-                .filter(|text| *text != "-" || name != "note-body-file")?;
+            let value = words.next()?.to_str()?;
             let fresh = valued.contains(&name) && options.find(name).is_none();
             fresh.then_some(())?;
             options.given.push((name, value));
@@ -372,19 +368,6 @@ fn note_options_refusal<'a>(rest: &'a [OsString], held: &Deferral) -> Option<Cal
     Some(Call::NoteOptionsRefused(files))
 }
 
-/// The hand-over for words `parse` did not read, for `add` with all five note options given a value: a section
-/// added together with its note in a form `parse` does not read. Any other verb or line keeps the classifier's answer.
-fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
-    let all = filled_note_options(rest) == NOTE_OPTIONS.len();
-    if held.kind == Kind::Unported && rest.first().is_some_and(|verb| verb == "add") && all {
-        return Deferral::new(
-            Kind::Unported,
-            "a section added with its note in a form this port does not read",
-        );
-    }
-    held
-}
-
 /// The files the call names, for the sandbox.
 fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
     match call {
@@ -450,7 +433,7 @@ fn write_words(
 fn read_call(rest: &[OsString]) -> Result<Call<'_>, Deferral> {
     parse(rest)
         .or_unparsed(&["synthesis"], rest)
-        .or_else(|held| note_options_refusal(rest, &held).ok_or_else(|| left_to_python(rest, held)))
+        .or_else(|held| note_options_refusal(rest, &held).ok_or(held))
 }
 
 /// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
@@ -550,7 +533,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, NOTE_OPTIONS, left_to_python, note_options_refusal, parse};
+    use super::{Call, NOTE_OPTIONS, note_options_refusal, parse};
     use crate::cli::argv;
     use mem_core::memories::{Deferral, Kind};
     use mem_core::notes::{Lifted, Verb};
@@ -574,18 +557,15 @@ mod tests {
     }
 
     #[test]
-    fn an_origin_alone_is_read_and_the_note_options_are_named_in_the_hand_over() {
+    fn an_origin_alone_is_read_and_part_of_the_note_options_is_refused() {
         let with = |more: &[&str]| argv(&[&ADD[..], more].concat());
         assert!(parse(&with(&["--origin", "research"])).is_some());
         assert!(parse(&with(&["--origin", "dream"])).is_none());
         assert!(parse(&with(&["--origin"])).is_none());
         let unported = || Deferral::new(Kind::Unported, "generic");
-        // a value outside the parser's choices, or the note body on standard input, stays with Python
-        let call = call_all(&with);
-        assert!(parse(&call).is_none());
-        assert_eq!(
-            left_to_python(&call, unported()).why,
-            "a section added with its note in a form this port does not read"
+        assert!(
+            parse(&call_all(&with)).is_none(),
+            "a value outside the choices"
         );
         for note in NOTE_OPTIONS {
             let call = with(&[note, "x"]);
@@ -599,15 +579,6 @@ mod tests {
             );
         }
         assert!(note_options_refusal(&call_all(&with), &unported()).is_none());
-        let refused = Deferral::new(Kind::ByteExact, "usage");
-        assert_eq!(
-            left_to_python(&with(&["--level", "x"]), refused.clone()),
-            refused
-        );
-        assert_eq!(
-            left_to_python(&with(&["--bogus", "x"]), unported()).why,
-            "generic"
-        );
     }
 
     #[test]
@@ -652,7 +623,6 @@ mod tests {
                 ]
                 .concat(),
             ),
-            argv(&[&ADD[..], &["--note-body-file", "-"], &all[..4], &all[6..]].concat()),
             with(&["--origin", "dream"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
@@ -666,13 +636,6 @@ mod tests {
             .concat(),
         );
         assert!(parse(&confidence).is_none());
-    }
-
-    #[test]
-    fn only_add_has_note_options() {
-        let unported = || Deferral::new(Kind::Unported, "generic");
-        let call = argv(&[&APPEND[..], &["--level", "basic"]].concat());
-        assert_eq!(left_to_python(&call, unported()).why, "generic");
     }
 
     #[test]

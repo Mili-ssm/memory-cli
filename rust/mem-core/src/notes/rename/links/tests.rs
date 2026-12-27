@@ -105,4 +105,9 @@ fn on_windows_only_a_target_that_names_a_file_is_judged() {
             "{odd}"
         );
     }
+    let other = "[a](x\\other.md)";
+    assert_eq!(
+        link_edits(other, &base, &old, "new.md", true).expect("judged"),
+        (other.to_owned(), 0)
+    );
 }

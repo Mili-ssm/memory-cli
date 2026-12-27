@@ -33,9 +33,7 @@ fn a_knowledge_stem_may_not_read_as_an_instruction_or_run_long() {
 fn a_literature_name_keeps_its_prefix() {
     let ada = authors(&["Ada Lovelace"]);
     let lovelace = authors(&["Lovelace"]);
-    let check = |old: &str, new: &str, authors: Option<&Value>| {
-        prefix_problem(old, new, authors).expect("judged")
-    };
+    let check = |old: &str, new: &str, authors: Option<&Value>| prefix_problem(old, new, authors);
     assert_eq!(
         check("2020-lovelace-notes", "2020-lovelace-more", Some(&lovelace)),
         None
@@ -76,20 +74,19 @@ fn a_literature_name_keeps_its_prefix() {
 fn an_author_that_spans_tokens_is_kept_whole() {
     let org = authors(&["ethereumorg"]);
     assert_eq!(
-        prefix_problem("2019-ethereum-org-guide", "2019-ethereum-guide", Some(&org))
-            .expect("judged"),
+        prefix_problem("2019-ethereum-org-guide", "2019-ethereum-guide", Some(&org)),
         Some("the name must keep the prefix 2019-ethereum-org-".to_owned())
     );
 }
 
 #[test]
-fn an_accented_author_is_judged_and_a_name_without_a_prefix_is_not() {
+fn an_accented_author_is_judged_and_a_name_without_a_prefix_has_none_to_keep() {
     let accent = authors(&["Ådá Løv"]); // NFKD does not split the ø: it is dropped
     assert_eq!(
-        prefix_problem("2020-ada-lv-notes", "2020-ada-x", Some(&accent)).expect("judged"),
+        prefix_problem("2020-ada-lv-notes", "2020-ada-x", Some(&accent)),
         Some("the name must keep the prefix 2020-ada-lv-".to_owned())
     );
-    assert!(prefix_problem("2020", "2020-ada-x", None).is_err());
+    assert_eq!(prefix_problem("2020", "2020-ada-x", None), None);
 }
 
 #[test]
