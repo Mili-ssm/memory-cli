@@ -18,11 +18,8 @@ from parity.write_cli_world import (
     Call,
     Machine,
     compare,
-    execute,
     init_project,
     pinned_env,
-    reset,
-    snapshot,
 )
 
 if TYPE_CHECKING:
@@ -258,11 +255,6 @@ def test_the_notes_queue_ignores_the_scope_and_the_pass_flags_as_python_does(
     assert (code, err) == (0, "") and "notes disputed by a source" in out
 
 
-def test_no_store_is_left_to_python(lone, beside, machine, tmp_path):
-    for n, call in enumerate([Call(NOTES, env={"MEM_STORE": ""})]):
-        compare(beside, machine, tmp_path / f"beside{n}", [call])
-        work = reset(machine, tmp_path / f"lone{n}")
-        before = snapshot(work)
-        [(code, _, err)] = execute(lone, machine, work, [call])
-        assert snapshot(work) == before
-        assert "mem-py" in err and code != 0
+def test_no_store_is_refused(lone, machine, tmp_path):
+    call = Call(NOTES, env={"MEM_STORE": ""})
+    answered(lone, machine, tmp_path, call, None, 2, "needs a store")

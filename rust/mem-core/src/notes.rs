@@ -6,6 +6,7 @@ mod answer;
 mod check;
 mod curate;
 mod discover;
+mod distinct;
 mod due;
 mod edit_note;
 mod fetch_sources;
@@ -42,6 +43,7 @@ mod unify;
 pub use check::{check, check_scoped};
 pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json, unlisted_folder};
+pub use distinct::{DistinctRequest, distinct_notes};
 pub use due::{due_counts, review_lines};
 pub use edit_note::{Request as EditRequest, edit_note};
 pub use fetch_sources::{

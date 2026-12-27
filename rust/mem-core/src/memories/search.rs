@@ -17,7 +17,6 @@ mod line;
 mod shown;
 mod tracked;
 
-use super::folders::Unreachable;
 pub(crate) use super::folders::{Folders, parent_labels};
 use crate::config::Env;
 use crate::files::resolve;
@@ -241,7 +240,12 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
     }
     if let (true, Some(root)) = (request.children, &root) {
         let (children, unreachable) = folders.children_and_unreachable(root)?;
-        unreachable_lines.extend(unreachable.iter().map(Unreachable::skipped_line));
+        // the reader of these lines ends each one itself
+        unreachable_lines.extend(
+            unreachable
+                .iter()
+                .map(|child| child.skipped_line().trim_end().to_owned()),
+        );
         for child in children {
             match load_memories_within(&child.folder, Scope::Project, MAX_PARENT_FILES, || false) {
                 Some(found) => lists.push((format!("child: {}", child.name), kept(found))),

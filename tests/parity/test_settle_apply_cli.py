@@ -4,7 +4,7 @@ One machine is built once: a store with four pairs and the state `settle pending
 look. Each case seeds a fresh copy, writes a verdicts file, runs the command through `mem-py`, resets the copy and
 runs the Rust binary. Compared: exit code, stdout, stderr and every file and folder (records in their canonical
 form; `.curation-log` with its stamps and the state's `last_apply` masked). The native cases run a binary with no
-`mem-py` beside it, so a deferral fails; the deferral cases show that the binary leaves the machine as it was.
+`mem-py` beside it, so a deferral fails; a refusal leaves the machine as it was.
 """
 
 from __future__ import annotations
@@ -200,6 +200,28 @@ def test_a_merge_is_applied_and_logged(lone, machine, tmp_path):
     log = files[FOLDER + LOG].decode()
     assert '"decision": "merge"' in log and '"older": "judged-m"' in log
     assert b'"offered_pairs": null' in files[FOLDER + STATE]
+
+
+def from_session(*names: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for name in names:
+            path = memories(work) / f"{name}.md"
+            text = path.read_text(encoding="utf-8").replace(
+                "kind: lesson\n",
+                f"kind: lesson\norigin: transcript\nowner_confirmed: 2026-11-03\nsources:\n- session {name}\n",
+            )
+            path.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+@pytest.mark.parametrize("names", [["new-m"], ["judged-m"], ["new-m", "judged-m"]])
+def test_a_merge_of_records_from_sessions_is_written_as_python_writes_it(
+    names, lone, machine, tmp_path
+):
+    setup = together(from_session(*names), verdicts([MERGE_M]))
+    (code, out, _), _ = run_one(lone, machine, tmp_path, setup)
+    assert code == 0 and out.startswith("applied\trow 1\t"), out
 
 
 def test_nothing_leaves_the_pair_and_judges_it(lone, machine, tmp_path):
@@ -632,14 +654,18 @@ def test_a_moved_record_is_not_refused_by_a_settle_row(decision, lone, machine, 
 
 
 @pytest.mark.parametrize(
-    "rows", [[SUPERSEDE_N], [DISTINCT_F], [DISTINCT_SAME]], ids=["supersede", "distinct", "tie"]
+    ("rows", "sessions"),
+    [([SUPERSEDE_N], ()), ([DISTINCT_F], ()), ([DISTINCT_SAME], ()), ([MERGE_M], ("new-m",))],
+    ids=["supersede", "distinct", "tie", "merge-of-a-session-record"],
 )
-def test_undo_of_a_native_settling_agrees_in_python_and_rust(rows, lone, machine, tmp_path):
+def test_undo_of_a_native_settling_agrees_in_python_and_rust(
+    rows, sessions, lone, machine, tmp_path
+):
     """Applied natively; then `settle undo 1` by Python and by the binary on a copy each."""
     outcomes = []
     for undo in ([str(LAUNCHER)], lone):
         work = reset(machine, tmp_path / "m")
-        verdicts(rows)(work)
+        together(from_session(*sessions), verdicts(rows))(work)
         [(code, _, _)] = execute(lone, machine, work, [Call(apply_args(work))])
         assert code == 0
         [(code, out, err)] = execute(undo, machine, work, [Call(["settle", "undo", "1"])])
@@ -648,20 +674,8 @@ def test_undo_of_a_native_settling_agrees_in_python_and_rust(rows, lone, machine
 
 
 @pytest.fixture
-def rig(lone, beside, machine, tmp_path):
-    return lone, beside, machine, tmp_path
-
-
-def defers(rig, setup):
-    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
-    lone, beside, machine, tmp_path = rig
-    run_one(beside, machine, tmp_path / "beside", setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, [Call(apply_args(work))])
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0, (code, err)
+def rig(lone, machine, tmp_path):
+    return lone, machine, tmp_path
 
 
 def raw_bytes(data: bytes) -> Callable[[Path], None]:
@@ -891,10 +905,9 @@ def test_a_verdicts_path_is_read_and_worded_in_the_form_python_opens(name, lone,
         assert err.startswith("mem: cannot read the verdicts: "), err
 
 
-DEFERRED = {
+UNREAD = {
     "lone-surrogate": verdicts('["\\ud800"]'),
     "integer-past-128-bits": verdicts("[" + "9" * 40 + "]"),
-    # CPython 3.13 words a comma before a closing bracket, 3.12 does not: left to the installed Python
     "trailing-comma": verdicts('[{"a": 1,}]'),
     "unit-escape-at-the-end": verdicts('["\\u1234'),
 }
@@ -906,7 +919,7 @@ DEFERRED = {
 )
 def test_a_first_use_where_no_file_can_be_made_is_an_error(rig):
     """The `.gitignore` of the repository is written first, as Python writes it; no state is made."""
-    lone, _, machine, tmp_path = rig
+    lone, machine, tmp_path = rig
     work = reset(machine, tmp_path / "lone")
     together(no_state, git_store, verdicts([MERGE_M]))(work)
     (memories(work) / LOCK).touch()
@@ -946,18 +959,11 @@ def test_a_value_only_pythons_reader_holds_is_read_as_python_reads_it(
     run_one(lone, machine, tmp_path, PYTHON_VALUES[name])
 
 
-# a verdicts file the binary cannot read: refused, naming it
-UNREAD = {"integer-past-128-bits", "lone-surrogate", "trailing-comma", "unit-escape-at-the-end"}
-
-
-@pytest.mark.parametrize("name", list(DEFERRED))
-def test_what_the_binary_leaves_to_python(name, rig):
-    if name not in UNREAD:
-        defers(rig, DEFERRED[name])
-        return
-    lone, _, machine, tmp_path = rig
+@pytest.mark.parametrize("name", list(UNREAD))
+def test_a_verdicts_file_the_binary_cannot_read_is_refused(name, rig):
+    lone, machine, tmp_path = rig
     work = reset(machine, tmp_path / "lone")
-    DEFERRED[name](work)
+    UNREAD[name](work)
     before = snapshot(work)
     [(code, out, err)] = execute(lone, machine, work, [Call(apply_args(work))])
     assert snapshot(work) == before, "the binary wrote before it refused"

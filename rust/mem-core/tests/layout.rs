@@ -38,10 +38,16 @@ const INNER_RANKS: &[(&str, &[&[&str]])] = &[
         &[
             &["model", "scan", "scrub", "unsupported"],
             &["lifetimes", "locations", "matching", "outcome", "sightings"],
-            &["folders", "lifetimes_report", "parse", "rules"],
+            &["folders", "parse", "rules"],
             &["edges", "load", "merge3"],
             &["project_registry", "search", "write"],
-            &["command", "curation", "project_children", "show"],
+            &[
+                "command",
+                "curation",
+                "lifetimes_report",
+                "project_children",
+                "show",
+            ],
             &[
                 "background",
                 "confirm",
@@ -78,7 +84,7 @@ const INNER_RANKS: &[(&str, &[&[&str]])] = &[
             &["check", "related", "search_eval"],
             &["curate", "import", "new", "rename", "stats"],
             &["note_edit", "part", "restore", "unify"],
-            &["edit_note", "mark"],
+            &["distinct", "edit_note", "mark"],
         ],
     ),
 ];

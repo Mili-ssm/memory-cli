@@ -68,7 +68,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     if let Some(named) = named {
         let Some(store) = store else {
-            return Ok(cli::refuse("no writable store; run mem init."));
+            // with no store named at all, the words of every command that needs one
+            return match root
+                .is_none()
+                .then(|| cli::store_folder_refusing(root_arg, &env))
+            {
+                Some(Err(refused)) => refused,
+                _ => Ok(cli::refuse("no writable store; run mem init.")),
+            };
         };
         let request = RestoreRequest {
             env: &env,

@@ -1,6 +1,5 @@
-use super::{
-    Deferral, Kind, Outcome, defer, defer_byte_exact, defer_unported, plus_days, strict_date,
-};
+use super::{Deferral, Kind, Outcome, defer, defer_byte_exact, plus_days, strict_date};
+use crate::memories::defer_unported;
 
 #[test]
 fn days_are_added_to_an_iso_date_and_stop_at_year_9999() {

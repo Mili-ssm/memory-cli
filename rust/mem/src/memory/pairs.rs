@@ -10,9 +10,11 @@
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
-use mem_core::memories::{HandleCall, distinct, merge, supersede};
+use mem_core::memories::{HandleCall, Outcome, distinct, merge, supersede};
+use mem_core::notes::{DistinctRequest, distinct_notes};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
+use std::path::Path;
 
 const COMMANDS: [&str; 3] = ["distinct", "supersede", "merge"];
 
@@ -47,6 +49,17 @@ fn parse(rest: &[OsString], takes_force: bool) -> Option<Words<'_>> {
     })
 }
 
+/// `mem distinct` when the two names are notes of the store.
+fn of_notes(env: &Env, cwd: &Path, store: Option<&Path>, names: (&str, &str)) -> Option<Outcome> {
+    distinct_notes(&DistinctRequest {
+        env,
+        store: store?,
+        cwd: Some(cwd),
+        names,
+        new_group: &cli::new_group,
+    })
+}
+
 /// Runs `mem distinct` / `supersede` / `merge` and returns its exit code; `None` when the call is not one this
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
@@ -72,10 +85,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         sandboxed: sandbox::active(&env),
     };
     let outcome = match command {
-        "distinct" => distinct(&call, words.second),
-        "supersede" => supersede(&call, words.second),
+        "distinct" => of_notes(&env, &cwd, store, (words.first, words.second))
+            .unwrap_or_else(|| distinct(&call, words.second)),
         "merge" => merge(&call, words.second, words.force),
-        _ => return cli::unported("a command this port does not answer"),
+        _ => supersede(&call, words.second),
     };
     cli::answer(outcome)
 }

@@ -233,9 +233,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Form::Done(only) => (only, true),
         Form::NewSince(epoch) => return new_since(&env, root.as_deref(), epoch),
         Form::Notes => {
-            let root = root
-                .filter(|folder| files::is_dir(folder))
-                .or_unported("a store folder that does not exist")?;
+            let Some(root) = root else {
+                return Ok(cli::refuse("curate --notes needs a store"));
+            };
             return cli::answer(curate_notes(&root));
         }
     };
@@ -272,17 +272,20 @@ fn judge(root: &Path) -> Option<Vec<String>> {
     Some(found.into_iter().map(|problem| problem.path).collect())
 }
 
+/// The refusal of a curation log that cannot be read, naming it.
+fn bad_log(store: &Path, what: &str, code: i32) -> i32 {
+    let message = format!("mem: {}: {what}\n", store.join(".curation-log").display());
+    cli::finish(b"", message.as_bytes(), code)
+}
+
 /// `_curate_new_since`: how many global memories and notes were written after the epoch and after the last pass.
 fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
     let store = root.filter(|folder| folder.is_dir());
     let stamps = match store {
         Some(store) => match integrate_stamps(store) {
             Ok(stamps) => stamps,
-            Err(BadLog::Python(why)) => return cli::unported(why),
-            Err(BadLog::Broken(what)) => {
-                let message = format!("mem: {}: {what}\n", store.join(".curation-log").display());
-                return Ok(cli::finish(b"", message.as_bytes(), 1));
-            }
+            Err(BadLog::Python(why)) => return Ok(bad_log(store, why, 2)),
+            Err(BadLog::Broken(what)) => return Ok(bad_log(store, what, 1)),
         },
         None => Stamps::default(),
     };

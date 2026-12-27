@@ -40,6 +40,7 @@ pub(crate) fn if_due(env: &Env, store: Option<&Path>, today: &str) {
     let due = settle(&Request {
         env,
         store,
+        cwd: Path::new("."),
         today,
         sandboxed: sandbox::active(env),
         now: super::wall_clock(),

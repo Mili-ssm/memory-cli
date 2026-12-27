@@ -1,7 +1,8 @@
 use super::finish::check;
 use super::log::{Settling, line};
 use super::rows::Judge;
-use crate::memories::{Memory, Outcome, Scope, parse_text};
+use crate::config::Env;
+use crate::memories::{Memory, Merging, Outcome, Scope, parse_text};
 use crate::py::json::value::PyValue;
 use crate::session::settle::found::pending;
 use crate::session::settle::state::State;
@@ -55,7 +56,15 @@ fn a_reason_the_scans_refuse_is_python_s() {
     let judged = judged();
     let set: HashSet<&str> = judged.iter().map(String::as_str).collect();
     let listing = pending(&memories, &set, TODAY);
-    let judge = Judge::new(&memories, &listing, judged.clone(), None);
+    let env = Env::from_pairs([("HOME", "/nowhere")]);
+    let merging = Merging {
+        env: &env,
+        cwd: std::path::Path::new("."),
+        store: None,
+        sandboxed: false,
+        today: TODAY,
+    };
+    let judge = Judge::new(&memories, &listing, judged.clone(), merging);
     let mut hit = |_: &str| Err(Outcome::unported("a hit"));
     let outcome = judge.judge(
         1,
@@ -120,7 +129,6 @@ mod under_the_lock {
     use super::{Outcome, PyValue, TODAY, row};
     use crate::config::Env;
     use crate::session::settle::{Request, Subcommand};
-    use std::collections::BTreeMap;
     use std::path::Path;
 
     fn write_record(folder: &Path, handle: &str, claim: &str, created: &str) {
@@ -163,23 +171,11 @@ mod under_the_lock {
         dir
     }
 
-    fn snapshot(folder: &Path) -> BTreeMap<String, Vec<u8>> {
-        std::fs::read_dir(folder)
-            .expect("a folder")
-            .map(|entry| {
-                let path = entry.expect("an entry").path();
-                (
-                    path.file_name().expect("a name").to_string_lossy().into(),
-                    std::fs::read(&path).expect("a file"),
-                )
-            })
-            .collect()
-    }
-
     fn request(env: &Env) -> Request<'_> {
         Request {
             env,
             store: None,
+            cwd: Path::new("."),
             today: TODAY,
             sandboxed: false,
             now: 1.0,
@@ -187,11 +183,8 @@ mod under_the_lock {
         }
     }
 
-    /// The invariant that keeps a deferral from following a write: every row is judged, with nothing touched,
-    /// before the first row writes. A later row reached with `touched` set is reached without it too, so the
-    /// real pass never judges a row the pre-pass did not clear.
     #[test]
-    fn a_row_that_defers_after_a_merge_defers_before_the_merge_writes() {
+    fn a_merge_of_a_record_from_a_session_is_applied() {
         let (dir, home) = (folder(), tempfile::tempdir().expect("a home"));
         let home_path = home.path().to_string_lossy().into_owned();
         let env = Env::from_pairs([
@@ -200,7 +193,6 @@ mod under_the_lock {
             ("XDG_CONFIG_HOME", home_path.as_str()),
             ("XDG_STATE_HOME", home_path.as_str()),
         ]);
-        // a merge of a record from a session is one the port does not write (see `pair_deferral`)
         let session = dir.path().join("old-s.md");
         let text = std::fs::read_to_string(&session).expect("a record");
         let text = text.replace(
@@ -208,20 +200,15 @@ mod under_the_lock {
             "kind: lesson\norigin: transcript\nowner_confirmed: 2026-11-03\n",
         );
         std::fs::write(&session, text).expect("a record");
-        let rows = |second: &str| {
-            PyValue::List(vec![
-                row("old-m", "new-m", "merge", "the same lesson"),
-                row("old-s", "new-s", second, "the same lesson"),
-            ])
+        let rows = PyValue::List(vec![row("old-s", "new-s", "merge", "the same lesson")]);
+        let outcome = under_lock(dir.path(), &request(&env), &rows);
+        let Ok(Outcome::Done {
+            stdout, code: 0, ..
+        }) = outcome
+        else {
+            panic!("not applied: {outcome:?}");
         };
-        let before = snapshot(dir.path());
-        let outcome = under_lock(dir.path(), &request(&env), &rows("merge"));
-        assert!(matches!(outcome, Err(Outcome::Defer(_))));
-        assert_eq!(snapshot(dir.path()), before, "nothing was written");
-        // the control: the same file with a row the port does write runs and writes
-        let outcome = under_lock(dir.path(), &request(&env), &rows("nothing"));
-        assert!(matches!(outcome, Ok(ref done) if !matches!(done, Outcome::Defer(_))));
-        assert!(snapshot(dir.path()).contains_key(".settle-log"));
+        assert!(stdout.starts_with("applied\trow 1"), "{stdout}");
     }
 
     #[test]
