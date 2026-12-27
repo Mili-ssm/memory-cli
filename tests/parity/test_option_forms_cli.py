@@ -147,6 +147,8 @@ def test_every_free_text_option_takes_a_value_that_starts_with_a_dash(
     """Whatever the command says of the rest of the line, it does not refuse to read the value."""
     *command, option = words
     home = shutil.copytree(machine.root, tmp_path / "world", symlinks=True) / "home"
+    if (command, option) == (["synthesis", "split"], "--group"):
+        command = [*command, "--apply", "p.json"]  # `--group` alone is no call
     done = subprocess.run(
         [*lone, *command, option, "- dash value"],
         env=pinned_env(machine) | {"MEM_STORE": str(home / "store"), "HOME": str(home)},
