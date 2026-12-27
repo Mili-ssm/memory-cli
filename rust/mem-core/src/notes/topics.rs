@@ -1,20 +1,18 @@
 //! The topic tree of a store (`topics.yaml`): `note_files.load_topics`, `ancestors` and `descendants`, for the
 //! commands that filter notes by topic.
 
-use super::discover::{NOT_UTF8, read_text};
+use super::discover::read_text;
 use super::meta::get;
 use crate::files;
-use crate::yaml::{self, Profile, Value};
+use crate::yaml::{self, Profile, Value, python::str_of};
 use std::collections::HashSet;
 use std::path::Path;
 
 /// Why the topics could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TopicsError {
-    /// Python raises `FrontmatterError` with this message.
+    /// The message to print.
     Message(String),
-    /// A case this port does not reproduce (YAML errors carry PyYAML's wording; a key that is not a string).
-    Unsupported,
 }
 
 /// A [`TopicsError`] with the line of `topics.yaml` Python reports it at (`FrontmatterError.line`).
@@ -46,18 +44,17 @@ impl Topics {
     /// Reads `<root>/topics.yaml`.
     ///
     /// # Errors
-    /// [`TopicsError`]: the file is missing, not UTF-8 or not a mapping, or a case left to Python.
+    /// [`TopicsError`]: the file is missing, cannot be read, is not a YAML mapping, or holds an id that is not text.
     pub fn load(root: &Path) -> Result<Self, TopicsError> {
-        Self::read(root, true, false).map_err(|failure| failure.error)
+        Self::read(root, true).map_err(|failure| failure.error)
     }
 
-    /// Like [`Topics::load`], but a YAML error of the file is the message Python prints, where libyaml's words are
-    /// certain (the commands that print it).
+    /// Like [`Topics::load`], with the line of the file the problem is at.
     ///
     /// # Errors
     /// As [`Topics::load`].
     pub fn load_worded(root: &Path) -> Result<Self, TopicsFailure> {
-        Self::read(root, true, true)
+        Self::read(root, true)
     }
 
     /// Like [`Topics::load`], but an id that is not text is left out: Python keeps it as a key no topic matches,
@@ -66,10 +63,10 @@ impl Topics {
     /// # Errors
     /// As [`Topics::load`], except for the non-text ids.
     pub fn load_ignoring_odd_ids(root: &Path) -> Result<Self, TopicsError> {
-        Self::read(root, false, false).map_err(|failure| failure.error)
+        Self::read(root, false).map_err(|failure| failure.error)
     }
 
-    fn read(root: &Path, strict: bool, worded: bool) -> Result<Self, TopicsFailure> {
+    fn read(root: &Path, strict: bool) -> Result<Self, TopicsFailure> {
         let path = root.join("topics.yaml");
         let first_line = |error| TopicsFailure { error, line: 1 };
         if !files::is_file(&path) {
@@ -77,22 +74,16 @@ impl Topics {
                 "topics.yaml is missing".into(),
             )));
         }
-        let text = read_text(&path).map_err(|error| {
-            first_line(if error == NOT_UTF8 {
-                TopicsError::Message(error)
-            } else {
-                TopicsError::Unsupported
-            })
-        })?;
-        Self::parse(&text, strict, worded)
+        let text = read_text(&path).map_err(|error| first_line(TopicsError::Message(error)))?;
+        Self::parse(&text, strict)
     }
 
     #[cfg(test)]
     pub(super) fn from_text(text: &str) -> Result<Self, TopicsError> {
-        Self::parse(text, true, false).map_err(|failure| failure.error)
+        Self::parse(text, true).map_err(|failure| failure.error)
     }
 
-    fn parse(text: &str, strict: bool, worded: bool) -> Result<Self, TopicsFailure> {
+    fn parse(text: &str, strict: bool) -> Result<Self, TopicsFailure> {
         let first_line = |error| TopicsFailure { error, line: 1 };
         match yaml::load(text, Profile::Hub) {
             Ok(Value::Map(pairs)) => {
@@ -108,7 +99,12 @@ impl Topics {
                                 matches!(&entry, Value::Map(_)) && get(&entry, "parent").is_none();
                             topics.push(Topic { id, parent, domain });
                         }
-                        _ if strict => return Err(first_line(TopicsError::Unsupported)),
+                        key if strict => {
+                            return Err(first_line(TopicsError::Message(format!(
+                                "the topic id {} in topics.yaml is not text: put it in quotes",
+                                str_of(&key)
+                            ))));
+                        }
                         _ => {}
                     }
                 }
@@ -118,14 +114,14 @@ impl Topics {
                 "topics.yaml must be a mapping of topic ids".into(),
             ))),
             // `_yaml_problem` with the file's first line being line 1
-            Err(error) if worded => match super::discover::worded(text, &error) {
-                Some((problem, line)) => Err(TopicsFailure {
+            Err(error) => {
+                let (problem, line) = super::discover::worded(text, &error)
+                    .unwrap_or_else(|| (error.to_string(), error.line()));
+                Err(TopicsFailure {
                     error: TopicsError::Message(format!("invalid YAML in topics.yaml: {problem}")),
                     line: line.map_or(1, |line| line + 1),
-                }),
-                None => Err(first_line(TopicsError::Unsupported)),
-            },
-            Err(_) => Err(first_line(TopicsError::Unsupported)),
+                })
+            }
         }
     }
 
@@ -200,20 +196,10 @@ impl Topics {
     }
 }
 
-/// Python's `str.lower()` for a text of ASCII and Latin letters (U+00A0 to U+024F: Latin-1 Supplement, Latin
-/// Extended-A and B), whose case mappings have not changed since Unicode 5 so every Python version and Rust agree;
-/// `None` for any other character, where the Unicode version or the final-sigma rule could differ.
-fn python_lower(text: &str) -> Option<String> {
-    text.chars()
-        .all(|c| c.is_ascii() || ('\u{a0}'..='\u{24f}').contains(&c))
-        .then(|| text.to_lowercase())
-}
-
-/// `_unknown_topic_message`: what to try instead of an id that does not exist. `None` for a topic with a character
-/// whose Python `lower()` is not reproduced (see [`python_lower`]).
+/// `_unknown_topic_message`: what to try instead of an id that does not exist.
 #[must_use]
-pub fn unknown_topic_message(topic: &str, known: &Topics) -> Option<String> {
-    let lower = python_lower(topic)?;
+pub fn unknown_topic_message(topic: &str, known: &Topics) -> String {
+    let lower = topic.to_lowercase();
     let words: HashSet<&str> = lower.split('-').collect();
     let mut close: Vec<&str> = known
         .ids()
@@ -225,8 +211,8 @@ pub fn unknown_topic_message(topic: &str, known: &Topics) -> Option<String> {
     } else {
         format!("close ids: {}; ", close.join(", "))
     };
-    Some(format!(
+    format!(
         "unknown topic {topic}: {hint}for free text use: mem search \"{}\" (ids: topics.yaml)",
         topic.replace('-', " ")
-    ))
+    )
 }

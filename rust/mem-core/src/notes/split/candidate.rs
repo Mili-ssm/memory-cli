@@ -47,7 +47,6 @@ fn named_part(root: &Path, reference: &str) -> Result<(), Outcome> {
     match section_ref(root, reference) {
         Ok(_) => {}
         Err(Unlinked::Refused(message)) => return refusal(&message),
-        Err(Unlinked::Defer(why)) => return refusal(why),
     }
     let name = reference.strip_prefix("s:").unwrap_or(reference);
     let (handle, section) = name.split_once('#').unwrap_or((name, ""));
@@ -271,12 +270,8 @@ fn left_out(root: &Path, topic: &str) -> Result<String, Outcome> {
 pub(super) fn context(root: &Path, reference: &str, topic: &str) -> Result<Context, Outcome> {
     named_part(root, reference)?;
     let known = Topics::load(root).or_else(|error| {
-        refusal(&match error {
-            TopicsError::Message(message) => message,
-            TopicsError::Unsupported => {
-                "topics.yaml is not valid YAML or holds a topic id that is not text".to_owned()
-            }
-        })
+        let TopicsError::Message(message) = error;
+        refusal(&message)
     })?;
     let library = load(root).or_else(|_| refusal(UNLOADED))?;
     let left_out = left_out(root, topic)?;

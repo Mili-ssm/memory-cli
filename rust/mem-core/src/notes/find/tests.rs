@@ -131,7 +131,7 @@ fn yaml_errors_are_skipped_in_pyyaml_words_and_unsure_ones_go_to_python() {
 }
 
 #[test]
-fn topic_problems_are_a_message_or_left_to_python() {
+fn topic_problems_are_a_message() {
     let dir = store();
     let ask = |topic| {
         matching_notes(
@@ -156,15 +156,10 @@ fn topic_problems_are_a_message_or_left_to_python() {
             "unknown topic É-x: for free text use: mem search \"É x\" (ids: topics.yaml)".into()
         )
     );
-    assert_eq!(ask("Σ"), Stop::Unsupported);
     std::fs::remove_file(dir.path().join("topics.yaml")).unwrap();
     assert_eq!(
         matching_notes(dir.path(), &Filters::default()).unwrap_err(),
         Stop::Message("topics.yaml is missing".into())
-    );
-    assert_eq!(
-        Topics::from_text("[").unwrap_err(),
-        TopicsError::Unsupported
     );
     std::fs::write(dir.path().join("topics.yaml"), "a: [\n").unwrap();
     assert_eq!(
@@ -187,16 +182,8 @@ fn topic_problems_are_a_message_or_left_to_python() {
         }
     );
     assert_eq!(
-        Topics::load(dir.path()).unwrap_err(),
-        TopicsError::Unsupported
-    );
-    assert_eq!(
         Topics::from_text("1: {}").unwrap_err(),
-        TopicsError::Unsupported
-    );
-    assert_eq!(
-        Topics::from_text("- a").unwrap_err(),
-        TopicsError::Message("topics.yaml must be a mapping of topic ids".into())
+        TopicsError::Message("the topic id 1 in topics.yaml is not text: put it in quotes".into())
     );
 }
 
@@ -210,7 +197,7 @@ fn the_topic_tree_ends_a_walk_at_a_cycle_or_an_unknown_parent() {
     assert_eq!(under_a, ["a", "b", "d"]);
     assert_eq!(topics.descendants("zz").len(), 1);
     assert_eq!(
-        unknown_topic_message("zz", &topics).unwrap(),
+        unknown_topic_message("zz", &topics),
         "unknown topic zz: for free text use: mem search \"zz\" (ids: topics.yaml)"
     );
 }

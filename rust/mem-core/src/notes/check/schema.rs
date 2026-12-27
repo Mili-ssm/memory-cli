@@ -5,7 +5,6 @@ use super::fields::{OPTIONAL, authors_ok, fix, schema};
 use super::layout::{literature_name, research_name};
 use super::{Context, Problem, key_line};
 use crate::files;
-use crate::notes::discover::is_unworded;
 use crate::notes::meta::get;
 use crate::notes::{Note, Stop};
 use crate::py;
@@ -75,12 +74,6 @@ fn heading_problems(root: &Path, note: &Note, out: &mut Vec<Problem>) {
 /// The frontmatter problem that ends a note's checks, if it has one.
 fn shape_problem(note: &Note) -> Result<Option<Problem>, Stop> {
     if let Some(error) = &note.error {
-        // PyYAML words its own errors; a duplicate key's line is not proven.
-        if is_unworded(error)
-            || error.starts_with("invalid YAML in frontmatter: found duplicate key ")
-        {
-            return Err(Stop::Unsupported);
-        }
         return Ok(Some(Problem::new(
             &note.rel,
             note.error_line,
@@ -196,10 +189,8 @@ fn literature(note: &Note, out: &mut Vec<Problem>) -> Result<(), Stop> {
     }
     if let Some(authors @ Value::List(names)) = get(&note.meta, "authors")
         && authors_ok(authors)
+        && let Some(Value::Str(lead)) = names.first()
     {
-        let Some(Value::Str(lead)) = names.first() else {
-            return Err(Stop::Unsupported);
-        };
         if slug(lead) != first {
             out.push(Problem::new(
                 &note.rel,

@@ -8,7 +8,7 @@ use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-pub(super) use crate::files::body::{NOT_UTF8, normalized, read_text};
+pub(super) use crate::files::body::{normalized, read_text};
 
 const BOM: char = '\u{feff}';
 

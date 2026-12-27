@@ -266,7 +266,6 @@ fn report(root: &Path) -> Result<Outcome, Outcome> {
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(_)) => Topics::default(),
-        Err(TopicsError::Unsupported) => return defer_unported("a topics file only Python reads"),
     };
     let notes = discover_notes(root);
     if notes

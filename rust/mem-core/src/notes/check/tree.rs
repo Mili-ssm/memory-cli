@@ -1,6 +1,7 @@
 //! The rules that walk the store's files: 12 (requirements), 13 (file size) and 17 (merge
 //! leftovers) of `notes/check.py`.
 
+use super::unread;
 use super::{Context, Problem};
 use crate::files;
 use crate::memories::{GLOBAL_DIR, Scope, load_memories};
@@ -19,10 +20,10 @@ const UNTRACKED_DIRS: [&str; 4] = ["__pycache__", ".venv", "target", "node_modul
 /// Rule 12: the rows of `docs/requirements.md` are well formed, when the file exists (`rule_requirements`).
 ///
 /// # Errors
-/// [`Stop::Unsupported`] when the file's `stat` raises in Python.
+/// [`Stop::Message`] when the file cannot be read.
 pub(super) fn requirements_file(root: &Path, out: &mut Vec<Problem>) -> Result<(), Stop> {
     if files::stat_raises(&root.join(REQUIREMENTS)) {
-        return Err(Stop::Unsupported);
+        return Err(Stop::Message(format!("cannot read {REQUIREMENTS}")));
     }
     let text = requirements::text_of(root);
     let rows = requirements::rows(&text);
@@ -84,12 +85,13 @@ fn concrete_row(row: &requirements::Row, intents: &[&str], out: &mut Vec<Problem
 /// The visible files git could track: hidden names, ignored folders and `research/<id>/data/` are skipped
 /// (`_walked_files`). A folder link is not entered.
 fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<PathBuf>) -> Result<(), Stop> {
-    let entries = std::fs::read_dir(dir).map_err(|_| Stop::Unsupported)?;
+    let entries = std::fs::read_dir(dir).map_err(|error| unread(dir, &error))?;
     let inside_research = parts.len() == 2 && parts[0] == "research";
     let mut folders = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|_| Stop::Unsupported)?;
-        let name = files::name_text(&entry.file_name()).ok_or(Stop::Unsupported)?;
+        let entry = entry.map_err(|error| unread(dir, &error))?;
+        let name = files::name_text(&entry.file_name())
+            .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
         let path = entry.path();
         if files::is_dir(&path) {
             let local_data = inside_research && name == "data";
@@ -118,14 +120,14 @@ fn walked_files(root: &Path) -> Result<Vec<PathBuf>, Stop> {
 
 fn rel_of(root: &Path, path: &Path) -> Result<String, Stop> {
     path.strip_prefix(root)
-        .ok()
-        .and_then(|p| {
-            p.components()
-                .map(|c| c.as_os_str().to_str())
-                .collect::<Option<Vec<_>>>()
+        .map(|below| {
+            let parts: Vec<_> = below
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect();
+            parts.join("/")
         })
-        .map(|parts| parts.join("/"))
-        .ok_or(Stop::Unsupported)
+        .map_err(|_| Stop::Message(format!("{} is not under the store", path.display())))
 }
 
 fn size_of(path: &Path) -> Option<u64> {

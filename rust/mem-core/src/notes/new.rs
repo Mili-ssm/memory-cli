@@ -245,7 +245,6 @@ fn link_of(
     };
     let linked = match section_ref(root, reference) {
         Ok(linked) => linked,
-        Err(Unlinked::Defer(why)) => return defer_unported(why),
         // Python refuses (exit 1) after its scans, which have made the forbidden-terms list by then.
         Err(Unlinked::Refused(message)) => {
             screened.make_list()?;

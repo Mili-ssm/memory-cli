@@ -124,7 +124,6 @@ pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
         Ok(due) => due,
         // `load_topics` raises `FrontmatterError` for these, which the query reads as no topics
         Err(TopicsError::Message(_)) => (Vec::new(), Vec::new()),
-        Err(TopicsError::Unsupported) => return None,
     };
     let lines: Vec<String> = requirements::due_lines(root, today)
         .into_iter()

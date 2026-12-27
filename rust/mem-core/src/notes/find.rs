@@ -79,7 +79,7 @@ pub fn matching_notes(root: &Path, filters: &Filters) -> Result<Matched, Stop> {
     if let Some(topic) = topic
         && !known.contains(topic)
     {
-        return Err(unknown_topic_message(topic, &known).map_or(Stop::Unsupported, Stop::Message));
+        return Err(Stop::Message(unknown_topic_message(topic, &known)));
     }
     let scope = topic.map(|t| known.descendants(t));
     let mut matched = Matched::default();

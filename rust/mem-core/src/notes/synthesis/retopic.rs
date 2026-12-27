@@ -59,11 +59,6 @@ fn checked(call: &TopicsRequest, root: &Path) -> Result<Vec<String>, Outcome> {
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(message)) => return Err(refused(&message)),
-        Err(TopicsError::Unsupported) => {
-            return Err(refused(
-                "topics.yaml cannot be used: it is not valid YAML or holds a topic id that is not text",
-            ));
-        }
     };
     if listed.is_empty() {
         return Err(refused("at least one topic is required"));

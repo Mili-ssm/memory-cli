@@ -1,10 +1,10 @@
 //! Rules 4 (topics used by notes) and 5 (the topics file) of `notes/check.py`.
 
 use super::{Context, Problem, key_line, starts_key};
+use crate::notes::Note;
 use crate::notes::discover::read_text;
 use crate::notes::meta::get;
 use crate::notes::topics::Topics;
-use crate::notes::{Note, Stop};
 use crate::yaml::python::str_of;
 use crate::yaml::{self, Profile, Value};
 use regex::Regex;
@@ -169,20 +169,22 @@ fn cycle_problems(topics: &Topics, text: &str, out: &mut Vec<Problem>) {
 }
 
 /// Rule 5: `topics.yaml` follows the spec (5.6).
-pub(super) fn file(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
+pub(super) fn file(context: &Context, out: &mut Vec<Problem>) {
+    // `topics` is `Some` only for a file that loaded: a mapping with text ids
     let Some(topics) = context.topics else {
-        return Ok(());
+        return;
     };
-    let text = read_text(&context.root.join("topics.yaml")).map_err(|_| Stop::Unsupported)?;
+    let Ok(text) = read_text(&context.root.join("topics.yaml")) else {
+        return;
+    };
     let Ok(Value::Map(entries)) = yaml::load(&text, Profile::Hub) else {
-        return Err(Stop::Unsupported);
+        return;
     };
     for (key, entry) in &entries {
         let Value::Str(id) = key else {
-            return Err(Stop::Unsupported);
+            continue;
         };
         entry_problems(id, entry, topics, &text, out);
     }
     cycle_problems(topics, &text, out);
-    Ok(())
 }

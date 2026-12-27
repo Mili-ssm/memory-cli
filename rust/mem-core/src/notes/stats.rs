@@ -53,10 +53,6 @@ pub fn summarize(root: &Path) -> Result<Summary, Stop> {
             error: TopicsError::Message(_),
             ..
         }) => 0,
-        Err(TopicsFailure {
-            error: TopicsError::Unsupported,
-            ..
-        }) => return Err(Stop::Unsupported),
     };
     Ok(Summary {
         kinds: KINDS.map(|kind| notes.iter().filter(|n| n.kind == kind).count()),

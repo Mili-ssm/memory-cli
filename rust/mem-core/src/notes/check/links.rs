@@ -1,5 +1,6 @@
 //! Rule 6 of `notes/check.py`: relative links resolve to existing files (`links.rule_links`, `_markdown_files`).
 
+use super::unread;
 use super::{Context, Problem};
 use crate::files;
 use crate::notes::Stop;
@@ -26,11 +27,12 @@ fn by_code_points(entries: &mut [(String, PathBuf)]) {
 
 /// `os.walk` top-down: the files of a folder in sorted order, then each subfolder in sorted order.
 fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<PathBuf>) -> Result<(), Stop> {
-    let entries = std::fs::read_dir(dir).map_err(|_| Stop::Unsupported)?;
+    let entries = std::fs::read_dir(dir).map_err(|error| unread(dir, &error))?;
     let (mut folders, mut markdown) = (Vec::new(), Vec::new());
     for entry in entries {
-        let entry = entry.map_err(|_| Stop::Unsupported)?;
-        let name = files::name_text(&entry.file_name()).ok_or(Stop::Unsupported)?;
+        let entry = entry.map_err(|error| unread(dir, &error))?;
+        let name = files::name_text(&entry.file_name())
+            .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
         let path = entry.path();
         if files::is_dir(&path) {
             if !skipped(parts, &name) {
@@ -61,7 +63,7 @@ pub(in crate::notes) fn markdown_files(root: &Path) -> Result<Vec<PathBuf>, Stop
     Ok(found)
 }
 
-/// A target Python reads differently on Windows (a drive, a backslash).
+/// A target that only Windows would resolve (a drive, a backslash).
 fn windows_odd(file_part: &str) -> bool {
     cfg!(windows) && file_part.contains([':', '\\'])
 }
@@ -92,22 +94,17 @@ fn broken_in(root: &Path, path: &Path) -> Result<Vec<Problem>, Stop> {
     let Ok(text) = read_text(path) else {
         return Ok(out);
     };
-    let rel = path
+    let parts: Vec<_> = path
         .strip_prefix(root)
-        .ok()
-        .and_then(|p| {
-            p.components()
-                .map(|c| c.as_os_str().to_str())
-                .collect::<Option<Vec<_>>>()
-        })
-        .map(|parts| parts.join("/"))
-        .ok_or(Stop::Unsupported)?;
+        .unwrap_or(path)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    let rel = parts.join("/");
     let folder = path.parent().unwrap_or(root);
     for link in relative_links(&text, false) {
-        if windows_odd(&link.file_part) {
-            return Err(Stop::Unsupported);
-        }
-        if !exists(folder, &link.file_part) {
+        // a drive or a backslash names no file on the other systems the store is used from
+        if windows_odd(&link.file_part) || !exists(folder, &link.file_part) {
             out.push(Problem::new(
                 &rel,
                 link.line,

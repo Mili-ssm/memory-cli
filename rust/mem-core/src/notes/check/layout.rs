@@ -1,6 +1,7 @@
 //! Where files and folders may be and how they are named: rules 1 (names), 7 (flat) and 8 (domain) of
 //! `notes/check.py`.
 
+use super::unread;
 use super::{Context, Problem, key_line};
 use crate::files;
 use crate::notes::Stop;
@@ -52,16 +53,17 @@ pub(super) struct Entry {
 /// The entries of `dir` that are not hidden, or none when it is not a folder (`_visible`).
 ///
 /// # Errors
-/// [`Stop::Unsupported`] when the folder cannot be listed (Python raises).
+/// [`Stop::Message`] when the folder cannot be listed.
 pub(super) fn visible(dir: &Path) -> Result<Vec<Entry>, Stop> {
     if !files::is_dir(dir) {
         return Ok(Vec::new());
     }
-    let entries = std::fs::read_dir(dir).map_err(|_| Stop::Unsupported)?;
+    let entries = std::fs::read_dir(dir).map_err(|error| unread(dir, &error))?;
     let mut found = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|_| Stop::Unsupported)?;
-        let name = files::name_text(&entry.file_name()).ok_or(Stop::Unsupported)?;
+        let entry = entry.map_err(|error| unread(dir, &error))?;
+        let name = files::name_text(&entry.file_name())
+            .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
         if !name.starts_with('.') {
             found.push(Entry {
                 name,

@@ -8,15 +8,12 @@ use std::path::Path;
 /// The hub-relative form of each argument, which must be an existing file or folder inside the hub.
 ///
 /// # Errors
-/// [`Stop::Message`] with Python's text for the first argument that is not; [`Stop::Unsupported`] for a path
-/// whose resolution this port does not reproduce (not UTF-8, a NUL).
+/// [`Stop::Message`] for the first argument that is not, or for a store that cannot be read.
 pub(in crate::notes) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop> {
-    let hub = files::real_path(root).map_err(|_| Stop::Unsupported)?;
+    let hub = files::real_path(root)
+        .map_err(|error| Stop::Message(format!("cannot read {}: {error}", root.display())))?;
     let mut found = Vec::new();
     for arg in paths {
-        if arg.contains('\0') {
-            return Err(Stop::Unsupported);
-        }
         let asked = Path::new(arg);
         let joined = if asked.is_absolute() {
             asked.to_owned()
@@ -31,11 +28,10 @@ pub(in crate::notes) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<Str
                 "no such file or folder in the hub: {arg}"
             )));
         };
-        let parts = inside
+        let parts: Vec<_> = inside
             .components()
-            .map(|c| c.as_os_str().to_str())
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Stop::Unsupported)?;
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
         found.push(if parts.is_empty() {
             ".".to_owned()
         } else {
