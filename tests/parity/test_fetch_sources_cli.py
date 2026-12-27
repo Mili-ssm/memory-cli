@@ -524,9 +524,7 @@ def test_windows_hands_a_conversion_over(commands, tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")
-def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_ignored(
-    commands, tmp_path
-):
+def test_an_argument_that_is_not_text_is_refused_and_such_a_variable_is_ignored(commands, tmp_path):
     cases = (([os.fsdecode(b"\xff.md")], {}), ([], {"MEM_ODD": os.fsdecode(b"\xff")}))
     for index, (extra_args, extra_env) in enumerate(cases):
         outcomes = []
@@ -547,12 +545,12 @@ def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_igno
                 done.stdout.replace(str(base).encode(), b""),
                 done.stderr,
             ))
-        assert outcomes[0] == outcomes[1]
+        assert outcomes[1] == outcomes[2]
         if extra_env:  # a variable no command needs is ignored
-            assert outcomes[2][:2] == outcomes[0][:2]
+            assert outcomes[2] == outcomes[0]
         else:
-            assert outcomes[2][0] != 0
-            assert b"mem-py" in outcomes[2][2]
+            assert outcomes[2][:2] == (2, b"")
+            assert b"mem-py" not in outcomes[2][2]
 
 
 def test_a_missing_store_is_handed_over(commands, tmp_path):

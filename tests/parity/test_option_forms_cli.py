@@ -71,10 +71,13 @@ NATIVE = {
     # a forgotten value is an error, never the text that gets stored
     "write-separator-as-value-refused": (["remember", "--claim", "--", "--kind", "lesson"], 2),
     "write-accented-dash-value-refused": (["confirm", "live-lesson", "--note", "-é"], 2),
-    "write-repeated-option": (["confirm", "live-lesson", "--note", "one", "--note", "two"], 0),
+    "write-repeated-option": (
+        ["confirm", "live-lesson", "--source", "s", "--note", "one", "--note", "two"],
+        0,
+    ),
     "read-stats-path-alone-refused": (["stats", "a"], 2),
     "write-unify-mixed-forms-refused": (["unify", "a", "--drop", "b"], 2),
-    "write-curate-from-alone-refused": (["curate", "--from", "x"], 2),
+    "read-curate-from-alone-is-ignored": (["curate", "--from", "x"], 0),
     # one case for each shape a value or a word that starts with a dash, a repeat or a `--` takes
     "write-dash-value-after-equals": (
         ["confirm", "live-lesson", "--source", "s", "--note=--no"],

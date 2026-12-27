@@ -532,11 +532,10 @@ def test_a_file_with_a_heading_that_has_no_handle_is_worded_as_python_words_it(
 
 
 @pytest.mark.parametrize("args", [LIST, confirm("p:plans#part")], ids=["list", "confirm"])
-def test_a_file_whose_frontmatter_yaml_refuses_is_skipped_as_python_skips_it(
-    args, lone, machine, tmp_path
-):
+def test_a_file_whose_frontmatter_yaml_refuses_is_named(args, lone, machine, tmp_path):
     setup = memory_file("plans.md", b"---\ntitle: [\n---\n")
-    run_one(lone, machine, tmp_path, args, setup)
+    said = "plans.md: its frontmatter cannot be read"
+    answered(lone, machine, tmp_path, Call(args), setup, 1, said)
 
 
 # --- what Python answers --------------------------------------------------------------------------------------------

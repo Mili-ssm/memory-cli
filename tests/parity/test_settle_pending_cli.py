@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core.platform import locks
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import assert_same_outcomes, handed_over
 from parity.write_cli_world import (
     LAUNCHER,
@@ -542,7 +543,6 @@ DEFERRED = {
     "json-equals": ([*PENDING, "--json=1"], seeded(state_text())),
     "unknown-option": ([*PENDING, "--all"], seeded(state_text())),
     "abbreviated-subcommand": (["settle", "pend"], seeded(state_text())),
-    "dashes": (["settle", "--", "pending"], seeded(state_text())),
 }
 ENVIRONMENTS = {
     "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
@@ -599,6 +599,11 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
         assert state.read_bytes() == before
         return
     defers(rig, args, setup)
+
+
+def test_a_separator_before_the_subcommand_is_refused(lone, machine, tmp_path):
+    calls = [Call(["settle", "--", "pending"])]
+    refused_natively(lone, machine, tmp_path, calls, ["settle -- pending"], seeded(state_text()))
 
 
 @pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])

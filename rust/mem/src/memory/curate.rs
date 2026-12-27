@@ -107,7 +107,7 @@ fn parse(rest: &[OsString]) -> Option<Form> {
 }
 
 /// `apply`, with `--safe` and `--from FILE` (`-` or none: standard input), each at most once; `None` for any other
-/// shape. Python looks at `apply` before every other flag.
+/// shape. The flags of the queue are taken and change nothing: the action lines name their memories, in both scopes.
 #[derive(Debug, PartialEq)]
 struct Apply<'a> {
     safe: bool,
@@ -124,6 +124,10 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
             "--from" if from.is_none() => {
                 let value = words.next()??;
                 from = Some(value);
+            }
+            "--project" | "--global" | "--notes" | "--done" => {}
+            "--new-since" => {
+                words.next()??;
             }
             _ => return None,
         }
@@ -430,6 +434,13 @@ mod apply_tests {
                 from: Some("-")
             })
         );
+        assert_eq!(
+            parse_apply(&argv(&["--global", "apply", "--new-since", "0", "--safe"])),
+            Some(Apply {
+                safe: true,
+                from: None
+            })
+        );
         for other in [
             vec![],
             vec!["--safe"],
@@ -438,7 +449,7 @@ mod apply_tests {
             vec!["apply", "--from"],
             vec!["apply", "--from", "a", "--from", "b"],
             vec!["apply", "--from=a"],
-            vec!["apply", "--global"],
+            vec!["apply", "--new-since"],
         ] {
             assert_eq!(parse_apply(&argv(&other)), None, "{other:?}");
         }
