@@ -3,8 +3,7 @@
 //! `mem related PATH`, native: the notes a note links to, the notes linking to it and its most similar notes, or with
 //! `--unlinked-mentions` the notes that name it without linking. As `find.rs`: the binary prints only what the Python
 //! engine prints, and any other call hands over to `mem-py` unchanged: an argument clap and argparse read differently,
-//! a note whose YAML error Python words, and `--unlinked-mentions` over text with a character whose regex reading is
-//! not reproduced (see `mem_core::notes::unlinked_mentions`). A store that is no folder is refused by
+//! and a note whose YAML error Python words. A store that is no folder is refused by
 //! `cli::store_folder` as Python does. `Corpus::build` fails natively, with `mem: cannot relate: <message>` and
 //! exit 1, only for the three messages of an unusable `topics.yaml` (missing or a folder, not a mapping, not UTF-8),
 //! the same words and status as Python (compared in `tests/parity/test_related_cli.py`).
@@ -17,9 +16,7 @@ use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::Env;
 use mem_core::memories::{Deferral, tokenize};
-use mem_core::notes::{
-    self, Corpus, Detail, Filters, HitOptions, MentionUnsupported, Resolved, Stop, format_hit_with,
-};
+use mem_core::notes::{self, Corpus, Detail, Filters, HitOptions, Resolved, Stop, format_hit_with};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -183,12 +180,8 @@ fn groups<'a>(
     request: &Request,
 ) -> Result<Vec<(&'static str, Vec<&'a notes::Note>)>, Deferral> {
     if request.mentions {
-        return match notes::unlinked_mentions(root, corpus, rel) {
-            Ok(found) => Ok(vec![("mentions", found.unwrap_or_default())]),
-            Err(MentionUnsupported) => {
-                cli::unported("an unlinked-mentions search over text this port cannot match")
-            }
-        };
+        let found = notes::unlinked_mentions(root, corpus, rel).unwrap_or_default();
+        return Ok(vec![("mentions", found)]);
     }
     let related = notes::related(root, corpus, rel, request.limit)
         .unwrap_or_else(|| unreachable!("the note is in the corpus"));

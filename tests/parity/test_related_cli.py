@@ -3,8 +3,8 @@
 Each case runs `mem-py` and the Rust binary on the same store and compares exit code, stdout and stderr, then checks
 the store (files and folders) is as it was: `related` is read-only. The native cases run a binary with no `mem-py`
 beside it, so a deferral fails them. Two stores: a rich one (`search_store`, with accents, links of every shape and a
-skipped note) for the links, backlinks and similar notes, and an ASCII one for `--unlinked-mentions`, which the
-binary matches by hand and hands over for text outside ASCII and a few punctuation ranges.
+skipped note) for the links, backlinks and similar notes, and one for the branches of `--unlinked-mentions`, which the
+binary matches by hand.
 """
 
 from __future__ import annotations
@@ -391,17 +391,12 @@ def test_related_calls_argparse_words_are_answered_as_python_does(args, beside, 
 
 
 @pytest.mark.parametrize("flags", MENTION_FLAGS, ids=" ".join)
-def test_unlinked_mentions_over_other_text_are_handed_over(flags, beside, lone, stores, tmp_path):
-    """Accents and the like are outside what the matcher reproduces: the binary hands the call over, and prints what Python does."""
-    args = ["knowledge/cache/subject.md", *flags]
-    same(beside, "accent", stores, tmp_path / "beside", args)
-    code, _, err = run(lone, stores["accent"], args, tmp_path / "lone")
-    assert code != 0
-    assert "mem-py" in err
+def test_unlinked_mentions_over_accented_text_run_natively(flags, lone, stores, tmp_path):
+    same(lone, "accent", stores, tmp_path, ["knowledge/cache/subject.md", *flags])
 
 
-def test_unlinked_mentions_of_the_rich_store_are_handed_over(beside, stores, tmp_path):
-    same(beside, "rich", stores, tmp_path, ["knowledge/cache/links.md", "--unlinked-mentions"])
+def test_unlinked_mentions_of_the_rich_store_run_natively(lone, stores, tmp_path):
+    same(lone, "rich", stores, tmp_path, ["knowledge/cache/links.md", "--unlinked-mentions"])
 
 
 def test_no_store_is_refused_as_python_refuses_it(lone, stores, tmp_path):
