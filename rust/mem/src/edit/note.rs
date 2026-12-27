@@ -316,7 +316,6 @@ mod tests {
         for call in [
             &[][..],
             &["--claim", "c"],
-            &["n", "--section", "H", "--body-file", ""],
             &[
                 "n",
                 "--section",
@@ -365,6 +364,7 @@ mod tests {
         for call in [
             &["n", "--section", "H"][..],
             &["n", "--body-file", "f", "--claim", "c"],
+            &["n", "--section", "H", "--body-file", ""],
         ] {
             assert_eq!(refused_edit(call), "--section and --body-file go together");
         }
