@@ -34,7 +34,6 @@ SHORT_PAGE = "<html><body><p>tiny</p></body></html>"
 
 LONG_PAGE = "<html><head><title>T</title></head><body><p>" + "word " * 250 + "</p></body></html>"
 
-# a charset Python decodes and the port does not (multibyte CJK): `--text-only` over it is Python's
 SHIFT_JIS_PAGE = (
     '<html><head><meta charset="shift_jis"></head><body><p>' + "word " * 250 + "</p></body></html>"
 )

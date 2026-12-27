@@ -26,9 +26,8 @@ fn plan(rest: &[OsString]) -> Option<Request> {
     match cli::plain_words(rest)?.as_slice() {
         [] => Some(Request { min: None }),
         ["--min", value] => {
-            // `canonical` writes what `float()` reads in the spelling `parse` takes; a dash-led word argparse reads
-            // as an option is no value
-            if value.starts_with('-') && !cli::is_dash_value(&["search-eval"], value) {
+            // `canonical` writes what `float()` reads in the spelling `parse` takes
+            if cli::is_option(value) {
                 return None;
             }
             value.parse().ok().map(|min| Request { min: Some(min) })
@@ -72,9 +71,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             text_mode::write_stderr(&format!("mem: cannot evaluate search: {message}\n"));
             Ok(1)
         }
-        Err(Stop::Unsupported) => {
-            cli::unported("a table or a store content the loaders do not support")
-        }
+        Err(Stop::Unsupported) => Ok(cli::refuse_unreadable_store("search-eval")),
     }
 }
 

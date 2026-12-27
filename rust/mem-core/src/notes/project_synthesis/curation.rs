@@ -1,7 +1,6 @@
 //! The project synthesis blocks of `mem curate` (`commands/curate.py` `_curate_project_syntheses`,
 //! `_stale_part_lines`): the files that do not load, then the parts that are possibly stale, one reason printed once
-//! with the `p:` ids under it when several parts share it. Read-only; a shape this port does not read as Python does
-//! is a deferral, answered before anything is printed.
+//! with the `p:` ids under it when several parts share it. Read-only.
 
 use super::load::{self, Loaded};
 use super::show::describe;
@@ -11,21 +10,14 @@ use crate::memories::SynthesisBlock;
 use std::path::Path;
 
 /// `_curate_project_syntheses` of the project at `root` whose memory folder is `memory`, for a session in `cwd`.
-///
-/// # Errors
-/// The reason Python must answer: a synthesis file this port does not read exactly as Python does.
-pub fn curation_block(
-    env: &Env,
-    cwd: &Path,
-    root: &Path,
-    memory: &Path,
-) -> Result<SynthesisBlock, &'static str> {
-    let loaded = load::load_each(memory)?;
+#[must_use]
+pub fn curation_block(env: &Env, cwd: &Path, root: &Path, memory: &Path) -> SynthesisBlock {
+    let loaded = load::load_each(memory);
     let top = tree::worktree(cwd, root, env);
-    Ok(SynthesisBlock {
+    SynthesisBlock {
         none: loaded.found.is_empty() && loaded.broken.is_empty(),
         lines: lines(&loaded, &top),
-    })
+    }
 }
 
 fn lines(loaded: &Loaded, top: &Path) -> Vec<String> {

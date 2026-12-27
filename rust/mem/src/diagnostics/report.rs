@@ -2,25 +2,21 @@
 //!
 //! `mem [--root R] diagnostics [--host claude|codex]`, native: the JSON report of the host, the plugin manifest, the
 //! Codex roles, the store, the last observed hook and the programs found on `PATH`. It only reads: no lock, no
-//! folder, no write, so any answer can still be left to Python before the first byte is printed.
+//! folder, no write.
 //!
-//! Handed to `mem-py` (before anything is printed) for: Windows (`os.access` there is another question), an environment that is not text, a `~user` store
-//! path, a path Python would raise on or print another way (a NUL, a file whose `stat` fails for a reason other than a
-//! missing path, which Python 3.12's `Path.is_file` raises), a manifest or log line only Python's JSON reader reads, a
-//! log time that is not `YYYY-MM-DDTHH:MM:SS` with `Z` or `+HH:MM` (`datetime.fromisoformat` takes more forms), the
-//! VS Code extensions of Codex (`find_codex` picks the newest), a missing `HOME` where Python asks the account, and
-//! every option shape but `--host claude|codex` and `-h` (abbreviations, `=`, repeats). `--help` comes from clap.
+//! The report never stops at something odd: a path it cannot look at, a manifest or log line it cannot read become
+//! lines of `problems` (present only when there is one), which quote no text of the log.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, Command};
 use mem_core::config::{self, Env, StoreSource};
-use mem_core::platform::{WINDOWS, executables, files as platform_files};
+use mem_core::platform::{executables, files as platform_files};
 use mem_core::py::{self, dates, json};
 use mem_core::usage::Json;
 use serde_json::Value;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// `ROLES`: the Codex agents the memory plugin installs.
 const ROLES: [&str; 5] = [
@@ -50,11 +46,17 @@ const LOGGED_HOOKS: [&str; 5] = [
 const LOG_TAIL: usize = 1000;
 const HINT: &str = "host, trust and manifest are known only inside a plugin hook; pass --host claude or --host codex to read a manifest";
 
-/// The answer is Python's: this port cannot say what Python would print.
-#[derive(Debug, PartialEq, Eq)]
-struct OnlyPython;
+/// What the report could not look at or read, one line each, without repeats.
+#[derive(Default)]
+struct Problems(Vec<String>);
 
-type Facts<T> = Result<T, OnlyPython>;
+impl Problems {
+    fn add(&mut self, line: String) {
+        if !self.0.contains(&line) {
+            self.0.push(line);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Host {
@@ -117,7 +119,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 /// What `mem diagnostics WORDS...` asks, `None` when Python must answer it.
 fn plan(rest: &[OsString]) -> Option<Asked> {
     // help is the native text everywhere; only the report itself defers on Windows
-    parse(&cli::plain_words(rest)?).filter(|asked| *asked == Asked::Help || !WINDOWS)
+    parse(&cli::plain_words(rest)?)
 }
 
 /// `args.host or MEM_HOST or ("codex" if CODEX_THREAD_ID else "unknown")`, anything but the two hosts being unknown.
@@ -136,47 +138,42 @@ fn host_of(flag: Option<Host>, env: &Env) -> Host {
     })
 }
 
-/// `str(Path(path))` on POSIX: empty and `.` components dropped, the slashes of the root folded (`//` kept), `.` for
-/// nothing. `None` for a path that is not text or holds a NUL (Python raises on it).
-fn path_text(path: &Path) -> Option<String> {
-    let text = path.to_str().filter(|text| !text.contains('\0'))?;
-    let slashes = text.len() - text.trim_start_matches('/').len();
-    let root = match slashes {
-        0 => "",
-        2 => "//",
-        _ => "/",
-    };
-    let body: Vec<&str> = text
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
+/// `path` in its normal form (no empty or `.` components), `.` for nothing.
+fn path_text(path: &Path) -> String {
+    let normal: PathBuf = path
+        .components()
+        .filter(|part| *part != Component::CurDir)
         .collect();
-    let joined = format!("{root}{}", body.join("/"));
-    Some(if joined.is_empty() {
-        ".".to_owned()
-    } else {
-        joined
-    })
+    if normal.as_os_str().is_empty() {
+        return ".".to_owned();
+    }
+    normal.to_string_lossy().into_owned()
 }
 
-/// `Path.is_file()` / `is_dir()`: a path that is missing or of the other kind is `false`; any other failure of
-/// `stat` raises in Python 3.12 and is `false` in 3.13, so it is left to Python.
-fn is_kind(path: &Path, dir: bool) -> Facts<bool> {
+/// Whether `path` is a folder (`dir`) or a file; what cannot be looked at is neither, and a problem.
+fn is_kind(path: &Path, dir: bool, problems: &mut Problems) -> bool {
     match std::fs::metadata(path) {
-        Ok(meta) => Ok(if dir { meta.is_dir() } else { meta.is_file() }),
-        Err(error)
-            if matches!(
+        Ok(meta) => {
+            if dir {
+                meta.is_dir()
+            } else {
+                meta.is_file()
+            }
+        }
+        Err(error) => {
+            if !matches!(
                 error.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
+            ) {
+                problems.add(format!("cannot look at {}: {error}", path_text(path)));
+            }
+            false
         }
-        Err(_) => Err(OnlyPython),
     }
 }
 
-fn is_file(path: &Path) -> Facts<bool> {
-    is_kind(path, false)
+fn is_file(path: &Path, problems: &mut Problems) -> bool {
+    is_kind(path, false, problems)
 }
 
 /// `Python truthiness of a JSON value`, as `bool(hooks.get(key))` reads it.
@@ -191,24 +188,28 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// `configured`: which events the manifest lists. Empty when the file does not read as JSON with a `hooks` object
-/// (Python catches `OSError`, `ValueError` and `AttributeError` there).
-fn configured(manifest: &Path) -> Facts<Vec<(&'static str, bool)>> {
-    let Some(text) = json::read_text(manifest) else {
-        return Ok(Vec::new());
-    };
-    let Some(Value::Object(top)) = json::parse(&text).map_err(|_| OnlyPython)? else {
-        return Ok(Vec::new());
+/// `configured`: which events the manifest lists. Empty when the file does not read as JSON with a `hooks` object.
+fn configured(manifest: &Path, problems: &mut Problems) -> Vec<(&'static str, bool)> {
+    let top = json::read_text(manifest).map(|text| json::parse(&text));
+    let Some(Ok(Some(Value::Object(top)))) = top else {
+        problems.add(format!(
+            "the manifest {} does not read as a JSON object",
+            path_text(manifest)
+        ));
+        return Vec::new();
     };
     let hooks = match top.get("hooks") {
-        None => None, // `.get("hooks", {})`
+        None => None,
         Some(Value::Object(hooks)) => Some(hooks),
-        Some(_) => return Ok(Vec::new()), // `AttributeError` on a list, a string, a number or `null`
+        Some(_) => {
+            problems.add("the manifest's \"hooks\" is not an object".to_owned());
+            return Vec::new();
+        }
     };
-    Ok(MANIFEST_EVENTS
+    MANIFEST_EVENTS
         .iter()
         .map(|key| (*key, truthy(hooks.and_then(|map| map.get(*key)))))
-        .collect())
+        .collect()
 }
 
 /// `datetime.fromisoformat(t).isoformat()` for the times the hook log writes (`...Z`) and the same with an offset or
@@ -216,6 +217,10 @@ fn configured(manifest: &Path) -> Facts<Vec<(&'static str, bool)>> {
 fn iso_stamp(text: &str) -> Option<String> {
     if !text.is_ascii() {
         return None; // before any byte slicing: a cut inside a multi-byte character would panic
+    }
+    if text.len() == 10 {
+        // a date alone is its midnight
+        return iso_stamp(&format!("{text}T00:00:00"));
     }
     let (stamp, offset) = match text.len() {
         19 => (text, ""),
@@ -262,109 +267,110 @@ fn iso_stamp(text: &str) -> Option<String> {
     Some(format!("{stamp}{zone}"))
 }
 
-/// `_hook_stamp` of one log line: `Ok(None)` when Python skips it.
-fn hook_stamp(line: &str, host: Host) -> Facts<Option<(String, String)>> {
-    let Some(Value::Object(record)) = json::parse(line).map_err(|_| OnlyPython)? else {
-        return Ok(None);
+/// `_hook_stamp` of one log line: `None` for a line that is not a hook record of `host`.
+fn hook_stamp(line: &str, host: Host, problems: &mut Problems) -> Option<(String, String)> {
+    let record = match json::parse(line) {
+        Ok(Some(Value::Object(record))) => record,
+        Ok(_) => return None,
+        Err(_) => {
+            problems.add("the hook log holds a line that cannot be read".to_owned());
+            return None;
+        }
     };
     if record.get("host").and_then(Value::as_str) != Some(host.name()) {
-        return Ok(None);
+        return None;
     }
-    let Some(hook) = record
+    let hook = record
         .get("hook")
         .and_then(Value::as_str)
-        .filter(|hook| LOGGED_HOOKS.contains(hook))
-    else {
-        return Ok(None);
-    };
+        .filter(|hook| LOGGED_HOOKS.contains(hook))?;
     let Some(Value::String(time)) = record.get("t") else {
-        return Ok(None); // a missing `t` or one that is no text raises, and Python skips the line
+        return None;
     };
-    let stamp = iso_stamp(time).ok_or(OnlyPython)?;
-    Ok(Some((hook.to_owned(), stamp)))
+    let Some(stamp) = iso_stamp(time) else {
+        problems.add("the hook log holds a time that cannot be read".to_owned());
+        return None;
+    };
+    Some((hook.to_owned(), stamp))
 }
 
-/// `_last_hook`: the newest stamp of `host` among the last lines of the hook log, `None` when there is none or the log
-/// does not read (Python's `OSError` and `UnicodeError`).
-fn last_hook(data: Option<&Path>, host: Host) -> Facts<Option<(String, String)>> {
-    let Some(data) = data else { return Ok(None) };
-    let Ok(bytes) = std::fs::read(data.join("hooks").join("log.jsonl")) else {
-        return Ok(None);
+/// `_last_hook`: the newest stamp of `host` among the last lines of the hook log.
+fn last_hook(data: Option<&Path>, host: Host, problems: &mut Problems) -> Option<(String, String)> {
+    let path = data?.join("hooks").join("log.jsonl");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                problems.add(format!("cannot read {}: {error}", path_text(&path)));
+            }
+            return None;
+        }
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(None);
-    };
-    let text = py::universal_newlines(&text);
+    let text = py::universal_newlines(&String::from_utf8_lossy(&bytes));
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    for line in lines
+    lines
         .iter()
         .skip(lines.len().saturating_sub(LOG_TAIL))
         .rev()
-    {
-        if let Some(stamp) = hook_stamp(line, host)? {
-            return Ok(Some(stamp));
-        }
-    }
-    Ok(None)
+        .find_map(|line| hook_stamp(line, host, problems))
 }
 
-/// Whether a VS Code extension of Codex may hold a binary `find_codex` would pick: any
-/// `~/.vscode*/extensions/openai.chatgpt-*` folder. Python picks the newest; this port does not.
-fn vscode_codex_may_exist(env: &Env) -> Facts<bool> {
-    let home = env.get("HOME").ok_or(OnlyPython)?; // `Path.home()` asks the account
-    let names = |folder: &Path| -> Facts<Vec<String>> {
+/// Says so when a VS Code extension of Codex may hold a binary this report did not pick: any
+/// `~/.vscode*/extensions/openai.chatgpt-*` folder.
+fn note_vscode_codex(env: &Env, problems: &mut Problems) {
+    let Ok(home) = config::expand_user("~", env) else {
+        return;
+    };
+    let mut names = |folder: &Path| -> Vec<String> {
         match std::fs::read_dir(folder) {
-            Ok(entries) => Ok(entries
+            Ok(entries) => entries
                 .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                .collect()),
-            Err(error)
-                if matches!(
+                .collect(),
+            Err(error) => {
+                if !matches!(
                     error.kind(),
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(Vec::new())
+                ) {
+                    problems.add(format!("cannot search {}: {error}", path_text(folder)));
+                }
+                Vec::new()
             }
-            Err(_) => Err(OnlyPython),
         }
     };
-    for editor in names(Path::new(home))?
+    let editors: Vec<String> = names(&home)
         .into_iter()
         .filter(|name| name.starts_with(".vscode"))
-    {
-        let extensions = Path::new(home).join(editor).join("extensions");
-        if names(&extensions)?
+        .collect();
+    let found = editors.iter().any(|editor| {
+        names(&home.join(editor).join("extensions"))
             .iter()
             .any(|name| name.starts_with("openai.chatgpt-"))
-        {
-            return Ok(true);
-        }
+    });
+    if found {
+        problems.add(
+            "codex is not on the PATH; a VS Code extension may provide it (set MEM_CODEX to use it)"
+                .to_owned(),
+        );
     }
-    Ok(false)
 }
 
-/// `runner.find_codex(env)`: `MEM_CODEX` when it is an executable file, else `codex` on `PATH`, else the VS Code
-/// extension's binary (left to Python).
-fn find_codex(env: &Env, path: &str) -> Facts<Option<String>> {
+/// `runner.find_codex(env)`: `MEM_CODEX` when it is an executable file, else `codex` on `PATH`.
+fn find_codex(env: &Env, path: &str, problems: &mut Problems) -> Option<String> {
     if let Some(chosen) = env.get("MEM_CODEX")
         && executables::is_executable(Path::new(chosen))
     {
-        return Ok(Some(chosen.to_owned()));
+        return Some(chosen.to_owned());
     }
-    if let Some(found) = on_path("codex", path, true)? {
-        return Ok(Some(found));
+    let found = on_path("codex", path, true);
+    if found.is_none() {
+        note_vscode_codex(env, problems);
     }
-    if vscode_codex_may_exist(env)? {
-        return Err(OnlyPython);
-    }
-    Ok(None)
+    found
 }
 
-/// `executables.resolve(name, path, allow_script=...)`, spelled as `str(Path)` does.
-fn on_path(name: &str, path: &str, allow_script: bool) -> Facts<Option<String>> {
-    executables::resolve(name, Some(path), allow_script)
-        .map(|found| path_text(Path::new(&found)).ok_or(OnlyPython))
-        .transpose()
+/// `executables.resolve(name, path, allow_script=...)`, spelled as [`path_text`] does.
+fn on_path(name: &str, path: &str, allow_script: bool) -> Option<String> {
+    executables::resolve(name, Some(path), allow_script).map(|found| path_text(Path::new(&found)))
 }
 
 fn optional_text(text: Option<String>) -> Json {
@@ -393,11 +399,10 @@ impl Plugin {
     }
 
     /// `plugin_present`: the folder holds a manifest of either host.
-    fn present(&self) -> Facts<bool> {
-        let Some(dir) = self.hooks_dir() else {
-            return Ok(false);
-        };
-        Ok(is_file(&dir.join("codex.json"))? || is_file(&dir.join("hooks.json"))?)
+    fn present(&self, problems: &mut Problems) -> bool {
+        self.hooks_dir().is_some_and(|dir| {
+            is_file(&dir.join("codex.json"), problems) || is_file(&dir.join("hooks.json"), problems)
+        })
     }
 
     fn manifest(&self, host: Host) -> Option<PathBuf> {
@@ -410,54 +415,50 @@ impl Plugin {
     }
 }
 
-/// `cmd_diagnostics`: the report, or the reason it is Python's to print.
-fn build(flag: Option<Host>, root_arg: Option<&str>, env: &Env) -> Facts<Json> {
+/// `cmd_diagnostics`: the report.
+fn build(flag: Option<Host>, root_arg: Option<&str>, env: &Env) -> Json {
+    let mut problems = Problems::default();
     let host = host_of(flag, env);
     let plugin = Plugin {
         root: config::plugin_root(env),
     };
-    let manifest = plugin.manifest(host);
-    let manifest_file = match (&manifest, host) {
-        (Some(path), Host::Claude | Host::Codex) => is_file(path)?.then_some(path),
-        _ => None,
-    };
-    let configured = match (&manifest, host) {
-        (Some(path), Host::Claude | Host::Codex) => configured(path)?,
-        _ => Vec::new(),
-    };
-    let present = plugin.present()?;
-    let plugin_path = match (&plugin.root, present) {
-        (Some(root), true) => Some(path_text(root).ok_or(OnlyPython)?),
-        _ => None,
-    };
-    let manifest_text = manifest_file
-        .map(|path| path_text(path).ok_or(OnlyPython))
-        .transpose()?;
+    let manifest = plugin
+        .manifest(host)
+        .filter(|_| matches!(host, Host::Claude | Host::Codex))
+        .filter(|path| is_file(path, &mut problems));
+    let configured = manifest
+        .as_deref()
+        .map(|path| configured(path, &mut problems))
+        .unwrap_or_default();
+    let present = plugin.present(&mut problems);
+    let plugin_path = plugin.root.as_deref().filter(|_| present).map(path_text);
+    let manifest_text = manifest.as_deref().map(path_text);
     let home = codex_home(env);
     let mut roles = Vec::new();
     for name in ROLES {
-        let installed = match &home {
-            Some(home) => is_file(&home.join("agents").join(format!("{name}.toml")))?,
-            None => false,
-        };
+        let installed = home.as_ref().is_some_and(|home| {
+            is_file(
+                &home.join("agents").join(format!("{name}.toml")),
+                &mut problems,
+            )
+        });
         roles.push((name, Json::Bool(installed)));
     }
-    let root = config::resolve_store(root_arg, env).map_err(|_| OnlyPython)?;
+    let root = config::resolve_store(root_arg, env).unwrap_or_else(|_| {
+        problems.add("the store path cannot be resolved".to_owned());
+        None
+    });
     let source = config::store_source_for(false, root_arg, env).map(|source| match source {
         StoreSource::Root => "--root",
         StoreSource::MemStore => "MEM_STORE",
         StoreSource::ConfigFile => "config file",
         StoreSource::Default => "default",
     });
-    let readable = match &root {
-        Some(root) => is_kind(root, true)? && platform_files::can_read_and_enter(root),
-        None => false,
-    };
-    let store_path = root
-        .as_deref()
-        .map(|root| path_text(root).ok_or(OnlyPython))
-        .transpose()?;
-    let last = last_hook(config::data_dir(env).as_deref(), host)?
+    let readable = root.as_deref().is_some_and(|root| {
+        is_kind(root, true, &mut problems) && platform_files::can_read_and_enter(root)
+    });
+    let store_path = root.as_deref().map(path_text);
+    let last = last_hook(config::data_dir(env).as_deref(), host, &mut problems)
         .map_or(Json::Null, |(hook, time)| {
             obj(vec![("hook", Json::Str(hook)), ("time", Json::Str(time))])
         });
@@ -498,19 +499,25 @@ fn build(flag: Option<Host>, root_arg: Option<&str>, env: &Env) -> Facts<Json> {
         (
             "dependencies",
             obj(vec![
-                ("uv", optional_text(on_path("uv", path, false)?)),
-                ("claude", optional_text(on_path("claude", path, true)?)),
-                ("codex", optional_text(find_codex(env, path)?)),
+                ("uv", optional_text(on_path("uv", path, false))),
+                ("claude", optional_text(on_path("claude", path, true))),
+                ("codex", optional_text(find_codex(env, path, &mut problems))),
             ]),
         ),
     ];
     if host == Host::Unknown {
         result.push(("hint", Json::Str(HINT.to_owned())));
     }
-    Ok(obj(result))
+    if !problems.0.is_empty() {
+        result.push((
+            "problems",
+            Json::List(problems.0.into_iter().map(Json::Str).collect()),
+        ));
+    }
+    obj(result)
 }
 
-/// Runs `mem diagnostics` and returns its exit code; `None` when Python must answer.
+/// Runs `mem diagnostics` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["diagnostics"]).or_not_mine()?;
     let env = Env::from_process();
@@ -521,21 +528,16 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Some(code) = cli::refuse_unreadable(&env, &["PATH"]) {
         return Ok(code);
     }
-    let text = build(host, root_arg, &env)
-        .ok()
-        .or_unported("a report this port cannot build")?
-        .to_pretty()
-        + "\n";
+    let text = build(host, root_arg, &env).to_pretty() + "\n";
     Ok(cli::finish(text.as_bytes(), b"", 0))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, Host, command, host_of, iso_stamp, parse, path_text, truthy};
+    use super::{Asked, Host, command, host_of, iso_stamp, parse, truthy};
     use clap::error::ErrorKind;
     use mem_core::config::Env;
     use serde_json::json;
-    use std::path::Path;
 
     #[test]
     fn a_non_ascii_stamp_of_any_length_is_skipped() {
@@ -597,8 +599,11 @@ mod tests {
         assert_eq!(host(Some(Host::Claude), &[("MEM_HOST", "codex")]), "claude");
     }
 
+    #[cfg(unix)]
     #[test]
-    fn paths_print_as_pathlib_prints_them() {
+    fn paths_print_in_their_normal_form() {
+        use super::path_text;
+        use std::path::Path;
         for (raw, printed) in [
             ("/a/b", "/a/b"),
             ("/a//b/", "/a/b"),
@@ -608,17 +613,10 @@ mod tests {
             ("", "."),
             ("./", "."),
             ("/", "/"),
-            ("//", "//"),
             ("///x", "/x"),
-            ("//x", "//x"),
         ] {
-            assert_eq!(
-                path_text(Path::new(raw)).as_deref(),
-                Some(printed),
-                "{raw:?}"
-            );
+            assert_eq!(path_text(Path::new(raw)), printed, "{raw:?}");
         }
-        assert_eq!(path_text(Path::new("a\0b")), None);
     }
 
     #[test]
@@ -630,12 +628,12 @@ mod tests {
             ("2026-12-10T10:00:00-00:00", "2026-12-10T10:00:00+00:00"),
             ("2026-12-10T10:00:00", "2026-12-10T10:00:00"),
             ("2024-02-29T23:59:59Z", "2024-02-29T23:59:59+00:00"),
+            ("2026-12-10", "2026-12-10T00:00:00"),
         ] {
             assert_eq!(iso_stamp(raw).as_deref(), Some(printed), "{raw}");
         }
         for raw in [
             "",
-            "2026-12-10",
             "2026-12-10 10:00:00Z",
             "2026-12-10T10:00:00.5Z",
             "2026-02-30T10:00:00Z",

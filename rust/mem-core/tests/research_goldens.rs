@@ -423,11 +423,7 @@ fn page_text_is_what_python_reads_or_a_refusal() {
     }
     assert_eq!(
         stricter,
-        [
-            "text/plain; charset=shift_jis",
-            "text/plain; charset=utf-16",
-            "text/plain; charset=utf-7"
-        ]
+        ["text/plain; charset=utf-16", "text/plain; charset=utf-7"]
     );
 }
 

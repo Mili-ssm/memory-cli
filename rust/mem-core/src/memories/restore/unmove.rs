@@ -2,16 +2,15 @@
 //! `commands/memory/moves.py::_restore_text`): from either side, driven by the frontmatter only. The source returns
 //! to active without its `moved_*` and `superseded_by` keys; the copy stays as a forgotten record that points back.
 //!
-//! Native for two projects that keep their memories in a plain local or store-linked folder, the other side one of
-//! the parents or registered children. A message that names a folder (Python shows it from the project), a global
-//! memory and a folder of another shape go to Python before any write.
+//! The other side must be a parent or a registered child whose memories sit in a plain local or store-linked folder;
+//! everything else is refused before any write.
 
 use crate::config::expand_user;
 use crate::memories::command::act::{Call, Effect, Failure, Plan};
-use crate::memories::command::{Outcome, defer_unported, refuse};
+use crate::memories::command::{Outcome, refuse, unwritable};
 use crate::memories::load;
 use crate::memories::move_memory::target::{
-    Scrub, reference, refusal, relative_path, side_folder, through_symlink,
+    Scrub, no_relative, reference, refusal, relative_path, resolved, side_folder, through_symlink,
 };
 use crate::memories::search::Folders;
 use crate::memories::{Memory, Scope, writable};
@@ -52,7 +51,7 @@ fn is_source(record: &Memory) -> bool {
 }
 
 /// The answer Python gives to a `ValueError` of the undo: its message shown from the project, exit 2.
-fn refused(call: &Call, here: &Path, message: String) -> Outcome {
+fn refused(call: &Call, here: &Path, message: &str) -> Outcome {
     refusal(call.env, message, &[here])
 }
 
@@ -71,36 +70,32 @@ fn other_side(
         .flatten()
         .find(|text| !text.is_empty())
         .map_or("", String::as_str);
-    if cfg!(windows) && named.contains([':', '\\']) {
-        return defer_unported("a moved path in the form of Windows");
+    if cfg!(windows) && moved_project(named).contains([':', '\\']) {
+        let message = format!("m:{handle} names no project path in {named}: nothing changed");
+        return Err(refuse(&message));
     }
     let root = lexical_root(here, named);
     let Some(shown) = relative_path(&root, here) else {
-        return defer_unported("a project path that is not plain");
+        return Err(no_relative(&root, here));
     };
     if through_symlink(&common_path(here, &root), &root) {
         let message = format!("the path to {shown} goes through a symlink: nothing changed");
-        return Err(refused(call, here, message));
+        return Err(refused(call, here, &message));
     }
-    let reachable = folders
-        .parents(here)
-        .or_else(|_| defer_unported("a location Python resolves with side effects"))?
-        .contains(&root)
-        || folders
-            .children(here)
-            .or_else(|_| defer_unported("a location Python resolves with side effects"))?
+    let reachable = resolved(folders.parents(here))?.contains(&root)
+        || resolved(folders.children(here))?
             .iter()
             .any(|child| child.path == root);
     if !reachable {
         let message =
             format!("{shown} is not the parent or a registered child project: nothing changed");
-        return Err(refused(call, here, message));
+        return Err(refused(call, here, &message));
     }
     let unreachable = || {
         refused(
             call,
             here,
-            format!("the other side, {shown}, is unreachable: nothing changed"),
+            &format!("the other side, {shown}, is unreachable: nothing changed"),
         )
     };
     let Ok((folder, _)) = side_folder(folders, call.store, &root)? else {
@@ -123,7 +118,7 @@ fn other_side(
     if reference(here, &root, handle).as_ref() != named_back.as_ref() {
         let message =
             format!("m:{handle} in {shown} does not belong to this move: nothing changed");
-        return Err(refused(call, here, message));
+        return Err(refused(call, here, &message));
     }
     Ok(Other {
         memory: other,
@@ -151,12 +146,12 @@ fn require_last_hop(
         return Ok(());
     }
     let Some(shown) = relative_path(copy_root, here) else {
-        return defer_unported("a project path that is not plain");
+        return Err(no_relative(copy_root, here));
     };
     let lives = if let Some(moved) = &copy.moved_to {
         match reference(&lexical_root(copy_root, moved), here, handle) {
             Some(lives) => lives,
-            None => return defer_unported("a project path that is not plain"),
+            None => return Err(no_relative(copy_root, here)),
         }
     } else if let Some(by) = &copy.superseded_by {
         format!("{shown}/{by}")
@@ -166,7 +161,7 @@ fn require_last_hop(
     let message = format!(
         "m:{handle} was changed after the move and now lives at {lives}: undo that later change first, nothing changed"
     );
-    Err(refused(call, here, message))
+    Err(refused(call, here, &message))
 }
 
 fn text(value: &str) -> Value {
@@ -201,17 +196,14 @@ fn write(
 pub(super) fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
     let handle = &memory.handle;
     if memory.scope != Scope::Project {
-        return defer_unported("the undo of the move of a global memory");
+        return Err(refuse(&format!(
+            "m:{handle} is a global memory and only project memories move: remove moved_to and moved_from from its file"
+        )));
     }
-    let unresolved = |_| Outcome::unported("a location Python resolves with side effects");
-    let folders = Folders::new(call.env, call.sandboxed).map_err(unresolved)?;
-    let Some(here) = folders.project_root(call.cwd, None).map_err(unresolved)? else {
+    let folders = resolved(Folders::new(call.env, call.sandboxed))?;
+    let Some(here) = resolved(folders.project_root(call.cwd, None))? else {
         return Err(refuse(&format!("m:{handle} is not in a project")));
     };
-    let own = folders.memory_folder(&here).map_err(unresolved)?;
-    if memory.path.as_deref().and_then(Path::parent) != Some(own.as_path()) {
-        return defer_unported("a memory outside the folder of its project");
-    }
     let other = other_side(call, &folders, memory, &here)?;
     let here_is_source = is_source(memory);
     let copy = if here_is_source {
@@ -225,15 +217,13 @@ pub(super) fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
         (other.root.as_path(), here.as_path())
     };
     require_last_hop(call, (copy, copy_root), source_root, &here)?;
-    if writable(&other.memory).is_err() {
-        return defer_unported("a record whose YAML this port does not write back");
+    if let Err(why) = writable(&other.memory) {
+        return Err(unwritable(&other.memory, &why));
     }
     let Some(back) = reference(source_root, copy_root, handle) else {
-        return defer_unported("a project path that is not plain");
+        return Err(no_relative(source_root, copy_root));
     };
-    let Ok(home) = expand_user("~", call.env) else {
-        return defer_unported("a home folder Python resolves differently");
-    };
+    let home = expand_user("~", call.env).unwrap_or_else(|_| PathBuf::from("~"));
     let failure = || {
         Failure::Scrubbed(Scrub {
             roots: vec![here.clone(), other.root.clone()],

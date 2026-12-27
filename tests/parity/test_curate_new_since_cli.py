@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING
 import pytest
 from parity.curate_world import GLOBAL_QUEUE, PROJECT_QUEUE, build
 from parity.odd_input_refusal import refused_naming
-from parity.write_cli_world import Call, compare, execute, reset, snapshot
+from parity.write_cli_answers import answered
+from parity.write_cli_world import Call, compare
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -294,25 +295,10 @@ def bytes_log(content: bytes):
     return setup
 
 
-@pytest.mark.parametrize(
-    "setup",
-    [
-        pytest.param(
-            logged('{"action": "restore", "handle": "a.md", "undone": true}'), id="undone-true"
-        ),
-    ],
-)
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    setup, lone, beside, machine, tmp_path
-):
+def test_a_restore_marker_that_names_a_truth_value_is_refused(lone, machine, tmp_path):
+    setup = logged('{"action": "restore", "handle": "a.md", "undone": true}')
     call = Call(["curate", "--new-since", "0"])
-    compare(beside, machine, tmp_path / "beside", [call], setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, [call])
-    assert snapshot(work) == before
-    assert "mem-py" in err and code != 0
+    answered(lone, machine, tmp_path, call, setup, 2, ".curation-log")
 
 
 @pytest.mark.parametrize(

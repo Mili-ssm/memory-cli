@@ -21,7 +21,6 @@ impl From<TopicsError> for Stop {
     fn from(error: TopicsError) -> Self {
         match error {
             TopicsError::Message(message) => Self::Message(message),
-            TopicsError::Unsupported => Self::Unsupported,
         }
     }
 }

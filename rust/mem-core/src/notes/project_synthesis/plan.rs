@@ -1,44 +1,27 @@
 //! The pure half of `mem project-synthesis add` (`syntheses/project.py`: `_bad_path`, `_check_paths`, `_clean_part`,
 //! `_check_body`, `_merged`, `_frontmatter`, `_render_stamp`, `_parse_stamp`): from the texts to the file's new text.
 //!
-//! Every shape Python refuses, and every one this port does not judge exactly (a lone carriage return in the
-//! frontmatter, a heading with an accent), is `Err` with the reason, and the command hands the call over before it
-//! writes.
+//! A refusal is `Err` with the message to print.
 
 use super::super::synthesis::{bumped, handle_of, headings};
 use crate::frontmatter;
 use crate::py;
 use crate::yaml::{self, Profile, Value};
 
-pub(super) type Refused = &'static str;
-
-/// Why a part is not written: Python's own refusal (its words, exit 2), or a shape this port does not judge.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
-    Python(String),
-    Unjudged(Refused),
-}
-
-impl From<Refused> for Refusal {
-    fn from(why: Refused) -> Self {
-        Refusal::Unjudged(why)
-    }
-}
-
-fn refuse<T>(message: &str) -> Result<T, Refusal> {
-    Err(Refusal::Python(message.to_owned()))
+fn refuse<T>(message: &str) -> Result<T, String> {
+    Err(message.to_owned())
 }
 
 const PROJECT_DIR: &str = ".memory";
 const NO_COMMIT: &str = "no-commit";
 
 /// `_check_paths`: the clean list of paths (each once, in order) or the refusal. `tree` is the working tree's name;
-/// `exists` says whether a path is in it (`Err` when the test fails in a way this port does not judge).
+/// `exists` says whether a path is in it (`Err` says why the test failed).
 pub(super) fn covered(
     tree: &str,
     paths: &[String],
-    exists: &dyn Fn(&str) -> Result<bool, Refused>,
-) -> Result<Vec<String>, Refusal> {
+    exists: &dyn Fn(&str) -> Result<bool, String>,
+) -> Result<Vec<String>, String> {
     if paths.is_empty() {
         return refuse("a part must cover at least one path");
     }
@@ -99,7 +82,7 @@ pub(super) struct Cleaned {
 }
 
 /// `_clean_part` and `_check_body`.
-pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, Refusal> {
+pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, String> {
     let heading = py::squash(heading);
     if heading.starts_with('#') {
         return refuse("the heading must not start with `#`: the tool writes the `## `");
@@ -117,7 +100,7 @@ pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, Refusal> 
     })
 }
 
-fn check_body(body: &str) -> Result<(), Refusal> {
+fn check_body(body: &str) -> Result<(), String> {
     if body.is_empty() {
         return refuse("the text is empty");
     }
@@ -221,42 +204,30 @@ pub(super) fn block(
 }
 
 /// `_frontmatter` and the new file: the frontmatter Python dumps for a title and two dates, a blank line, the part.
-pub(super) fn fresh(name: &str, block: &[String], today: &str) -> Result<String, Refused> {
-    if !is_date(today) {
-        return Err("a day this port does not render");
-    }
+pub(super) fn fresh(name: &str, block: &[String], today: &str) -> String {
     let mut title = name.to_owned();
     title[..1].make_ascii_uppercase();
-    Ok(format!(
+    format!(
         "---\ntitle: {title}\ncreated: '{today}'\nupdated: '{today}'\n---\n\n{}\n",
         block.join("\n")
-    ))
+    )
 }
 
-/// `_parse` of a file that loads: the handle of each part and the line its heading is on. `Err` for a file Python
-/// refuses (no title, a part with no stamp, an empty or repeated handle) or reads differently.
+/// `_parse` of a file that loads: the handle of each part and the line its heading is on. `Err` for a file with no
+/// title, a part with no stamp, an empty or repeated handle.
 /// The lines of a file, and the line and handle of each of its parts.
 type Parsed<'a> = (Vec<&'a str>, Vec<(usize, String)>);
 
-fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
-    // `_check_frontmatter`, then `_parse_part` for each part in order: the first refusal is the one Python words
-    let titled = match frontmatter::split(text) {
-        None => false,
-        Some(parts) if parts.head().contains('\r') => {
-            return Err("a lone carriage return in the frontmatter".into());
-        }
-        Some(parts) => match yaml::load(&parts.head(), Profile::Safe) {
-            Ok(Value::Map(pairs)) => pairs
-                .iter()
-                .any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")),
-            Ok(_) => false,
-            Err(_) => return Err("a frontmatter Python refuses".into()),
-        },
-    };
+fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, String> {
+    let titled = frontmatter::split(text).is_some_and(|parts| {
+        matches!(yaml::load(&parts.head(), Profile::Safe), Ok(Value::Map(pairs)) if pairs
+            .iter()
+            .any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")))
+    });
     if !titled {
         return refuse(&format!("{file}: no valid frontmatter with a title"));
     }
-    let parts = frontmatter::split(text).ok_or("a file with no frontmatter")?;
+    let parts = frontmatter::split(text).ok_or_else(|| format!("{file}: no frontmatter"))?;
     let lines: Vec<&str> = text.split('\n').collect();
     let first = text[..parts.end()].matches('\n').count();
     let found = headings(&lines, first);
@@ -293,7 +264,7 @@ pub(super) fn merged(
     handle: &str,
     block: &[String],
     today: &str,
-) -> Result<String, Refusal> {
+) -> Result<String, String> {
     let (lines, parts) = parts_of(file, text)?;
     let mut lines: Vec<String> = lines.into_iter().map(str::to_owned).collect();
     if let Some(n) = parts.iter().position(|(_, seen)| seen == handle) {

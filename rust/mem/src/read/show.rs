@@ -186,7 +186,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(2);
     }
     if let Some(name) = project.as_deref()
-        && let Some(code) = unknown_project(&env, name)?
+        && let Some(code) = unknown_project(&env, name)
     {
         return Ok(code);
     }
@@ -200,7 +200,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return show_handles(Some(root), &env, &paths, &sections, &mode);
     }
     if whole("s:") {
-        return show_syntheses(root, &env, &paths, &mode, flags);
+        return Ok(show_syntheses(root, &env, &paths, &mode, flags));
     }
     let bare = bare_memories(root, &env, project.as_deref(), &paths)?;
     if with_prefix("m:") + with_prefix("s:") + with_prefix("p:") == 0 && !bare.contains(&true) {
@@ -246,24 +246,18 @@ fn gate_without_store(request: &Request, named: Option<&Path>, env: &Env) -> Res
         // with no store and fails with a traceback
         // case-sensitive, as Python's `str.endswith`
         let note_like = |path: &String| path.contains('/') || path.as_bytes().ends_with(b".md");
-        if all_found
-            && request
-                .paths
-                .iter()
-                .any(|path| !handle(path) && note_like(path))
-        {
-            return Err(cli::unported("a memory name Python reads as a note path"));
-        }
+        // a name with `/` or ending `.md` is a note path, which needs a store
+        all_found &= !request
+            .paths
+            .iter()
+            .any(|path| !handle(path) && note_like(path));
     }
-    if !all_found {
+    // a synthesis needs the store
+    if !all_found || request.paths.iter().any(|path| path.starts_with("s:")) {
         return Err(match named {
             Some(folder) => cli::refuse_store_path(folder),
             None => cli::refuse_no_store(env),
         });
-    }
-    // the shown memories are the whole of it: a synthesis argument needs the store Python does not have here
-    if request.paths.iter().any(|path| path.starts_with("s:")) {
-        return Err(cli::unported("a synthesis handle that names a memory"));
     }
     Ok(())
 }
@@ -294,19 +288,19 @@ fn show_memories_only(
 }
 
 /// `_other_projects` of `--project NAME`: `Some(2)` after saying the project is unknown, `None` when it is registered.
-fn unknown_project(env: &Env, name: &str) -> Result<Option<i32>, Deferral> {
+pub(super) fn unknown_project(env: &Env, name: &str) -> Option<i32> {
     match named_project(env, name) {
-        NamedProject::Registered => Ok(None),
+        NamedProject::Registered => None,
         NamedProject::Unknown => {
             text_mode::write_stderr(&format!(
                 "mem: no project named {name} (see mem projects list)\n"
             ));
-            Ok(Some(2))
+            Some(2)
         }
-        NamedProject::UnreadableRegistry => {
-            cli::byte_exact("a registry that cannot be read: Python words the error")
+        NamedProject::Unreadable(why) => {
+            text_mode::write_stderr(&format!("mem: {why}\n"));
+            Some(1)
         }
-        NamedProject::Defer(why) => cli::unported(why),
     }
 }
 
@@ -390,17 +384,17 @@ fn not_found(arg: &str) -> String {
 }
 
 /// `_show_project_handle`; `None` when the session is in no project and the call stops.
-fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Option<Part>, Deferral> {
+fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Option<Part> {
     if call.project.is_some() || !call.sections.is_empty() {
-        return Ok(Some(Part {
+        return Some(Part {
             blocks: vec![not_found(arg)],
             stderr: format!("mem: --project and --section do not apply to `p:` handles ({arg})\n"),
             failed: true,
             refused: true,
             ..Part::default()
-        }));
+        });
     }
-    Ok(match show_project_part(call.env, cwd, arg) {
+    match show_project_part(call.env, cwd, arg) {
         ProjectPartShown::Block(block) => Some(Part {
             blocks: vec![block],
             ..Part::default()
@@ -413,16 +407,20 @@ fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Option<Part>, Def
             ..Part::default()
         }),
         ProjectPartShown::NoProject => None,
-        ProjectPartShown::Defer(why) => return cli::unported(why),
-    })
+    }
 }
 
 /// `_synthesis_block` of one `s:` argument.
-fn synthesis_part(call: &Mixed, arg: &str) -> Result<Part, Deferral> {
+fn synthesis_part(call: &Mixed, arg: &str) -> Part {
     let Some(root) = call.root else {
-        return cli::unported("a synthesis handle without a store");
+        return Part {
+            blocks: vec![not_found(arg)],
+            stderr: format!("mem: {arg} needs a store: run \"mem init\".\n"),
+            failed: true,
+            ..Part::default()
+        };
     };
-    Ok(match synthesis_block(root, arg, call.mode, call.flags) {
+    match synthesis_block(root, arg, call.mode, call.flags) {
         Answer::Block(block) => Part {
             blocks: vec![block],
             ..Part::default()
@@ -433,8 +431,7 @@ fn synthesis_part(call: &Mixed, arg: &str) -> Result<Part, Deferral> {
             failed: true,
             ..Part::default()
         },
-        Answer::Defer(why) => return cli::unported(why),
-    })
+    }
 }
 
 /// `_show_memory_handle` of one `m:` argument.
@@ -506,14 +503,14 @@ fn show_mixed(call: &Mixed, paths: &[String], bare: &[bool]) -> Handled {
     // every decision to hand the call over comes before the first print
     for (at, arg) in paths.iter().enumerate() {
         let part = if arg.starts_with("p:") {
-            let Some(part) = project_part(call, arg, &cwd)? else {
+            let Some(part) = project_part(call, arg, &cwd) else {
                 all.stderr.push_str("mem: not inside a project\n");
                 stopped = true;
                 break;
             };
             part
         } else if arg.starts_with("s:") {
-            synthesis_part(call, arg)?
+            synthesis_part(call, arg)
         } else if let Some(root) = call.root.filter(|_| !arg.starts_with("m:") && !bare[at]) {
             note_part(root, arg, call.mode)
         } else {
@@ -601,14 +598,8 @@ fn show_handles(
     Ok(shown.code)
 }
 
-/// Prints the syntheses the `s:` arguments name; `None` when Python must answer.
-fn show_syntheses(
-    root: &Path,
-    env: &Env,
-    references: &[String],
-    mode: &Mode,
-    flags: Flags,
-) -> Handled {
+/// Prints the syntheses the `s:` arguments name.
+fn show_syntheses(root: &Path, env: &Env, references: &[String], mode: &Mode, flags: Flags) -> i32 {
     let (mut blocks, mut messages) = (Vec::new(), Vec::<String>::new());
     for reference in references {
         match synthesis_block(root, reference, mode, flags) {
@@ -617,18 +608,17 @@ fn show_syntheses(
                 messages.push(format!("mem: {message}\n"));
                 blocks.push(block);
             }
-            Answer::Defer(why) => return cli::unported(why),
         }
     }
     let found = messages.is_empty();
     let stdout = format!("{}\n", blocks.join("\n\n"));
     if let Err(code) = cli::emit(stdout.as_bytes(), messages.concat().as_bytes()) {
-        return Ok(code);
+        return code;
     }
     if found {
         log_usage(Some(root), env, (&[], &[]), &mode.sections, mode);
     }
-    Ok(i32::from(!found))
+    i32::from(!found)
 }
 
 /// Prints the notes asked for; the notes shown, once each, when every one was found and readable, else the exit

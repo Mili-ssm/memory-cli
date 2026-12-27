@@ -1032,7 +1032,6 @@ DEFERRED = {
         ["confirm", "live-lesson", "--source", "x", "--seen-on", "2026-W49-1"],
         {},
     ),
-    "repeated-option": (["confirm", "live-lesson", "--for", "3d", "--for", "4d"], {}),
     "dash-value": (["confirm", "live-lesson", "--source", "x", "--note", "-text"], {}),
     "missing-value": (["confirm", "live-lesson", "--for"], {}),
     "no-handle": (["confirm"], {}),

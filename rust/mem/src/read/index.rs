@@ -55,7 +55,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             text_mode::write_stderr(&format!("mem: cannot build the index: {message}\n"));
             Ok(1)
         }
-        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
+        Err(Stop::Unsupported) => Ok(cli::refuse_unreadable_store("index")),
     }
 }
 

@@ -2,9 +2,7 @@
 //! which order, and the usage entry it logs. Every line goes into an event list; nothing is written here.
 
 use super::{Options, Where};
-use crate::cli::OrDefer;
 use mem_core::config::{self, Env};
-use mem_core::memories::Deferral;
 use mem_core::memories::search::{
     Bases, Loaded, Marks, Other, Request, Shown, handle_line, load, marks_of, memory_line,
     other_projects, shown_error, shown_path,
@@ -598,7 +596,7 @@ fn load_lists(
     others: &[Other],
     root: Option<&Path>,
     env: &Env,
-) -> Option<Loaded> {
+) -> Result<Loaded, String> {
     let cwd = std::env::current_dir().ok();
     let request = Request {
         cwd: cwd.as_deref(),
@@ -610,47 +608,20 @@ fn load_lists(
         others,
         clock: Instant::now,
     };
-    let loaded = load(&request).ok()?;
-    loaded.dropped.is_empty().then_some(loaded)
+    load(&request).map_err(|why| why.0.into_owned())
 }
 
-/// `mem: skipped <path>: <error>` for each memory file that could not be read. A hand-over when `shown_path` cannot be
-/// told the folders Python reads from the process, or for a YAML error the port cannot word as PyYAML does (an error
-/// libyaml does not vouch for, see `mem_core::yaml::pyyaml_error`): byte-exact when PyYAML refuses the file too and
-/// only its wording differs, unported for a tag PyYAML builds and this port refuses (`!!set`, `!!omap`, ...).
-fn skipped_lines(loaded: &Loaded, env: &Env) -> Result<Vec<String>, Deferral> {
-    if loaded.skipped.is_empty() {
-        return Ok(Vec::new());
-    }
-    // an error with a PyYAML class (`ParserError: ...`) is worded already; `YAMLError:` is the port's own text
-    let yaml_errors = || {
-        loaded
-            .skipped
-            .iter()
-            .filter(|(_, e)| e.starts_with("YAMLError:"))
-    };
-    let builds = |e: &str| {
-        ["!!set", "!!omap", "!!pairs", "!!binary"]
-            .iter()
-            .any(|t| e.contains(t))
-    };
-    if yaml_errors().any(|(_, e)| builds(e)) {
-        return crate::cli::unported("a memory file with a YAML tag PyYAML builds");
-    }
-    if yaml_errors().next().is_some() {
-        return crate::cli::byte_exact("a skipped memory file whose YAML error PyYAML words");
-    }
+/// `mem: skipped <path>: <error>` for each memory file that could not be read.
+fn skipped_lines(loaded: &Loaded, env: &Env) -> Vec<String> {
     // `shown_path` reads the store as `resolve_store(None, environ)`: `--root` is not seen there
-    let store = config::resolve_store(None, env)
-        .ok()
-        .or_unported(UNANSWERED)?;
-    let home = config::expand_user("~", env).ok().or_unported(UNANSWERED)?;
+    let store = config::resolve_store(None, env).ok().flatten();
+    let home = config::expand_user("~", env).ok();
     let bases = Bases {
         project: loaded.project.as_deref(),
         store: store.as_deref(),
-        home: Some(&home),
+        home: home.as_deref(),
     };
-    Ok(loaded
+    loaded
         .skipped
         .iter()
         .map(|(path, error)| {
@@ -660,21 +631,16 @@ fn skipped_lines(loaded: &Loaded, env: &Env) -> Result<Vec<String>, Deferral> {
                 shown_error(error)
             )
         })
-        .collect())
+        .collect()
 }
 
-/// The reason of a hand-over the search names no narrower one for.
-const UNANSWERED: &str = "a search this port does not answer";
-
-/// The other projects asked for. Python resolves them before it reads anything: a refusal there is its to word.
-fn asked_projects(options: &Options, env: &Env) -> Result<Vec<Other>, Deferral> {
+/// The other projects asked for, or why they cannot be searched.
+fn asked_projects(options: &Options, env: &Env) -> Result<Vec<Other>, String> {
     if options.projects.is_empty() && !options.all_projects {
         return Ok(Vec::new());
     }
     if sandbox::active(env) {
-        return crate::cli::byte_exact(
-            "a project scope in a sandboxed session, which Python refuses",
-        );
+        return Err("a sandboxed session searches no other project".to_owned());
     }
     let cwd = std::env::current_dir().ok();
     other_projects(
@@ -682,21 +648,40 @@ fn asked_projects(options: &Options, env: &Env) -> Result<Vec<Other>, Deferral> 
         cwd.as_deref(),
         (&options.projects, options.all_projects),
     )
-    .ok()
-    .or_unported(
-        "a project asked for by name that Python resolves or words (unregistered, a parent, a doubled registry entry)",
-    )
+    .map_err(|why| format!("{}; run \"mem projects list\" for the names", why.0))
 }
 
-/// Runs the search; `Err` when Python must answer it.
-pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Result<Done, Deferral> {
+/// The end of a search that cannot be answered: the reason, exit status 2.
+fn refused(mut sink: Sink, why: &str) -> Done {
+    sink.err(&format!("mem: cannot search: {why}"));
+    Done {
+        events: sink.events,
+        log: Vec::new(),
+        code: 2,
+    }
+}
+
+const UNREADABLE: &str =
+    "the store holds a name or value that cannot be read; fix what \"mem check\" names";
+
+/// Runs the search.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over what a search reads, in order"
+)]
+pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Done {
     let with_notes = options.scope != Where::Memories;
     let mut sink = Sink::default();
-    let others = asked_projects(options, env)?;
+    let others = match asked_projects(options, env) {
+        Ok(others) => others,
+        Err(why) => return refused(sink, &why),
+    };
     // `--type` set, or `--deep`: every type counts (`--type` names one); else knowledge notes only
     let default_type = (options.filter("type").is_none() && !options.deep).then_some("knowledge");
     let corpus = if with_notes {
-        let root = root.or_unported(UNANSWERED)?;
+        let Some(root) = root else {
+            return refused(sink, "there is no store");
+        };
         let filters = note_filters(options, options.filter("type").or(default_type));
         match Corpus::build(root, &filters) {
             Ok((corpus, warnings)) => {
@@ -707,13 +692,13 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Resu
             }
             Err(Stop::Message(message)) => {
                 sink.err(&format!("mem: cannot search: {message}"));
-                return Ok(Done {
+                return Done {
                     events: sink.events,
                     log: Vec::new(),
                     code: 1,
-                });
+                };
             }
-            Err(Stop::Unsupported) => return crate::cli::unported(UNANSWERED),
+            Err(Stop::Unsupported) => return refused(sink, UNREADABLE),
         }
     } else {
         None
@@ -721,7 +706,10 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Resu
     let narrowed = options.filters.iter().any(|(_, value)| value.is_some());
     // memories stay out of any narrowed or paged note listing
     let loaded = if options.scope != Where::Notes && options.offset == 0 && !narrowed {
-        Some(load_lists(options, &others, root, env).or_unported(UNANSWERED)?)
+        match load_lists(options, &others, root, env) {
+            Ok(loaded) => Some(loaded),
+            Err(why) => return refused(sink, &why),
+        }
     } else {
         None
     };
@@ -733,18 +721,23 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Resu
                 && !narrowed
                 && options.detail != Detail::Paths =>
         {
-            match Library::load(root) {
-                Ok(library) => Some(library),
-                Err(_) => return crate::cli::unported(UNANSWERED),
+            let library = Library::load(root).ok();
+            if library.is_none() {
+                sink.err("mem: the syntheses are left out: they cannot be read (mem check).");
             }
+            library
         }
         _ => None,
     };
-    for line in match loaded.as_ref() {
-        Some(loaded) => skipped_lines(loaded, env)?,
-        None => Vec::new(),
-    } {
-        sink.err(&line);
+    if let Some(loaded) = loaded.as_ref() {
+        for line in skipped_lines(loaded, env).iter().chain(&loaded.unreachable) {
+            sink.err(line.trim_end_matches('\n'));
+        }
+        for name in &loaded.dropped {
+            sink.err(&format!(
+                "mem: {name} is left out: too large or too slow to read."
+            ));
+        }
     }
     let mut search = Search {
         options,
@@ -767,10 +760,12 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Resu
     let mut more = false;
     for query in &options.queries {
         let ranked = rank_query(options, corpus.as_ref(), root, query);
-        more = search
-            .one(query, &ranked, more)
-            .ok()
-            .or_unported(UNANSWERED)?;
+        more = match search.one(query, &ranked, more) {
+            Ok(more) => more,
+            Err(()) => {
+                return refused(search.sink, "a memory it found cannot be shown (mem check)");
+            }
+        };
         if let Some(corpus) = corpus.as_ref() {
             search.cutoff_notices(corpus, query, &ranked.hidden);
         }
@@ -780,9 +775,9 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Resu
             .sink
             .err("mem: more in sources and syntheses: repeat with --deep.");
     }
-    Ok(Done {
+    Done {
         events: search.sink.events,
         log: search.log,
         code: 0,
-    })
+    }
 }

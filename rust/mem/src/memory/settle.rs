@@ -25,16 +25,10 @@ fn parse(rest: &[OsString]) -> Option<Subcommand<'_>> {
         ["ack"] => Some(Subcommand::Ack),
         ["pending"] => Some(Subcommand::Pending { json: false }),
         ["pending", "--json"] => Some(Subcommand::Pending { json: true }),
-        ["due", "--minutes", minutes]
-            if !minutes.starts_with('-') || cli::is_dash_value(&["settle", "due"], minutes) =>
-        {
-            Some(Subcommand::Due {
-                minutes: py::float(minutes)?,
-            })
-        }
-        ["apply", "--verdicts", path] if !path.starts_with('-') => {
-            Some(Subcommand::Apply { verdicts: path })
-        }
+        ["due", "--minutes", minutes] => Some(Subcommand::Due {
+            minutes: py::float(minutes)?,
+        }),
+        ["apply", "--verdicts", path] => Some(Subcommand::Apply { verdicts: path }),
         ["undo", number] => Some(Subcommand::Undo {
             number: whole_number(number)?,
         }),
@@ -65,7 +59,7 @@ fn refused_number(rest: &[OsString]) -> Option<&str> {
     match rest {
         [undo, word] if undo == "undo" => word
             .to_str()
-            .filter(|word| !word.starts_with('-') && py::int::int(word).is_none()),
+            .filter(|word| !cli::is_option(word) && py::int::int(word).is_none()),
         _ => None,
     }
 }
@@ -95,6 +89,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let request = Request {
         env: &env,
         store,
+        cwd: &cli::current_dir()?,
         today: &today,
         sandboxed: sandbox::active(&env),
         now: wall_clock(),

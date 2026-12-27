@@ -18,7 +18,7 @@ use super::Note;
 use super::Problem;
 use super::Stop;
 use super::answer::{reason, refused};
-use super::check::{check, markdown_files, text_is_judged};
+use super::check::{check, markdown_files};
 use super::discover::{
     discover_notes, note_files, read_note, read_text, stat_raises, unlisted_folder,
 };
@@ -26,8 +26,8 @@ use super::index::render_pending;
 use super::meta::get;
 use super::rename::links::link_edits_to;
 use super::rename::{
-    Held, below, keep_listings, listings_of, locked_refusal, log_entries, no_original, put,
-    read_held, unjudged,
+    Held, NO_GROUP, UNRESOLVED, UNUSABLE_LOG, below, cannot, keep_listings, listings_of,
+    locked_refusal, log_entries, no_original, put, read_held, unjudged,
 };
 use super::resolve::{Resolved, handle, resolve_note};
 use super::search::exact_link_targets;
@@ -36,9 +36,7 @@ use super::synthesis::{Unread, body_text, log_is_usable};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::{self, set_field};
-use crate::memories::{
-    Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
-};
+use crate::memories::{Outcome, done, screen_refusing, writable_store};
 use crate::platform::safe_io;
 use crate::platform::store_write::Written;
 use crate::usage::{self, Json};
@@ -101,7 +99,9 @@ fn resolved(root: &Path, args: &[&str]) -> Result<Vec<(PathBuf, String)>, Outcom
             }
             Resolved::One(path, rel) if typed.iter().any(|(_, _, other)| *other == rel) => {
                 if safe_io::refuse_symlink_chain(root, &path).is_err() {
-                    return defer_unported("a link among the notes");
+                    return cannot(format!(
+                        "{rel} is a link or in a linked folder, unify the file itself"
+                    ));
                 }
                 found.push((path, rel));
             }
@@ -123,11 +123,13 @@ fn readable(root: &Path, named: &[(PathBuf, String)]) -> Result<Vec<Note>, Outco
     let mut notes = Vec::new();
     for (path, rel) in named {
         let Some((kind, _, _)) = kinds.iter().find(|(_, _, other)| other == rel) else {
-            return defer_unported("a note this port does not list");
+            return Err(refused(&format!("no note {rel}")));
         };
         let note = read_note(kind, path, rel.clone());
         if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
-            return defer_unported("a note Python cannot read as this port does");
+            return cannot(format!(
+                "{rel} has no readable frontmatter, fix it first (mem check)"
+            ));
         }
         notes.push(note);
     }
@@ -139,12 +141,15 @@ fn readable(root: &Path, named: &[(PathBuf, String)]) -> Result<Vec<Note>, Outco
     Ok(notes)
 }
 
-/// The text of a `superseded_by` value; a refusal needs it, so any other kind of value goes to Python.
+/// The text of a `superseded_by` value; any other kind of value is refused.
 fn superseded_by(note: &Note) -> Result<Option<&str>, Outcome> {
     match get(&note.meta, "superseded_by") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Str(name)) => Ok(Some(name)),
-        Some(_) => defer_unported("a superseded_by Python words in its own way"),
+        Some(_) => cannot(format!(
+            "{}: superseded_by is not a note name, fix it first",
+            note.rel
+        )),
     }
 }
 
@@ -163,14 +168,8 @@ fn refuse_superseded(root: &Path, notes: &[Note]) -> Result<(), Outcome> {
         if !matches!(note.meta, Value::Map(_)) {
             continue;
         }
-        if matches!(
-            get(&note.meta, "superseded_by"),
-            Some(Value::List(_) | Value::Map(_))
-        ) {
-            return defer_byte_exact("a value Python cannot look up");
-        }
-        if let Some(by) = superseded_by(&note)?
-            && handles.contains(by)
+        if let Some(Value::Str(by)) = get(&note.meta, "superseded_by")
+            && handles.contains(by.as_str())
         {
             return Err(refused(&format!(
                 "{} is already superseded by {by}: unify into the note that replaced it, or leave it",
@@ -181,16 +180,25 @@ fn refuse_superseded(root: &Path, notes: &[Note]) -> Result<(), Outcome> {
     Ok(())
 }
 
-/// The links of a note as Python lists them, or the hand-over for one this port leaves out.
+/// Every link of a note; a note with a link this program cannot compare is refused.
 fn targets(root: &Path, note: &Note) -> Result<BTreeSet<String>, Outcome> {
     exact_link_targets(root, note).map_or_else(
-        || defer_unported("a link Python lists and this port leaves out"),
+        || {
+            cannot(format!(
+                "{} has a link that leaves the store, which unify cannot compare: check the unified text \
+                 keeps it, then use --drop",
+                note.rel
+            ))
+        },
         Ok,
     )
 }
 
 /// `_unify_refuse_lost_links`: a unified text that drops links of the notes, unless the owner passed `--drop`.
 fn refuse_lost_links(root: &Path, notes: &[Note], body: &str, drop: bool) -> Result<(), Outcome> {
+    if drop {
+        return Ok(());
+    }
     let mut had = BTreeSet::new();
     for note in notes {
         had.extend(targets(root, note)?);
@@ -204,7 +212,7 @@ fn refuse_lost_links(root: &Path, notes: &[Note], body: &str, drop: bool) -> Res
         .into_iter()
         .filter(|rel| !kept.contains(rel) && !notes.iter().any(|note| note.rel == *rel))
         .collect();
-    if lost.is_empty() || drop {
+    if lost.is_empty() {
         return Ok(());
     }
     Err(refused(&format!(
@@ -213,24 +221,28 @@ fn refuse_lost_links(root: &Path, notes: &[Note], body: &str, drop: bool) -> Res
     )))
 }
 
-/// The topics of a note; any other shape than a list of texts (or none) is Python's.
+/// The topics of a note; any other shape than a list of texts (or none) is refused.
 fn topics_of(note: &Note) -> Result<Vec<String>, Outcome> {
+    let unreadable = || format!("{}: topics is not a list of names, fix it first", note.rel);
     match get(&note.meta, "topics") {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::List(items)) => items
             .iter()
             .map(|item| match item {
                 Value::Str(name) => Ok(name.clone()),
-                _ => defer_unported("a topic Python writes in its own way"),
+                _ => cannot(unreadable()),
             })
             .collect(),
-        Some(_) => defer_unported("a topics field Python reads in its own way"),
+        Some(_) => cannot(unreadable()),
     }
 }
 
-fn set(text: &str, key: &str, value: &Value) -> Result<String, Outcome> {
-    set_field(text, key, Some(value))
-        .or_else(|_| defer_unported("a field Python writes in its own way"))
+fn set(text: &str, rel: &str, key: &str, value: &Value) -> Result<String, Outcome> {
+    set_field(text, key, Some(value)).or_else(|_| {
+        cannot(format!(
+            "{rel}: the field {key} cannot be rewritten, fix it first"
+        ))
+    })
 }
 
 /// `_unify_keep_text`: the text of the kept note: the new body, the union of the topics, the lowest confidence.
@@ -250,7 +262,7 @@ fn keep_text(notes: &[Note], body: &str, today: &str) -> Result<String, Outcome>
     }
     let joined = format!("{}{body}", &text[..parts.end()]);
     let union = Value::List(union.into_iter().map(Value::Str).collect());
-    let mut new_text = set(&joined, "topics", &union)?;
+    let mut new_text = set(&joined, &keep.rel, "topics", &union)?;
     if keep.kind == "knowledge" {
         let lowest = notes
             .iter()
@@ -262,11 +274,17 @@ fn keep_text(notes: &[Note], body: &str, today: &str) -> Result<String, Outcome>
         if let Some(rank) = lowest {
             new_text = set(
                 &new_text,
+                &keep.rel,
                 "confidence",
                 &Value::Str(CONFIDENCE[rank].to_owned()),
             )?;
         }
-        new_text = set(&new_text, "updated", &Value::Str(today.to_owned()))?;
+        new_text = set(
+            &new_text,
+            &keep.rel,
+            "updated",
+            &Value::Str(today.to_owned()),
+        )?;
     }
     Ok(new_text)
 }
@@ -280,32 +298,40 @@ fn rewrite_links(
     keep: &Path,
 ) -> Result<usize, Outcome> {
     let Ok(markdown) = markdown_files(root) else {
-        return defer_unported("a store Python walks differently");
+        return cannot("the notes of the store cannot be listed, check their permissions");
     };
     let mut links = 0;
     for path in markdown {
-        if files::is_link(&path) {
-            return defer_unported("a link among the notes");
-        }
+        let link = files::is_link(&path);
         let rel = below(root, &path)?;
         if others.iter().any(|(other, _)| *other == path) || is_index_readme(&rel) {
             continue;
         }
         let original = match edits.iter().find(|(edited, _)| *edited == path) {
             Some((_, text)) => text.clone(),
-            None => read_text(&path).map_err(|why| {
-                refused(&format!(
-                    "cannot read {rel} to rewrite its links ({why}): fix it, then unify"
-                ))
-            })?,
+            None => match read_text(&path) {
+                Ok(text) => text,
+                // a link with nothing readable behind it has nothing to rewrite
+                Err(_) if link => continue,
+                Err(why) => {
+                    return Err(refused(&format!(
+                        "cannot read {rel} to rewrite its links ({why}): fix it, then unify"
+                    )));
+                }
+            },
         };
         let mut text = original.clone();
         for (other, _) in others {
-            let (edited, count) =
-                link_edits_to(&text, &path, other, keep, cfg!(windows)).or_else(unjudged)?;
+            let (edited, count) = link_edits_to(&text, &path, other, keep, cfg!(windows))
+                .or_else(|why| unjudged(&rel, why))?;
             (text, links) = (edited, links + count);
         }
         if text != original {
+            if link {
+                return cannot(format!(
+                    "{rel} is a link and names a note to unify, replace it with the file first"
+                ));
+            }
             put_edit(edits, path, text);
         }
     }
@@ -341,13 +367,13 @@ fn new_problems(before: &[Problem], after: Vec<Problem>) -> Vec<Problem> {
         .collect()
 }
 
-/// The decisions: the plan the writes follow, or the answer (a refusal, or a hand-over to Python).
+/// The decisions: the plan the writes follow, or a refusal.
 fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
     let Ok(root) = files::real_path(store) else {
-        return defer_unported("a store Python resolves differently");
+        return cannot(UNRESOLVED);
     };
     if stat_raises(&root) {
-        return defer_byte_exact("a stat Python raises on");
+        return cannot(format!("{} cannot be checked", root.display()));
     }
     if let Some(problem) = unlisted_folder(&root) {
         return Err(refused(&problem));
@@ -365,6 +391,7 @@ fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
     for (other, (path, _)) in notes.iter().zip(&named).skip(1) {
         let text = set(
             &other.text,
+            &other.rel,
             "superseded_by",
             &Value::Str(keep_handle.clone()),
         )?;
@@ -379,22 +406,22 @@ fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
     if let Some(problem) = locked_refusal(&root, &paths)? {
         return Err(refused(&problem));
     }
-    if edits.iter().any(|(_, text)| !text_is_judged(text)) {
-        return defer_unported("a link Python reads differently on Windows");
-    }
-    let Ok(before) = check(&root) else {
-        return defer_unported("a store this port does not judge");
-    };
+    let before = check(&root).or_else(|stop| {
+        cannot(match stop {
+            Stop::Message(why) => why,
+            Stop::Unsupported => "the store cannot be checked, run mem check".to_owned(),
+        })
+    })?;
     let mut originals = Held::new();
     for (path, _) in &edits {
         put(&mut originals, path.clone(), read_held(path)?);
     }
     let listings = listings_of(&root)?;
     if !log_is_usable(&root.join(CURATION_LOG)) {
-        return defer_unported("a curation log Python cannot append to");
+        return cannot(UNUSABLE_LOG);
     }
     let Some(group) = (call.new_group)() else {
-        return defer_unported("no random id for the log group");
+        return cannot(NO_GROUP);
     };
     Ok(Plan {
         root,
@@ -502,7 +529,7 @@ fn write_and_report(call: &Request, plan: &Plan) -> Outcome {
     )
 }
 
-/// Runs `mem unify`: the answer, or `Defer` before anything was written.
+/// Runs `mem unify`: every refusal comes before the first write.
 #[must_use]
 pub fn unify_notes(call: &Request) -> Outcome {
     let store = match writable_store(call.store) {
@@ -513,7 +540,7 @@ pub fn unify_notes(call: &Request) -> Outcome {
         Ok(text) => text,
         Err(Unread::Refused(message)) => return refused(&message),
         Err(Unread::Unjudged) => {
-            return Outcome::unported("a body Python reads differently or refuses");
+            return refused("standard input cannot be read as UTF-8 text");
         }
     };
     let texts = [body.as_str()];
@@ -523,9 +550,7 @@ pub fn unify_notes(call: &Request) -> Outcome {
     };
     let decision = decide(call, store, &body);
     // Python makes the forbidden-terms list in its scan, before it looks at the notes.
-    if !matches!(decision, Err(Outcome::Defer(_)))
-        && let Err(outcome) = screened.make_list()
-    {
+    if let Err(outcome) = screened.make_list() {
         return outcome;
     }
     match decision {

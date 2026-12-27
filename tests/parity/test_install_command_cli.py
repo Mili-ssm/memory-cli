@@ -315,15 +315,6 @@ def test_the_default_folder_is_the_local_bin_of_the_home(tmp_path, lone):
     assert "home/.local/bin/mem-synthesize" not in files
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the binary answers these natively off Windows")
-@pytest.mark.parametrize("bin_dir", sorted(HOME_DIRS_MIXED))
-def test_a_home_relative_bin_dir_with_mixed_separators_is_left_to_python_on_windows(
-    tmp_path, lone, beside, bin_dir
-):
-    argv = ["--remove", "--bin-dir", bin_dir]
-    check_handed_over((lone, beside), tmp_path, argv, home_launchers(bin_dir))
-
-
 SPELLED_DIRS = ["", "./bin/", "bin/../bin", "bin//"]
 SPELLED_DIRS_WINDOWS = {"./bin/", "bin/../bin", "bin//"}
 
@@ -333,12 +324,15 @@ def test_a_folder_pathlib_spells_differently_is_printed_as_it_does(tmp_path, lon
     both(lone, tmp_path, ["--remove", "--bin-dir", bin_dir], ours("mem"))
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the binary answers these natively off Windows")
-@pytest.mark.parametrize("bin_dir", sorted(SPELLED_DIRS_WINDOWS))
-def test_a_folder_pathlib_spells_differently_is_left_to_python_on_windows(
-    tmp_path, lone, beside, bin_dir
-):
-    check_handed_over((lone, beside), tmp_path, ["--remove", "--bin-dir", bin_dir], ours("mem"))
+@pytest.mark.skipif(os.name != "nt", reason="mixed separators print as written only on Windows")
+@pytest.mark.parametrize("bin_dir", sorted({*HOME_DIRS_MIXED, *SPELLED_DIRS_WINDOWS}))
+def test_a_bin_dir_with_mixed_separators_is_removed_from_on_windows(tmp_path, lone, bin_dir):
+    setup = home_launchers(bin_dir) if bin_dir in HOME_DIRS_MIXED else ours("mem")
+    code, out, err, files = run(
+        lone, tmp_path / "native", ["--remove", "--bin-dir", bin_dir], setup
+    )
+    assert code == 0 and "removed " in out, (code, out, err)
+    assert not any(str(name).replace("\\", "/").endswith("/mem") for name in files), files
 
 
 @pytest.mark.skipif(os.name == "nt" or IS_ROOT, reason="needs a folder the owner cannot write to")

@@ -10,12 +10,11 @@
 
 use super::meta::get;
 use super::note_edit::{self, Prepared, Snapshot, refusal, set_field as set};
+use super::rename::{UNRESOLVED, cannot};
 use super::resolve::handle;
 use crate::config::Env;
 use crate::files;
-use crate::memories::{
-    Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
-};
+use crate::memories::{Outcome, done, screen_refusing, writable_store};
 use crate::py;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
@@ -56,21 +55,22 @@ pub struct Request<'a> {
 /// The fact, the source and the quote, white space collapsed.
 type Marks = (String, String, String);
 
-/// The netloc `urlsplit` finds in an `http(s)://` URL; `None` for a URL that is none; `Err` for a text this port
-/// does not read as `urlsplit` does.
-fn netloc(source: &str) -> Result<Option<&str>, ()> {
-    if !source.chars().all(|c| c.is_ascii_graphic()) || source.contains(['[', ']']) {
-        return Err(());
+/// The host of an http(s) URL; `None` for any other text, and for one with a space, a control character or an
+/// unpaired bracket around the host.
+fn netloc(source: &str) -> Option<&str> {
+    if source.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return None;
     }
-    let Some(rest) = source
+    let rest = source
         .strip_prefix("https://")
-        .or_else(|| source.strip_prefix("http://"))
-    else {
-        return Ok(None);
+        .or_else(|| source.strip_prefix("http://"))?;
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let paired = match (host.find('['), host.find(']')) {
+        (None, None) => true,
+        (Some(open), Some(close)) => open < close,
+        _ => false,
     };
-    Ok(Some(
-        &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())],
-    ))
+    (paired && !host.is_empty()).then_some(host)
 }
 
 /// `_source_mark`: the texts of a confirm or dispute, white space collapsed; the refusal when one is empty or the
@@ -80,11 +80,10 @@ fn source_mark(fact: &str, source: &str, quote: &str) -> Result<Marks, Outcome> 
     if fact.is_empty() || quote.is_empty() {
         return Err(refusal("the fact and the quote must not be empty"));
     }
-    match netloc(&source) {
-        Err(()) => defer_byte_exact("a source URL Python splits in its own way"),
-        Ok(Some(host)) if !host.is_empty() => Ok((fact, source, quote)),
-        Ok(_) => Err(refusal("the source must be an http(s) URL")),
+    if netloc(&source).is_none() {
+        return Err(refusal("the source must be an http(s) URL"));
     }
+    Ok((fact, source, quote))
 }
 
 /// `_evidence_line`: `text` with `line` appended to its `## Evidence` section (added at the end when the note has
@@ -154,14 +153,11 @@ fn mark_text(
             Some(Value::List(items)) if items.is_empty() => Err(not_disputed(&snap.rel)),
             Some(Value::Map(pairs)) if pairs.is_empty() => Err(not_disputed(&snap.rel)),
             Some(Value::Str(text)) if text.is_empty() => Err(not_disputed(&snap.rel)),
-            Some(Value::List(_) | Value::Map(_) | Value::Str(_)) => {
-                set(&snap.text, "disputed", None)
-            }
-            Some(_) => defer_unported("a disputed field Python reads in its own way"),
+            Some(_) => set(&snap.text, "disputed", None),
         };
     };
     if verb == Verb::Confirm {
-        let host = netloc(source).ok().flatten().unwrap_or_default();
+        let host = netloc(source).unwrap_or_default();
         let line = format!("- {today} confirmed: {fact} \"{quote}\" ([{host}]({source}))");
         return with_evidence(&snap.text, &line);
     }
@@ -187,13 +183,13 @@ struct Plan {
     prepared: Prepared,
 }
 
-/// The decisions: the plan the write follows, or the answer (a refusal, or a hand-over to Python).
+/// The decisions: the plan the write follows, or a refusal.
 fn decide(call: &Request, store: &Path, marks: Option<&Marks>) -> Result<Plan, Outcome> {
     let Ok(root) = files::real_path(store) else {
-        return defer_unported("a store Python resolves differently");
+        return cannot(UNRESOLVED);
     };
     if files::stat_raises(&root) {
-        return defer_byte_exact("a stat Python raises on");
+        return cannot(format!("{} cannot be checked", root.display()));
     }
     let (path, rel) = note_edit::locate(&root, call.note)?;
     if !rel.starts_with("knowledge/") {
@@ -310,11 +306,18 @@ mod tests {
     }
 
     #[test]
-    fn the_host_is_the_text_up_to_the_first_delimiter_and_other_texts_are_not_judged() {
-        assert_eq!(netloc("https://a.org:80/x?y"), Ok(Some("a.org:80")));
-        assert_eq!(netloc("http://a.org#f"), Ok(Some("a.org")));
-        assert_eq!(netloc("ftp://a.org"), Ok(None));
-        assert_eq!(netloc("https://[::1]/"), Err(()));
-        assert_eq!(netloc("https://é.org"), Err(()));
+    fn the_host_is_the_text_up_to_the_first_delimiter_of_an_http_url() {
+        assert_eq!(netloc("https://a.org:80/x?y"), Some("a.org:80"));
+        assert_eq!(netloc("http://a.org#f"), Some("a.org"));
+        assert_eq!(netloc("https://[::1]/"), Some("[::1]"));
+        assert_eq!(netloc("https://é.org"), Some("é.org"));
+        for not_a_url in [
+            "ftp://a.org",
+            "https://",
+            "https://a.org/x y",
+            "https://[::1/",
+        ] {
+            assert_eq!(netloc(not_a_url), None, "{not_a_url}");
+        }
     }
 }

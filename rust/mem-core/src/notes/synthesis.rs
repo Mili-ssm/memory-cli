@@ -107,9 +107,6 @@ pub struct Request<'a> {
     pub today: &'a str,
 }
 
-/// The refusal of a `topics.yaml` that cannot be listed.
-const UNUSABLE_TOPICS: &str =
-    "topics.yaml cannot be used: it is not valid YAML or holds a topic id that is not text";
 const UNREADABLE_SYNTHESES: &str = "a file in syntheses/ cannot be read; run mem check";
 
 /// An answer of Python's: its message on standard error and exit code 1 (`cmd_synthesis`).
@@ -122,7 +119,6 @@ fn topics_of<'a>(call: &Request<'a>, root: &Path) -> Result<Vec<&'a str>, Outcom
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(message)) => return Err(failed(&message)),
-        Err(TopicsError::Unsupported) => return Err(failed(UNUSABLE_TOPICS)),
     };
     let covered = covered_by(&root.join(FOLDER)).map_err(|_| failed(UNREADABLE_SYNTHESES))?;
     checked_topics(call.topics, &known, &covered).map_err(|message| failed(&message))

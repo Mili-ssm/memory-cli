@@ -297,6 +297,12 @@ def test_a_refusal_leaves_the_store_as_it_was(case, lone, machine, tmp_path):
         assert not (store_of(work) / "syntheses" / ".curation-log").exists()
 
 
+def test_the_note_body_cannot_come_from_standard_input(lone, machine, tmp_path):
+    call = Call(with_note(**{"note-body-file": "-"}), stdin=NOTE_BODY)
+    setup = files(part(), NOTE_BODY)
+    answered(lone, machine, tmp_path, call, setup, 1, "--note-body-file needs a file")
+
+
 # --- what stays with Python ----------------------------------------------------------------------------------------
 
 
@@ -315,11 +321,10 @@ def defers(rig, args, section=None, note=NOTE_BODY, setup=None):
 @pytest.mark.parametrize(
     "args",
     [
-        with_note(**{"note-body-file": "-"}),
         with_note(level="expert-ish"),
         with_note("--origin", "dream"),
     ],
-    ids=["note-body-on-standard-input", "level-outside-choices", "origin-outside-choices"],
+    ids=["level-outside-choices", "origin-outside-choices"],
 )
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     args, lone, beside, machine, tmp_path
@@ -338,8 +343,9 @@ def test_an_empty_note_option_is_python_s_usage_error(args, lone, machine, tmp_p
     assert code == 2 and not out
 
 
-def test_a_note_folder_that_is_a_file_is_left_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), with_note(), setup=folder_is_a_file)
+def test_a_note_folder_that_is_a_file_is_refused(lone, machine, tmp_path):
+    setup = together(files(part(), NOTE_BODY), folder_is_a_file)
+    answered(lone, machine, tmp_path, Call(with_note()), setup, 1, "knowledge/cache")
 
 
 def test_a_section_with_a_backslash_link_target_is_refused_without_a_write(lone, machine, tmp_path):

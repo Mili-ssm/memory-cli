@@ -208,11 +208,10 @@ def test_skipped_paths_follow_the_working_folder(where, commands, bad_machine, t
     agree(commands, bad_machine, tmp_path, ["lifetime probe"], cwd=cwd)
 
 
-def test_a_yaml_error_in_a_memory_file_is_left_to_python(commands, yaml_machine, tmp_path):
+def test_a_yaml_error_in_a_memory_file_does_not_stop_the_search(commands, yaml_machine, tmp_path):
     args = ["lifetime probe", "--scope", "memories"]
-    agree(commands, yaml_machine, tmp_path / "handed", args, names=("handed", "python"))
     code, _, err, _ = run(commands["rust"], tmp_path / "lone", args, yaml_machine)
-    assert (code != 0, "mem-py" in err) == (True, True)
+    assert code == 0 and "mem-py" not in err, err
 
 
 def test_a_synthesis_that_does_not_load_is_searched_natively(

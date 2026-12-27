@@ -978,7 +978,7 @@ def test_a_log_line_with_nan_is_skipped_as_python_reads_it(lone, machine, tmp_pa
     assert code == 0
 
 
-RESTORE_DEFERRED = {
+ODD_ENTRIES = {
     "a-truth-value-marker": [
         log_line("live-lesson", "confirm", BEFORE),
         '{"action": "restore", "handle": "live-lesson", "undone": true}',
@@ -988,13 +988,11 @@ RESTORE_DEFERRED = {
 }
 
 
-@pytest.mark.parametrize("case", list(RESTORE_DEFERRED))
-def test_a_log_python_reads_differently_goes_to_python(case, lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["restore", "live-lesson"],
-        setup=with_log(RESTORE_DEFERRED[case]),
-    )
+@pytest.mark.parametrize("case", list(ODD_ENTRIES))
+def test_an_odd_log_entry_is_restored_as_python_restores_it(case, lone, machine, tmp_path):
+    setup = with_log(ODD_ENTRIES[case])
+    code, _, _ = run_one(lone, machine, tmp_path, ["restore", "live-lesson"], setup=setup)
+    assert code == 0
 
 
 def test_a_log_that_is_not_utf8_is_refused(lone, machine, tmp_path):

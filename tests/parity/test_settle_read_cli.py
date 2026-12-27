@@ -455,7 +455,6 @@ DEFERRED = {
     "unknown-option": (["settle", "log", "--since", "1"], seeded(state())),
     "abbreviated-command": (["settl", "log"], seeded(state())),
     "abbreviated-subcommand": (["settle", "lo"], seeded(state())),
-    "dashes": (["settle", "--", "log"], seeded(state())),
     "option-before-subcommand": (["settle", "--all", "log"], seeded(state())),
 }
 

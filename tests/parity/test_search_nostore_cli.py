@@ -273,7 +273,7 @@ def test_a_store_path_that_is_no_folder_is_refused_as_python_refuses_it(
 def test_a_store_path_that_cannot_be_worded_is_answered_before_any_write(
     case, commands, machine, tmp_path
 ):
-    """A `MEM_STORE` that is no text is refused by the binary; any other such path is Python's to word."""
+    """A `MEM_STORE` that is no text is refused by the binary; any other such path is refused."""
     _, shape, via_root = case
     variable = shape == "empty-root-non-utf8-env" or (shape == "non-utf8" and not via_root)
     store_shapes(machine, tmp_path)
@@ -282,7 +282,7 @@ def test_a_store_path_that_cannot_be_worded_is_answered_before_any_write(
     if variable:
         assert code == 2 and "MEM_STORE is not UTF-8 text" in err and "mem-py" not in err, err
     else:
-        assert code != 0 and "mem-py" in err, (code, err)
+        assert code != 0 and err.startswith("mem: "), (code, err)
     assert written(tmp_path, machine.home) == before
 
 

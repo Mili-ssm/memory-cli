@@ -4,15 +4,14 @@
 //!
 //! Native when both handles are in the scope the call names (the project's, or the global one with `--global`)
 //! and the claims need no `--force` or the flag is given. A record from a session adds the merged sources and,
-//! when the kept one is from a session, its standing (`_merge_session_changes`); `settle apply` still leaves
-//! such a pair to Python. Everything else (a handle in another scope, a parent or child holding it,
+//! when the kept one is from a session, its standing (`_merge_session_changes`), as `settle apply` does. Everything else (a handle in another scope, a parent or child holding it,
 //! the same handle twice, a record the port cannot write back) goes to Python before any write. The pair is
 //! decided as `command::act` decides one memory, but the writes touch two records, so the driver is here.
 
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::Naming;
-use super::command::{Outcome, decided_then_locked, defer_unported, refuse};
+use super::command::{Outcome, decided_then_locked, refuse};
 use super::edges::{Place, edge_entries};
 use super::mark::with_note;
 use super::matching::flagged_words;
@@ -25,6 +24,7 @@ use super::sightings::{
     merged_log, merged_versions, normalized_sources, sessions, standing, standing_changes,
 };
 use super::{Memory, Scope, log_before, update, writable};
+use crate::config::Env;
 use crate::py::strip;
 use crate::usage;
 use crate::yaml::Value;
@@ -40,7 +40,7 @@ struct Decision {
 }
 
 /// One frontmatter change: the key, `None` removing it.
-type Change = (String, Option<Value>);
+pub type Change = (String, Option<Value>);
 
 fn count(memory: &Memory) -> Result<u64, Outcome> {
     memory.observed.parse().map_err(|_| {
@@ -51,24 +51,13 @@ fn count(memory: &Memory) -> Result<u64, Outcome> {
     })
 }
 
-fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
-    if both
-        .iter()
-        .any(|memory| memory.origin == Some("transcript"))
-    {
-        return defer_unported("a record from a session: the merge renews its standing");
-    }
-    Ok(())
-}
-
 /// `_merge_session_changes`, when either record comes from a session: the merged `sources`, and when the kept
 /// record is one, its standing once the merge gives it enough evidence or a new session.
 fn session_changes(
-    call: &Call,
-    located: &Located,
-    lifetimes: &Lifetimes,
+    place: &Place,
+    (keep, drop): (&Memory, &Memory),
+    (lifetimes, today): (&Lifetimes, &str),
 ) -> Result<Vec<Change>, Outcome> {
-    let (keep, drop) = (&located.first, &located.second);
     if ![keep, drop]
         .iter()
         .any(|memory| memory.origin == Some("transcript"))
@@ -90,24 +79,19 @@ fn session_changes(
     if keep.origin != Some("transcript") {
         return Ok(vec![("sources".to_owned(), list(&sources))]);
     }
-    let folders = Folders::new(call.env, call.sandboxed).map_err(|why| unresolved(&why))?;
-    let place = Place {
-        env: call.env,
-        sandboxed: call.sandboxed,
-        cwd: call.cwd,
-    };
-    sources.extend(edge_entries(&place, &folders, &sources)?);
+    let folders = Folders::new(place.env, place.sandboxed).map_err(|why| unresolved(&why))?;
+    sources.extend(edge_entries(place, &folders, &sources)?);
     let after = Memory {
         sources: sources.clone(),
         ..keep.clone()
     };
-    let unconfirmed = lifetimes.end("unconfirmed", call.today)?;
+    let unconfirmed = lifetimes.end("unconfirmed", today)?;
     let mut changes = vec![("sources".to_owned(), list(&sources))];
     if standing(&after) == Some("established") || sessions(&after).len() > sessions(keep).len() {
         changes.extend(standing_changes(
             keep,
             &after,
-            call.today,
+            today,
             unconfirmed.as_deref(),
         ));
     }
@@ -124,15 +108,52 @@ fn rewritable(keep: &Memory, drop: &Memory) -> Result<u64, Outcome> {
     })
 }
 
-/// Whether `_merge_pair` of these two records is one this port writes, decided before any lock: the observed
-/// count the merge will write, or the deferral. `settle apply` merges through this, with no scope or `--force`.
+/// Where `settle apply` merges from.
+pub struct Merging<'a> {
+    pub env: &'a Env,
+    pub cwd: &'a Path,
+    pub store: Option<&'a Path>,
+    pub sandboxed: bool,
+    pub today: &'a str,
+}
+
+/// What `_merge_pair` of these two records writes, decided before any lock: the observed count, and the changes of
+/// a record from a session, with the global lifetimes. `settle apply` merges through this, with no `--force`.
 ///
 /// # Errors
-/// [`Outcome::Defer`] for a record the port cannot write back exactly.
-pub fn pair_deferral(store: Option<&Path>, keep: &Memory, drop: &Memory) -> Result<u64, Outcome> {
-    writable_records(store, [keep, drop])?;
-    no_session([keep, drop])?;
-    rewritable(keep, drop)
+/// The refusal of a record that cannot be written back or a sum that cannot be made.
+pub fn pair_decision(
+    at: &Merging,
+    keep: &Memory,
+    drop: &Memory,
+) -> Result<(u64, Vec<Change>), Outcome> {
+    writable_records(at.store, [keep, drop])?;
+    let observed = rewritable(keep, drop)?;
+    let place = Place {
+        env: at.env,
+        sandboxed: at.sandboxed,
+        cwd: at.cwd,
+    };
+    let lifetimes = global_lifetimes(at.env, at.store)?;
+    let session = session_changes(&place, (keep, drop), (&lifetimes, at.today))?;
+    Ok((observed, session))
+}
+
+fn global_lifetimes(env: &Env, store: Option<&Path>) -> Result<Lifetimes, Outcome> {
+    load_for(env, store, None, Scope::Global).ok_or_else(unread_lifetimes)
+}
+
+fn unread_lifetimes() -> Outcome {
+    refuse("a lifetimes setting cannot be read: check the lifetimes table of the mem.toml files")
+}
+
+/// `outcome` after what Python prints about the global lifetimes when `settle apply` loads them.
+#[must_use]
+pub fn with_lifetime_problems(env: &Env, store: Option<&Path>, outcome: Outcome) -> Outcome {
+    match global_lifetimes(env, store) {
+        Ok(lifetimes) => lifetimes.announced(outcome),
+        Err(_) => outcome,
+    }
 }
 
 /// `lifetimes_for(args, keep.scope)`: the settings of the kept record's scope (a project's folder for a project
@@ -146,11 +167,7 @@ fn lifetimes_of(call: &Call, located: &Located) -> Result<Lifetimes, Outcome> {
         }
         _ => None,
     };
-    load_for(call.env, call.store, folder.as_deref(), keep.scope).ok_or_else(|| {
-        refuse(
-            "a lifetimes setting cannot be read: check the lifetimes table of the mem.toml files",
-        )
-    })
+    load_for(call.env, call.store, folder.as_deref(), keep.scope).ok_or_else(unread_lifetimes)
 }
 
 /// Everything `cmd_merge` decides before its first write; `Err` is a deferral, or the refusal Python gives.
@@ -169,7 +186,12 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
     }
     let lifetimes = lifetimes_of(call, &pair)?;
     let observed = rewritable(keep, drop)?;
-    let session = session_changes(call, &pair, &lifetimes)?;
+    let place = Place {
+        env: call.env,
+        sandboxed: call.sandboxed,
+        cwd: call.cwd,
+    };
+    let session = session_changes(&place, (keep, drop), (&lifetimes, call.today))?;
     Ok(Decision {
         pair: pair.planned(call)?,
         observed,
@@ -211,8 +233,7 @@ fn kept_changes(
 }
 
 /// `_merge_pair`'s writes, in Python's order: both log lines, the mark on the dropped record, the kept record.
-/// `observed` is the sum [`pair_deferral`] gave, `session` the changes of a record from a session (none for
-/// `settle apply`); `now` is the stamp `usage::utc_stamp` gives. The line it prints.
+/// `observed` and `session` (the changes of a record from a session) are decided first; `now` is the stamp `usage::utc_stamp` gives. The line it prints.
 ///
 /// What Python's merge can raise: `OSError` and `ValueError` (reads, writes, a decode error, a frontmatter that
 /// is no mapping), `yaml.YAMLError` (not a `ValueError`) and nothing else this port reaches.

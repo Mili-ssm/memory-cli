@@ -258,19 +258,27 @@ def lone_run(command, machine, tmp_path, args, setup=None, **env):
 DEFERRALS = {
     "help": (["stats", "--help"], {}, None),
     "short-help": (["stats", "-h"], {}, None),
-    "path-without-orphans": (["stats", "a"], {}, None),
     "path-on-both-sides": (["stats", "a", "--orphans", "b"], {}, notes),
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
-    "store-with-a-trailing-slash": (["stats"], {"MEM_STORE": "WORK/home/store/"}, notes),
     "broken-synthesis": (["stats"], {}, both(notes, put("syntheses/bad.md", "no frontmatter\n"))),
 }
-if os.name == "nt":
-    DEFERRALS |= {
-        # pathlib prints a `/` as `\`, which the binary leaves to Python
-        "store-spelled-with-slashes": (["stats"], {"MEM_STORE": "WORK/home/store"}, notes),
-        "orphans-on-windows": (["stats", "--orphans"], {}, notes),
-    }
+
+
+@pytest.mark.parametrize("spelled", ["WORK/home/store/", "WORK/home/store"])
+def test_a_store_spelled_with_slashes_is_counted(spelled, native, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    env = {"MEM_STORE": spelled.replace("WORK", str(tmp_path / "m"))}
+    [(code, out, err)] = execute(native, machine, work, [Call(["stats"], env=env)])
+    assert code == 0 and out.startswith("store: "), (code, err)
+
+
+def test_a_path_without_orphans_is_a_usage_error(native, machine, tmp_path):
+    work = reset(machine, tmp_path / "m")
+    before = snapshot(work)
+    [(code, out, err)] = execute(native, machine, work, [Call(["stats", "a"])])
+    assert (code, out) == (2, "") and "--orphans" in err, err
+    assert snapshot(work) == before
 
 
 @pytest.mark.parametrize("name", list(DEFERRALS))

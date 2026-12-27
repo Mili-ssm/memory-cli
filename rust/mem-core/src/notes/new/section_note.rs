@@ -25,7 +25,7 @@ pub(in crate::notes) struct NoteFields<'a> {
     pub origin: &'a str,
 }
 
-/// Why the note cannot be written: Python's refusal worded, or the outcome that ends the call (a deferral).
+/// Why the note cannot be written: the message, or the outcome that ends the call.
 pub(in crate::notes) enum Held {
     Refused(String),
     Outcome(Outcome),
@@ -53,19 +53,27 @@ pub(in crate::notes) fn prepare(
     (fields, body): (&NoteFields, &str),
     section: &Section,
 ) -> Result<Prepared, Held> {
-    // `new_note` takes the topics as a list; the plan reads a comma list, so a topic it would cut differently
-    // (or read as several) is left to Python.
-    if topics
+    // `new_note` takes the topics as a list; the plan reads a comma list, which would read these differently
+    if let Some(topic) = topics
         .iter()
-        .any(|topic| topic.contains(',') || topic.trim() != topic || topic.is_empty())
+        .find(|topic| topic.contains(',') || topic.trim() != *topic || topic.is_empty())
     {
-        return Err(Held::Outcome(unported(
-            "a topic the note's plan reads differently",
+        return Err(Held::Refused(format!(
+            "'{topic}' is not a topic id: use an id from topics.yaml"
         )));
     }
     let Some(stamp) = fingerprint(section.text) else {
-        return Err(Held::Outcome(unported("a part this port does not judge")));
+        return Err(Held::Refused(
+            "the section holds a link whose path cannot be decoded: fix it first".to_owned(),
+        ));
     };
+    // the note must pass `check` once written, so a store that cannot be checked is refused before the first write
+    if let Err(stop) = check(root) {
+        return Err(Held::Refused(format!(
+            "the store cannot be checked ({}): run mem check",
+            super::why(&stop)
+        )));
+    }
     let joined = topics.join(",");
     let given = [
         ("slug", fields.slug),
@@ -101,13 +109,9 @@ pub(in crate::notes) fn prepare(
     })
 }
 
-fn unported(why: &'static str) -> Outcome {
-    Outcome::unported(why)
-}
-
 /// Writes the note and requires `check` to find nothing in it; returns its path below the store. On a failure the
 /// note is removed again (`_synthesis_note_discard`) and the answer is the failure; a note or folder that cannot be
-/// removed is a native failure that names it (never a hand-over, which would write the section a second time).
+/// removed is a failure that names it.
 pub(in crate::notes) fn write(root: &Path, prepared: &Prepared) -> Result<String, Outcome> {
     let rel = prepared.decided.plan.rel.as_str();
     let outcome = write_note_saying(root, &prepared.decided, |_, why| {
@@ -128,9 +132,12 @@ pub(in crate::notes) fn write(root: &Path, prepared: &Prepared) -> Result<String
 
 /// `_synthesis_note_checked`: no problem of `check` in the note.
 fn found_clean(root: &Path, rel: &str) -> Result<(), Outcome> {
-    let Ok(problems) = check(root) else {
-        return Err(unported("a store whose check Python words itself"));
-    };
+    let problems = check(root).map_err(|stop| {
+        failed(&format!(
+            "nothing was written: the store cannot be checked ({}): run mem check",
+            super::why(&stop)
+        ))
+    })?;
     let found: Vec<String> = problems
         .iter()
         .filter(|problem| problem.path == rel)

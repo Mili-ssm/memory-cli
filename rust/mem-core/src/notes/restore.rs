@@ -112,7 +112,10 @@ fn newest_group(
         return Ok(Some(group));
     }
     let Ok(bytes) = std::fs::read(path) else {
-        return Err(Outcome::unported("a synthesis this port cannot read"));
+        return Err(refusal(
+            "",
+            &format!("cannot read {rel}, so nothing was restored"),
+        ));
     };
     Ok((group.after.as_deref() == Some(&sha256_hex(&bytes))).then_some(group))
 }
@@ -145,7 +148,10 @@ fn current(store: &Path, member: &GroupMember) -> Result<bool, Outcome> {
         return Ok(false);
     }
     let Ok(bytes) = std::fs::read(&path) else {
-        return Err(Outcome::unported("a file this port cannot read"));
+        return Err(refusal(
+            "",
+            &format!("cannot read {}, so nothing was restored", member.handle),
+        ));
     };
     Ok(member.after.as_deref() == Some(&sha256_hex(&bytes)))
 }
@@ -172,13 +178,26 @@ fn after_undo(members: &[GroupMember]) -> Vec<(String, Option<String>)> {
 /// `_restore_group`'s decisions: the members to undo, or the refusal when any changed since.
 fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outcome> {
     let Some(id) = logged.group.clone() else {
-        return Err(Outcome::unported("a group of another kind"));
+        return Err(refusal(
+            "",
+            &format!(
+                "the curation log entry of {label} names no group to restore, so nothing was restored"
+            ),
+        ));
     };
     let members = group_members(store, &id)?;
-    if members.iter().any(|m| {
-        !below_store(&m.handle) || m.from.as_deref().is_some_and(|from| !below_store(from))
-    }) {
-        return Err(Outcome::unported("a group entry outside the store"));
+    if let Some(outside) = members
+        .iter()
+        .flat_map(|m| [Some(m.handle.as_str()), m.from.as_deref()])
+        .flatten()
+        .find(|rel| !below_store(rel))
+    {
+        return Err(refusal(
+            "",
+            &format!(
+                "the curation log names {outside}, which is not a file of the store, so nothing was restored"
+            ),
+        ));
     }
     let mut moved = Vec::new();
     let mut kept = Vec::new();
@@ -207,14 +226,17 @@ fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outco
         ));
     }
     let rebuild = !any_listing || dropped;
-    // A refusal Python words (`Stop::Message`) is answered by the write path, after the undo, as Python raises it.
+    // A refusal with a message (`Stop::Message`) is answered by the write path, after the undo.
     if rebuild
         && matches!(
             check_index_after(store, &after_undo(&kept)),
             Err(Stop::Unsupported)
         )
     {
-        return Err(Outcome::unported("an index this port does not judge"));
+        return Err(refusal(
+            "",
+            "the index cannot be rebuilt from the restored files, so nothing was restored: run mem check",
+        ));
     }
     group_writable(store, &kept)?;
     Ok(Plan {
@@ -232,30 +254,46 @@ fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outco
     })
 }
 
-/// Python's errors for a folder or log it cannot write name a random temporary file: that is left to Python.
-fn group_writable(store: &Path, members: &[GroupMember]) -> Result<(), Outcome> {
-    let log = store.join(CURATION_LOG);
-    let log_ok = if files::is_file(&log) {
-        platform_files::can_write(&log)
+/// The refusal for a folder or log this process cannot write.
+fn unwritable(path: &Path) -> Outcome {
+    refusal(
+        "",
+        &format!(
+            "cannot write {}, so nothing was restored: check its permissions",
+            path.display()
+        ),
+    )
+}
+
+/// The log in `folder`, or its folder when there is none yet, can be written.
+fn log_writable(folder: &Path) -> Result<(), Outcome> {
+    let log = folder.join(CURATION_LOG);
+    let target = if files::is_file(&log) {
+        log.as_path()
     } else {
-        platform_files::can_write(store)
+        folder
     };
-    let folders_ok = members.iter().all(|member| {
-        let at = |rel: &str| {
-            store
-                .join(rel)
-                .parent()
-                .is_none_or(platform_files::can_write)
-        };
-        at(&member.handle) && at(member.from.as_deref().unwrap_or(&member.handle))
-    });
-    if log_ok && folders_ok && platform_files::can_write(store) {
+    if platform_files::can_write(target) {
         Ok(())
     } else {
-        Err(Outcome::unported(
-            "a folder or log this process cannot write",
-        ))
+        Err(unwritable(target))
     }
+}
+
+fn group_writable(store: &Path, members: &[GroupMember]) -> Result<(), Outcome> {
+    log_writable(store)?;
+    let locked = members
+        .iter()
+        .flat_map(|member| {
+            [
+                member.handle.as_str(),
+                member.from.as_deref().unwrap_or(&member.handle),
+            ]
+        })
+        .filter_map(|rel| store.join(rel).parent().map(Path::to_path_buf))
+        .chain([store.to_owned()])
+        .find(|folder| !platform_files::can_write(folder));
+    locked.map_or(Ok(()), |folder| Err(unwritable(&folder)))
 }
 
 fn skipped_line(entry: &Logged) -> String {
@@ -341,22 +379,12 @@ fn decide(req: &Request) -> Result<Plan, Outcome> {
     Ok(plan)
 }
 
-/// Python replaces the file through a temporary file in its folder and then appends to the log: a folder (or an
-/// existing log) the process cannot write fails after the decision, with a text holding a random temporary name.
+/// The file is replaced through a temporary file in its folder, and the log is appended to.
 fn writable(plan: &Plan) -> Result<(), Outcome> {
-    let log = plan.log_folder.join(CURATION_LOG);
-    let log_ok = if files::is_file(&log) {
-        platform_files::can_write(&log)
-    } else {
-        platform_files::can_write(&plan.log_folder)
-    };
-    let folder_ok = plan.path.parent().is_none_or(platform_files::can_write);
-    if folder_ok && log_ok {
-        Ok(())
-    } else {
-        Err(Outcome::unported(
-            "a folder or log this process cannot write",
-        ))
+    log_writable(&plan.log_folder)?;
+    match plan.path.parent() {
+        Some(folder) if !platform_files::can_write(folder) => Err(unwritable(folder)),
+        _ => Ok(()),
     }
 }
 
@@ -603,7 +631,7 @@ mod tests {
             "{{\"t\": \"2026-12-01T10:00:00Z\", \"action\": \"edit\", \"handle\": \"{paper}\", \"before\": \"{big}\", \"group\": \"g\", \"after\": \"{digest}\"}}\n"
         );
         write(dir.path(), ".curation-log", &log);
-        assert!(matches!(plan(dir.path(), "p"), Err(Outcome::Defer(_))));
+        assert!(refused(plan(dir.path(), "p").err().unwrap()).contains("nothing was restored"));
     }
 
     #[test]
@@ -614,7 +642,7 @@ mod tests {
             ".curation-log",
             &entry("knowledge/a/alpha.md", ", \"group\": 7"),
         );
-        assert!(matches!(plan(dir.path(), "alpha"), Err(Outcome::Defer(_))));
+        assert!(refused(plan(dir.path(), "alpha").err().unwrap()).contains("nothing was restored"));
     }
 
     #[test]

@@ -6,8 +6,8 @@ status files of the background jobs, the settled log, the project's leftovers, p
 process in the order `_session_text` calls them (without `register_project`, which writes). Both must agree on a
 deterministic machine (`memory_search_store`) in every state the notices read.
 
-Rust never writes: where Python would write (the day's due-count cache, the registry while it resolves a link) or
-reads a value whose text this port does not reproduce, the entry says `unsupported` and the command goes to Python.
+The entry never writes: where the day's due-count cache is missing or stale it says `unsupported`. A value the notices
+cannot carry leaves its line out, with one line that says so.
 Time is pinned for both sides by `MEM_TEST_NOW` (gated by `MEM_TEST_CLOCK=1`).
 Skipped when the Rust binary cannot be built or found (`MEM_RUST_BIN`).
 """
@@ -247,6 +247,13 @@ def agree(binary, monkeypatch, machine: Machine, **given: Any) -> dict[str, Any]
     return found
 
 
+def part_left_out(binary, monkeypatch, machine: Machine, **given: Any) -> dict[str, Any]:
+    found, _ = both(binary, monkeypatch, machine, **given)
+    assert found["unsupported"] is None, found
+    assert "memory: left out " in found["notice"], found
+    return found
+
+
 def left_to_python(binary, monkeypatch, machine: Machine, **given: Any) -> dict[str, Any]:
     found, expected = both(binary, monkeypatch, machine, **given)
     assert found["unsupported"], found
@@ -272,26 +279,26 @@ FAILED = {"reason": "boom  with\nspace", "log": "/x/y.log", "at": AT}
 LONG = {"reason": "w " * 300, "at": AT}
 HOUR_PAST = NOW - 7200
 NAN = '{"failure": {"reason": "x", "at": NaN}}'
-# (id, the status file, what each job shows: a line, nothing or "python" for a case left to Python)
-LINE, NONE, PYTHON = "line", "none", "python"
+# (id, the status file, what each job shows: a line, nothing or "out" for a line left out with its reason)
+LINE, NONE, OUT = "line", "none", "out"
 STATUS_CASES: list[tuple[str, Any, dict[str, str]]] = [
     ("failed", {"failure": FAILED}, {}),
     ("no-log", {"failure": {"reason": "r", "at": AT}}, {}),
     ("at-zero-is-now", {"failure": {"reason": "r", "at": 0}}, {}),
     ("at-float", {"failure": {"reason": "r", "at": AT + 0.4}}, {}),
     ("at-true", {"failure": {"reason": "r", "at": True}}, {}),
-    ("at-text", {"failure": {"reason": "r", "at": "123"}}, dict.fromkeys(JOBS[:3], PYTHON)),
+    ("at-text", {"failure": {"reason": "r", "at": "123"}}, dict.fromkeys(JOBS[:3], OUT)),
     ("at-list", {"failure": {"reason": "r", "at": [1]}}, {"auto": NONE, "settle": NONE}),
-    ("at-negative", {"failure": {"reason": "r", "at": -5}}, dict.fromkeys(JOBS[:3], PYTHON)),
-    ("at-far", {"failure": {"reason": "r", "at": 1e12}}, dict.fromkeys(JOBS[:3], PYTHON)),
+    ("at-negative", {"failure": {"reason": "r", "at": -5}}, dict.fromkeys(JOBS[:3], OUT)),
+    ("at-far", {"failure": {"reason": "r", "at": 1e12}}, dict.fromkeys(JOBS[:3], OUT)),
     ("long-reason", {"failure": LONG}, {}),
     ("reason-int", {"failure": {"reason": 42, "at": AT}}, {}),
     ("reason-bool", {"failure": {"reason": True, "at": AT}}, {}),
-    ("reason-float", {"failure": {"reason": 1.5, "at": AT}}, dict.fromkeys(JOBS, PYTHON)),
+    ("reason-float", {"failure": {"reason": 1.5, "at": AT}}, dict.fromkeys(JOBS, OUT)),
     (
         "log-list",
         {"failure": {"reason": "r", "at": AT, "log": [1]}},
-        dict.fromkeys(JOBS[:3], PYTHON),
+        dict.fromkeys(JOBS[:3], OUT),
     ),
     ("empty-reason", {"failure": {"reason": "", "at": AT}}, dict.fromkeys(JOBS, NONE)),
     ("running-stale", {"state": "running", "started": HOUR_PAST - 10}, {}),
@@ -302,7 +309,7 @@ STATUS_CASES: list[tuple[str, Any, dict[str, str]]] = [
     ("failed-state", {"state": "failed", "started": 1}, dict.fromkeys(JOBS, NONE)),
     ("not-json", "{not json", dict.fromkeys(JOBS, NONE)),
     ("not-object", "[1, 2]", dict.fromkeys(JOBS, NONE)),
-    ("nan", NAN, dict.fromkeys(JOBS, PYTHON)),
+    ("nan", NAN, dict.fromkeys(JOBS, OUT)),
     ("bom", "﻿" + json.dumps({"failure": FAILED}), dict.fromkeys(JOBS, NONE)),
     ("not-utf8", b'{"failure": {"reason": "\xff"}}', dict.fromkeys(JOBS, NONE)),
 ]
@@ -318,8 +325,8 @@ def test_job_failure_lines_agree(mem_binary, machine, monkeypatch, job, case):
     default = LINE if job == "corroborate" and expects.get(job) is None else expects.get(job, LINE)
     if job == "corroborate" and case[0] in {"at-text", "at-negative", "at-far", "log-list"}:
         default = LINE
-    if default == PYTHON:
-        left_to_python(mem_binary, monkeypatch, machine)
+    if default == OUT:
+        part_left_out(mem_binary, monkeypatch, machine)
         return
     if job == "capture" and case[0] in {"not-json", "bom", "not-utf8"}:
         # the binary says that the file stops the capture, where Python shows nothing
@@ -440,9 +447,9 @@ def test_the_settled_line_agrees(mem_binary, machine, monkeypatch, case):
     assert (found["notice"] is not None) == shows, found
 
 
-def test_a_date_that_is_not_text_is_left_to_python(mem_binary, machine, monkeypatch):
+def test_a_date_that_is_not_text_leaves_the_settled_line_out(mem_binary, machine, monkeypatch):
     settle_log(machine, [e(1, date=[1])])
-    left_to_python(mem_binary, monkeypatch, machine)
+    part_left_out(mem_binary, monkeypatch, machine)
 
 
 def test_a_store_without_memories_has_no_settled_line(mem_binary, machine, monkeypatch):
@@ -751,10 +758,10 @@ def test_parents_stop_where_a_workspace_file_says(mem_binary, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("text", ["parents = [\n", "parents = 3\n"])
-def test_a_broken_workspace_file_is_left_to_python(mem_binary, tmp_path, monkeypatch, text):
+def test_a_broken_workspace_file_leaves_the_parents_out(mem_binary, tmp_path, monkeypatch, text):
     machine = alone(tmp_path)
     put(machine.project / ".memory" / "workspace.toml", text)
-    left_to_python(mem_binary, monkeypatch, machine, cwd=machine.project)
+    part_left_out(mem_binary, monkeypatch, machine, cwd=machine.project)
 
 
 @pytest.mark.parametrize(
@@ -818,19 +825,18 @@ def test_a_linked_project_with_no_files_of_its_own_says_nothing_of_leftovers(
     agree(mem_binary, monkeypatch, machine, cwd=machine.project)
 
 
-def test_a_symlinked_folder_in_the_leftovers_is_left_to_python(mem_binary, tmp_path, monkeypatch):
+def test_a_symlinked_folder_in_the_leftovers_is_not_counted(mem_binary, tmp_path, monkeypatch):
     machine = alone(tmp_path)
     linked(machine)
     os.symlink(machine.home / "ws", machine.project / ".memory" / "ws-link")
-    left_to_python(mem_binary, monkeypatch, machine, cwd=machine.project)
+    agree(mem_binary, monkeypatch, machine, cwd=machine.project)
 
 
 def test_an_unreachable_link_leaves_the_project_out_of_the_lines(mem_binary, tmp_path, monkeypatch):
     machine = alone(tmp_path)
     memory_search_store.flag(machine, machine.project, "ghost")
-    # `_relatives_lines` asks for the parents of a project even then: their walk fails closed on the same link and
-    # tells the owner on stderr, which Rust never prints, so the command goes to Python
-    found = left_to_python(mem_binary, monkeypatch, machine, cwd=machine.project)
+    # the parents of the project are asked for even then: their walk fails closed on the same link, and a line says so
+    found = part_left_out(mem_binary, monkeypatch, machine, cwd=machine.project)
     assert found["notice"].startswith("Child projects")  # no parents, no leftovers
 
 

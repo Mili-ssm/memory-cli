@@ -76,7 +76,7 @@ pub use matching::{
     differing_words, is_stopword, pairs, pairs_by, refuted_pairs, related_records, terms,
     token_set, tokenize, without_stopwords,
 };
-pub use merge::{merge, merge_pair, pair_deferral};
+pub use merge::{Change, Merging, merge, merge_pair, pair_decision, with_lifetime_problems};
 pub use merge3::{Merge, merge_texts};
 pub use outcome::{
     Deferral, Kind, Outcome, defer, defer_byte_exact, defer_shape, defer_unported, done,
@@ -92,6 +92,7 @@ pub(crate) use model::{short_fault, short_problems};
 pub use move_memory::move_memory;
 pub use parse::parse_text;
 pub use project_children::{ProjectsChildrenCall, projects_children};
+pub(crate) use project_link::names_a_link;
 pub use project_link::{
     ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
 };

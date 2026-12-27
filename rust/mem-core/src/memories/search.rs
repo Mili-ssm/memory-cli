@@ -157,6 +157,9 @@ pub struct Loaded {
     pub skipped: Vec<(PathBuf, String)>,
     /// The parents and children left out for size or time (one stderr line each).
     pub dropped: Vec<String>,
+    /// The line for each linked child left out because its folder cannot be reached: the command prints them on
+    /// standard error.
+    pub unreachable: Vec<String>,
     /// The project root the lists were read from (`shown_path` names files relative to it).
     pub project: Option<PathBuf>,
     /// The labels of the projects asked for by name that are parents of this one: they keep a parent's marks.
@@ -170,6 +173,9 @@ pub struct Lists {
     pub lists: Vec<(String, Vec<Memory>)>,
     /// The parents and children left out for size or time (one stderr line each).
     pub dropped: Vec<String>,
+    /// The line for each linked child left out because its folder cannot be reached: the command prints them on
+    /// standard error.
+    pub unreachable: Vec<String>,
     /// The project root the lists were read from.
     pub project: Option<PathBuf>,
     /// The labels of the projects asked for by name that are parents of this one (`mark_if_parent`).
@@ -212,7 +218,7 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
             })
             .collect()
     };
-    let mut dropped = Vec::new();
+    let (mut dropped, mut unreachable_lines) = (Vec::new(), Vec::new());
     let mut lists = vec![("project".to_owned(), project)];
     let parents = match request.cwd {
         Some(cwd) => folders.parents(cwd)?,
@@ -233,7 +239,14 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
         }
     }
     if let (true, Some(root)) = (request.children, &root) {
-        for child in folders.children(root)? {
+        let (children, unreachable) = folders.children_and_unreachable(root)?;
+        // the reader of these lines ends each one itself
+        unreachable_lines.extend(
+            unreachable
+                .iter()
+                .map(|child| child.skipped_line().trim_end().to_owned()),
+        );
+        for child in children {
             match load_memories_within(&child.folder, Scope::Project, MAX_PARENT_FILES, || false) {
                 Some(found) => lists.push((format!("child: {}", child.name), kept(found))),
                 None => dropped.push(child.name),
@@ -245,6 +258,7 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
     Ok(Lists {
         lists,
         dropped,
+        unreachable: unreachable_lines,
         project: root,
         parents_asked,
     })
@@ -283,6 +297,7 @@ pub fn load_named_list(request: &Request, name: &str) -> Result<Lists, Unsupport
     Ok(Lists {
         lists,
         dropped: Vec::new(),
+        unreachable: Vec::new(),
         project,
         parents_asked,
     })
@@ -324,6 +339,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
     let Lists {
         lists,
         dropped,
+        unreachable,
         project,
         parents_asked,
     } = load_lists(request)?;
@@ -343,6 +359,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         scopes,
         skipped,
         dropped,
+        unreachable,
         project,
         parents_asked,
     })

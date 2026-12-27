@@ -37,6 +37,8 @@ base64 = "0.22"
 # assigns, so a bump must recheck them against Python 3.12 (the unit test
 # `the_unicode_tables_are_the_ones_the_handles_were_checked_against` fails until it is).
 unicode-normalization = "=0.1.26"
+# Pages in the multi-byte East Asian charsets (`py/html_text/charset.rs`); the others need no table of ours.
+encoding_rs = "0.8"
 tempfile = "3"
 caseless = "0.2.2"
 toml = { version = "0.8", default-features = false, features = ["parse"] }

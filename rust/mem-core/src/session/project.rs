@@ -19,10 +19,10 @@ pub(super) fn memories_label(count: usize) -> String {
     }
 }
 
-/// `project_move.leftovers`: the regular files under `local`, links and temporary files not counted.
-fn leftovers(local: &Path) -> Result<usize, Unsupported> {
+/// `project_move.leftovers`: the regular files under `local`, links (not followed) and temporary files not counted.
+fn leftovers(local: &Path) -> usize {
     if !is_dir(local) {
-        return Ok(0);
+        return 0;
     }
     let mut count = 0;
     let mut stack = vec![local.to_owned()];
@@ -37,11 +37,8 @@ fn leftovers(local: &Path) -> Result<usize, Unsupported> {
             };
             if kind.is_dir() {
                 stack.push(path);
-            } else if is_link(&path) {
-                if is_dir(&path) {
-                    return Err(Unsupported::new("a symlinked folder in .memory/"));
-                }
-            } else if kind.is_file()
+            } else if !is_link(&path)
+                && kind.is_file()
                 && !entry
                     .file_name()
                     .as_encoded_bytes()
@@ -51,21 +48,21 @@ fn leftovers(local: &Path) -> Result<usize, Unsupported> {
             }
         }
     }
-    Ok(count)
+    count
 }
 
 /// `_leftovers_line`: for a project linked to a store folder, the files its own `.memory/` still holds.
-pub(super) fn leftovers_line(project: &Path, folder: &Path) -> Result<Option<String>, Unsupported> {
+pub(super) fn leftovers_line(project: &Path, folder: &Path) -> Option<String> {
     let local = project.join(crate::memories::PROJECT_DIR);
     if folder == local {
-        return Ok(None);
+        return None;
     }
-    Ok(match leftovers(&local)? {
+    match leftovers(&local) {
         0 => None,
         n => Some(format!(
             "{n} files are left behind in this project's .memory/; mem projects link brings them in."
         )),
-    })
+    }
 }
 
 /// `parents_line`.
@@ -92,7 +89,7 @@ pub(super) fn children_line(
     project: &Path,
 ) -> Result<Option<String>, Unsupported> {
     let reachable: Vec<(String, usize)> = folders
-        .reachable_children(project)?
+        .children(project)?
         .into_iter()
         .map(|c| (c.name, live_file_count(&c.folder)))
         .collect();

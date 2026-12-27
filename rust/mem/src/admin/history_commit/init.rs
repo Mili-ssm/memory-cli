@@ -1,17 +1,13 @@
 //! `mem [--root ROOT] history init [STORE]` (`admin.py::_history_init_folder`, `_history_init`): make a writable
 //! store a git repository (`mem_core::store_history::init`).
 //!
-//! The refusals are Python's words, all decided from reads before the first write. What this port does not match
-//! goes to `mem-py` before anything is written: a folder given with `~`, an empty or option-like word, no git on
-//! `PATH`, a store path Python prints in another form, a name in the tree that is not text, and a `.gitignore` that
-//! is not a plain UTF-8 file (a link, a folder, bytes Python cannot decode) or cannot be appended to. A failure of a
-//! git step is answered with Python's words (`mem: history: <text>`, exit 1) after the steps before it, as in Python.
+//! Every refusal is decided from reads before the first write. A failure of a git step is answered as
+//! `mem: history: <text>`, exit 1, after the steps before it.
 
 use crate::cli;
-use crate::cli::{Handled, OrDefer};
+use crate::cli::Handled;
 use mem_core::config::{self, Env};
 use mem_core::files::{self, decode_utf8};
-use mem_core::memories::Deferral;
 use mem_core::py::universal_newlines;
 use mem_core::store_history::commit::oversized;
 use mem_core::store_history::git_run::Process;
@@ -37,19 +33,19 @@ fn folder(word: Option<&str>, root_arg: Option<&str>, env: &Env) -> Result<PathB
         },
     };
     if files::stat_raises(&folder) {
-        return Err(cli::unported("a store path Python cannot stat"));
+        return Err(Ok(cli::refuse_unstated(&folder)));
     }
-    let Some(shown) = files::path_text(&folder) else {
-        return Err(cli::unported("a store path Python cannot print"));
-    };
+    let shown = cli::shown(&folder);
     if !folder.is_dir() {
         return Err(Ok(cli::refuse(&format!(
             "the store folder does not exist: {shown}"
         ))));
     }
     let marker = folder.join(config::STORE_MARKER);
-    if files::stat_raises(&marker) || files::stat_raises(&folder.join(".git")) {
-        return Err(cli::unported("a store path Python cannot stat"));
+    for path in [&marker, &folder.join(".git")] {
+        if files::stat_raises(path) {
+            return Err(Ok(cli::refuse_unstated(path)));
+        }
     }
     if !files::is_file(&marker) {
         return Err(Ok(cli::refuse(&format!(
@@ -64,28 +60,24 @@ fn folder(word: Option<&str>, root_arg: Option<&str>, env: &Env) -> Result<PathB
     Ok(folder)
 }
 
-/// The text `.gitignore` holds (universal newlines), `None` when there is no such file; `Err` when Python's read of
-/// it is not one this port matches.
-fn gitignore(store: &Path) -> Result<Option<String>, Deferral> {
+/// The text `.gitignore` holds (universal newlines), `None` when there is no such file; `Err` says why it cannot be
+/// added to.
+fn gitignore(store: &Path) -> Result<Option<String>, &'static str> {
     let path = store.join(".gitignore");
     match std::fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Ok(meta) if meta.is_file() => {
-            let bytes = std::fs::read(&path)
-                .ok()
-                .or_unported("a .gitignore this port cannot read")?;
-            let text = decode_utf8(bytes)
-                .ok()
-                .or_unported("a .gitignore that is not UTF-8")?;
+            let bytes = std::fs::read(&path).map_err(|_| "cannot be read")?;
+            let text = decode_utf8(bytes).map_err(|_| "is not UTF-8 text")?;
             Ok(Some(universal_newlines(&text)))
         }
-        _ => cli::unported("a .gitignore that is not a plain file"),
+        _ => Err("is not a plain file"),
     }
 }
 
-/// Python's append to `.gitignore` raises (a `PermissionError` traceback after `git init`) when the file is there and
-/// cannot be opened for appending; the open writes nothing, so it is asked before the first git step.
-fn appendable(store: &Path) -> Result<(), Deferral> {
+/// Whether `.gitignore` can be opened for appending; the open writes nothing, so it is asked before the first git
+/// step.
+fn appendable(store: &Path) -> Result<(), &'static str> {
     let path = store.join(".gitignore");
     if path.exists()
         && std::fs::OpenOptions::new()
@@ -93,9 +85,16 @@ fn appendable(store: &Path) -> Result<(), Deferral> {
             .open(&path)
             .is_err()
     {
-        return cli::unported("a .gitignore that cannot be appended to");
+        return Err("cannot be written");
     }
     Ok(())
+}
+
+/// The refusal of a store's `.gitignore`, before anything is written.
+fn refuse_gitignore(why: &str) -> i32 {
+    cli::fail(&format!(
+        "history: the store's .gitignore {why}; fix or remove it and run \"mem history init\" again."
+    ))
 }
 
 /// `time.time()`: the real clock, for the age of a left-over `index.lock`.
@@ -112,19 +111,22 @@ pub(super) fn run(word: Option<&str>, root_arg: Option<&str>) -> Handled {
         Ok(store) => store,
         Err(answer) => return answer,
     };
-    if files::path_text(&store).as_deref() != store.to_str() {
-        return cli::unported("a store path Python prints in another form");
-    }
-    let runner = Process::new(store.clone());
-    let Some(runner) = runner else {
-        return cli::unported("a history init without git on PATH");
+    let Some(runner) = Process::new(store.clone()) else {
+        return Ok(cli::fail("history: git is not on the PATH."));
     };
     if oversized(&store).is_none() {
-        return cli::unported("a name in the tree that is not text");
+        return Ok(cli::fail(
+            "history: a file name under the store is not UTF-8 text; rename it.",
+        ));
     }
-    let ignore = ignore_append(gitignore(&store)?.as_deref());
-    if ignore.is_some() {
-        appendable(&store)?;
+    let ignore = match gitignore(&store) {
+        Ok(text) => ignore_append(text.as_deref()),
+        Err(why) => return Ok(refuse_gitignore(why)),
+    };
+    if ignore.is_some()
+        && let Err(why) = appendable(&store)
+    {
+        return Ok(refuse_gitignore(why));
     }
     let state = config::state_dir(&env);
     let request = Init {

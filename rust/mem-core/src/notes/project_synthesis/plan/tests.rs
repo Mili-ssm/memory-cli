@@ -11,8 +11,8 @@ fn paths_are_split_stripped_and_filtered() {
     assert_eq!(split_paths(" , "), Vec::<String>::new());
 }
 
-fn python(message: &str) -> Result<Vec<String>, Refusal> {
-    Err(Refusal::Python(message.to_owned()))
+fn python(message: &str) -> Result<Vec<String>, String> {
+    Err(message.to_owned())
 }
 
 #[test]
@@ -44,8 +44,8 @@ fn a_path_python_refuses_is_refused_in_its_words() {
         python("the path 'a' does not exist in t")
     );
     assert_eq!(
-        covered("t", &paths(&["a"]), &|_| Err("odd")),
-        Err(Refusal::Unjudged("odd"))
+        covered("t", &paths(&["a"]), &|_| Err("odd".to_owned())),
+        Err("odd".to_owned())
     );
     assert_eq!(
         covered("t", &paths(&["a", ".", "a", "memory/x", "a/.memory"]), &all),
@@ -107,7 +107,7 @@ fn a_part_is_cleaned_or_refused() {
     ] {
         assert_eq!(
             clean_part(heading, body).err(),
-            Some(Refusal::Python(words.to_owned())),
+            Some(words.to_owned()),
             "{heading:?} {body:?}"
         );
     }
@@ -127,10 +127,7 @@ fn a_part_is_cleaned_or_refused() {
             Ok(part) => assert_eq!(part.handle, handle, "{heading:?}"),
             Err(refusal) => {
                 assert_eq!(handle, "", "{heading:?}");
-                assert_eq!(
-                    refusal,
-                    Refusal::Python("the heading has no letters or digits".to_owned())
-                );
+                assert_eq!(refusal, "the heading has no letters or digits".to_owned());
             }
         }
     }
@@ -144,17 +141,16 @@ fn built(commit: Option<&str>) -> Vec<String> {
 
 #[test]
 fn a_new_file_has_the_frontmatter_python_dumps() {
-    let text = fresh("plans", &built(None), "2026-12-08").expect("fresh");
+    let text = fresh("plans", &built(None), "2026-12-08");
     assert_eq!(
         text,
         "---\ntitle: Plans\ncreated: '2026-12-08'\nupdated: '2026-12-08'\n---\n\n## Part\n\ntext\n\nCovers: a, b | updated 2026-12-08 at no-commit\n"
     );
-    assert!(fresh("plans", &built(None), "tomorrow").is_err());
 }
 
 #[test]
 fn a_part_is_added_or_replaced_in_place() {
-    let first = fresh("plans", &built(None), "2026-12-01").expect("fresh");
+    let first = fresh("plans", &built(None), "2026-12-01");
     let other = clean_part("Other", "more").expect("clean");
     let added = merged(
         "plans.md",
@@ -185,7 +181,7 @@ fn a_part_is_added_or_replaced_in_place() {
 
 #[test]
 fn a_file_python_refuses_is_refused_in_its_words() {
-    let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
+    let good = fresh("plans", &built(None), "2026-12-01");
     let block = built(None);
     let titleless = "no valid frontmatter with a title";
     let again = "\n## part\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n";
@@ -207,7 +203,7 @@ fn a_file_python_refuses_is_refused_in_its_words() {
     ] {
         assert_eq!(
             merged("plans.md", &text, "part", &block, "2026-12-08").err(),
-            Some(Refusal::Python(format!("plans.md: {words}"))),
+            Some(format!("plans.md: {words}")),
             "{text:?}"
         );
     }
@@ -215,15 +211,13 @@ fn a_file_python_refuses_is_refused_in_its_words() {
 
 #[test]
 fn a_heading_without_a_handle_is_refused_as_python_refuses_it() {
-    let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
+    let good = fresh("plans", &built(None), "2026-12-01");
     let block = built(None);
     let text =
         format!("{good}\n## 日本語\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n");
     assert_eq!(
         merged("plans.md", &text, "part", &block, "2026-12-08").err(),
-        Some(Refusal::Python(
-            "plans.md: the heading `日本語` (line 13) has an empty or repeated handle".to_owned()
-        )),
+        Some("plans.md: the heading `日本語` (line 13) has an empty or repeated handle".to_owned()),
         "{text:?}"
     );
 }

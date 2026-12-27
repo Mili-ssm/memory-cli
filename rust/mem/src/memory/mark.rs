@@ -38,13 +38,10 @@ fn parse(rest: &[OsString], takes_reason: bool) -> Option<Words<'_>> {
             "--global" => words.is_global = true,
             "--owner-approved" if takes_reason => words.approved = true,
             "--because" if takes_reason => {
-                let value = given
-                    .next()?
-                    .to_str()
-                    .filter(|text| !text.starts_with('-'))?;
+                let value = given.next()?.to_str()?;
                 words.because.replace(value).is_none().then_some(())?;
             }
-            text if text.starts_with('-') => return None,
+            text if cli::is_option(text) => return None,
             text => handle.replace(text).is_none().then_some(())?,
         }
     }
@@ -71,7 +68,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     if let Some(named) = named {
         let Some(store) = store else {
-            return cli::unported("a restore of a synthesis with no store folder");
+            // with no store named at all, the words of every command that needs one
+            return match root
+                .is_none()
+                .then(|| cli::store_folder_refusing(root_arg, &env))
+            {
+                Some(Err(refused)) => refused,
+                _ => Ok(cli::refuse("no writable store; run mem init.")),
+            };
         };
         let request = RestoreRequest {
             env: &env,
@@ -132,7 +136,6 @@ mod tests {
             (vec!["a", "--because"], true),
             (vec!["a", "--because=x"], true),
             (vec!["a", "--because", "x", "--because", "y"], true),
-            (vec!["a", "--because", "-x"], true),
             (vec!["a", "--becau", "x"], true),
             (vec!["a", "--because", "x"], false),
             (vec!["a", "--owner-approved"], false),

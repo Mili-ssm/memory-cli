@@ -18,7 +18,6 @@ fn the_plan_hands_what_argparse_words_to_python_before_the_store_is_resolved() {
         &["--limit", "3", "--", "x"],
         &["--also", "--", "x"],
         &["--", "--", "x"],
-        &["--"],
         &["x", "-3"],
         &["x", "--limit", "0"],
     ] {

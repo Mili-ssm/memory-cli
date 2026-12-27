@@ -6,6 +6,7 @@ mod answer;
 mod check;
 mod curate;
 mod discover;
+mod distinct;
 mod due;
 mod edit_note;
 mod fetch_sources;
@@ -42,6 +43,7 @@ mod unify;
 pub use check::{check, check_scoped};
 pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json, unlisted_folder};
+pub use distinct::{DistinctRequest, distinct_notes};
 pub use due::{due_counts, review_lines};
 pub use edit_note::{Request as EditRequest, edit_note};
 pub use fetch_sources::{
@@ -69,7 +71,7 @@ pub use project_synthesis::{
     show_part as show_project_part,
 };
 pub use recover::{INTEGRATE_FOLDER, SPLIT_FOLDER, recover as recover_journal};
-pub use related::{MentionUnsupported, Related, related, title_of, unlinked_mentions};
+pub use related::{Related, related, title_of, unlinked_mentions};
 pub use rename::{Request as RenameRequest, rename_note};
 pub use resolve::{Resolved, ambiguous_text, resolve_note};
 pub use restore::{Named, Request as RestoreRequest, named_record, restore_record};

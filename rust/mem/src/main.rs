@@ -120,18 +120,26 @@ fn python_forced(env: &Env) -> bool {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let env = Env::from_process();
+    if let Some(code) = mem::driver::run_entry(&args, &env) {
+        std::process::exit(code);
+    }
     let why = if python_forced(&env) {
         Deferral::unclassified("MEM_IMPL=python forces the Python engine")
     } else {
         match preflight(&env) {
             // the native commands read the canonical spelling; Python gets the original line below
             Preflight::Go => {
+                if let Some(code) = cli::usage_refused(&args) {
+                    std::process::exit(code);
+                }
                 let canonical = cli::canonical(&args);
                 match ported(&canonical) {
                     Ok(code) => std::process::exit(code),
                     // a line argparse refuses, or a help request: answered with this binary's own text
-                    Err(why) => cli::usage_answer(&canonical)
+                    Err(why) => cli::refused_root(&canonical)
+                        .or_else(|| cli::usage_answer(&args))
                         .or_else(|| cli::refused_input(&why, &env))
+                        .or_else(|| cli::refused_form(&why, &args))
                         .map_or(why, |code| std::process::exit(code)),
                 }
             }

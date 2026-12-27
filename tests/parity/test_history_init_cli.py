@@ -4,7 +4,7 @@ One machine (a project and a store that is no repository yet) is built once; eac
 through `mem-py`, resets again and runs the Rust binary. Compared: exit code, stdout (the commit id masked), stderr,
 every file and folder of the machine, the repository (commits with their trees, the index, the status) and the local
 git configuration `init` writes. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show the binary changes nothing (no `.git`, no `.gitignore`) and hands the call over.
+other cases show the binary changes nothing (no `.git`, no `.gitignore`).
 """
 
 from __future__ import annotations
@@ -196,23 +196,18 @@ def test_a_store_git_cannot_write_in_fails_in_the_words_of_python(lone, machine,
 @pytest.mark.skipif(
     sys.platform == "win32" or os.geteuid() == 0, reason="needs a file the user cannot append to"
 )
-def test_a_gitignore_that_cannot_be_appended_to_is_left_to_python_before_any_write(rig):
-    def read_only_ignore(work: Path) -> None:
-        ignore = store_of(work) / ".gitignore"
-        ignore.write_bytes(b"*.pyc\n")
-        ignore.chmod(0o444)
-
-    defers(rig, INIT, read_only_ignore)
-    _, beside, machine, tmp_path = rig
-    answers = []
-    for name, command in (("py", [str(LAUNCHER)]), ("beside", beside)):
-        work = reset(machine, tmp_path / name)
-        read_only_ignore(work)
-        answers.append([
-            (c, o, e.splitlines()[-1]) for c, o, e in execute(command, machine, work, [Call(INIT)])
-        ])
-    assert answers[0] == answers[1]
-    assert answers[0][0][0] == 1
+def test_a_gitignore_that_cannot_be_appended_to_is_refused_before_any_write(
+    lone, machine, tmp_path
+):
+    work = reset(machine, tmp_path / "lone")
+    ignore = store_of(work) / ".gitignore"
+    ignore.write_bytes(b"*.pyc\n")
+    ignore.chmod(0o444)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(INIT)])
+    assert (code, out) == (1, "") and ".gitignore cannot be written" in err, err
+    assert snapshot(work) == before
+    assert not (store_of(work) / ".git").exists()
 
 
 @pytest.fixture
@@ -252,24 +247,49 @@ def odd_name(work: Path) -> None:
 
 
 DEFERRED = {
-    "no-git-on-path": (INIT, ignore_file(b""), {"PATH": "/nonexistent"}),
     "dash-folder-word": (["history", "init", "-x"], None, {}),
     "abbreviated": (["history", "ini"], None, {}),
     "two-folders": (["history", "init", "../store", "../store"], None, {}),
     "help": (["history", "init", "-h"], None, {}),
-    "path-in-another-form": (["history", "init", "../store/"], None, {}),
-    "gitignore-invalid-utf8": (INIT, ignore_file(b"\xff\n"), {}),
 }
-if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
-    DEFERRED["tree-name-not-text"] = (INIT, odd_name, {})
-if sys.platform != "win32":
-    DEFERRED |= {
-        "gitignore-link": (INIT, link_ignore, {}),
-        "gitignore-folder": (INIT, folder_ignore, {}),
-    }
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup, env = DEFERRED[case]
     defers(rig, args, setup, env=env)
+
+
+NOT_TEXT = "not UTF-8 text"
+REFUSED = {
+    "no-git-on-path": (ignore_file(b""), {"PATH": "/nonexistent"}, "git is not on the PATH"),
+    "gitignore-invalid-utf8": (ignore_file(b"\xff\n"), {}, ".gitignore is not UTF-8 text"),
+}
+if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
+    REFUSED["tree-name-not-text"] = (odd_name, {}, NOT_TEXT)
+if sys.platform != "win32":
+    REFUSED |= {
+        "gitignore-link": (link_ignore, {}, ".gitignore is not a plain file"),
+        "gitignore-folder": (folder_ignore, {}, ".gitignore is not a plain file"),
+    }
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_store_that_cannot_be_initialised_exits_1_with_nothing_written(
+    case, lone, machine, tmp_path
+):
+    setup, env, said = REFUSED[case]
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(INIT, env=env)])
+    assert (code, out) == (1, "") and said in err, (code, err)
+    assert snapshot(work) == before
+    assert not (store_of(work) / ".git").exists()
+
+
+def test_a_folder_word_with_a_trailing_slash_is_initialised(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "slash")
+    [(code, _, err)] = execute(lone, machine, work, [Call(["history", "init", "../store/"])])
+    assert code == 0, err
+    assert (store_of(work) / ".git").is_dir()

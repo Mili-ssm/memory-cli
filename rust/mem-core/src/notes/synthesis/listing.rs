@@ -25,29 +25,24 @@ fn line(synthesis: &Loaded) -> String {
     )
 }
 
-/// `--topic` and its descendants (`note_files.descendants` over the topic tree, empty when `topics.yaml` is
-/// refused); `None` for no filter.
-fn wanted(root: &Path, topic: Option<&str>) -> Option<HashSet<String>> {
-    let topic = topic.filter(|topic| !topic.is_empty())?;
-    match Topics::load(root) {
-        Ok(known) => Some(
-            known
-                .descendants(topic)
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-        ),
-        Err(_) => Some(HashSet::from([topic.to_owned()])),
-    }
+/// `--topic` and its descendants (only itself when `topics.yaml` cannot be used, with the line that says so);
+/// `None` for no filter.
+fn wanted(root: &Path, topic: Option<&str>) -> (Option<HashSet<String>>, String) {
+    let Some(topic) = topic.filter(|topic| !topic.is_empty()) else {
+        return (None, String::new());
+    };
+    let (known, warning) = Topics::load_or_warn(root);
+    let ids = known.descendants(topic).into_iter().map(str::to_owned);
+    (Some(ids.collect()), warning)
 }
 
 /// Runs `mem synthesis list`.
 #[must_use]
 pub fn list_syntheses(root: &Path, topic: Option<&str>) -> Outcome {
-    let wanted = wanted(root, topic);
+    let (wanted, mut err) = wanted(root, topic);
     // Python lists nothing for a folder it cannot read
     let listed = entries(root).unwrap_or_default();
-    let (mut out, mut err) = (String::new(), String::new());
+    let mut out = String::new();
     for entry in &listed {
         match entry {
             Entry::Broken { path, error, .. } => {

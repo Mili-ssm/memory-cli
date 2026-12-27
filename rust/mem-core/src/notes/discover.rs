@@ -8,7 +8,7 @@ use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-pub(super) use crate::files::body::{NOT_UTF8, normalized, read_text};
+pub(super) use crate::files::body::{normalized, read_text};
 
 const BOM: char = '\u{feff}';
 
@@ -23,15 +23,6 @@ pub(super) fn split_stored(text: &str) -> Option<Split> {
         }
         found => Some(found),
     }
-}
-
-/// The start of the error text of a YAML failure whose wording is this port's own, not PyYAML's: Python prints other
-/// words, so the commands that print it leave the call to Python.
-const UNWORDED: &str = "invalid YAML in frontmatter (wording not PyYAML's)";
-
-/// Whether `error` (the error text of a [`Note`]) is a YAML failure this port cannot word as Python does.
-pub(super) fn is_unworded(error: &str) -> bool {
-    error.starts_with(UNWORDED)
 }
 
 /// `_yaml_problem`: the `problem` PyYAML reports for the `text` that [`yaml::load`] refused with `error`, and the
@@ -66,7 +57,7 @@ pub(super) fn split(text: &str) -> Split {
             line.map_or(2, |line| line + 2),
         ),
         None => (
-            format!("{UNWORDED}: {e}"),
+            format!("invalid YAML in frontmatter: {e}"),
             e.line().map_or(2, |line| line + 2),
         ),
     })?;

@@ -5,10 +5,8 @@
 //! went wrong (a half-resolved file must never look merged). The store is not read: `--root` is ignored, as Python's.
 //!
 //! The merge itself is `mem_core::memories::merge_texts`; this is the edge: read, write, and the git fallback.
-//! Handed over to Python before any write: a file that cannot be read or is not UTF-8 (Python words the exception
-//! after `mem history merge-file:`, `ByteExact`), a merge this port does not answer as Python does (`Unported`), no git
-//! for the fallback. A failed write is Python's too: the exception is the cause, `git merge-file` runs on OURS as it
-//! is left (possibly truncated), and the exit is 1; there is no hand-over after the write starts.
+//! A file that cannot be read or is not UTF-8, records the merge cannot judge and a failed write give the cause on
+//! stderr and fall back to `git merge-file` on the files as they are; without git, OURS is left untouched. Exit 1.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -37,7 +35,7 @@ struct Files<'a> {
 fn parse(words: &[OsString]) -> Option<Files<'_>> {
     let words: Vec<&str> = words
         .iter()
-        .map(|word| word.to_str().filter(|text| !text.starts_with('-')))
+        .map(|word| word.to_str().filter(|text| !cli::is_option(text)))
         .collect::<Option<_>>()?;
     match words[..] {
         [base, ours, theirs] => Some(Files {
@@ -64,19 +62,37 @@ fn scope_of(path: Option<&str>) -> Scope {
     }
 }
 
-/// The text of a file, or the hand-over for one Python's exception would word.
-fn read(path: &str) -> Result<String, mem_core::memories::Deferral> {
-    let bytes = fs::read(path).or_else(|_| {
-        cli::byte_exact("a merge file that cannot be read: Python words the exception")
+/// The text of a file, or why it cannot be merged here.
+fn read(path: &str) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|error| {
+        let failed = io_error(Path::new(path), &error);
+        format!("cannot read {path}: {}", failed.message)
     })?;
-    String::from_utf8(bytes).or_else(|_| cli::byte_exact("a merge file that is not UTF-8"))
+    String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8 text"))
+}
+
+/// Merges the records and writes OURS: `true` when done, `false` for a conflict, `Err` when it cannot be judged.
+fn merge(files: &Files) -> Result<bool, String> {
+    let (base, ours, theirs) = (read(files.base)?, read(files.ours)?, read(files.theirs)?);
+    // both sides added the file: git passes an empty base
+    let base = (!base.is_empty()).then_some(base.as_str());
+    match merge_texts(base, &ours, &theirs, scope_of(files.path)) {
+        Merge::Merged(text) => fs::write(files.ours, text).map(|()| true).map_err(|error| {
+            let failed = io_error(Path::new(files.ours), &error);
+            format!("{}: {}", failed.name, failed.message)
+        }),
+        Merge::Unsupported(why) => Err(format!("cannot merge these records: {why}")),
+        Merge::Conflict => Ok(false),
+    }
 }
 
 /// What `git merge-file OURS BASE THEIRS` says went wrong, `None` when it ran (a conflict count is no failure).
-fn git_failure(files: &Files) -> Result<Option<String>, mem_core::memories::Deferral> {
-    let git = Process::without_store().or_unported("no git on the PATH for the fallback")?;
+fn git_failure(files: &Files) -> Option<String> {
+    let Some(git) = Process::without_store() else {
+        return Some("no git on the PATH: the two sides are left unmerged".to_owned());
+    };
     let args = ["merge-file", files.ours, files.base, files.theirs].map(str::to_owned);
-    Ok(match git.run(&args) {
+    match git.run(&args) {
         Ok(done) if (0..=MAX_CONFLICTS).contains(&done.code) => None,
         Ok(done) => {
             let stderr = String::from_utf8_lossy(&done.stderr).into_owned();
@@ -91,7 +107,7 @@ fn git_failure(files: &Files) -> Result<Option<String>, mem_core::memories::Defe
             )
         }
         Err(Fault::Timeout(why) | Fault::Spawn(why)) => Some(format!("git merge-file: {why}")),
-    })
+    }
 }
 
 /// Runs `mem history merge-file` and returns its exit code; `None` when the call is not one this binary handles.
@@ -104,27 +120,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return cli::not_mine();
     }
     let files = parse(words).or_unparsed(&["history", "merge-file"], words)?;
-    let (base, ours, theirs) = (read(files.base)?, read(files.ours)?, read(files.theirs)?);
-    // both sides added the file: git passes an empty base
-    let base = (!base.is_empty()).then_some(base.as_str());
-    // the fallback's git is found before OURS is written: a hand-over after the write would merge a changed file
-    if Process::without_store().is_none() {
-        return cli::unported("no git on the PATH for the fallback");
-    }
-    let mut cause = None;
-    match merge_texts(base, &ours, &theirs, scope_of(files.path)) {
-        Merge::Merged(text) => match fs::write(files.ours, text) {
-            Ok(()) => return Ok(0),
-            Err(error) => {
-                let failed = io_error(Path::new(files.ours), &error);
-                cause = Some(format!("{}: {}", failed.name, failed.message));
-            }
-        },
-        Merge::Unsupported(why) => return cli::unported(why),
-        Merge::Conflict => {}
-    }
+    let cause = match merge(&files) {
+        Ok(true) => return Ok(0),
+        Ok(false) => None,
+        Err(cause) => Some(cause),
+    };
     // the first cause wins
-    let git_cause = git_failure(&files)?;
+    let git_cause = git_failure(&files);
     if let Some(cause) = cause.or(git_cause) {
         let cause: String = py::squash(&cause).chars().take(CAUSE_LIMIT).collect();
         return Ok(cli::finish(

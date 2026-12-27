@@ -676,9 +676,16 @@ def test_a_bad_command_line_gives_the_parse_error_not_the_refusal(tmp_path, hand
 # --- the commands the sandbox does not change -----------------------------------------------------------------------------
 
 
+def three_records(work: Path) -> None:
+    """Equal sides, so the merge has nothing to word."""
+    for name in ("base", "ours", "theirs"):
+        (work / "home" / "proj" / name).write_text("x\n", encoding="utf-8", newline="\n")
+
+
 @pytest.mark.parametrize("name", UNCHANGED)
 def test_a_command_with_nothing_to_refuse_answers_as_python_does(tmp_path, handed, machine, name):
-    same(handed, machine, tmp_path, list(UNCHANGED[name]), SANDBOX)
+    setup = three_records if name == "history_merge_file::run" else None
+    same(handed, machine, tmp_path, list(UNCHANGED[name]), SANDBOX, setup=setup)
 
 
 @pytest.mark.parametrize("name", ["hook::run"])

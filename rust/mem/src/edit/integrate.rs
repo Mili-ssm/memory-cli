@@ -47,14 +47,14 @@ fn parse(words: &[OsString]) -> Option<Words<'_>> {
             }
             "--group" => &mut found.group,
             "--expect-notes" => &mut found.expect_notes,
-            _ if word.starts_with('-') => return None,
+            _ if cli::is_option(word) => return None,
             _ => {
                 found.file.is_none().then_some(())?;
                 found.file = Some(word);
                 continue;
             }
         };
-        *slot = Some(words.next()?.to_str().filter(|v| !v.starts_with('-'))?);
+        *slot = Some(words.next()?.to_str()?);
     }
     Some(found)
 }
@@ -96,11 +96,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return cli::not_mine();
     }
     let words = parse(options).or_unparsed(&["synthesis"], rest)?;
-    if words.file == Some("") {
-        return cli::unported("an empty rows file name");
-    }
     let env = Env::from_process();
-    let file = words.file.map(|file| ("file", file));
+    // an empty name is no rows file, as `form` reads it
+    let file = words
+        .file
+        .filter(|file| !file.is_empty())
+        .map(|file| ("file", file));
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", file.as_slice()) {
         return done;
     }
@@ -177,12 +178,9 @@ mod tests {
         for other in [
             argv(&["a", "b"]),
             argv(&["r", "--group"]),
-            argv(&["r", "--group", "--expect-notes"]),
             argv(&["r", "--group=a"]),
             argv(&["r", "--grou", "a"]),
             argv(&["--help"]),
-            argv(&["-"]),
-            argv(&["--recover", "--group", "-g"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }

@@ -16,7 +16,7 @@ use super::synthesis::headings;
 use super::synthesis::log_is_usable;
 use crate::files;
 use crate::frontmatter::{self, SetFieldError};
-use crate::memories::{Outcome, defer_unported, done, group_line};
+use crate::memories::{Outcome, done, group_line};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::store_write::Written;
 use crate::platform::{files as platform_files, safe_io};
@@ -52,7 +52,9 @@ pub(super) fn locate(root: &Path, name: &str) -> Result<(PathBuf, String), Outco
         Resolved::Many(rels) => Err(done(String::new(), ambiguous_text(name, &rels), 2)),
         Resolved::One(path, rel) if note_files(root).iter().any(|(_, _, other)| *other == rel) => {
             if safe_io::refuse_symlink_chain(root, &path).is_err() {
-                return defer_unported("a link among the notes");
+                return Err(refusal(&format!(
+                    "{rel} is reached through a link: replace the link with the note"
+                )));
             }
             Ok((path, rel))
         }
@@ -60,11 +62,14 @@ pub(super) fn locate(root: &Path, name: &str) -> Result<(PathBuf, String), Outco
     }
 }
 
-/// `common._set_field`: `text` with the frontmatter field `key` set (or removed for `None`); a field this port does
-/// not write as Python does goes to Python.
+/// `common._set_field`: `text` with the frontmatter field `key` set (or removed for `None`); the refusal when the
+/// block cannot be rewritten.
 pub(super) fn set_field(text: &str, key: &str, value: Option<&Value>) -> Result<String, Outcome> {
-    frontmatter::set_field(text, key, value)
-        .or_else(|_: SetFieldError| defer_unported("a field Python writes in its own way"))
+    frontmatter::set_field(text, key, value).map_err(|_: SetFieldError| {
+        refusal(&format!(
+            "the frontmatter field {key} cannot be rewritten: edit the note by hand"
+        ))
+    })
 }
 
 /// `_section_span`: the lines of `text`, the index of the `## heading` line and of the line that ends its text; the
@@ -94,13 +99,14 @@ pub(super) fn section_span<'a>(
     Ok((lines, heads[k].0, end))
 }
 
-/// `_note_snapshot`: the note read; `Defer` for what this port reads differently from Python.
+/// `_note_snapshot`: the note read; the refusal for one that cannot be read whole.
 pub(super) fn snapshot(root: &Path, path: &Path, rel: &str) -> Result<Snapshot, Outcome> {
-    let Ok(original) = std::fs::read(path) else {
-        return defer_unported("a note this port cannot read as Python does");
-    };
+    let original = std::fs::read(path)
+        .map_err(|error| refusal(&format!("{rel}: {}", files::io_error(path, &error).message)))?;
     let Ok(text) = String::from_utf8(original.clone()) else {
-        return defer_unported("a note that is not UTF-8");
+        return Err(refusal(&format!(
+            "{rel} is not UTF-8 text: save it as UTF-8 first"
+        )));
     };
     if text.contains('\r') {
         return Err(refusal(&format!(
@@ -110,15 +116,18 @@ pub(super) fn snapshot(root: &Path, path: &Path, rel: &str) -> Result<Snapshot, 
     let kind = note_files(root)
         .into_iter()
         .find_map(|(kind, _, other)| (other == rel).then_some(kind));
+    let unread = |why: &str| refusal(&format!("{rel}: {why}: fix the note (mem check)"));
     let Some(kind) = kind else {
-        return defer_unported("a note this port does not list");
+        return Err(unread("it is not listed as a note"));
     };
     let note: Note = read_note(kind, path, rel.to_owned());
-    if note.error.is_some()
-        || !matches!(note.meta, Value::Map(_))
+    if let Some(error) = &note.error {
+        return Err(unread(error));
+    }
+    if !matches!(note.meta, Value::Map(_))
         || note.text != text.strip_prefix('\u{feff}').unwrap_or(&text)
     {
-        return defer_unported("a note Python reads differently");
+        return Err(unread("its frontmatter cannot be read"));
     }
     Ok(Snapshot {
         path: path.to_owned(),
@@ -135,8 +144,8 @@ pub(super) struct Prepared {
     pub group: String,
 }
 
-/// The state the write depends on, judged before the first write: the files can be written, the log is one Python
-/// can append to, the index is one this port renders.
+/// The state the write depends on, judged before the first write: the files can be written, the log can be appended
+/// to, the listings can be rebuilt.
 pub(super) fn prepare(
     root: &Path,
     snap: &Snapshot,
@@ -144,16 +153,23 @@ pub(super) fn prepare(
 ) -> Result<Prepared, Outcome> {
     let log = root.join(CURATION_LOG);
     if !log_is_usable(&log) {
-        return defer_unported("a curation log Python cannot append to");
+        return Err(refusal(&format!(
+            "{CURATION_LOG} cannot be appended to: repair it first"
+        )));
     }
     let writable = |path: &Path| platform_files::can_write(path);
     let folder_ok = snap.path.parent().is_some_and(writable);
     if !writable(&snap.path) || !folder_ok || (log.exists() && !writable(&log)) {
-        return defer_unported("a file Python words the write error of");
+        return Err(refusal(&format!(
+            "{}, its folder or {CURATION_LOG} cannot be written: check the permissions",
+            snap.rel
+        )));
     }
     let listings = listings_of(root)?;
     let Some(group) = new_group() else {
-        return defer_unported("no random id for the log group");
+        return Err(refusal(
+            "cannot make an id for the undo log: run the command again",
+        ));
     };
     Ok(Prepared { listings, group })
 }
@@ -222,7 +238,7 @@ fn write_all(
 }
 
 /// `_commit_note_edit`: `new` written over the note through the undo log. A failure puts everything back and is
-/// the answer (exit 2): Python never runs on a store that may be half written.
+/// the answer (exit 2).
 pub(super) fn commit(
     root: &Path,
     snap: &Snapshot,

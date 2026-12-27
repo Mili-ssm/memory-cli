@@ -1,4 +1,4 @@
-use super::{Link, Outcome, plan::Plan, refused_existing, restamped};
+use super::{Link, plan::Plan, refused_existing, restamped};
 
 fn link() -> Link {
     Link {
@@ -16,22 +16,9 @@ fn planned(text: &str) -> Plan {
 }
 
 #[test]
-fn a_note_text_python_reads_back_unchanged_is_restamped_from_memory() {
+fn a_note_no_unit_cites_takes_the_whole_part_stamp() {
     let text = "---\nclaim: x\npart_of_hash: u:other\n---\n\nBody.\n";
     assert!(matches!(restamped(&link(), &planned(text)), Ok(Some(_))));
-}
-
-#[test]
-fn a_note_text_python_reads_back_changed_is_left_to_python() {
-    for text in [
-        "---\r\nclaim: x\n---\n\nB\r\n",
-        "\u{feff}---\nclaim: x\n---\n\nB\n",
-    ] {
-        assert!(
-            matches!(restamped(&link(), &planned(text)), Err(Outcome::Defer(_))),
-            "{text:?}"
-        );
-    }
 }
 
 #[test]

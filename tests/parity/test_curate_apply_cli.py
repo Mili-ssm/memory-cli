@@ -337,6 +337,17 @@ def test_the_equals_and_abbreviated_forms_read_standard_input(word, lone, machin
     assert (code, out.splitlines()[0]) == (0, "applied\tmerge m:a1 m:a2")
 
 
+@pytest.mark.parametrize("flags", [["--project"], ["--notes", "--done"]], ids=" ".join)
+def test_the_other_flags_of_the_queue_do_not_narrow_what_is_applied(flags, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [*SAFE, *flags], stdin="merge m:a1 m:a2\n")
+    assert (code, out.splitlines()[0]) == (0, "applied\tmerge m:a1 m:a2")
+
+
+def test_global_leaves_the_memories_of_the_project_alone(lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [*SAFE, "--global"], stdin="merge m:a1 m:a2\n")
+    assert code == 0 and "no memory named m:a1" in out and "applied 0, left 1" in out
+
+
 def test_each_merge_writes_its_logs_and_the_usage_line(lone, machine, tmp_path):
     run_one(
         lone,
@@ -423,10 +434,9 @@ def test_a_file_that_cannot_be_read_is_refused_with_status_2_and_no_write(
     [
         ["curate", "apply", "apply", "--safe"],
         ["curate", "apply", "--safe", "--from", "-x"],
-        ["curate", "apply", "--safe", "--global"],
         ["curate", "apply", "--safe", "--help"],
     ],
-    ids=["word-twice", "dash-led-value", "global", "help"],
+    ids=["word-twice", "dash-led-value", "help"],
 )
 def test_any_other_option_form_goes_to_python(args, lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), args, stdin="merge m:a1 m:a2\n")

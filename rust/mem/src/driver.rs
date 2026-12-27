@@ -165,6 +165,29 @@ pub(crate) fn defer_with_input(entry: &str, args: &[OsString], input: &[u8]) -> 
     })
 }
 
+/// The first word that makes `mem` run another entry of its own: the hooks start it where that entry's binary is not
+/// beside the one running.
+pub const SELF_ENTRY: &str = "__entry";
+
+/// `mem __entry ENTRY ARGS...`: the exit code of the background entry `ENTRY`, as its own binary ends; `None` for any
+/// other command line.
+#[must_use]
+pub fn run_entry(args: &[OsString], env: &Env) -> Option<i32> {
+    let [first, entry, rest @ ..] = args else {
+        return None;
+    };
+    if first != SELF_ENTRY {
+        return None;
+    }
+    let (name, answered) = match entry.to_str()? {
+        "mem-capture" => ("mem-capture", capture::answer(rest, env)),
+        "mem-auto" => ("mem-auto", auto::answer(rest, env)),
+        "mem-settle" => ("mem-settle", settle::answer(rest, env)),
+        _ => return None,
+    };
+    Some(answered.unwrap_or_else(|| defer_to_python(name, rest)))
+}
+
 /// The entries this installation ships as native binaries (`resources.NATIVE_ENTRIES`).
 const NATIVE_ENTRIES: [&str; 7] = [
     "mem-settle",

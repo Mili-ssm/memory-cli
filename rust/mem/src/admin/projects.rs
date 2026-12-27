@@ -32,7 +32,7 @@ enum Words<'a> {
 /// A word argparse takes as a value: text that does not start with a dash.
 fn value(word: &OsString) -> Option<&str> {
     word.to_str()
-        .filter(|w| !w.is_empty() && !w.starts_with('-'))
+        .filter(|w| !w.is_empty() && !cli::is_option(w))
 }
 
 /// `None` for any shape Python's parser may read differently.
@@ -65,9 +65,7 @@ fn parse<'a>(verb: &str, rest: &'a [OsString]) -> Option<Words<'a>> {
 /// Runs `mem projects list|add|remove` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root, rest) = cli::split_args(args, &["projects"]).or_not_mine()?;
-    let (verb, options) = rest
-        .split_first()
-        .or_byte_exact("a projects call with no subcommand")?;
+    let (verb, options) = rest.split_first().or_unparsed(&["projects"], rest)?;
     let Some(verb) = verb
         .to_str()
         .filter(|v| ["list", "children", "add", "remove"].contains(v))

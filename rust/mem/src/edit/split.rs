@@ -41,7 +41,7 @@ enum Call<'a> {
 
 /// A value word: not an option for argparse.
 fn value(word: &str) -> bool {
-    !word.starts_with('-')
+    !cli::is_option(word)
 }
 
 fn parse(rest: &[OsString]) -> Option<Call<'_>> {
@@ -67,8 +67,9 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
         ["--undo", undone] if value(undone) && !undone.is_empty() => {
             Some(Call::Undo { group: undone })
         }
-        ["--undo", undone, "--group", group] | ["--group", group, "--undo", undone]
-            if value(undone) && !undone.is_empty() && value(group) && !group.is_empty() =>
+        ["--preview" | "--undo", file, "--group", group]
+        | ["--group", group, "--preview" | "--undo", file]
+            if value(file) && !file.is_empty() && value(group) && !group.is_empty() =>
         {
             Some(Call::GroupWithoutApply)
         }
@@ -83,6 +84,11 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (verb, rest) = rest.split_first().or_not_mine()?;
     if verb != "split" {
         return cli::not_mine();
+    }
+    if rest.is_empty() {
+        return Ok(cli::usage_refusal(
+            "give one of --candidate, --preview, --apply, --undo, --recover or --status",
+        ));
     }
     let call = parse(rest).or_unparsed(&["synthesis", "split"], rest)?;
     let env = Env::from_process();
@@ -195,7 +201,6 @@ mod tests {
             argv(&["--preview"]),
             argv(&["--preview", "-p"]),
             argv(&["--preview", ""]),
-            argv(&["--preview", "p.json", "--group", "g"]),
             argv(&["--preview=p.json"]),
             argv(&["--apply"]),
             argv(&["--apply", "p.json", "--group"]),

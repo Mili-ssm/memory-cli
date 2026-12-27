@@ -41,7 +41,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 return Ok(code);
             }
             let store = cli::resolve_store(root_arg, &env)?;
-            let cwd = cli::current_dir()?;
+            // a deleted working folder is in no project
+            let cwd = cli::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"));
             let call = LifetimesCall {
                 env: &env,
                 sandboxed: sandbox::active(&env),

@@ -163,8 +163,9 @@ def test_a_store_without_syntheses_or_topics_prints_an_empty_list(lone, machine,
 
 
 def test_a_topic_file_that_is_no_mapping_leaves_every_topic_as_its_own(lone, machine, tmp_path):
-    code, out, err = run_one(lone, machine, tmp_path, setup=store_file("topics.yaml", "- a\n- b\n"))
-    assert (code, err) == (0, "")
+    said = "listed without the topic tree: topics.yaml must be a mapping"
+    setup = store_file("topics.yaml", "- a\n- b\n")
+    out, _ = answered(lone, machine, tmp_path, Call(CANDIDATES), setup, 0, said)
     assert [n["handle"] for n in json.loads(out)[-1]["notes"]] == [
         "n1"
     ]  # n2 lists cache: `caches` takes it
@@ -450,8 +451,13 @@ DEFERRED = {
     "two-rows-files": (["synthesis", "integrate", "a.txt", "b.txt"], None),
     "an-unknown-option": (["synthesis", "integrate", "--candidates", "--nope"], None),
     "a-group-without-its-value": (["synthesis", "integrate", "--candidates", "--group"], None),
-    "an-empty-rows-file-name": (["synthesis", "integrate", "--candidates", ""], None),
 }
+
+
+def test_an_empty_rows_file_name_is_no_rows_file(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*CANDIDATES, ""])
+    assert (code, err) == (0, "")
+    assert (code, out, err) == run_one(lone, machine, tmp_path)
 
 
 def test_an_abbreviated_option_lists_as_the_whole_option_does(lone, machine, tmp_path):

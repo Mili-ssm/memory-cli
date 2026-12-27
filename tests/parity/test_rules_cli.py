@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import rules_store
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
@@ -336,11 +337,15 @@ DEFERRED = {
     "count-beyond-64-bits": ("unready", ["rules"], {"setup": huge_count}),
     "count-beyond-64-bits-more": ("unready", ["rules", "--more"], {"setup": huge_count}),
     "bad-layout": ("layouts", ["rules", "--layout", "wide"], {}),
-    "dash-topic": ("layouts", ["rules", "--more", "-1e3"], {}),
     "help": ("layouts", ["rules", "--help"], {}),
     "broken-file": ("layouts", ["rules"], {"setup": with_broken_file}),
     "broken-store": ("raw", ["rules"], {}),
 }
+
+
+def test_a_topic_that_looks_like_an_option_is_refused(lone, stores, tmp_path):
+    calls = [Call(["rules", "--more", "-1e3"])]
+    refused_natively(lone, stores["layouts"], tmp_path, calls, ["--more -1e3"], digest(None))
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

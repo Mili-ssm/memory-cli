@@ -409,6 +409,7 @@ def test_a_run_killed_with_its_tree_by_one_version_is_finished_by_the_other(
     pid_file = world.root / "session.pid"
     world.fake.plan(CURATOR, hanging(pid_file))
     dw.kill_tree_midway(world, (*run_args(world), "--store", str(world.store)), pid_in(pid_file))
+    dw.assert_lock_comes_free(auto_dir(world))
     assert status(world)["state"] == "running" and status(world)["retry"] == ["integrate"]
     world.fake.count_file.unlink(missing_ok=True)
     world.fake.plan(NONE)

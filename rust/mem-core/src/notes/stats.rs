@@ -1,7 +1,7 @@
 //! `mem stats` (`commands/read.py` `cmd_stats`): the counts of a store, and the notes no other file links to
 //! (`notes/links.py` `orphan_notes`). Read only; a case this port does not read as Python does is [`Stop::Unsupported`].
 
-use super::check::links::{markdown_files, text_is_judged};
+use super::check::links::markdown_files;
 use super::check::scope;
 use super::discover::{discover_notes, read_text};
 use super::search::links::relative_links;
@@ -53,10 +53,6 @@ pub fn summarize(root: &Path) -> Result<Summary, Stop> {
             error: TopicsError::Message(_),
             ..
         }) => 0,
-        Err(TopicsFailure {
-            error: TopicsError::Unsupported,
-            ..
-        }) => return Err(Stop::Unsupported),
     };
     Ok(Summary {
         kinds: KINDS.map(|kind| notes.iter().filter(|n| n.kind == kind).count()),
@@ -112,27 +108,20 @@ pub fn orphans_in(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop> {
 
 /// `orphan_notes`: the typed notes no other Markdown file links to, not counting the generated index READMEs.
 fn orphans_among(root: &Path, notes: &[Note]) -> Result<Vec<String>, Stop> {
-    // `os.path.normpath` keeps a leading `//`, which a path compare would not tell from `/`
-    if root.to_str().is_none_or(|text| text.starts_with("//")) {
-        return Err(Stop::Unsupported);
-    }
     let mut linked: HashSet<PathBuf> = HashSet::new();
     for path in markdown_files(root)? {
-        let rel = rel_text(root, &path)?;
-        if is_index_readme(&rel) {
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        if is_index_readme(&rel.to_string_lossy().replace('\\', "/")) {
             continue;
         }
         let Ok(text) = read_text(&path) else {
             continue;
         };
-        if !text_is_judged(&text) {
-            return Err(Stop::Unsupported);
-        }
         let own = normpath(&path);
         let folder = path.parent().unwrap_or(root);
         for link in relative_links(&text, false) {
             let mut target = normpath(&folder.join(&link.file_part));
-            if is_folder(&target, &link.file_part)? {
+            if target.is_dir() {
                 target.push("README.md");
             }
             if target != own {
@@ -149,35 +138,6 @@ fn orphans_among(root: &Path, notes: &[Note]) -> Result<Vec<String>, Stop> {
     }
     found.sort_by(|a, b| files::code_points(a).cmp(files::code_points(b)));
     Ok(found)
-}
-
-/// `Path(target).is_dir()`: a NUL makes it false; a `stat` failure other than a missing path raises in Python 3.12.
-fn is_folder(target: &Path, file_part: &str) -> Result<bool, Stop> {
-    if file_part.contains('\0') {
-        return Ok(false);
-    }
-    match std::fs::metadata(target) {
-        Ok(meta) => Ok(meta.is_dir()),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
-        }
-        Err(_) => Err(Stop::Unsupported),
-    }
-}
-
-/// The path from the store with `/`, as `as_posix()` writes it.
-fn rel_text(root: &Path, path: &Path) -> Result<String, Stop> {
-    let rel = path.strip_prefix(root).map_err(|_| Stop::Unsupported)?;
-    rel.components()
-        .map(|c| c.as_os_str().to_str())
-        .collect::<Option<Vec<_>>>()
-        .map(|parts| parts.join("/"))
-        .ok_or(Stop::Unsupported)
 }
 
 /// `_is_index_readme`: `<folder>/README.md` of a typed folder, and `<literature|knowledge>/<domain>/README.md`.

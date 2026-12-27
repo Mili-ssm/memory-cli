@@ -3,11 +3,9 @@
 //!
 //! Every answer is made before the first write; every refusal has exit code 2 (no note, ambiguous, not a knowledge
 //! note, a synthesis that does not load, no such section, a log that cannot be appended to) and, for a note with no
-//! frontmatter, comes after the log line Python writes first. A synthesis with carriage returns is read as Python
-//! reads it (its section's text keeps them). A note with carriage returns or a byte order mark is linked as
-//! `_read_text` gives it (LF, no mark) with the log line holding its bytes. The writes follow in Python's order: the
-//! log line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches
-//! no index for this command.
+//! frontmatter, comes after the log line. A synthesis with carriage returns keeps them in its section's text. A note
+//! with carriage returns or a byte order mark is linked with LF and no mark, the log line holding its bytes. The
+//! writes, in order: the log line holding the note as it was, the note, the usage line. No write lock and no index.
 
 use super::covered::broken_reason;
 use super::reference::{linked_log_refusal, log_is_usable, split_ref, unusable_log};
@@ -15,6 +13,7 @@ use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, log_text_before, writable_store};
+use crate::notes::Stop;
 use crate::notes::discover::normalized;
 use crate::notes::resolve::{Resolved, ambiguous_text, handle, resolve_note};
 use crate::platform::safe_io;
@@ -31,24 +30,23 @@ pub(in crate::notes) struct Linked {
 
 /// Why a section reference gives no [`Linked`].
 pub(in crate::notes) enum Unlinked {
-    /// Python's `ValueError` text.
+    /// The message to print.
     Refused(String),
-    /// Something this port does not judge as Python does.
-    Defer(&'static str),
 }
 
-/// `_section_ref` for a synthesis that does not load: Python's message when the error is one this port sees for
-/// certain (`covered::broken_reason`), else a deferral.
-fn failed_to_load(root: &Path, name: &str) -> Unlinked {
+/// What to say of a synthesis that does not load: what is wrong with it when that is known
+/// (`covered::broken_reason`), else `stop`.
+fn failed_to_load(root: &Path, name: &str, stop: Stop) -> Unlinked {
     let file = format!("{name}.md");
     let reason = std::fs::read(root.join("syntheses").join(&file))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| broken_reason(&text).ok().flatten());
-    match reason {
-        Some(reason) => Unlinked::Refused(format!("{file}: {reason}")),
-        None => Unlinked::Defer("the synthesis does not load; run mem check"),
-    }
+    Unlinked::Refused(match (reason, stop) {
+        (Some(reason), _) => format!("{file}: {reason}"),
+        (None, Stop::Message(message)) => message,
+        (None, Stop::Unsupported) => format!("{file} cannot be read: run mem check"),
+    })
 }
 
 /// `_section_ref`: the section `s:<handle>#<section>` names.
@@ -65,9 +63,7 @@ pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Link
     let Some(section) = section else {
         return Err(missing());
     };
-    let Ok(found) = load_one(root, name) else {
-        return Err(failed_to_load(root, name));
-    };
+    let found = load_one(root, name).map_err(|stop| failed_to_load(root, name, stop))?;
     let Some((loaded, _)) = found else {
         return Err(missing());
     };
@@ -77,8 +73,8 @@ pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Link
         )));
     };
     if !is_handle(&part.handle) {
-        return Err(Unlinked::Defer(
-            "the handle of the section cannot be written; rename its heading",
+        return Err(Unlinked::Refused(
+            "the handle of the section cannot be written; rename its heading".to_owned(),
         ));
     }
     Ok(Linked {
@@ -112,8 +108,8 @@ enum Read {
     Linked { before: String, after: String },
     /// Python logs the note and then refuses: it has no frontmatter.
     NoFrontmatter { before: String },
-    /// Something this port does not judge.
-    Unjudged,
+    /// The note or a link of the section cannot be read.
+    Unreadable,
 }
 
 fn read_note(path: &Path, rel: &str, linked: &Linked) -> Read {
@@ -121,10 +117,10 @@ fn read_note(path: &Path, rel: &str, linked: &Linked) -> Read {
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
-        return Read::Unjudged;
+        return Read::Unreadable;
     };
     let Some(stamp) = note_fingerprint(&linked.text, &format!("../{rel}")) else {
-        return Read::Unjudged;
+        return Read::Unreadable;
     };
     // `_read_text`: the link is put into the text with its BOM and carriage returns gone; the log holds the bytes
     match set_part_of(&normalized(&text), &linked.part_of, &stamp) {
@@ -136,7 +132,7 @@ fn read_note(path: &Path, rel: &str, linked: &Linked) -> Read {
     }
 }
 
-/// Runs `mem synthesis attach`: the answer, or `Defer` before anything was written.
+/// Runs `mem synthesis attach`: the answer.
 #[must_use]
 pub fn attach_note(call: &AttachRequest) -> Outcome {
     let root = match writable_store(call.store) {
@@ -156,7 +152,6 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
     let linked = match section_ref(root, call.target) {
         Ok(linked) => linked,
         Err(Unlinked::Refused(message)) => return refused(&message),
-        Err(Unlinked::Defer(why)) => return refused(why),
     };
     let read = read_note(&path, &rel, &linked);
     let unread = || {
@@ -164,7 +159,7 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
             "{rel} or a link of the section cannot be read; nothing was written"
         ))
     };
-    if matches!(read, Read::Unjudged) {
+    if matches!(read, Read::Unreadable) {
         return unread();
     }
     let log = root.join(CURATION_LOG);

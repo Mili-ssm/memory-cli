@@ -79,7 +79,7 @@ pub(in crate::notes) fn link_edits_to(
 
 /// `Path(files.relpath(new_path, base.parent)).as_posix()`.
 fn posix_relpath(new_path: &Path, base: &Path) -> Result<String, Unjudged> {
-    let unwritten = || Unjudged("a path Python words in its own way");
+    let unwritten = || Unjudged("a link in it cannot be rewritten as a relative path");
     let from = base.parent().unwrap_or(base);
     let rel = relpath(new_path, from).map_err(|_| unwritten())?;
     let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
@@ -99,9 +99,15 @@ fn edit_links(
         for (start, end) in target_spans(masked, true).into_iter().rev() {
             let target = &masked[start..end];
             let raw = target.split('#').next().unwrap_or("");
-            // an external target or an empty path names no file, whatever the system
-            if !is_external(target) && !raw.is_empty() && windows_odd(raw, windows) {
-                return Err(Unjudged("a link path Python reads differently on Windows"));
+            // such a path may resolve only on the system that wrote it: judged by the file it names
+            let named = raw.rsplit(['/', '\\', ':']).next();
+            if !is_external(target)
+                && windows_odd(raw, windows)
+                && named == old.file_name().and_then(|name| name.to_str())
+            {
+                return Err(Unjudged(
+                    "a link in it is a Windows path to the note, write it with / first",
+                ));
             }
             if !points_at(base, target, raw, old) {
                 continue;
@@ -133,12 +139,13 @@ fn edit_links(
 /// naming `new`, and their count.
 ///
 /// # Errors
-/// [`Unjudged`] for a value Python writes or sorts in a way this port does not.
+/// [`Unjudged`] for a value that cannot be rewritten.
 pub(super) fn handle_fields(text: &str, old: &str, new: &str) -> Result<(String, usize), Unjudged> {
     let Ok((meta, _, _)) = split(text) else {
         return Ok((text.to_owned(), 0));
     };
-    let unwritten = |_| Unjudged("a field Python writes in its own way");
+    let unwritten =
+        |_| Unjudged("superseded_by or distinct_from cannot be rewritten, fix it first");
     let (mut text, mut count) = (text.to_owned(), 0);
     if matches!(get(&meta, "superseded_by"), Some(Value::Str(name)) if name == old) {
         text = set_field(&text, "superseded_by", Some(&Value::Str(new.to_owned())))
@@ -151,7 +158,9 @@ pub(super) fn handle_fields(text: &str, old: &str, new: &str) -> Result<(String,
         let mut handles = Vec::new();
         for name in names {
             let Value::Str(name) = name else {
-                return Err(Unjudged("a list Python cannot sort"));
+                return Err(Unjudged(
+                    "distinct_from is not a list of names, fix it first",
+                ));
             };
             handles.push(if name == old { new } else { name }.to_owned());
         }

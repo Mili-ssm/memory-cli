@@ -460,8 +460,6 @@ DEFERRED = {
     "not-a-number": ([*UNDO, "x"], None),
     "abbreviated-subcommand": (["settle", "und", "1"], None),
     "double-underscore": ([*UNDO, "1__0"], None),
-    "negative-underscore": ([*UNDO, "-1_0"], None),
-    "number-past-4000-digits": ([*UNDO, "9" * 4001], None),
 }
 
 
@@ -529,6 +527,11 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
         return
     kind = "byte-exact" if case in BYTE_EXACT else None
     defers(rig, args, setup, crashes=case in CRASHES, kind=kind)
+
+
+@pytest.mark.parametrize("number", ["-1_0", "9" * 4001], ids=["negative", "past-4000-digits"])
+def test_a_number_no_pass_can_have_is_refused(number, lone, machine, tmp_path):
+    refused_natively(lone, machine, tmp_path, [Call([*UNDO, number])], [number[:20]])
 
 
 def test_an_accepted_protocol_runs_native(lone, machine, tmp_path):

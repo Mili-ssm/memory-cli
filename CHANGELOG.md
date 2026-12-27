@@ -6,7 +6,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Hooks no longer start Python: what one cannot use is a line in the host's log and it goes on, and a part of the session text that cannot be built is left out with a line saying why. A command line the native parser cannot read is a usage error (exit 2).
+- Rust port: every command line the previous version accepts is read again: a text that starts with a dash (`--because "- no"`, `--claim=--x`, `search "-foo bar"`), a repeated option (the last one wins) and a trailing `--`.
+- `mem related --unlinked-mentions` searches text with accents and other scripts, and `mem project-synthesis`, `mem check`, `mem topics`, `mem show` and `mem curate --notes` answer or refuse odd stores themselves, naming the file or value at fault; `mem synthesis list --topic`, `mem curate --notes` and `mem synthesis integrate --candidates` say when they go on without a broken `topics.yaml`; `mem project-synthesis` outside a project exits 2.
+- `mem new`, `mem note` and `mem fetch-sources` answer or refuse everything themselves: a source that cannot be read or fetched is a line of the report and the others go on, PDF conversion also runs on Windows, and an empty download never replaces a stored source. Pages in Japanese, Korean and Chinese charsets are still converted to text.
+- `mem rename`, `unify`, `restore`, `note confirm/dispute` and `synthesis` writes answer odd stores themselves and name the file at fault, with nothing written; a source URL with accents or an IPv6 host is accepted.
+- `mem move` and `mem restore` of a memory, and `mem triage reject`, answer odd projects and logs themselves or refuse naming the file; a move an interruption left half done is finished.
+- `mem distinct` of two notes, a `settle apply` merge of a memory from a session, `mem curate --notes` without a store and `mem lifetimes` over odd settings are answered without Python.
 - Rust port: `ack` of every background command also closes a `running` status that names no start, which its status already reads as a run that did not finish.
+- `mem` answers or refuses the read and admin commands itself: `diagnostics` lists what it cannot read under `problems`, `history merge-file` leaves a conflict for a file it cannot read, and `history commit`/`init` refuse with the reason and change nothing.
 - Rust port: the settings file of every background session, and the log of `mem-synthesize`, are readable by their owner only.
 - `mem-synthesize` deletes its `synthesize-*` and `backfill-*` run folders older than 30 days when a new run starts; before, they piled up in the state folder.
 - Every `mem-*` command looks for `claude` in the same places, in order: `--claude`, `MEM_CLAUDE`, `CLAUDE_CODE_EXECPATH`, then an absolute `PATH` entry; an empty variable counts as unset. Before, most ignored `MEM_CLAUDE`.

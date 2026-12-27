@@ -1,7 +1,7 @@
 //! `mem find`: the notes that match every filter and how each one prints (`notes.search._matching_notes`,
 //! `commands.read.format_hit`, `short_handles`). The command layer (paging, output) lives in the binary.
 
-use super::discover::{discover_notes, is_unworded, note_files};
+use super::discover::{discover_notes, note_files};
 use super::meta::{get, in_fence, title};
 use super::resolve::handle;
 use super::show::{key_facts, summary_lines};
@@ -71,7 +71,7 @@ fn in_scope(meta: &Value, scope: Option<&std::collections::HashSet<&str>>) -> bo
 /// The parsable typed notes that match every filter. A note that cannot be read is skipped with a warning.
 ///
 /// # Errors
-/// [`Stop`]: an unknown topic or a topics file Python rejects (its message), or a case left to Python.
+/// [`Stop::Message`]: an unknown topic or a topics file that cannot be used.
 pub fn matching_notes(root: &Path, filters: &Filters) -> Result<Matched, Stop> {
     let types = types(filters);
     let known = Topics::load_worded(root)?;
@@ -79,14 +79,11 @@ pub fn matching_notes(root: &Path, filters: &Filters) -> Result<Matched, Stop> {
     if let Some(topic) = topic
         && !known.contains(topic)
     {
-        return Err(unknown_topic_message(topic, &known).map_or(Stop::Unsupported, Stop::Message));
+        return Err(Stop::Message(unknown_topic_message(topic, &known)));
     }
     let scope = topic.map(|t| known.descendants(t));
     let mut matched = Matched::default();
     for note in discover_notes(root) {
-        if note.error.as_deref().is_some_and(is_unworded) {
-            return Err(Stop::Unsupported); // PyYAML's wording
-        }
         if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
             let why = note
                 .error

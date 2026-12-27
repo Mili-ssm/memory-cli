@@ -532,7 +532,6 @@ DEFERRED = {
     "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
     "ranges-alone-synthesis": ([SHOW, "s:tiny", "--ranges"], {}),
     "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
-    "synthesis-that-does-not-load": ([SHOW, "s:no-summary"], {}),
     "section-in-unicode": ([SHOW, "m:full", "--section", "conclusi\u0131n"], {}),
     "parent-over-budget": (
         [SHOW, "m:plain"],
@@ -564,6 +563,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         assert "--ranges needs --outline" in err, err
     else:
         assert "mem-py" in err and code != 0
+
+
+def test_a_synthesis_that_does_not_load_is_named(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "lone")
+    [(code, out, err)] = execute(lone, machine, work, [Call([SHOW, "s:no-summary"])])
+    assert (code, out) == (1, "== s:no-summary\n(not found)\n"), err
+    assert "no-summary.md" in err
 
 
 def storeless(machine: Machine) -> Machine:
@@ -670,25 +676,11 @@ def test_memories_are_shown_as_python_shows_them_in_a_world_without_a_store(
     assert want_err in err
 
 
-NO_STORE_DEFERRED = {
-    # a memory name ending `.md` passes Python's gate, then is read as a note path with no store (a traceback)
-    "memory-name-ending-md": ([SHOW, "dotted.md"], {}),
-}
-PYTHON_CRASHES = {"memory-name-ending-md"}
-
-
-@pytest.mark.parametrize("case", list(NO_STORE_DEFERRED))
-def test_what_the_binary_leaves_to_python_without_a_store_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
-):
-    args, env = NO_STORE_DEFERRED[case]
+def test_a_memory_name_ending_md_with_no_store_is_refused_before_any_write(lone, machine, tmp_path):
     world = storeless(machine)
-    call = Call(args, env=env)
-    if case not in PYTHON_CRASHES:  # a traceback names the launcher's own path
-        compare(beside, world, tmp_path / "beside", [call], CHILD)
     work = reset(world, tmp_path / "lone")
     CHILD(work)
     before = snapshot(work)
-    [(code, _, err)] = execute(lone, world, work, [call])
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    [(code, out, err)] = execute(lone, world, work, [Call([SHOW, "dotted.md"])])
+    assert (code, out) == (2, "") and "no store is set" in err, (code, err)
+    assert snapshot(work) == before

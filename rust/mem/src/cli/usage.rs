@@ -6,6 +6,7 @@
 //! help on stdout. Nothing is written. The words (names, metavars, help texts) come from the table generated from
 //! Python's parsers (`usage_table.rs`); the layout is this module's, so it does not depend on the Python version.
 
+use super::canonical::rooted;
 use super::options::NODES;
 use super::unparsed::{Said, find, said};
 use super::usage_table::{COMMANDS, ROOT, Shown, WORDS, Words};
@@ -13,14 +14,31 @@ use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 
-/// Prints what argparse says to `args` (the canonical command line) and returns its exit status; `None` when argparse
+/// Prints what argparse says to `args` (the line as written) and returns its exit status; `None` when argparse
 /// accepts the line or its reading is not certain, so Python runs it.
 pub(crate) fn answer(args: &[OsString]) -> Option<i32> {
-    match said(args)? {
+    match said(&rooted(args))? {
         Said::Help { path } => {
             text_mode::write_stdout(&help(words(&path)?, &path));
             Some(0)
         }
+        Said::Error { path, message } => error(&path, &message),
+    }
+}
+
+/// The usage error of a line argparse refuses for certain, said before any command reads it: the command parsers
+/// then take the word after an option as its value, whatever it starts with. `None` for a line argparse accepts or
+/// may accept, a help request and a command the table lacks.
+pub(crate) fn refused(args: &[OsString]) -> Option<i32> {
+    let args = rooted(args);
+    let command = match args.first()?.to_str()? {
+        "--root" => args.get(2)?,
+        joined if joined.starts_with("--root=") => args.get(1)?,
+        _ => args.first()?,
+    };
+    find(NODES, command.to_str()?)?;
+    match said(&args)? {
+        Said::Help { .. } => None,
         Said::Error { path, message } => error(&path, &message),
     }
 }

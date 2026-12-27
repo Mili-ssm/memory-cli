@@ -275,8 +275,8 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
     )
 
 
-# What the binary leaves to Python: `before` is true when it decides before standard input is read.
-DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
+# Command lines the parser does not read: `before` is true when it decides before standard input is read.
+UNREAD: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),
     "stray-word": (hooks.summary("x"), {"args": ("compact-log", "--hook", "extra")}, True),
@@ -314,9 +314,9 @@ def test_a_gone_current_folder_and_no_project_in_the_payload_is_silent_and_logs_
 
 
 @POSIX
-@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
-def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
-    data, kw, _ = DEFERRED[case]
+@pytest.mark.parametrize("case", UNREAD, ids=list(UNREAD))
+def test_a_line_the_parser_does_not_read_writes_nothing(case, commands, tmp_path):
+    data, kw, _ = UNREAD[case]
     line = kw.get("args", COMMAND)
     expected = side(commands["python"], tmp_path / "python", data, **kw)
     beside = side(commands["rust"], tmp_path / "rust", data, **kw)
@@ -345,9 +345,9 @@ def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_re
 
 
 @POSIX
-@pytest.mark.parametrize("case", [c for c, v in DEFERRED.items() if v[2]])
+@pytest.mark.parametrize("case", [c for c, v in UNREAD.items() if v[2]])
 def test_a_call_decided_before_stdin_is_read_does_not_read_it(case, commands, tmp_path):
-    data, kw, _ = DEFERRED[case]
+    data, kw, _ = UNREAD[case]
     code, out, err, _ = side(commands["lone"], tmp_path / "lone", data, hold=True, **kw)
     assert handed_over(kw.get("args", COMMAND), code, err)
     assert code == 0 or out == b""
@@ -366,8 +366,8 @@ def test_help_is_answered_by_the_binary(flag, commands, tmp_path):
 
 
 @POSIX
-def test_a_root_whose_home_cannot_be_expanded_is_python_s(commands, tmp_path):
+def test_a_root_whose_home_cannot_be_expanded_is_refused(commands, tmp_path):
     kw = {"args": ("--root", "~nosuchuser/x", *COMMAND), "env": {"HOME": None}}
     code, out, err, files = side(commands["lone"], tmp_path / "lone", hooks.summary("x"), **kw)
-    assert code != 0 and out == b"" and "mem-py" in err
+    assert code == 2 and out == b"" and "the store path cannot be resolved" in err
     assert files == hooks.untouched(tmp_path / "fresh")

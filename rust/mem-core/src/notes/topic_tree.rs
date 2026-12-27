@@ -29,19 +29,20 @@ pub struct Tree {
 /// The tree below `topic`, or below every domain when there is none (an empty id is none).
 ///
 /// # Errors
-/// [`Stop`]: an unknown topic or a topics file Python rejects (its message), or a case left to Python (among them a
-/// path whose `stat` fails for another reason than being missing).
+/// [`Stop`]: an unknown topic, a topics file that cannot be used or a folder that cannot be read.
 pub fn topic_tree(root: &Path, topic: Option<&str>) -> Result<Tree, Stop> {
-    // Python 3.12 raises on a stat that fails for another reason than a missing path; its text is not reproduced.
     if files::stat_raises(&root.join("topics.yaml")) || discover::stat_raises(root) {
-        return Err(Stop::Unsupported);
+        return Err(Stop::Message(format!(
+            "cannot read a file or folder of {}: check its permissions",
+            root.display()
+        )));
     }
     let known = Topics::load_worded(root)?;
     let topic = topic.filter(|t| !t.is_empty());
     if let Some(topic) = topic
         && !known.contains(topic)
     {
-        return Err(unknown_topic_message(topic, &known).map_or(Stop::Unsupported, Stop::Message));
+        return Err(Stop::Message(unknown_topic_message(topic, &known)));
     }
     let matched = matching_notes(root, &Filters::default())?;
     let counts = counts(&known, &matched.notes);

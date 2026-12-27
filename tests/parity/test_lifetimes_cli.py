@@ -12,6 +12,7 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.refusals_w2a import refused_natively
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
@@ -223,8 +224,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = 
     "double-dash": (put(STORE, GOOD), ["lifetimes", "--"], {}),
     "help-twice": (put(STORE, GOOD), ["lifetimes", "-h", "-h"], {}),
 }
-if os.name != "nt":
-    DEFERRED["argument-not-text"] = (put(STORE, GOOD), ["lifetimes", "\udcff"], {})
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
@@ -242,6 +241,12 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_output(
     assert snapshot(here) == before, "the binary wrote before it deferred"
     assert handed_over(args, code, err)
     assert code == 0 or not out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows takes no argument that is not text")
+def test_an_argument_that_is_not_text_is_refused_natively(lone, machine, tmp_path):
+    calls = [Call(["lifetimes", "\udcff"])]
+    refused_natively(lone, machine, tmp_path, calls, ["cannot be read"], put(STORE, GOOD))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows cannot remove the folder a process stands in")

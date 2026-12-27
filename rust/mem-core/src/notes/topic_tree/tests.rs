@@ -61,10 +61,6 @@ fn an_unknown_id_and_a_note_that_cannot_be_read_follow_python() {
         1,
         "the note without frontmatter is skipped with a warning"
     );
-    assert!(matches!(
-        topic_tree(dir.path(), Some("Σ")),
-        Err(Stop::Unsupported)
-    ));
 }
 
 #[test]

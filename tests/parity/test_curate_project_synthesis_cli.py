@@ -322,9 +322,9 @@ HANDED_OVER = {
 
 
 ANSWERED = {
-    "invalid-utf8": (0, "a synthesis that cannot be read"),
+    "invalid-utf8": (0, "is not UTF-8 text"),
     "linked-folder": (0, "none yet"),
-    "lone-carriage-return-in-the-frontmatter": (0, "a lone carriage return"),
+    "lone-carriage-return-in-the-frontmatter": (0, "p:organization#where-it-lives"),
 }
 
 

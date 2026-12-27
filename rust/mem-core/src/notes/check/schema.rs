@@ -5,9 +5,8 @@ use super::fields::{OPTIONAL, authors_ok, fix, schema};
 use super::layout::{literature_name, research_name};
 use super::{Context, Problem, key_line};
 use crate::files;
-use crate::notes::discover::is_unworded;
+use crate::notes::Note;
 use crate::notes::meta::get;
-use crate::notes::{Note, Stop};
 use crate::py;
 use crate::py::chars::is_assigned;
 use crate::yaml::Value;
@@ -73,28 +72,22 @@ fn heading_problems(root: &Path, note: &Note, out: &mut Vec<Problem>) {
 }
 
 /// The frontmatter problem that ends a note's checks, if it has one.
-fn shape_problem(note: &Note) -> Result<Option<Problem>, Stop> {
+fn shape_problem(note: &Note) -> Option<Problem> {
     if let Some(error) = &note.error {
-        // PyYAML words its own errors; a duplicate key's line is not proven.
-        if is_unworded(error)
-            || error.starts_with("invalid YAML in frontmatter: found duplicate key ")
-        {
-            return Err(Stop::Unsupported);
-        }
-        return Ok(Some(Problem::new(
+        return Some(Problem::new(
             &note.rel,
             note.error_line,
             format!("invalid frontmatter ({error}): fix the block at the top of the file"),
-        )));
+        ));
     }
-    Ok(match &note.meta {
+    match &note.meta {
         Value::Map(_) => None,
         _ => Some(Problem::new(
             &note.rel,
             1,
             "invalid frontmatter (it must be a mapping of fields): rewrite it as key: value lines",
         )),
-    })
+    }
 }
 
 fn field_problems(note: &Note, pairs: &[(Value, Value)], out: &mut Vec<Problem>) {
@@ -134,9 +127,9 @@ fn field_problems(note: &Note, pairs: &[(Value, Value)], out: &mut Vec<Problem>)
 }
 
 /// Rule 2: frontmatter present, closed schema, typed values, required headings.
-pub(super) fn fields(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
+pub(super) fn fields(context: &Context, out: &mut Vec<Problem>) {
     for note in context.notes {
-        if let Some(problem) = shape_problem(note)? {
+        if let Some(problem) = shape_problem(note) {
             out.push(problem);
             continue;
         }
@@ -145,7 +138,6 @@ pub(super) fn fields(context: &Context, out: &mut Vec<Problem>) -> Result<(), St
         }
         heading_problems(context.root, note, out);
     }
-    Ok(())
 }
 
 /// `slugify`: the ASCII letters and digits of an author name after NFKD, in lower case (Müller -> muller). A character
@@ -163,10 +155,10 @@ pub(in crate::notes) fn starts_with_author(tokens: &[&str], first: &str) -> bool
     (1..=tokens.len()).any(|k| tokens[..k].concat() == first)
 }
 
-fn literature(note: &Note, out: &mut Vec<Problem>) -> Result<(), Stop> {
+fn literature(note: &Note, out: &mut Vec<Problem>) {
     let name = note.rel.rsplit('/').next().unwrap_or_default();
     if !literature_name(name) {
-        return Ok(());
+        return;
     }
     let parts: Vec<&str> = name.trim_end_matches(".md").split('-').collect();
     let (first, rest) = (parts[1], &parts[2..]);
@@ -196,21 +188,17 @@ fn literature(note: &Note, out: &mut Vec<Problem>) -> Result<(), Stop> {
     }
     if let Some(authors @ Value::List(names)) = get(&note.meta, "authors")
         && authors_ok(authors)
+        && let Some(Value::Str(lead)) = names.first()
+        && slug(lead) != first
     {
-        let Some(Value::Str(lead)) = names.first() else {
-            return Err(Stop::Unsupported);
-        };
-        if slug(lead) != first {
-            out.push(Problem::new(
-                &note.rel,
-                key_line(&note.text, "authors"),
-                format!(
-                    "author mismatch: first author must slugify to '{first}'; fix authors or rename the file"
-                ),
-            ));
-        }
+        out.push(Problem::new(
+            &note.rel,
+            key_line(&note.text, "authors"),
+            format!(
+                "author mismatch: first author must slugify to '{first}'; fix authors or rename the file"
+            ),
+        ));
     }
-    Ok(())
 }
 
 fn started(note: &Note, out: &mut Vec<Problem>) {
@@ -231,16 +219,15 @@ fn started(note: &Note, out: &mut Vec<Problem>) {
 }
 
 /// Rule 3: literature year and author and research start month match the file name.
-pub(super) fn consistency(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
+pub(super) fn consistency(context: &Context, out: &mut Vec<Problem>) {
     for note in context.notes {
         if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
             continue;
         }
         match note.kind {
-            "literature" => literature(note, out)?,
+            "literature" => literature(note, out),
             "research" => started(note, out),
             _ => {}
         }
     }
-    Ok(())
 }

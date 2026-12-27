@@ -2,11 +2,12 @@
 //! `_synthesis_body_lines`; `document.split_ref`, `document.path_of`): a synthesis printed whole (its outline with
 //! line ranges, its outline, chosen sections or the file), or one of its sections.
 //!
-//! Python prints a reader's form of the file (`document.shown_file`: a reference as `[n]`) unless `--stored`; a file
-//! that does not load cleanly is [`Answer::Defer`], which Python words itself.
+//! A reader's form of the file is printed (`document.shown_file`: a reference as `[n]`) unless `--stored`; a file
+//! that does not load is [`Answer::Missing`] with what is wrong.
 
 use super::{Mode, headings, outline_ranges, sections};
 use crate::frontmatter;
+use crate::notes::Stop;
 use crate::notes::synthesis::{is_handle, load_one, shown_file};
 use std::path::Path;
 
@@ -26,8 +27,6 @@ pub enum Answer {
     Block(String),
     /// Nothing to show: the message for stderr (without `mem: `) and the block of `(not found)`.
     Missing { message: String, block: String },
-    /// Python must answer, for this reason.
-    Defer(&'static str),
 }
 
 /// `document.split_ref`: the synthesis handle and the section handle, if any.
@@ -73,10 +72,10 @@ pub fn synthesis_block(root: &Path, reference: &str, mode: &Mode, flags: Flags) 
     if !is_handle(handle) {
         return not_found();
     }
-    let Ok(found) = load_one(root, handle) else {
-        return Answer::Defer(
-            "a synthesis file that does not load cleanly: Python words the problem",
-        );
+    let found = match load_one(root, handle) {
+        Ok(found) => found,
+        Err(Stop::Message(message)) => return missing(reference, message),
+        Err(Stop::Unsupported) => return missing(reference, format!("cannot read s:{handle}")),
     };
     let Some((loaded, text)) = found else {
         return not_found();
@@ -103,7 +102,10 @@ pub fn synthesis_block(root: &Path, reference: &str, mode: &Mode, flags: Flags) 
         return Answer::Block(out.join("\n").trim_end_matches('\n').to_owned());
     }
     let Some(parts) = frontmatter::split(&text) else {
-        return Answer::Defer("a synthesis file without frontmatter");
+        return missing(
+            reference,
+            format!("s:{handle} has no frontmatter: run mem check"),
+        );
     };
     let first = text[..parts.end()].matches('\n').count();
     let mut out = vec![format!("== s:{handle}")];

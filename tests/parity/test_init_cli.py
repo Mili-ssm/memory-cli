@@ -371,9 +371,7 @@ DEFERRED = {
     "help": (["init", "--help"], {}),
     "option": (["init", "-x"], {}),
     "two-folders": (["init", "~/a", "~/b"], {}),
-    "other-user": (["init", "~root/x"], {}),
     "abbreviated-help": (["init", "--he"], {}),
-    "no-folder-to-default-to": (["init"], {"HOME": "", "XDG_DATA_HOME": ""}),
 }
 
 
@@ -391,11 +389,25 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env = DEFERRED[case]
-    # Python ends `other-user` in a traceback whose frames depend on how it was launched: no output oracle.
-    if case != "other-user":
-        run_both(beside, machine, tmp_path / "beside", args, **env)
+    run_both(beside, machine, tmp_path / "beside", args, **env)
     work = reset(machine, tmp_path / "lone")
     before = (snapshot(work), modes(work))
     [(code, _, err)] = execute(lone, machine, work, [Call(args, env=env)])
     assert (snapshot(work), modes(work)) == before, "the binary wrote before it deferred"
     assert handed_over(args, code, err)
+
+
+NO_FOLDER = {
+    "other-user": (["init", "~root/x"], {}),
+    "no-folder-to-default-to": (["init"], {"HOME": "", "XDG_DATA_HOME": ""}),
+}
+
+
+@pytest.mark.parametrize("case", list(NO_FOLDER))
+def test_init_without_a_folder_it_can_name_is_refused(case, lone, machine, tmp_path):
+    args, env = NO_FOLDER[case]
+    work = reset(machine, tmp_path / "lone")
+    before = (snapshot(work), modes(work))
+    [(code, out, err)] = execute(lone, machine, work, [Call(args, env=env)])
+    assert (code, out) == (2, "") and "full path" in err, (code, err)
+    assert (snapshot(work), modes(work)) == before

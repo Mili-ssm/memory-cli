@@ -23,10 +23,9 @@ struct Options<'a> {
     read: Option<Vec<&'a str>>,
 }
 
-/// Whether `word` after `--more` or `--read` is a value: argparse reads a word that does not start with a dash so,
-/// and a dash-led one only when `cli::is_dash_value` is certain of it (`-5`); any other stays an option here.
+/// Whether `word` after `--more` or `--read`, which take an optional value or several, is a value: not an option.
 fn is_value(word: &str) -> bool {
-    !word.starts_with('-') || cli::is_dash_value(&["rules"], word)
+    !cli::is_option(word)
 }
 
 /// The words `rest` (in canonical form: options in full, `--more=x` as `--more x`) as [`Options`]; `None` for any

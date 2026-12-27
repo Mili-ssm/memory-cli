@@ -11,12 +11,10 @@ use super::meta::get;
 use super::note_edit::{self, Prepared, Snapshot, refusal, section_span, set_field};
 use super::resolve::handle;
 use super::synthesis::{headings, plain_shrink};
-use super::topics::Topics;
+use super::topics::{Topics, TopicsError};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{
-    Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
-};
+use crate::memories::{Outcome, done, screen_refusing, writable_store};
 use crate::py;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
@@ -45,20 +43,17 @@ pub struct Request<'a> {
 }
 
 /// `common._read_body` of a file, or of standard input for `-`: the text with every line end read as `\n`, ending in
-/// one; the refusal when it is no body, `Defer` when the file cannot be read.
+/// one; the refusal when it cannot be read or is no body.
 fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<String, Outcome> {
     let text = if source == "-" {
         // the stdin closure hands over Python's text: byte order mark removed, CR LF turned into LF, a lone CR kept
-        let Some(text) = stdin() else {
-            return defer_unported(
-                "a standard input Python reads differently or this port cannot read",
-            );
-        };
-        text
+        stdin()
+            .ok_or_else(|| refusal("cannot read the body from standard input: pipe UTF-8 text"))?
     } else {
-        let Ok(bytes) = std::fs::read(source) else {
-            return defer_unported("a body file Python words the read error of");
-        };
+        let bytes = std::fs::read(source).map_err(|error| {
+            let why = files::io_error(Path::new(source), &error).message;
+            refusal(&format!("cannot read the body: {why}"))
+        })?;
         let Ok(text) = String::from_utf8(bytes) else {
             return Err(refusal("cannot read the body: file is not valid UTF-8"));
         };
@@ -147,11 +142,8 @@ fn require_topic(
     let (domain, shelf) = (name(folder), name(folder.and_then(Path::parent)));
     let root = known.root_of(topic);
     if matches!(shelf.as_deref(), Some("literature" | "knowledge"))
-        && domain.as_deref() != Some(root)
+        && let Some(domain) = domain.filter(|domain| domain != root)
     {
-        let Some(domain) = domain else {
-            return defer_unported("a note without a folder");
-        };
         return Err(refusal(&format!(
             "topic '{topic}' belongs to the domain {root}, not to {domain}, where the note lives"
         )));
@@ -231,19 +223,16 @@ struct Plan {
     prepared: Prepared,
 }
 
-/// The decisions: the plan the write follows, or the answer (a refusal, or a hand-over to Python).
+/// The decisions: the plan the write follows, or the refusal.
 fn decide(call: &Request, store: &Path, changes: &Changes) -> Result<Plan, Outcome> {
-    let Ok(root) = files::real_path(store) else {
-        return defer_unported("a store Python resolves differently");
-    };
+    let root = files::real_path(store)
+        .map_err(|_| refusal("cannot resolve the store path: check the path and its links"))?;
     if files::stat_raises(&root) {
-        return defer_byte_exact("a stat Python raises on");
+        return Err(refusal("cannot look at the store: check its permissions"));
     }
     let (path, rel) = note_edit::locate(&root, call.note)?;
     let snap = note_edit::snapshot(&root, &path, &rel)?;
-    let Ok(known) = Topics::load(&root) else {
-        return defer_unported("a topics.yaml Python reads or words differently");
-    };
+    let known = Topics::load(&root).map_err(|TopicsError::Message(why)| refusal(&why))?;
     let (new, what) = edited_text(call, &snap, &known, changes)?;
     let prepared = note_edit::prepare(&root, &snap, call.new_group)?;
     Ok(Plan {
@@ -292,7 +281,7 @@ fn listed(option: &str) -> Vec<String> {
     topics
 }
 
-/// Runs `mem note edit`: the answer, or `Defer` before anything was written.
+/// Runs `mem note edit`.
 #[must_use]
 pub fn edit_note(call: &Request) -> Outcome {
     let store = match writable_store(call.store) {
@@ -322,10 +311,8 @@ pub fn edit_note(call: &Request) -> Outcome {
         Err(outcome) => return outcome,
     };
     let decision = decide(call, store, &changes);
-    // Python makes the forbidden-terms list in its scan, before it looks at the note.
-    if !matches!(decision, Err(Outcome::Defer(_)))
-        && let Err(outcome) = screened.make_list()
-    {
+    // the forbidden-terms list is made by the scan, before the note is looked at
+    if let Err(outcome) = screened.make_list() {
         return outcome;
     }
     match decision {

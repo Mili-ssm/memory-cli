@@ -18,7 +18,7 @@ use crate::cli::{Handled, OrDefer};
 use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::memories::{self, Outcome, RememberCall, Remembered, Scope};
-use mem_core::platform::sandbox::{self, Verdict};
+use mem_core::platform::sandbox;
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
@@ -79,9 +79,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
         // the value is in the word after `=`, else the next word; a flag takes none
         let mut value = || match inline {
             Some(text) => Some(text).filter(|text| !text.is_empty()),
-            None => words.next()?.to_str().filter(|text| {
-                *text == "-" || !text.starts_with('-') || cli::is_dash_value(&[COMMAND], text)
-            }),
+            None => words.next()?.to_str(),
         };
         match name {
             "--kind" => set(&mut options.kind, value())?,
@@ -113,20 +111,15 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &[COMMAND]).or_not_mine()?;
     let options = parse(rest).or_unparsed(&[COMMAND], rest)?;
-    // Python's parser refuses a call without `--kind` or `--claim` (exit 2) before anything else.
+    // the argv check refuses such a line before it gets here
     let (Some(kind), Some(claim)) = (options.kind, options.claim) else {
-        return cli::byte_exact("a missing required option argparse words");
+        return Ok(cli::refuse("remember needs --kind and --claim."));
     };
     let env = Env::from_process();
-    // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line, which
-    // this binary has not checked yet: Python answers a refused call
     if let Some(path) = options.body_file
-        && sandbox::active(&env)
+        && let Err(refused) = cli::sandbox_gate(&env, COMMAND, &[("body_file", path)])
     {
-        let cwd = cli::current_dir()?;
-        if sandbox::refusal(COMMAND, &[("body_file", path)], &env, &cwd) != Verdict::Allowed {
-            return cli::unported("a sandbox refusal this port does not decide");
-        }
+        return refused;
     }
     let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
@@ -261,12 +254,8 @@ mod tests {
             vec!["--origin", "web", "--origin", "web"],
             vec!["--global", "--global"],
             vec!["--source"],
-            vec!["--source", "-x"],
-            vec!["--topic", "-5x"],
-            vec!["--topic", "-h x"],
             vec!["--force", "--force"],
             vec!["--topic"],
-            vec!["--topic", "-x"],
             vec!["--topic="],
             vec!["--global=1"],
             vec!["--cl=x"],

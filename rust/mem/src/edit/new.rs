@@ -77,9 +77,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
             }
             continue;
         }
-        let value = given.next()?.to_str().filter(|text| {
-            !text.starts_with('-') || *text == "-" || cli::is_dash_value(&["new", kind], text)
-        })?;
+        let value = given.next()?.to_str()?;
         if name == "body-file" {
             words.body_file.is_none().then_some(())?;
             words.body_file = Some(value);
@@ -200,28 +198,15 @@ mod tests {
             argv(&["other"]),
             argv(&RESEARCH[..8]),
             with(&["--body-file", "x", "--body-file", "y"]),
-            with(&["--body-file", "-x"]),
             with(&["--body-file"]),
             with(&["--part-of", "x"]),
             argv(&[&KNOWLEDGE[..], &["--part-of", "x", "--part-of", "y"]].concat()),
-            argv(&[&KNOWLEDGE[..], &["--part-of", "-x"]].concat()),
             argv(&[&KNOWLEDGE[..], &["--part-of"]].concat()),
             argv(&[&KNOWLEDGE[..], &["--part-of=x"]].concat()),
             with(&["--slug", "again"]),
             with(&["--owner-approved", "--owner-approved"]),
             with(&["--year", "2020"]),
             with(&["--title=x"]),
-            argv(&[
-                "research",
-                "--slug",
-                "-x",
-                "--title",
-                "t",
-                "--question",
-                "q",
-                "--topics",
-                "a",
-            ]),
             argv(&[
                 "knowledge",
                 "--slug",

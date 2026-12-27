@@ -15,11 +15,7 @@ use std::ffi::OsString;
 fn parse(rest: &[OsString]) -> Result<Option<&str>, ()> {
     match rest {
         [] => Ok(None),
-        [option, value] if option == "--drop" => value
-            .to_str()
-            .filter(|v| !v.starts_with('-'))
-            .map(Some)
-            .ok_or(()),
+        [option, value] if option == "--drop" => value.to_str().map(Some).ok_or(()),
         _ => Err(()),
     }
 }
@@ -27,9 +23,7 @@ fn parse(rest: &[OsString]) -> Result<Option<&str>, ()> {
 /// Runs `mem projects unlink` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root, rest) = cli::split_args(args, &["projects"]).or_not_mine()?;
-    let (unlink, options) = rest
-        .split_first()
-        .or_byte_exact("a projects call with no subcommand")?;
+    let (unlink, options) = rest.split_first().or_unparsed(&["projects"], rest)?;
     if unlink != "unlink" {
         return cli::not_mine();
     }
@@ -65,7 +59,6 @@ mod tests {
     fn any_other_shape_goes_to_python() {
         for other in [
             &["--drop"][..],
-            &["--drop", "-x"],
             &["--drop=a"],
             &["--dro", "a"],
             &["--drop", "a", "--drop", "b"],

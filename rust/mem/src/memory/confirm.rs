@@ -48,7 +48,7 @@ fn parse(rest: &[OsString]) -> Option<(&str, bool, ConfirmOptions<'_>)> {
             "--note" => &mut options.note,
             "--outcome" => &mut options.outcome,
             "--seen-on" => &mut options.seen_on,
-            _ if word.starts_with('-') => return None,
+            _ if cli::is_option(word) => return None,
             _ => {
                 handle.replace(word).is_none().then_some(())?;
                 continue;
@@ -56,10 +56,7 @@ fn parse(rest: &[OsString]) -> Option<(&str, bool, ConfirmOptions<'_>)> {
         };
         let value = match inline {
             Some(value) => value,
-            None => words
-                .next()?
-                .to_str()
-                .filter(|text| !text.starts_with('-'))?,
+            None => words.next()?.to_str()?,
         };
         if slot.replace(value).is_some() {
             return None;
@@ -147,12 +144,9 @@ mod tests {
             vec!["a", "--for=3d", "--for", "4d"],
             vec!["a", "--global=x"],
             vec!["a", "--for", "3d", "--for", "4d"],
-            vec!["a", "--note", "-x"],
-            vec!["a", "--source", "--global"],
             vec!["a", "--glob"],
             vec!["--", "a"],
             vec!["-h"],
-            vec!["-1"],
         ] {
             assert!(parse(&argv(&other)).is_none(), "{other:?}");
         }

@@ -155,11 +155,9 @@ NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
 
 # name -> (builds the store, arguments, environment); each one holds something the binary leaves to Python.
 DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] = {
-    "non-text-topic-id": (lambda r: store(r, "computing: {}\n3: {}\n"), [], {}),
     "unknown-option": (store, ["--bogus"], {}),
     "two-ids": (store, ["alpha", "beta"], {}),
     "abbreviated-help": (store, ["--he"], {}),
-    "negative-number-id": (store, ["-1"], {}),
 }
 
 
@@ -262,6 +260,18 @@ def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
     same(commands, (tmp_path, store), [], "lone", {"MEM_SANDBOX": "1"})
 
 
+def test_a_topic_id_that_is_not_text_is_named(commands, tmp_path):
+    root = build(tmp_path, lambda r: store(r, "computing: {}\n3: {}\n"))
+    code, out, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
+    assert (code, out) == (1, ""), err
+    assert "topic id 3" in err
+
+
+def test_a_negative_number_is_read_as_a_topic_id(commands, tmp_path):
+    args = ["-1"]
+    same(commands, (tmp_path / "both", store), args, "lone", {})
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_a_call_python_must_answer_is_handed_over_before_any_write(name, commands, tmp_path):
     make, args, env = DEFERRED[name]
@@ -278,31 +288,20 @@ def test_a_call_python_must_answer_is_handed_over_before_any_write(name, command
     sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
     reason="a folder cannot be made unsearchable here (Windows, or root)",
 )
-def test_a_note_folder_that_cannot_be_searched_is_handed_over(commands, tmp_path):
-    # Python 3.12 raises on the failed stat of a note (`mem: cannot find: [Errno ...]`); the binary leaves it to Python.
-    def unsearchable(root: Path) -> None:
-        store(root)
-        (root / "knowledge" / "alpha").chmod(0o444)
-
-    folder = tmp_path / "lone" / "hub" / "knowledge" / "alpha"
+def test_a_note_folder_that_cannot_be_searched_is_refused(commands, tmp_path):
+    root = build(tmp_path, store)
+    folder = root / "knowledge" / "alpha"
+    folder.chmod(0o444)
     try:
-        same(commands, (tmp_path / "both", unsearchable), [], "rust")
-        root = build(tmp_path / "lone", unsearchable)
-        folder.chmod(0o755)
-        before = snapshot(root)
-        folder.chmod(0o444)
-        code, _, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
-        assert code != 0
-        assert "mem-py" in err
-        folder.chmod(0o755)
-        assert snapshot(root) == before
+        code, out, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
     finally:
-        for hidden in tmp_path.glob("*/hub/knowledge/alpha"):
-            hidden.chmod(0o755)
+        folder.chmod(0o755)
+    assert (code, out) == (1, ""), err
+    assert "cannot read" in err
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="other systems refuse the bytes")
-def test_a_non_text_argument_is_handed_over_and_such_a_variable_is_ignored(commands, tmp_path):
+def test_a_non_text_argument_is_refused_and_such_a_variable_is_ignored(commands, tmp_path):
     root = build(tmp_path, store)
     before = snapshot(root)
     environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
@@ -318,8 +317,8 @@ def test_a_non_text_argument_is_handed_over_and_such_a_variable_is_ignored(comma
         if extra_env:  # a variable no command needs is ignored
             assert done.returncode == 0, done.stderr
         else:
-            assert done.returncode != 0
-            assert b"mem-py" in done.stderr
+            assert done.returncode == 2
+            assert b"cannot be read" in done.stderr
     assert snapshot(root) == before
 
 

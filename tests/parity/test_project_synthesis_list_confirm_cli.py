@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -531,11 +532,10 @@ def test_a_file_with_a_heading_that_has_no_handle_is_worded_as_python_words_it(
 
 
 @pytest.mark.parametrize("args", [LIST, confirm("p:plans#part")], ids=["list", "confirm"])
-def test_a_file_whose_frontmatter_yaml_refuses_is_skipped_as_python_skips_it(
-    args, lone, machine, tmp_path
-):
+def test_a_file_whose_frontmatter_yaml_refuses_is_named(args, lone, machine, tmp_path):
     setup = memory_file("plans.md", b"---\ntitle: [\n---\n")
-    run_one(lone, machine, tmp_path, args, setup)
+    said = "plans.md: its frontmatter cannot be read"
+    answered(lone, machine, tmp_path, Call(args), setup, 1, said)
 
 
 # --- what Python answers --------------------------------------------------------------------------------------------
@@ -555,35 +555,28 @@ def defers(rig, args, *, setup, oracle=True, **options):
     assert handed_over(args, code, err)
 
 
-DEFERRED = {
-    "list-lone-cr-in-the-frontmatter": (
-        LIST,
-        memory_file("plans.md", GOOD.replace(b"title: ", b"x: 1\rtitle: ")),
-    ),
-    "confirm-lone-cr-in-the-frontmatter": (
-        confirm("p:plans#part"),
-        memory_file("plans.md", GOOD.replace(b"title: ", b"x: 1\rtitle: ")),
-    ),
-    "list-stamp-with-other-digits": (
-        LIST,
-        memory_file(
-            "plans.md", synthesis(("Part", "Covers: src | updated 2026-01-0\u0662 at no-commit"))
-        ),
-    ),
-}
+LONE_CR = memory_file("plans.md", GOOD.replace(b"title: ", b"x: 1\rtitle: "))
 
 
-@pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
-):
-    args, setup = DEFERRED[case]
-    defers((lone, beside, machine, tmp_path), args, setup=setup)
+@pytest.mark.parametrize(
+    ("args", "wrote"),
+    [(LIST, None), (confirm("p:plans#part"), {"home/proj/.memory/syntheses/plans.md": "x: 1\r"})],
+    ids=["list", "confirm"],
+)
+def test_a_lone_cr_in_the_frontmatter_is_read(args, wrote, lone, machine, tmp_path):
+    answered(lone, machine, tmp_path, Call(args), LONE_CR, 0, "p:plans#part", wrote)
+
+
+def test_a_stamp_with_other_digits_is_no_stamp(lone, machine, tmp_path):
+    text = synthesis(("Part", "Covers: src | updated 2026-01-0\u0662 at no-commit"))
+    setup = memory_file("plans.md", text)
+    answered(lone, machine, tmp_path, Call(LIST), setup, 1, "does not end with a stamp")
 
 
 @pytest.mark.parametrize("args", [LIST, confirm("p:plans#part")], ids=["list", "confirm"])
-def test_a_call_outside_a_project_goes_to_python(args, lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), args, setup=lambda _: None, where="elsewhere")
+def test_a_call_outside_a_project_is_refused(args, lone, machine, tmp_path):
+    call = Call(args, where="elsewhere")
+    answered(lone, machine, tmp_path, call, lambda _: None, 2, "not inside a project")
 
 
 @pytest.mark.parametrize(

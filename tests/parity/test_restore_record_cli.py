@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -335,8 +336,8 @@ UNWRITABLE = {
     sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder the process cannot write"
 )
 @pytest.mark.parametrize("case", list(UNWRITABLE))
-def test_a_folder_the_process_cannot_write_is_left_to_python(case, lone, machine, tmp_path):
-    # Python's error names a random temporary file, so the binary hands the call over before it writes anything.
+def test_a_folder_the_process_cannot_write_is_refused(case, lone, machine, tmp_path):
+    # the binary refuses before it writes to the store
     args, log, folder = UNWRITABLE[case]
     for command, name in (([str(LAUNCHER)], "py"), (lone, "lone")):
         work = reset(machine, tmp_path / name)
@@ -350,12 +351,16 @@ def test_a_folder_the_process_cannot_write_is_left_to_python(case, lone, machine
         finally:
             folder_path.chmod(0o755)
         if command == lone:
-            assert after_call == before, "the binary wrote into a folder it cannot write"
-            assert "mem-py" in err and code != 0
+            stored = [
+                {key: value for key, value in taken.items() if key.startswith("home/store")}
+                for taken in (before, after_call)
+            ]
+            assert stored[0] == stored[1], "the binary wrote into a folder it cannot write"
+            assert (code, "cannot write" in err) == (2, True), err
         else:
             assert code == 2 and "[Errno 13] Permission denied" in err
 
 
-def test_a_synthesis_with_no_store_folder_is_left_to_python(lone, beside, machine, tmp_path):
-    args = ["--root", "nowhere", "restore", "s:topic-one"]
-    defers((lone, beside, machine, tmp_path), args, lambda _work: None)
+def test_a_synthesis_with_no_store_folder_is_refused(lone, machine, tmp_path):
+    call = Call(["--root", "nowhere", "restore", "s:topic-one"])
+    answered(lone, machine, tmp_path, call, None, 2, "no writable store")

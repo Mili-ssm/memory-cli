@@ -6,15 +6,14 @@
 //! and checked as `mem hook post-compact` checks it (`post_compact`, one copy of the logic): the mismatch lines are
 //! printed and the log line is appended. The command never fails.
 //!
-//! Handed over to `mem-py` before standard input is read: a store the port cannot resolve, a parse error or any
-//! option shape but the exact `--hook`, a current folder that is gone, and a terminal on standard input. On Windows the
+//! A payload that is no JSON object is logged and nothing is printed. On Windows the
 //! input is UTF-8 (`input::windows_text`); input that does not decode as Python decodes it is read with replacement
 //! characters. A variable that is not text reads as unset. Input that starts with a byte order mark is no JSON to
 //! Python's `json.load` of the text stream, so it is silent (`mem hook` drops the mark).
 //!
 //! `--help` comes from clap.
 
-use super::hook::{input, payload, post_compact};
+use super::hook::{input, payload, post_compact, skipped};
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
@@ -56,13 +55,13 @@ fn parse(words: &[&str]) -> Option<Asked> {
     }
 }
 
-/// What `mem compact-log WORDS...` asks, `None` when Python must answer it before anything is read.
+/// What `mem compact-log WORDS...` asks, `None` for a line its parser does not read.
 fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
 }
 
-/// Runs `mem compact-log` and returns its exit code; `None` when Python must answer.
+/// Runs `mem compact-log` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["compact-log"]).or_not_mine()?;
     let env = Env::from_process();
@@ -75,7 +74,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if !hook {
         return Ok(0);
     }
-    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
+    let Some(bytes) = stdin::read_all() else {
+        if let Some(why) = stdin::unreadable() {
+            skipped("compact-log", why);
+        }
+        return Ok(0);
+    };
     let text = if WINDOWS {
         input::windows_text(bytes)
     } else {
@@ -89,9 +93,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if payload::folder_is_gone(&text) {
         return Ok(0); // Python fails inside the check, silently: nothing printed or logged
     }
-    let output = post_compact::output_for_text(&env, &text)
-        .ok()
-        .or_unported("a hook payload this port does not answer")?;
+    let Ok(output) = post_compact::output_for_text(&env, &text) else {
+        skipped("compact-log", post_compact::NOT_AN_OBJECT);
+        return Ok(0);
+    };
     Ok(cli::finish(&output, b"", 0))
 }
 

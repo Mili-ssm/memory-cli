@@ -1,20 +1,17 @@
 //! The commit point of a command: `common._commit_points` of `memory_cli/commands/common.py`, shared by the commands
 //! that end by committing the store (`mem history commit`, `mem curate --done`).
 //!
-//! Read, decide, write: [`decide`] and [`start_sync`] read the store, before any effect, and decide whether this port
-//! can finish the call or Python must answer it; then [`commit_with`] and [`sync_after`] write (commit, sync), and
+//! Read, decide, write: [`decide`] and [`start_sync`] read the store, before any effect; then [`commit_with`] and [`sync_after`] write (commit, sync), and
 //! [`settle`] logs what happened and words it for stderr. The validator that holds files back is `mem check`, which sits above this module: the caller
 //! passes it as a [`Judge`].
 
 use super::commit::{
-    FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, LOCK_NAME, Report, Request, commit_if_changed,
-    oversized,
+    FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, Report, Request, commit_if_changed, oversized,
 };
 use super::git_run::Process;
 use super::merge_apply::MERGING_NAME;
-use super::sync::{self, PUSHED, Start, Sync};
+use super::sync::{self, PUSHED, Sync};
 use crate::config::{self, Env};
-use crate::files;
 use crate::usage::{self, Json};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -39,49 +36,32 @@ fn absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The git runner, once the store is one this port commits as Python does; the reason Python must answer otherwise.
+/// The git runner, once the store is one that can be committed; why not otherwise.
 ///
 /// # Errors
-/// The reason for the hand-over; nothing was written.
+/// The reason the store cannot be committed; nothing was written.
 pub fn decide(root: &Path, env: &Env, judge: Judge) -> Result<Process, &'static str> {
     // a stopped merge is finished or rolled back under the memory write lock, which needs its folder
     if !absent(&root.join(".git").join(MERGING_NAME)) && config::state_dir(env).is_none() {
         return Err("a stopped merge with no state folder to lock in");
     }
-    // a failed lock prints a path under the store as `Path::display` does: pathlib's text only for a path already in
-    // its form (`./s`, `s//x`, `C:/s` are not). On Windows, where pathlib turns every `/` into `\`, a store given
-    // with `/` hands over only where the lock is known to fail (`.git` not a folder, the lock a link): any other
-    // failure there (a lock that is a folder, no write access) still prints the `Path::display` text.
-    let git_dir = root.join(".git");
-    let lock_fails = !git_dir.is_dir()
-        || std::fs::symlink_metadata(git_dir.join(LOCK_NAME))
-            .is_ok_and(|meta| meta.file_type().is_symlink());
-    if (lock_fails || !cfg!(windows)) && files::path_text(root).as_deref() != root.to_str() {
-        return Err("a store path Python prints in another form");
-    }
-    let runner = Process::new(root.to_path_buf()).ok_or("a commit without git on PATH")?;
-    oversized(root).ok_or("a name in the tree that is not text")?;
+    let runner = Process::new(root.to_path_buf()).ok_or("git is not on the PATH")?;
+    oversized(root).ok_or("a file name under the store is not UTF-8 text")?;
     // only whether the store can be judged natively; the result is not used
     judge(root).ok_or("a store `mem check` cannot judge")?;
     Ok(runner)
 }
 
-/// The sync's read side, before the commit and before any other effect: `None` for a store that syncs nothing, the
-/// reason when Python must answer. `budget_start` is the start of the commit point (the sync's budget runs from it).
-///
-/// # Errors
-/// The reason for the hand-over; nothing was written.
+/// The sync's read side, before the commit and before any other effect: `None` for a store that syncs nothing.
+/// `budget_start` is the start of the commit point (the sync's budget runs from it).
+#[must_use]
 pub fn start_sync<'a>(
     root: &Path,
     env: &Env,
     runner: &'a Process,
     budget_start: Instant,
-) -> Result<Option<Sync<'a>>, &'static str> {
-    match sync::start(root, env, runner, budget_start) {
-        Start::Skip => Ok(None),
-        Start::Handover(why) => Err(why),
-        Start::Ready(sync) => Ok(Some(sync)),
-    }
+) -> Option<Sync<'a>> {
+    sync::start(root, env, runner, budget_start)
 }
 
 /// `commit_if_changed` with the validator of the call; `now` is `time.time()`, the real clock, which

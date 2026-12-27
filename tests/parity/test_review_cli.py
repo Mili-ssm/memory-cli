@@ -217,7 +217,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "positional": (all_three, ["extra"], {}),
     "bare-double-dash": (all_three, ["--"], {}),
     "missing-value": (all_three, ["--today"], {}),
-    "twice": (all_three, ["--today", "2021-06-01", "--today", "2021-06-02"], {}),
     "not-a-date": (all_three, ["--today", "tomorrow"], {}),
     "impossible-date": (all_three, ["--today", "2021-02-30"], {}),
     "year-zero": (all_three, ["--today", "0000-01-01"], {}),
@@ -226,28 +225,7 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "week-date": (all_three, ["--today", "2021-W01-1"], {}),
     "empty-date": (all_three, ["--today", ""], {}),
     "non-ascii-digits": (all_three, ["--today", "٢021-06-01"], {}),
-    "yaml-error-in-topics": (
-        lambda r: (all_three(r), write(r, "topics.yaml", "a: [\n")),
-        ["--today", "2021-06-01"],
-        {},
-    ),
-    "duplicate-topic": (
-        lambda r: (all_three(r), write(r, "topics.yaml", "llm: {}\nllm: {}\n")),
-        ["--today", "2021-06-01"],
-        {},
-    ),
 }
-if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
-    DEFERRED["non-utf8-note-name"] = (
-        lambda r: (
-            all_three(r),
-            (r / "knowledge/computing" / os.fsdecode(b"bad\xff.md")).write_text(
-                (r / KNOW).read_text(encoding="utf-8"), encoding="utf-8"
-            ),
-        ),
-        ["--today", "2021-06-01"],
-        {},
-    )
 
 
 @pytest.fixture(scope="module")
@@ -363,6 +341,28 @@ def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
     )
 
 
+REPEATED_OR_ODD = {
+    "twice": (all_three, ["--today", "2021-06-01", "--today", "2021-06-02"], {}),
+}
+
+
+@pytest.mark.parametrize("name", list(REPEATED_OR_ODD))
+def test_a_repeated_or_odd_value_is_answered_without_writing(name, commands, tmp_path):
+    mutate, args, env = REPEATED_OR_ODD[name]
+    root = hub(tmp_path / "lone", mutate)
+    data = tmp_path / "lone" / "data"
+    data.mkdir(parents=True)
+    before = snapshot(root, data)
+    code, out, err, _ = run(commands["lone"], root, data, args, env)
+    assert snapshot(root, data) == before
+    if name == "min-non-ascii-digits":  # nobody types it: refused, where Python reads it
+        assert (code, out) == (2, "") and "--min" in err
+        return
+    python_root = hub(tmp_path / "python", mutate)
+    python = run(commands["python"], python_root, tmp_path / "python" / "data", args, env)
+    assert (code, out) == (python[0], python[1])
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, tmp_path):
     mutate, args, env = DEFERRED[name]
@@ -384,31 +384,42 @@ def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, 
     assert snapshot(lone_root, lone_data) == before
 
 
+@pytest.mark.parametrize("topics", ["a: [\n", "llm: {}\nllm: {}\n"], ids=["yaml-error", "twice"])
+def test_unusable_topics_do_not_stop_the_review(topics, commands, tmp_path):
+    root = hub(tmp_path, lambda r: (all_three(r), write(r, "topics.yaml", topics)))
+    code, _, err, _ = run(commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {})
+    assert code == 0, err
+
+
 @pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid"), reason="POSIX permissions")
-def test_a_requirements_file_that_cannot_be_examined_is_handed_over(commands, tmp_path):
+def test_a_requirements_file_that_cannot_be_examined_is_named_and_left_out(commands, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root reads every folder")
     root = hub(tmp_path, all_three)
     (root / "docs").chmod(0)
     try:
-        results = {
-            name: run(
-                commands[name], root, tmp_path / f"data-{name}", ["--today", "2021-06-01"], {}
-            )
-            for name in ("python", "rust")
-        }
-        code, _, err, _ = run(commands["lone"], root, tmp_path / "data-lone", [], {})
+        code, out, err, _ = run(
+            commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {}
+        )
     finally:
         (root / "docs").chmod(0o755)
-    assert results["rust"][:2] == results["python"][:2]
-    assert code != 0
-    assert "mem-py" in err
+    assert code == 0 and "docs/requirements.md cannot be read" in err, (code, err)
+    _, whole, _, _ = run(commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {})
+    left = [line for line in whole.splitlines() if not line.startswith("docs/requirements.md")]
+    assert left and out.splitlines() == left
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a name that is not UTF-8")
+def test_a_note_name_that_is_not_utf8_is_listed(commands, tmp_path):
+    root = hub(tmp_path, all_three)
+    odd = root / "knowledge/computing" / os.fsdecode(b"bad\xff.md")
+    odd.write_text((root / KNOW).read_text(encoding="utf-8"), encoding="utf-8")
+    code, out, _, _ = run(commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {})
+    assert code == 0 and "bad\ufffd.md" in out
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")
-def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_ignored(
-    commands, tmp_path
-):
+def test_an_argument_that_is_not_text_is_refused_and_such_a_variable_is_ignored(commands, tmp_path):
     root = hub(tmp_path, all_three)
     for extra_args, extra_env in (
         (["--today", os.fsdecode(b"2021-06-01\xff")], {}),
@@ -427,12 +438,12 @@ def test_an_argument_that_is_not_text_is_handed_over_and_such_a_variable_is_igno
                 timeout=120,
             )
             outcomes.append((done.returncode, done.stdout, done.stderr))
-        assert outcomes[0] == outcomes[1]
+        assert len({outcome[:2] for outcome in outcomes}) == 1, outcomes
         if extra_env:  # a variable no command needs is ignored
             assert outcomes[2][:2] == outcomes[0][:2]
         else:
             assert outcomes[2][0] != 0
-            assert b"mem-py" in outcomes[2][2]
+            assert b"usage: mem" in outcomes[2][2]
 
 
 def test_a_missing_store_is_handed_over(commands, tmp_path):

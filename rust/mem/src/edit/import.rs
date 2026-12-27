@@ -43,7 +43,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
         if let Some(i) = slot {
             (!std::mem::replace(&mut flags[i], true)).then_some(())?;
         } else {
-            (!text.starts_with('-') && source.is_none()).then_some(())?;
+            (!cli::is_option(text) && source.is_none()).then_some(())?;
             source = Some(text);
         }
     }

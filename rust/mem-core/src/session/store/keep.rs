@@ -4,7 +4,6 @@
 //! [`plan`] decides and builds the text; [`DueCache::write`] is the effect, left to the caller so that nothing is
 //! written before every decision of the command is made.
 
-use super::super::Unsupported;
 use super::super::status::read_text;
 use crate::platform::safe_io::replace_file;
 use crate::py::json::value::{PyValue, parse_value};
@@ -38,8 +37,9 @@ impl DueCache {
     }
 }
 
-/// `json.dumps` with `ensure_ascii`, two-space indent and sorted keys, for the values a cache holds.
-fn dump(value: &PyValue, level: usize, out: &mut String) -> Result<(), Unsupported> {
+/// `json.dumps` with `ensure_ascii`, two-space indent and sorted keys, for the values a cache holds; `None` for a value
+/// this port does not rewrite (a float, a lone surrogate).
+fn dump(value: &PyValue, level: usize, out: &mut String) -> Option<()> {
     let pad = |out: &mut String, level: usize| {
         out.push('\n');
         out.extend(std::iter::repeat_n("  ", level));
@@ -49,15 +49,8 @@ fn dump(value: &PyValue, level: usize, out: &mut String) -> Result<(), Unsupport
         PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         PyValue::Int(n) => out.push_str(&n.to_string()),
         PyValue::Big(digits) => out.push_str(digits),
-        PyValue::Float(_) => {
-            return Err(Unsupported::new(
-                "a float in the due-count cache that Python rewrites",
-            ));
-        }
+        PyValue::Float(_) | PyValue::LoneStr(_) => return None,
         PyValue::Str(text) => write_string(out, text, Mode::Ascii),
-        PyValue::LoneStr(_) => {
-            return Err(Unsupported::new("a lone surrogate in the due-count cache"));
-        }
         PyValue::List(items) if items.is_empty() => out.push_str("[]"),
         PyValue::List(items) => {
             out.push('[');
@@ -89,52 +82,34 @@ fn dump(value: &PyValue, level: usize, out: &mut String) -> Result<(), Unsupport
             out.push('}');
         }
     }
-    Ok(())
+    Some(())
 }
 
-/// The entries of the cache file as `json.loads` reads it; `None` for a file Python reads as no mapping (missing,
-/// unreadable, not JSON, not an object), the cases where both of its callers start from `{}`.
-///
-/// # Errors
-/// [`Unsupported`] for a text Python reads and [`PyValue`] cannot hold (a lone surrogate, an integer past 128 bits,
-/// nesting past its bound): Python then keeps or rewrites a file this port cannot judge.
-pub(super) fn read(cache: &Path) -> Result<Option<Vec<(String, PyValue)>>, Unsupported> {
-    let Some(text) = read_text(cache) else {
-        return Ok(None);
-    };
-    match parse_value(&text) {
-        Ok(Some(PyValue::Dict(pairs))) => Ok(Some(pairs)),
-        Ok(_) => Ok(None),
-        Err(beyond) => Err(Unsupported::new(format!(
-            "the due-count cache holds {}",
-            beyond.0
-        ))),
+/// The entries of the cache file; `None` for a file that is no usable mapping (missing, unreadable, not JSON, not an
+/// object, or holding what [`PyValue`] cannot). It is a cache: it is then recounted and written again.
+pub(super) fn read(cache: &Path) -> Option<Vec<(String, PyValue)>> {
+    match parse_value(&read_text(cache)?) {
+        Ok(Some(PyValue::Dict(pairs))) => Some(pairs),
+        _ => None,
     }
 }
 
-/// Today's entries of the cache file, none for whatever Python's `json.loads(...).items()` raises on.
-fn kept(cache: &Path, today: &str) -> Result<Vec<(String, PyValue)>, Unsupported> {
-    Ok(read(cache)?
+/// Today's entries of the cache file that can be written back; the others are dropped, to be recounted.
+fn kept(cache: &Path, today: &str) -> Vec<(String, PyValue)> {
+    read(cache)
         .unwrap_or_default()
         .into_iter()
         .filter(|(_, v)| {
-            matches!(v, PyValue::Dict(_)) && v.get("date").and_then(PyValue::as_text) == Some(today)
+            matches!(v, PyValue::Dict(_))
+                && v.get("date").and_then(PyValue::as_text) == Some(today)
+                && dump(v, 0, &mut String::new()).is_some()
         })
-        .collect())
+        .collect()
 }
 
 /// `_store`: the cache after `key` is given `counts` for `today`.
-///
-/// # Errors
-/// [`Unsupported`] for a file Python reads and this port does not (a text `PyValue` cannot hold, a float kept in an entry of
-/// today).
-pub(super) fn plan(
-    cache: &Path,
-    key: &str,
-    today: &str,
-    counts: (usize, usize),
-) -> Result<DueCache, Unsupported> {
-    let mut known = kept(cache, today)?;
+pub(super) fn plan(cache: &Path, key: &str, today: &str, counts: (usize, usize)) -> DueCache {
+    let mut known = kept(cache, today);
     let count = |n: usize| PyValue::Int(i128::try_from(n).unwrap_or(i128::MAX));
     let entry = PyValue::Dict(vec![
         ("date".to_owned(), PyValue::Str(today.to_owned())),
@@ -144,12 +119,13 @@ pub(super) fn plan(
     known.retain(|(name, _)| name != key);
     known.push((key.to_owned(), entry));
     let mut text = String::new();
-    dump(&PyValue::Dict(known), 0, &mut text)?;
+    // every kept entry and the new one can be written (`kept`)
+    let _ = dump(&PyValue::Dict(known), 0, &mut text);
     text.push('\n');
-    Ok(DueCache {
+    DueCache {
         path: cache.to_owned(),
         text,
-    })
+    }
 }
 
 #[cfg(test)]

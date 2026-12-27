@@ -59,7 +59,7 @@ struct EditWords<'a> {
 /// The value of an option: the next word, a text that does not start with a dash, for an option not given yet.
 fn value<'a>(given: &mut std::slice::Iter<'a, OsString>, slot: &mut Option<&'a str>) -> Option<()> {
     let next = given.next()?.to_str()?;
-    (slot.is_none() && !next.starts_with('-')).then_some(())?;
+    slot.is_none().then_some(())?;
     *slot = Some(next);
     Some(())
 }
@@ -87,7 +87,7 @@ fn parse_edit(rest: &[OsString]) -> Option<Read<'_, EditWords<'_>>> {
             "--topics" => value(&mut given, &mut topics)?,
             "--shrink" => (!std::mem::replace(&mut shrink, true)).then_some(())?,
             "--owner-approved" => (!std::mem::replace(&mut approved, true)).then_some(())?,
-            _ if text.starts_with('-') => return None,
+            _ if cli::is_option(text) => return None,
             _ => (note.replace(text).is_none()).then_some(())?,
         }
     }
@@ -102,13 +102,12 @@ fn parse_edit(rest: &[OsString]) -> Option<Read<'_, EditWords<'_>>> {
     let section = match (section, body_file) {
         (Some(heading), Some(file)) if !file.is_empty() => Some((heading, file)),
         (None, None) => None,
-        (Some(_), None) | (None, Some(_)) => {
+        _ => {
             return Some(Read::Refused(
                 "--section and --body-file go together",
                 body_file,
             ));
         }
-        _ => return None,
     };
     Some(Read::Words(EditWords {
         note,
@@ -141,7 +140,7 @@ fn parse(rest: &[OsString]) -> Option<Read<'_, Words<'_>>> {
             "--clear" => {
                 (verb == MarkVerb::Dispute && !std::mem::replace(&mut clear, true)).then_some(())?;
             }
-            _ if text.starts_with('-') => return None,
+            _ if cli::is_option(text) => return None,
             _ => (note.replace(text).is_none()).then_some(())?,
         }
     }
@@ -284,9 +283,6 @@ mod tests {
             &["edit", "n"],
             &["confirm", "n", "--clear"],
             &[
-                "confirm", "n", "--fact", "a", "--source", "b", "--quote", "-c",
-            ],
-            &[
                 "confirm", "n", "--fact", "a", "--fact", "a", "--source", "b", "--quote", "c",
             ],
             &[
@@ -320,7 +316,6 @@ mod tests {
         for call in [
             &[][..],
             &["--claim", "c"],
-            &["n", "--section", "H", "--body-file", ""],
             &[
                 "n",
                 "--section",
@@ -330,7 +325,6 @@ mod tests {
                 "--body-file",
                 "-",
             ],
-            &["n", "--claim", "-c"],
             &["n", "--claim", "a", "--claim", "b"],
             &["n", "m", "--claim", "a"],
             &["n", "--claim=a"],
@@ -370,6 +364,7 @@ mod tests {
         for call in [
             &["n", "--section", "H"][..],
             &["n", "--body-file", "f", "--claim", "c"],
+            &["n", "--section", "H", "--body-file", ""],
         ] {
             assert_eq!(refused_edit(call), "--section and --body-file go together");
         }

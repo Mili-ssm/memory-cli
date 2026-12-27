@@ -54,8 +54,7 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
             "--project" if !scoped => {
                 scoped = true;
                 options.which = Which::Named(words.next()??.to_owned());
-                if matches!(&options.which, Which::Named(name) if name.starts_with('-') || name.is_empty())
-                {
+                if matches!(&options.which, Which::Named(name) if name.is_empty()) {
                     return None;
                 }
             }

@@ -60,10 +60,10 @@ fn readable(note: &Note) -> Option<&Value> {
 /// reference or source names a superseded note.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] for a synthesis or a section this port cannot judge as Python does.
+/// [`Stop::Message`] for a synthesis that cannot be read.
 pub(super) fn syntheses(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
     let mut loaded = Vec::new();
-    for entry in synthesis::entries(context.root).map_err(|_| Stop::Unsupported)? {
+    for entry in synthesis::entries(context.root)? {
         match entry {
             synthesis::Entry::Loaded(found) => loaded.push(found),
             synthesis::Entry::Broken { rel, error, .. } => out.push(Problem::new(

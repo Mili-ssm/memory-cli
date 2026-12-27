@@ -28,7 +28,6 @@ fn everything_else_goes_to_python() {
         vec!["--global", "--all"],
         vec!["--project", "a", "--global"],
         vec!["--project"],
-        vec!["--project", "-x"],
         vec!["--kind", "nonsense"],
         vec!["--limit", "-1"],
         vec!["--limit", "1_0"],

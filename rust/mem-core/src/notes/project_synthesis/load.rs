@@ -1,10 +1,8 @@
 //! `syntheses/project.py` `load_each`: the parts of the project syntheses that load, and the message of each file
-//! that does not. Reads files only, never git. Every shape this port does not read exactly as Python does (a file
-//! that cannot be read, a lone carriage return in the frontmatter, a heading with an accent, a frontmatter YAML refuses)
-//! is `Err` with the reason, so the command hands the call over before it prints or writes anything.
+//! that does not. Reads files only, never git.
 
-use super::plan::{self, Refused};
-use super::{FOLDER, NAMES};
+use super::plan;
+use super::{FOLDER, NAMES, file_text};
 use crate::files;
 use crate::frontmatter;
 use crate::notes::synthesis::{handle_of, headings};
@@ -43,52 +41,37 @@ impl Loaded {
 }
 
 /// `load_each`.
-pub(super) fn load_each(memory: &Path) -> Result<Loaded, Refused> {
+pub(super) fn load_each(memory: &Path) -> Loaded {
     let mut loaded = Loaded::default();
     let folder = memory.join(FOLDER);
     if files::is_link(&folder) {
-        return Ok(loaded);
+        return loaded;
     }
     for name in NAMES {
         let file = format!("{name}.md");
         let path = folder.join(&file);
-        if files::stat_raises(&path) {
-            return Err("a synthesis whose state Python cannot read");
-        }
-        if !files::is_file(&path) || files::is_link(&path) {
+        if !files::stat_raises(&path) && (!files::is_file(&path) || files::is_link(&path)) {
             continue;
         }
-        let text = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or("a synthesis that cannot be read")?;
-        match parse(&file, &text)? {
+        match file_text(&path).and_then(|text| parse(&file, &text)) {
             Ok(parts) => loaded.found.push((name, parts)),
             Err(message) => loaded.broken.push((format!("{FOLDER}/{file}"), message)),
         }
     }
-    Ok(loaded)
+    loaded
 }
 
-/// `_check_frontmatter` and `_parse`: the parts, or the message Python's error carries (`Ok(Err(..))`).
-fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
+/// `_check_frontmatter` and `_parse`: the parts, or why the file does not load.
+fn parse(file: &str, text: &str) -> Result<Vec<Part>, String> {
     let Some(split) = frontmatter::split(text) else {
-        return Ok(Err(format!("{file}: no valid frontmatter with a title")));
+        return Err(format!("{file}: no valid frontmatter with a title"));
     };
-    if split.head().contains('\r') {
-        return Err("a lone carriage return in the frontmatter");
-    }
-    // `except yaml.YAMLError: meta = None`: a refused frontmatter is the same message as an untitled one. A tag
-    // PyYAML builds a value from and this loader does not is no refusal in Python: that call is Python's.
-    let meta = match yaml::load(&split.head(), Profile::Safe) {
-        Ok(meta) => meta,
-        Err(error) if error.is_tag_pyyaml_builds() => return Err("a frontmatter Python builds"),
-        Err(_) => Value::Null,
-    };
+    let meta = yaml::load(&split.head(), Profile::Safe)
+        .map_err(|error| format!("{file}: its frontmatter cannot be read: {error}"))?;
     let titled = matches!(&meta, Value::Map(pairs)
         if pairs.iter().any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")));
     if !titled {
-        return Ok(Err(format!("{file}: no valid frontmatter with a title")));
+        return Err(format!("{file}: no valid frontmatter with a title"));
     }
     let lines: Vec<&str> = text.split('\n').collect();
     let first = text[..split.end()].matches('\n').count();
@@ -104,20 +87,17 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
         let at_last = span.iter().rposition(|line| !py::strip(line).is_empty());
         let last = at_last.map(|i| span[i]);
         let Some(stamp) = last.and_then(plan::parse_stamp) else {
-            if last.is_some_and(|line| !line.is_ascii() && line.contains(" | updated ")) {
-                return Err("a stamp Python may read with other digits");
-            }
-            return Ok(Err(format!(
+            return Err(format!(
                 "{file}: the part `{heading}` (line {}) does not end with a stamp",
                 at + 1
-            )));
+            ));
         };
         let handle = handle_of(heading);
         if handle.is_empty() || parts.iter().any(|part| part.handle == handle) {
-            return Ok(Err(format!(
+            return Err(format!(
                 "{file}: the heading `{heading}` (line {}) has an empty or repeated handle",
                 at + 1
-            )));
+            ));
         }
         parts.push(Part {
             handle,
@@ -132,5 +112,5 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
             stamp: last.unwrap_or_default().to_owned(),
         });
     }
-    Ok(Ok(parts))
+    Ok(parts)
 }

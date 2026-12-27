@@ -38,7 +38,7 @@ fn parse(rest: &[OsString]) -> Option<Request<'_>> {
         match word.to_str()? {
             "--remove" => request.remove = true,
             "--bin-dir" => {
-                let value = words.next()?.to_str().filter(|v| !v.starts_with('-'))?;
+                let value = words.next()?.to_str()?;
                 request.bin_dir = Some(value);
             }
             _ => return None,
@@ -108,17 +108,24 @@ fn remove_one(target: &Path, shown: &str, report: &mut Report) {
     let _ = writeln!(report.out, "{verb} {shown}");
 }
 
-/// Each launcher's path and the text Python prints for it; `None` when Python must answer: a text it cannot print
-/// the same way, a `stat` it raises on, or a Windows launcher whose read-only flag Python's `unlink` honors.
-fn targets(bin_dir: &Path) -> Option<Vec<(PathBuf, String)>> {
+/// Each launcher's path and its printed form; `Err` says why one of them cannot be judged.
+fn targets(bin_dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     LAUNCHERS
         .iter()
         .map(|name| {
             let target = bin_dir.join(name);
-            let shown = files::path_text(&target)?;
-            let readonly = cfg!(windows)
-                && std::fs::symlink_metadata(&target).is_ok_and(|m| m.permissions().readonly());
-            (!files::stat_raises(Path::new(&shown)) && !readonly).then_some((target, shown))
+            let shown = cli::shown(&target);
+            if files::stat_raises(Path::new(&shown)) {
+                return Err(format!("cannot look at {shown}: check its permissions."));
+            }
+            if cfg!(windows)
+                && std::fs::symlink_metadata(&target).is_ok_and(|m| m.permissions().readonly())
+            {
+                return Err(format!(
+                    "{shown} is read-only: clear the attribute and run again."
+                ));
+            }
+            Ok((target, shown))
         })
         .collect()
 }
@@ -137,7 +144,7 @@ fn bin_dir(request: &Request<'_>, env: &Env) -> Option<PathBuf> {
     }
 }
 
-/// Runs `mem install-command` and returns its exit code, or why Python runs the call.
+/// Runs `mem install-command` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (_root, rest) = cli::split_args(args, &["install-command"]).or_not_mine()?;
     let request = parse(rest).or_unparsed(&["install-command"], rest)?;
@@ -150,7 +157,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             "the launcher folder cannot be found: HOME is unset or not text, or --bin-dir names another user's home.",
         ));
     };
-    let launchers = targets(&dir).or_unported("a launcher path Python words differently")?;
+    let launchers = match targets(&dir) {
+        Ok(launchers) => launchers,
+        Err(why) => return Ok(cli::refuse(&why)),
+    };
     let mut report = Report::default();
     for (target, shown) in &launchers {
         remove_one(target, shown, &mut report);
@@ -201,7 +211,6 @@ mod tests {
         for other in [
             &["--help"][..],
             &["--bin-dir"],
-            &["--bin-dir", "-x"],
             &["--bin-dir=a"],
             &["--rem"],
             &["stray"],

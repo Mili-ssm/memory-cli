@@ -264,10 +264,10 @@ impl Scopes<'_> {
         };
         let (children, skipped) = self
             .folders
-            .children_and_skipped(root)
+            .children_and_unreachable(root)
             .map_err(|why| cannot_resolve(&why))?;
-        if skipped {
-            write_stderr("mem: skipping a child project whose linked folder is missing.\n");
+        for child in &skipped {
+            write_stderr(&child.skipped_line());
         }
         let mut holder = None;
         for child in children {

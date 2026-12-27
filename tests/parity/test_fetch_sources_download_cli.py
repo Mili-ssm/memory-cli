@@ -36,7 +36,6 @@ from parity.fetch_sources_world import (
     NO_TOOL,
     PDF,
     POSIX_ONLY,
-    SHIFT_JIS_PAGE,
     SHORT_PAGE,
     A,
     B,
@@ -311,26 +310,6 @@ def test_a_short_page_keeps_its_html_and_says_why(seam_mem, tmp_path, served):
     assert f"{A_FOLDER}/source.html" in files_of(result)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="only Windows hands a download over")
-def test_windows_hands_a_download_over_when_pdftotext_is_installed(seam_mem, tmp_path, served):
-    """The download might be a PDF and Windows hands PDF conversions over: nothing is requested or written."""
-    server = served({"/page": Page(LONG_PAGE)})
-    base = tmp_path / "lone"
-    hub(base, notes(server, a="/page"))
-    tools = base / "tools"
-    tools.mkdir(parents=True)
-    (tools / "pdftotext.exe").write_bytes(b"")
-    before = tree(base / "hub")
-    code, out, err = run_rust(
-        seam_mem, base, [], {"MEM_TEST_FETCH_LOOPBACK": "1", "PATH": str(tools)}
-    )
-    assert code != 0
-    assert not out
-    assert "mem-py" in err
-    assert tree(base / "hub") == before
-    assert server.hits == []
-
-
 @POSIX_ONLY
 def test_a_pdf_is_converted_by_pdftotext_when_it_is_installed(seam_mem, tmp_path, served):
     server = served({"/paper": Page(PDF, "application/pdf")})
@@ -546,24 +525,21 @@ def test_a_page_in_a_charset_the_port_does_not_decode_keeps_its_html_and_says_so
     seam_mem, tmp_path, served
 ):
     """Python converts it, so only the expected files and lines are the oracle."""
-    server = served({"/page": Page(SHIFT_JIS_PAGE, "text/html")})
+    page = LONG_PAGE.replace("<head>", '<head><meta charset="utf-7">')
+    server = served({"/page": Page(page, "text/html")})
     base = tmp_path / "rust"
     hub(base, notes(server, a="/page"))
     code, out, _ = run_rust(seam_mem, base, [], {"MEM_TEST_FETCH_LOOPBACK": "1"})
     assert code == 0
     assert out.splitlines() == [
-        (
-            f"fetched {A} (no text: the page charset shift_jis is not supported here; "
-            f"run mem fetch-sources --text-only {A} to convert it)"
-        ),
+        f"fetched {A} (no text: the page charset utf-7 is not supported)",
         "fetched 1, skipped 0, failed 0",
     ]
     saved = {rel for rel, kind, _ in tree(base / "hub") if rel.startswith(A_FOLDER)}
     assert saved == {A_FOLDER, f"{A_FOLDER}/source.html"}
 
 
-def test_a_download_is_never_handed_over_after_it_started(seam_mem, tmp_path, served):
-    """An odd url in a later note hands the whole run over before the first request."""
+def test_a_note_whose_url_cannot_be_read_does_not_stop_the_others(seam_mem, tmp_path, served):
     server = served({"/a": Page(LONG_PAGE)})
 
     def odd(root: Path) -> None:
@@ -572,10 +548,28 @@ def test_a_download_is_never_handed_over_after_it_started(seam_mem, tmp_path, se
 
     base = tmp_path / "rust"
     hub(base, odd)
+    code, out, _ = run_rust(seam_mem, base, [], {"MEM_TEST_FETCH_LOOPBACK": "1"})
+    assert code == 1
+    assert out.splitlines() == [
+        f"fetched {A}",
+        f"failed {B}: the url cannot be read: fix it in the note",
+        "fetched 1, skipped 0, failed 1",
+    ]
+
+
+def test_an_empty_answer_leaves_the_stored_source_as_it_was(seam_mem, tmp_path, served):
+    server = served({"/a": Page(b"")})
+
+    def stored(root: Path) -> None:
+        notes(server, a="/a")(root)
+        folder = root / A_FOLDER
+        folder.mkdir(parents=True)
+        (folder / "source.html").write_text(LONG_PAGE, encoding="utf-8", newline="\n")
+
+    base = tmp_path / "rust"
+    hub(base, stored)
     before = tree(base / "hub")
-    code, out, err = run_rust(seam_mem, base, [], {"MEM_TEST_FETCH_LOOPBACK": "1"})
-    assert code != 0
-    assert not out
-    assert "mem-py" in err
+    code, out, _ = run_rust(seam_mem, base, ["--force"], {"MEM_TEST_FETCH_LOOPBACK": "1"})
+    assert code == 1
+    assert out.splitlines()[0] == f"failed {A}: the server sent an empty answer"
     assert tree(base / "hub") == before
-    assert server.hits == []

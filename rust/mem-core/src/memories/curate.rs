@@ -391,7 +391,7 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
     }
     let git = Repository::of(call, commit)?;
     if covered.is_empty() {
-        let sync = start_sync(git.as_ref(), call, commit)?;
+        let sync = start_sync(git.as_ref(), call, commit);
         places.record(call);
         return Ok(done(
             String::new(),
@@ -415,7 +415,7 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
         .map(|c| (c.path.as_str(), c.keys.clone()))
         .collect();
     let paths: Vec<&str> = covered.iter().map(|c| c.path.as_str()).collect();
-    let sync = start_sync(git.as_ref(), call, commit)?;
+    let sync = start_sync(git.as_ref(), call, commit);
     places.record(call);
     let marks_text = done::marks_text(&marks.after_pass(&keys));
     let passes_text = done::passes_text(&passes.after_pass(&paths, call.today));
@@ -481,16 +481,9 @@ fn start_sync<'a>(
     git: Option<&'a Repository<'_>>,
     call: &Call<'_>,
     commit: &Commit<'_>,
-) -> Result<Option<Sync<'a>>, Outcome> {
-    let Some(git) = git else {
-        return Ok(None);
-    };
-    point::start_sync(git.store, call.env, &git.runner, commit.started).map_err(|why| {
-        refuse_unreachable(&format!(
-            "the store {} cannot be synced: {why}",
-            git.store.display()
-        ))
-    })
+) -> Option<Sync<'a>> {
+    let git = git?;
+    point::start_sync(git.store, call.env, &git.runner, commit.started)
 }
 
 /// `_curate_commit_pass`: commit the store (and sync it), then trim its logs unless a run holds the store; what it

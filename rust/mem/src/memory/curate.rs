@@ -74,9 +74,15 @@ fn parse(rest: &[OsString]) -> Option<Form> {
             "--global" => &mut global,
             "--notes" => &mut notes,
             "--done" => &mut done,
+            // without `apply` these two say nothing
+            "--safe" => continue,
+            "--from" => {
+                words.next()??;
+                continue;
+            }
             "--new-since" => {
                 let epoch = words.next()??;
-                let value = py::float(epoch).filter(|_| !epoch.trim().starts_with('-'))?;
+                let value = py::float(epoch)?;
                 if new_since.replace(value).is_some() {
                     return None;
                 }
@@ -101,15 +107,16 @@ fn parse(rest: &[OsString]) -> Option<Form> {
 }
 
 /// `apply`, with `--safe` and `--from FILE` (`-` or none: standard input), each at most once; `None` for any other
-/// shape. Python looks at `apply` before every other flag.
+/// shape. `--global` merges only global memories; the other flags of the queue are taken and change nothing.
 #[derive(Debug, PartialEq)]
 struct Apply<'a> {
     safe: bool,
+    global: bool,
     from: Option<&'a str>,
 }
 
 fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
-    let (mut apply, mut safe, mut from) = (false, false, None);
+    let (mut apply, mut safe, mut global, mut from) = (false, false, false, None);
     let mut words = rest.iter().map(|word| word.to_str());
     while let Some(word) = words.next() {
         match word? {
@@ -117,15 +124,17 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
             "--safe" if !safe => safe = true,
             "--from" if from.is_none() => {
                 let value = words.next()??;
-                if value.starts_with('-') && value != "-" {
-                    return None;
-                }
                 from = Some(value);
+            }
+            "--global" => global = true,
+            "--project" | "--notes" | "--done" => {}
+            "--new-since" => {
+                words.next()??;
             }
             _ => return None,
         }
     }
-    apply.then_some(Apply { safe, from })
+    apply.then_some(Apply { safe, global, from })
 }
 
 /// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input. The inner `Err` is
@@ -192,7 +201,11 @@ fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
         env,
         cwd: &cwd,
         store: root.filter(|folder| folder.is_dir()),
-        only: CurateOnly::Both,
+        only: if asked.global {
+            CurateOnly::Global
+        } else {
+            CurateOnly::Both
+        },
         today: &today,
         sandboxed: sandbox::active(env),
     };
@@ -220,9 +233,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Form::Done(only) => (only, true),
         Form::NewSince(epoch) => return new_since(&env, root.as_deref(), epoch),
         Form::Notes => {
-            let root = root
-                .filter(|folder| files::is_dir(folder))
-                .or_unported("a store folder that does not exist")?;
+            let Some(root) = root else {
+                return Ok(cli::refuse("curate --notes needs a store"));
+            };
             return cli::answer(curate_notes(&root));
         }
     };
@@ -248,7 +261,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         curate_done(&call, &commit)
     } else {
         curate(&call, &|root, memory| {
-            project_curation_block(&env, &cwd, root, memory)
+            Ok(project_curation_block(&env, &cwd, root, memory))
         })
     })
 }
@@ -259,17 +272,20 @@ fn judge(root: &Path) -> Option<Vec<String>> {
     Some(found.into_iter().map(|problem| problem.path).collect())
 }
 
+/// The refusal of a curation log that cannot be read, naming it.
+fn bad_log(store: &Path, what: &str, code: i32) -> i32 {
+    let message = format!("mem: {}: {what}\n", store.join(".curation-log").display());
+    cli::finish(b"", message.as_bytes(), code)
+}
+
 /// `_curate_new_since`: how many global memories and notes were written after the epoch and after the last pass.
 fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
     let store = root.filter(|folder| folder.is_dir());
     let stamps = match store {
         Some(store) => match integrate_stamps(store) {
             Ok(stamps) => stamps,
-            Err(BadLog::Python(why)) => return cli::unported(why),
-            Err(BadLog::Broken(what)) => {
-                let message = format!("mem: {}: {what}\n", store.join(".curation-log").display());
-                return Ok(cli::finish(b"", message.as_bytes(), 1));
-            }
+            Err(BadLog::Python(why)) => return Ok(bad_log(store, why, 2)),
+            Err(BadLog::Broken(what)) => return Ok(bad_log(store, what, 1)),
         },
         None => Stamps::default(),
     };
@@ -395,7 +411,6 @@ mod tests {
             vec!["--notes", "--notes"],
             vec!["--new-since"],
             vec!["--new-since", "abc"],
-            vec!["--new-since", "-5"],
             vec!["--new-since", "0", "--new-since", "1"],
             vec!["--new-since", "0", "--project", "--global"],
             vec!["--new-since=0"],
@@ -418,6 +433,7 @@ mod apply_tests {
     fn apply_takes_safe_and_from_once_each_in_any_order() {
         let plain = Apply {
             safe: false,
+            global: false,
             from: None,
         };
         assert_eq!(parse_apply(&argv(&["apply"])), Some(plain));
@@ -425,7 +441,16 @@ mod apply_tests {
             parse_apply(&argv(&["--from", "-", "apply", "--safe"])),
             Some(Apply {
                 safe: true,
+                global: false,
                 from: Some("-")
+            })
+        );
+        assert_eq!(
+            parse_apply(&argv(&["--global", "apply", "--new-since", "0", "--safe"])),
+            Some(Apply {
+                safe: true,
+                global: true,
+                from: None
             })
         );
         for other in [
@@ -434,10 +459,9 @@ mod apply_tests {
             vec!["apply", "apply"],
             vec!["apply", "--safe", "--safe"],
             vec!["apply", "--from"],
-            vec!["apply", "--from", "-x"],
             vec!["apply", "--from", "a", "--from", "b"],
             vec!["apply", "--from=a"],
-            vec!["apply", "--global"],
+            vec!["apply", "--new-since"],
         ] {
             assert_eq!(parse_apply(&argv(&other)), None, "{other:?}");
         }

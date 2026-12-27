@@ -26,7 +26,10 @@ mod usage_table;
 
 pub(crate) use canonical::canonical;
 pub(crate) use unparsed::unparsed;
-pub(crate) use usage::{answer as usage_answer, error as usage_error, refusal as usage_refusal};
+pub(crate) use usage::{
+    answer as usage_answer, error as usage_error, refusal as usage_refusal,
+    refused as usage_refused,
+};
 
 use crate::stdin;
 use clap::{ArgMatches, Command, error::ErrorKind};
@@ -65,6 +68,35 @@ pub(crate) fn split_args<'a>(
         .then_some((root, rest))
 }
 
+/// The usage error (exit status 2) for a leading `--root` that [`split_args`] does not take: no value, or one that
+/// starts with a dash. `None` for any other command line (`args` are canonical: an abbreviation that is read is
+/// already spelled `--root`).
+pub(crate) fn refused_root(args: &[OsString]) -> Option<i32> {
+    let first = args.first()?.to_str()?;
+    if first.len() < 3 || !"--root".starts_with(first) {
+        return None;
+    }
+    let dashed = args
+        .get(1)
+        .is_none_or(|value| value.to_string_lossy().starts_with('-'));
+    dashed.then(|| {
+        usage_refusal(&format!(
+            "argument {first}: expected a folder, which cannot start with a dash"
+        ))
+    })
+}
+
+/// The most characters of a refused command line that its usage error repeats.
+const SHOWN_LINE: usize = 160;
+
+/// `line` cut to [`SHOWN_LINE`] characters, with an ellipsis: it may hold a long body.
+fn shortened(line: &str) -> String {
+    match line.char_indices().nth(SHOWN_LINE) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
 /// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
 pub(crate) fn new_group() -> Option<String> {
     let mut bytes = [0_u8; 16];
@@ -77,11 +109,10 @@ pub(crate) type Handled = Result<i32, Deferral>;
 
 /// How a command says "this call is not mine" (another command, or a `--root` shape [`split_args`] does not take):
 /// a hand-over with no kind and no reason, so `main::ported` lets the next command try and, when nobody answers,
-/// reports `Unported`. Every other hand-over names its kind and reason ([`unported`], [`OrDefer::or_byte_exact`]).
+/// reports `Unported`. Every other hand-over names its kind and reason ([`unported`], [`byte_exact`]).
 pub(crate) trait OrDefer<T> {
     fn or_not_mine(self) -> Result<T, Deferral>;
     fn or_unported(self, why: &'static str) -> Result<T, Deferral>;
-    fn or_byte_exact(self, why: &'static str) -> Result<T, Deferral>;
     /// The hand-over for a command line its parser did not read: `path` is the command, `rest` the words after it
     /// ([`unparsed`] says whether argparse refuses them).
     fn or_unparsed<S: AsRef<OsStr>>(self, path: &[&str], rest: &[S]) -> Result<T, Deferral>;
@@ -96,10 +127,6 @@ impl<T> OrDefer<T> for Option<T> {
         self.ok_or_else(|| Deferral::new(Kind::Unported, why))
     }
 
-    fn or_byte_exact(self, why: &'static str) -> Result<T, Deferral> {
-        self.ok_or_else(|| Deferral::new(Kind::ByteExact, why))
-    }
-
     fn or_unparsed<S: AsRef<OsStr>>(self, path: &[&str], rest: &[S]) -> Result<T, Deferral> {
         self.ok_or_else(|| unparsed(path, rest))
     }
@@ -109,12 +136,9 @@ impl<T> OrDefer<T> for Option<T> {
 /// refuses it: an option form the port does not read, so the gap is never hidden as byte-only.
 pub(crate) const UNPARSED: &str = "an option form this command does not parse";
 
-/// Whether argparse reads a dash-led `word` after an option of the command `path` that takes one value as that value
-/// (a whole negative number, a word with a space), judged against the command's own options in the generated table.
-/// `false` when that is not certain, so the caller hands the call over. (`--opt=-x` needs no check: the value is
-/// whatever follows the `=`.)
-pub(crate) fn is_dash_value(path: &[&str], word: &str) -> bool {
-    unparsed::is_dash_value(path, word)
+/// Whether a command's parser takes `word` for an option where it could be a positional.
+pub(crate) fn is_option(word: &str) -> bool {
+    unparsed::is_option(word)
 }
 
 /// "Not this command's call": see [`OrDefer`].
@@ -127,16 +151,9 @@ pub(crate) fn unported<T>(why: &'static str) -> Result<T, Deferral> {
     Err(Deferral::new(Kind::Unported, why))
 }
 
-/// A hand-over made only to print Python's exact text.
-pub(crate) fn byte_exact<T>(why: &'static str) -> Result<T, Deferral> {
-    Err(Deferral::new(Kind::ByteExact, why))
-}
-
 /// The working folder, or the hand-over for one this port cannot read.
 pub(crate) fn current_dir() -> Result<PathBuf, Deferral> {
-    std::env::current_dir()
-        .ok()
-        .or_unported("a working folder that cannot be read")
+    std::env::current_dir().ok().or_unported(NO_CURRENT_DIR)
 }
 
 /// [`config::resolve_store`], with the hand-over for a store path that does not resolve.
@@ -150,7 +167,7 @@ pub(crate) fn resolve_store(
     }
     config::resolve_store(root_arg, env)
         .ok()
-        .or_unported("a store path that does not resolve")
+        .or_unported(STORE_UNRESOLVED)
 }
 
 /// Whether a sandboxed session makes Python answer first. Only `projects link`/`unlink` ask it now, and then refuse
@@ -178,37 +195,28 @@ pub(crate) fn sandbox_gate(
     match sandbox::refusal(command, options, env, &cwd) {
         Verdict::Allowed => Ok(()),
         Verdict::Refused(reason) => Err(Ok(refuse(&reason))),
-        Verdict::Defer => Err(unported("a sandbox refusal this port does not decide")),
+        Verdict::Defer => Err(Ok(refuse(&format!(
+            "{command}: a sandboxed session cannot judge these options; run it outside the sandbox."
+        )))),
     }
 }
 
 /// `mem projects link` and `unlink` in a sandboxed session (`_store_for_projects`, after `cmd_projects` found a data
-/// folder): the refusal printed and its exit status; `None` when the session is not sandboxed or Python must say why
-/// there is no data folder.
+/// folder): the refusal printed and its exit status.
+#[allow(clippy::unnecessary_wraps, reason = "the answer of a `run`")]
 pub(crate) fn projects_refusal(env: &Env) -> Handled {
-    if sandbox::active(env) && config::data_dir(env).is_some() {
-        Ok(refuse(sandbox::PROJECTS_REFUSAL))
+    Ok(refuse(if config::data_dir(env).is_some() {
+        sandbox::PROJECTS_REFUSAL
     } else {
-        unported("a sandboxed projects call without a data folder")
-    }
+        "there is no data folder: set HOME or MEM_DATA."
+    }))
 }
 
 /// `common.NO_STORE`: what Python says when no rung of the store precedence names a store.
 const NO_STORE: &str = "mem: no store is set. Run \"mem init\" to create the default store, or set the plugin's \"store\" option, or pass --root <folder>, or set MEM_STORE.";
 
 /// The store folder a command that needs one opens (`mem.py` `_dispatch_store`), or what the command returns instead:
-/// `Some(2)` after the refusal for a call that names no store is printed, `None` when Python must answer (a store
-/// that is no folder, a default folder without its marker, a sandboxed session, a `~user` path).
-pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
-    match resolve_store(root_arg, env).map_err(Err)? {
-        Some(root) if root.is_dir() => Ok(root),
-        Some(_) => Err(unported("a store path that is no folder")),
-        None => Err(refuse_no_store(env)),
-    }
-}
-
-/// [`store_folder`] for a command that `_store_refusal` refuses on a store path that is no folder (every command that
-/// needs the store; `show` does not use it: Python shows memory handles without a store folder).
+/// the refusal printed for a call that names no store or a path that is no folder.
 pub(crate) fn store_folder_refusing(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
     match resolve_store(root_arg, env).map_err(Err)? {
         Some(root) if root.is_dir() => Ok(root),
@@ -217,9 +225,8 @@ pub(crate) fn store_folder_refusing(root_arg: Option<&str>, env: &Env) -> Result
     }
 }
 
-/// [`store_folder_refusing`] for a command that writes to the store (`_store_refusal`): a store folder without its
-/// marker is refused in Python's words, naming `command` (the top-level word) and exit 2. `None` (Python answers)
-/// when the marker's `stat` raises there.
+/// [`store_folder`] for a command that writes to the store (`_store_refusal`): a store folder without its
+/// marker is refused naming `command` (the top-level word), exit 2.
 pub(crate) fn writable_store_folder(
     root_arg: Option<&str>,
     env: &Env,
@@ -228,7 +235,7 @@ pub(crate) fn writable_store_folder(
     let root = store_folder_refusing(root_arg, env)?;
     let marker = root.join(config::STORE_MARKER);
     if files::stat_raises(&marker) {
-        return Err(unported("a store marker Python cannot stat"));
+        return Err(Ok(refuse_unstated(&marker)));
     }
     if !files::is_file(&marker) {
         return Err(Ok(refuse(&format!(
@@ -251,16 +258,27 @@ pub(crate) fn listed_note_folders(root: &std::path::Path) -> Result<(), Handled>
     }
 }
 
-/// `_store_refusal` for a store path that is no folder: the line Python prints and the exit status 2; `None` when
-/// Python must answer (a `stat` it raises on, a path that is not text).
+/// The refusal of a path the system does not let us look at.
+pub(crate) fn refuse_unstated(path: &std::path::Path) -> i32 {
+    refuse(&format!(
+        "cannot look at {}: check the path and its permissions.",
+        shown(path)
+    ))
+}
+
+/// `path` as printed: its normal form when it is text, else with U+FFFD for what is not.
+pub(crate) fn shown(path: &std::path::Path) -> String {
+    files::path_text(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// `_store_refusal` for a store path that is no folder: the line printed and the exit status 2.
+#[allow(clippy::unnecessary_wraps, reason = "the answer of a `run`")]
 pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
-    let Some(text) = files::path_text(root) else {
-        return unported("a store path Python cannot print");
-    };
+    let text = shown(root);
     // pathlib stats the normalized text: `file/` is the file there, while the raw path raises `ENOTDIR`
     let stated = std::path::Path::new(&text);
     if files::stat_raises(stated) {
-        return unported("a store path Python cannot stat");
+        return Ok(refuse_unstated(stated));
     }
     let what = if std::fs::metadata(stated).is_ok() {
         "the store is not a folder"
@@ -270,68 +288,54 @@ pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
     Ok(refuse(&format!("{what}: {text}")))
 }
 
-/// The refusal of a call that names no store (`common.no_store_message`): Python's line on stderr, then the one about
-/// an unmarked default folder, and the exit status 2. A sandboxed session is refused by `sandbox_gate` before the
-/// store is looked up, so a command whose options the sandbox refuses calls the gate first. `None` when Python must
-/// answer (a default folder it raises on, a path that is not text).
+/// The refusal of a call that names no store (`common.no_store_message`): the line on stderr, then the one about an
+/// unmarked default folder, and the exit status 2. A sandboxed session is refused by `sandbox_gate` before the store
+/// is looked up, so a command whose options the sandbox refuses calls the gate first.
+#[allow(clippy::unnecessary_wraps, reason = "the answer of a `run`")]
 pub(crate) fn refuse_no_store(env: &Env) -> Handled {
-    let unmarked = match unmarked_default_folder(env) {
-        Unmarked::No => {
-            text_mode::write_stderr(&format!("{NO_STORE}\n"));
-            return Ok(2);
-        }
-        Unmarked::Raises => None,
-        Unmarked::Folder(folder) => Some(folder),
-    };
-    let Some(text) = unmarked.as_deref().and_then(files::path_text) else {
-        return unported("an unmarked default store folder Python raises on or cannot print");
+    let Some(folder) = unmarked_default_folder(env) else {
+        text_mode::write_stderr(&format!("{NO_STORE}\n"));
+        return Ok(2);
     };
     text_mode::write_stderr(&format!(
-        "{NO_STORE}\nmem: {text} has no {}, so it is not used; add the file by hand only if you own that folder and mean to write to it.\n",
+        "{NO_STORE}\nmem: {} has no {}, so it is not used; add the file by hand only if you own that folder and mean to write to it.\n",
+        shown(&folder),
         config::STORE_MARKER
     ));
     Ok(2)
 }
 
 /// [`refuse_no_store`], or for a `silent` caller (the session hook of `history`) exit 0 without a word.
+#[allow(clippy::unnecessary_wraps, reason = "the answer of a `run`")]
 pub(crate) fn no_store_exit(env: &Env, silent: bool) -> Handled {
-    if !silent {
-        return refuse_no_store(env);
-    }
-    if sandbox::active(env) {
-        return unported("a sandboxed session's silent hook");
-    }
-    Ok(0)
+    if silent { Ok(0) } else { refuse_no_store(env) }
 }
 
-/// What `no_store_message` finds at the default store folder.
-enum Unmarked {
-    /// Nothing to name: no folder, or one with its marker.
-    No,
-    /// A folder Python raises on, which it words.
-    Raises,
-    /// An existing folder without its marker.
-    Folder(PathBuf),
+/// The default store folder when it cannot be used: there but without its marker, or not to be looked at.
+fn unmarked_default_folder(env: &Env) -> Option<PathBuf> {
+    let folder = config::default_store_path_for(cfg!(windows), env)?;
+    let unmarked = files::stat_raises(&folder)
+        || (files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)));
+    unmarked.then_some(folder)
 }
 
-fn unmarked_default_folder(env: &Env) -> Unmarked {
-    let Some(folder) = config::default_store_path_for(cfg!(windows), env) else {
-        return Unmarked::No;
-    };
-    if files::stat_raises(&folder) {
-        return Unmarked::Raises;
-    }
-    if files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)) {
-        Unmarked::Folder(folder)
-    } else {
-        Unmarked::No
-    }
+/// The refusal of a store the loaders cannot read (their `Stop::Unsupported`, which names no file).
+pub(crate) fn refuse_unreadable_store(command: &str) -> i32 {
+    refuse(&format!(
+        "{command}: the store holds a name or value that cannot be read; fix what \"mem check\" names, or look for a file that is not UTF-8 text."
+    ))
 }
 
 /// Prints `mem: <reason>` on stderr as `print(..., file=sys.stderr)` does and returns the exit status 2.
 pub(crate) fn refuse(reason: &str) -> i32 {
     text_mode::write_stderr(&format!("mem: {reason}\n"));
     2
+}
+
+/// A command that could not do its work: the reason on stderr, exit 1.
+pub(crate) fn fail(reason: &str) -> i32 {
+    text_mode::write_stderr(&format!("mem: {reason}\n"));
+    1
 }
 
 /// The variables a command reads to find its files and settings.
@@ -368,6 +372,8 @@ pub(crate) fn refuse_unreadable(env: &Env, more: &[&str]) -> Option<i32> {
 }
 
 const STORE_NOT_TEXT: &str = "a store path that is not text";
+const STORE_UNRESOLVED: &str = "a store path that does not resolve";
+const NO_CURRENT_DIR: &str = "a working folder that cannot be read";
 
 /// The refusal of a call that a command gave up on because of what it was given: a `MEM_STORE` or a body on standard
 /// input that is not UTF-8. Nothing was written: both are read before the first write.
@@ -377,7 +383,41 @@ pub(crate) fn refused_input(why: &Deferral, env: &Env) -> Option<i32> {
             "the environment variable MEM_STORE is not UTF-8 text.",
         ));
     }
+    if why.why == STORE_UNRESOLVED {
+        return Some(refuse(
+            "the store path cannot be resolved: give --root or MEM_STORE as a full path.",
+        ));
+    }
+    if why.why == NO_CURRENT_DIR {
+        return Some(refuse(
+            "the current folder cannot be read: change to a folder that exists.",
+        ));
+    }
     stdin::refused_body().then(|| refuse("standard input is not UTF-8 text."))
+}
+
+/// The usage error (exit status 2) for a line argparse would take in a form this binary does not: it names the form,
+/// the words and the command's usage. `None` for a hand-over that is not about the command line.
+pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> Option<i32> {
+    if !unparsed::is_form(&why.why) {
+        return None;
+    }
+    let words: Vec<String> = args
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    let path = match words.as_slice() {
+        [root, _, command, ..] if root == "--root" => command.as_str(),
+        [first, command, ..] if first.starts_with("--root=") => command.as_str(),
+        [command, ..] => command.as_str(),
+        [] => "",
+    };
+    let message = format!(
+        "this command line cannot be read ({}): {}",
+        why.why,
+        shortened(&words.join(" "))
+    );
+    usage_error(path, &message).or_else(|| Some(usage_refusal(&message)))
 }
 
 /// What the clap preamble of a command decided.
@@ -400,6 +440,16 @@ pub(crate) fn plain_words(rest: &[OsString]) -> Option<Vec<&str>> {
 /// Parses `words` (after the command) with `command`, whose `bin_name` heads the argv clap sees.
 pub(crate) fn parse(command: Command, words: &[&str]) -> Parsed {
     let bin = command.get_bin_name().unwrap_or_default().to_owned();
+    // a value or a positional may start with a dash: `usage::refused` has refused the lines where that is an option.
+    // A positional would swallow the flags after it, so it takes such words only on a line without an option
+    let flagged = words.iter().any(|word| is_option(word));
+    let command = command.mut_args(|arg| {
+        if arg.get_action().takes_values() && !(arg.is_positional() && flagged) {
+            arg.allow_hyphen_values(true)
+        } else {
+            arg
+        }
+    });
     match command.try_get_matches_from(std::iter::once(bin.as_str()).chain(words.iter().copied())) {
         Ok(matches) => Parsed::Matches(matches),
         Err(error) if error.kind() == ErrorKind::DisplayHelp => Parsed::Help(error),

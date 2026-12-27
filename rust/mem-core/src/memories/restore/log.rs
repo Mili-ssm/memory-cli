@@ -1,8 +1,7 @@
 //! The newest entry of a record's curation log that no restore has used yet (`memories/journal.py::last_log_entry`
 //! with `_parsed_log`, `entry_keys`, `undone_refs`, `is_undone`).
 //!
-//! The text is read by the caller; a line only Python's `json` reads, or an entry whose fields print differently
-//! from `str()` of a Python value this port does not model, is an `Err` with the reason: the call goes to Python.
+//! The text is read by the caller; a log that cannot be used is an `Err` with what it holds: the call refuses.
 
 use super::GroupMember;
 use crate::py::json;
@@ -66,12 +65,12 @@ pub(crate) fn entry_keys(lines: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What `str(value)` prints for a field Python reads as text or `None`; `Err` for any other JSON value.
-fn shown(value: Option<&Value>) -> Result<&str, &'static str> {
+/// What `str(value)` prints for a text or a missing value; any other JSON value as JSON writes it.
+fn shown(value: Option<&Value>) -> String {
     match value {
-        None | Some(Value::Null) => Ok("None"),
-        Some(Value::String(text)) => Ok(text),
-        Some(_) => Err("a log entry whose action or time is not text"),
+        None | Some(Value::Null) => "None".to_owned(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
     }
 }
 
@@ -84,7 +83,7 @@ pub(crate) struct Undone {
 
 impl Undone {
     /// `undone_refs`, for one entry. A reference that is `true`/`false` equals a line number in Python, and `-0`
-    /// reads as `0` there: both go to Python.
+    /// reads as `0` there: both are an `Err` that names neither, which a restore of a memory passes over.
     pub(crate) fn add(&mut self, entry: &Map<String, Value>) -> Result<(), &'static str> {
         if entry.get("action") != Some(&Value::String("restore".to_owned())) {
             return Ok(());
@@ -97,9 +96,7 @@ impl Undone {
                 self.numbers.insert(n.as_u64().unwrap_or(0));
             }
             Some(Value::Number(n)) if n.is_f64() && n.as_f64() == Some(0.0) => {
-                return Err(
-                    "an undo marker that names a zero in a form this port does not tell apart",
-                );
+                return Err("an undo marker that names a zero written as a fraction");
             }
             Some(Value::Bool(_)) => return Err("an undo marker that names a truth value"),
             _ => {}
@@ -119,7 +116,7 @@ pub(super) const LONE_SURROGATE: &str = "a log entry holding a lone surrogate es
 /// `last_log_entry` over the text of the log, for the memory with this handle.
 ///
 /// # Errors
-/// The reason the call goes to Python.
+/// What the log holds that cannot be used.
 pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'static str> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut skipped = 0;
@@ -128,7 +125,7 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
         let mut entry = None;
         if !strip(line).is_empty() {
             match json::parse_wide(line) {
-                Err(_) => return Err("a log line only Python's json reads"),
+                Err(_) => return Err("a line with a number too large to read"),
                 Ok(None) => skipped += 1,
                 Ok(Some(Value::Object(map))) => {
                     if map.get("handle") == Some(&Value::String(handle.to_owned())) {
@@ -145,7 +142,7 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
     }
     let mut undone = Undone::default();
     for entry in parsed.iter().flatten() {
-        undone.add(entry)?;
+        undone.add(entry).ok();
     }
     let keys = entry_keys(&lines);
     for (number, entry) in parsed.iter().enumerate().rev() {
@@ -156,8 +153,8 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
         if undone.has(number, &keys[number]) {
             continue;
         }
-        let action = shown(entry.get("action"))?.to_owned();
-        let day: String = shown(entry.get("t"))?.chars().take(10).collect();
+        let action = shown(entry.get("action"));
+        let day: String = shown(entry.get("t")).chars().take(10).collect();
         return Ok(Some(Found {
             before: before.clone(),
             key: keys[number].clone(),
@@ -176,13 +173,13 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
 /// first. Every line is read, whatever its handle.
 ///
 /// # Errors
-/// The reason the call goes to Python (a line only Python reads, a member Python would fail on).
+/// What the log holds that cannot be used.
 pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<GroupMember>, &'static str> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut parsed: Vec<Option<Map<String, Value>>> = Vec::with_capacity(lines.len());
     for line in &lines {
         parsed.push(match json::parse_wide(line) {
-            Err(_) => return Err("a log line only Python's json reads"),
+            Err(_) => return Err("a line with a number too large to read"),
             Ok(Some(Value::Object(map))) => {
                 if json::has_lone_surrogate(line) {
                     return Err(LONE_SURROGATE);
@@ -194,7 +191,7 @@ pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<GroupMember>,
     }
     let mut undone = Undone::default();
     for entry in parsed.iter().flatten() {
-        undone.add(entry)?;
+        undone.add(entry).ok();
     }
     let keys = entry_keys(&lines);
     let mut members = Vec::new();
@@ -238,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_of_the_handle_holding_a_lone_surrogate_goes_to_python() {
+    fn an_entry_of_the_handle_holding_a_lone_surrogate_is_not_used() {
         let text = format!(
             "{}\n{{\"handle\": \"a\", \"action\": \"x\", \"before\": \"\\ud800\", \"group\": \"g\"}}\n",
             line("confirm", "one")
@@ -315,20 +312,11 @@ mod tests {
     }
 
     #[test]
-    fn what_python_reads_differently_goes_to_python() {
-        let marker = |undone: &str| {
-            format!(
-                "{}\n{{\"action\": \"restore\", \"handle\": \"a\", \"undone\": {undone}}}\n",
-                line("confirm", "one")
-            )
-        };
-        assert!(last_entry(&marker("true"), "a").is_err());
-        assert!(last_entry(&marker("-0"), "a").is_err());
-        assert!(last_entry(&marker("1.5"), "a").is_ok());
+    fn an_odd_entry_is_answered_and_an_unreadable_number_is_not() {
+        let odd = "{\"t\": 5, \"action\": \"x\", \"handle\": \"a\", \"before\": \"b\"}\n";
+        assert_eq!(last_entry(odd, "a").unwrap().unwrap().day, "5");
         assert!(last_entry("{\"handle\": \"a\", \"before\": 1e999}\n", "a").is_err());
         assert!(last_entry("{\"handle\": \"a\", \"before\": NaN}\n", "a").is_ok());
-        let odd = "{\"t\": 5, \"action\": \"x\", \"handle\": \"a\", \"before\": \"b\"}\n";
-        assert!(last_entry(odd, "a").is_err());
         assert_eq!(last_entry("\n \n", "a"), Ok(None));
     }
 
@@ -365,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn a_member_python_would_fail_on_goes_to_python() {
+    fn a_member_that_cannot_be_undone_is_not_used() {
         assert!(group_members(&member("a.md", "g", ", \"from\": 3"), "g").is_err());
         let nameless = "{\"group\": \"g\", \"before\": \"b\"}\n";
         assert!(group_members(nameless, "g").is_err());

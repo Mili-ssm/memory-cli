@@ -2,17 +2,17 @@
 //! `syntheses/project.py` `confirm_part`): the parts with their freshness, and a new stamp (today, the current
 //! commit) for one part, its text unchanged.
 //!
-//! The decisions come first and any of them can hand the call to Python before anything is printed or written: the
-//! project, the files that load, the symlink guard, the paths of the part. Python takes no write lock, writes no usage
-//! line and refreshes no registry for these commands.
+//! The decisions come first: the project, the files that load, the symlink guard, the paths of the part. No write
+//! lock, usage line or registry refresh for these commands.
 
 use super::load::{self, Loaded, Part};
 use super::{
-    FOLDER, Located, NAMES, Outcome, check_paths, locate, plan, stale_warning, tree, write,
+    FOLDER, Located, Outcome, check_paths, file_text, locate, plan, refusal as refused,
+    stale_warning, tree, write,
 };
 use crate::config::Env;
 use crate::files;
-use crate::memories::{defer_unported, done};
+use crate::memories::done;
 use crate::notes::synthesis::{bumped, headings};
 use crate::platform::safe_io;
 use crate::py;
@@ -22,18 +22,18 @@ use std::path::Path;
 /// Python's `NO_COMMIT`, as `confirm` prints it.
 const NO_COMMIT: &str = "no-commit";
 
-/// Runs `mem project-synthesis list`: the answer, or `Defer` before anything was printed.
+/// Runs `mem project-synthesis list`: the answer.
 #[must_use]
-pub fn list_parts(env: &Env, cwd: Option<&Path>, today: &str) -> Outcome {
+pub fn list_parts(env: &Env, cwd: Option<&Path>) -> Outcome {
     match locate(env, cwd) {
-        Ok(located) => located.settle(list(env, &located, today).unwrap_or_else(|answer| answer)),
+        Ok(located) => list(&located),
         Err(answer) => answer,
     }
 }
 
-fn list(env: &Env, located: &Located, today: &str) -> Result<Outcome, Outcome> {
+fn list(located: &Located) -> Outcome {
     let Located { memory, top, .. } = located;
-    let loaded = load::load_each(memory).or_else(defer_unported)?;
+    let loaded = load::load_each(memory);
     let (mut out, mut err) = (String::new(), String::new());
     for (name, parts) in &loaded.found {
         for part in parts {
@@ -50,13 +50,7 @@ fn list(env: &Env, located: &Located, today: &str) -> Result<Outcome, Outcome> {
     for (path, error) in &loaded.broken {
         let _ = writeln!(err, "mem: skipped {path}: {error}");
     }
-    located.record(env, today);
-    Ok(done(out, err, i32::from(!loaded.broken.is_empty())))
-}
-
-/// `mem: <message>` on stderr and the exit code of a refusal.
-fn refused(message: &str, code: i32) -> Outcome {
-    done(String::new(), format!("mem: {message}\n"), code)
+    done(out, err, i32::from(!loaded.broken.is_empty()))
 }
 
 /// `_split_part_ref`: the name and the handle; `Err` for a handle that is empty after `#`.
@@ -89,37 +83,34 @@ pub(super) fn existing(loaded: &Loaded) -> String {
     }
 }
 
-/// Runs `mem project-synthesis confirm`: the answer, or `Defer` before anything was written.
+/// Runs `mem project-synthesis confirm`: the answer.
 #[must_use]
 pub fn confirm_part(env: &Env, cwd: Option<&Path>, reference: &str, today: &str) -> Outcome {
     match locate(env, cwd) {
-        Ok(located) => {
-            located.settle(confirm(env, &located, reference, today).unwrap_or_else(|answer| answer))
-        }
+        Ok(located) => confirm(&located, reference, today).unwrap_or_else(|answer| answer),
         Err(answer) => answer,
     }
 }
 
-fn confirm(env: &Env, located: &Located, reference: &str, today: &str) -> Result<Outcome, Outcome> {
-    let Located {
-        memory, top, head, ..
-    } = located;
+fn confirm(located: &Located, reference: &str, today: &str) -> Result<Outcome, Outcome> {
+    let Located { memory, top, head } = located;
     let (name, handle) = match split_ref(reference) {
         Ok(split) => split,
         Err(refusal) => return Ok(refusal),
     };
-    let loaded = load::load_each(memory).or_else(defer_unported)?;
+    let loaded = load::load_each(memory);
     let broken = format!("{FOLDER}/{name}.md");
     if let Some((path, error)) = loaded.broken.iter().find(|(path, _)| *path == broken) {
         return Ok(refused(&format!("{path} cannot be read: {error}"), 1));
     }
-    let part = handle.and_then(|handle| {
-        loaded
-            .parts(name)?
+    let found = loaded.found.iter().find(|(known, _)| *known == name);
+    let part = found.zip(handle).and_then(|(&(name, ref parts), handle)| {
+        parts
             .iter()
             .find(|part| part.handle == handle)
+            .map(|part| (name, handle, part))
     });
-    let (Some(part), Some(handle)) = (part, handle) else {
+    let Some((name, handle, part)) = part else {
         return Ok(refused(
             &format!(
                 "no part {}; parts that exist: {}",
@@ -129,27 +120,19 @@ fn confirm(env: &Env, located: &Located, reference: &str, today: &str) -> Result
             1,
         ));
     };
-    let Some(&name) = NAMES.iter().find(|known| **known == name) else {
-        return defer_unported("a name Python refuses");
-    };
     let path = memory.join(FOLDER).join(format!("{name}.md"));
-    if safe_io::refuse_symlink_chain(memory, &path).is_err() {
-        return defer_unported("a path Python refuses");
+    if let Err(why) = safe_io::refuse_symlink_chain(memory, &path) {
+        return Ok(refused(&format!("refused: {why}"), 2));
     }
-    match check_paths(top, &part.paths) {
-        Ok(_) => {}
-        Err(plan::Refusal::Python(why)) => {
-            return Ok(refused(
-                &format!(
-                    "{why}; confirming would stamp a false fresh: write the part again with new paths"
-                ),
-                2,
-            ));
-        }
-        Err(plan::Refusal::Unjudged(why)) => return defer_unported(why),
+    if let Err(why) = check_paths(top, &part.paths) {
+        return Ok(refused(
+            &format!(
+                "{why}; confirming would stamp a false fresh: write the part again with new paths"
+            ),
+            2,
+        ));
     }
     let text = restamped(&path, part, head.as_deref(), today)?;
-    located.record(env, today);
     if let Err(error) = write(&memory.join(FOLDER), &path, &text) {
         return Ok(done(
             String::new(),
@@ -175,24 +158,20 @@ fn confirm(env: &Env, located: &Located, reference: &str, today: &str) -> Result
 
 /// The file's text with the stamp of `part` renewed and `updated` set to `today`.
 fn restamped(path: &Path, part: &Part, head: Option<&str>, today: &str) -> Result<String, Outcome> {
-    let Some(text) = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-    else {
-        return defer_unported("a synthesis that cannot be read");
-    };
+    let text = file_text(path).map_err(|why| refused(&why, 1))?;
+    let changed = || refused("the file changed while it was read; run it again", 1);
     let mut lines: Vec<&str> = text.split('\n').collect();
     let first = frontmatter_lines(&text);
     let found = headings(&lines, first);
     let Some(n) = found.iter().position(|(at, _)| at + 1 == part.line) else {
-        return defer_unported("a part this port cannot place");
+        return Err(changed());
     };
     let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
     let Some(last) = (found[n].0 + 1..end)
         .rev()
         .find(|&k| !py::strip(lines[k]).is_empty())
     else {
-        return defer_unported("a part this port cannot place");
+        return Err(changed());
     };
     let stamp = plan::stamp(&part.paths, today, head);
     lines[last] = &stamp;

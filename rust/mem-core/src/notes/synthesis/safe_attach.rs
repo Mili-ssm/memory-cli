@@ -53,7 +53,6 @@ pub fn judge_attach(
     let linked = match section_ref(root, target) {
         Ok(linked) => linked,
         Err(Unlinked::Refused(message)) => return Ok(Some(message)),
-        Err(Unlinked::Defer(why)) => return Ok(Some(why.to_owned())),
     };
     let unread = || Ok(Some(UNREAD.to_owned()));
     let Some(text) = std::fs::read(&path)

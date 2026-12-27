@@ -1,34 +1,29 @@
 //! Mirrors `memory_cli/commands/hooks.py` (`cmd_session_index`).
 //!
 //! `mem session-index`, native for the plain call: `[--root ROOT] session-index [--list N]` prints the text that
-//! opens a session (`mem-core/session/index.rs`). As `search.rs`, the binary prints only what the Python engine prints
-//! and any other call returns `None` and goes to `mem-py` unchanged.
+//! opens a session (`mem-core/session/index.rs`).
 //!
 //! The project's entry in the registry and the day's due-count cache (when it is missing or stale) are written here,
 //! after every line is gathered, as Python writes them first and prints after.
 //!
 //! With `--hook` the hook's JSON is read from standard input to its end (as `compact_log` reads it; its `cwd` locates
 //! the project), then the plugin-root record and the hook log line follow the registry and the due-count cache. On
-//! Windows the input is UTF-8 whatever the console code page. A terminal on standard input goes to Python. A payload
-//! this port cannot read as Python does (bytes that are not UTF-8 in a key or after a backslash) reads as `{}`.
-//!
-//! Left to Python, by design: a parse error (a `--list` that `int()` refuses, an abbreviated option) and whatever
-//! `mem-core` returns `Unsupported` for, which names its own reason in the hand-over (Python would print what the port
-//! does not reproduce, or rewrite a due-count cache holding floats or numbers serde cannot read). Every line is
-//! gathered before any is written, so a call that turns out to need Python has printed nothing.
+//! Windows the input is UTF-8 whatever the console code page. A payload that
+//! cannot be read (bytes that are not UTF-8 in a key or after a backslash) reads as `{}`. When the text cannot be
+//! built (a store path that does not resolve, a current folder that is gone, locations that cannot be read), `--hook`
+//! logs the reason and ends with 0, and the plain call refuses with exit 2.
 //!
 //! `--help` comes from clap.
 
 use super::hook::codex;
 use super::hook::session_index::{log, record};
-use super::hook::{input, payload};
+use super::hook::{input, payload, post_compact, skipped};
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use crate::stdin::{self, Held};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
-use mem_core::memories::{Deferral, Kind};
 use mem_core::platform::WINDOWS;
 use mem_core::py::int::int;
 use mem_core::py::json::value::{PyValue, parse_value_state};
@@ -95,7 +90,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
     Some(Asked::Start { hook, limit })
 }
 
-/// What `mem session-index WORDS...` asks, `None` when Python must answer it before any store is read.
+/// What `mem session-index WORDS...` asks, `None` for a line its parser does not read.
 fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
@@ -111,31 +106,32 @@ struct Payload {
 }
 
 /// The hook's JSON object from standard input, read as `_hook_input` reads it (nothing for what it takes as `{}`).
-/// Whatever this port cannot read as Python does goes to `mem-py` with the bytes read, before anything is written.
-fn hook_payload(env: &Env) -> Result<Payload, Deferral> {
-    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
+/// Input that is no JSON object is logged and reads as `{}`.
+fn hook_payload(env: &Env) -> Payload {
+    let Some(bytes) = stdin::read_all() else {
+        return Payload::default();
+    };
     let text = if WINDOWS {
         input::windows_text(bytes)
     } else {
         stdin::python_text(bytes, env)
     };
     let Some(text) = text else {
-        return Ok(not_utf8_payload(bytes, env));
+        return not_utf8_payload(bytes, env);
     };
     if bytes.starts_with(BOM) {
-        return Ok(Payload::default()); // `json.load` refuses the BOM that `mem hook` drops: `{}`
+        return Payload::default(); // `json.load` refuses the BOM that `mem hook` drops: `{}`
     }
-    let map = payload::object(&text)
-        .ok()
-        .or_unported("hook JSON only Python reads")?;
-    Ok(Payload {
+    let Ok(map) = payload::object(&text) else {
+        skipped("session-index", post_compact::NOT_AN_OBJECT);
+        return Payload::default();
+    };
+    Payload {
         map,
         lone_source: None,
-    })
+    }
 }
 
-/// [`hook_payload`] for bytes that are not UTF-8: `sys.stdin` raises (`{}`) or reads each bad byte as a lone surrogate.
-/// What this port cannot hold that way (a bad byte in a key or after a backslash) is `{}` too.
 fn not_utf8_payload(bytes: &[u8], env: &Env) -> Payload {
     let Some(Held::Escaped(points)) = stdin::stream_held(bytes, env) else {
         return Payload::default(); // `json.load` raises `UnicodeDecodeError`, a `ValueError`
@@ -164,7 +160,17 @@ fn not_utf8_payload(bytes: &[u8], env: &Env) -> Payload {
     payload
 }
 
-/// Runs `mem session-index` and returns its exit code; `None` when the call is not one this binary prints by itself.
+/// The answer to a call whose text cannot be built: a hook goes on without it, a plain call is refused.
+fn without_text(hook: bool, why: &str) -> i32 {
+    if hook {
+        skipped("session-index", why);
+        0
+    } else {
+        cli::refuse(why)
+    }
+}
+
+/// Runs `mem session-index` and returns its exit code.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["session-index"]).or_not_mine()?;
     let env = Env::from_process();
@@ -172,28 +178,36 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Asked::Help => return Ok(cli::help(command())),
         Asked::Start { hook, limit } => (hook, limit),
     };
-    let store = cli::resolve_store(root_arg, &env)?;
-    let current = cli::current_dir()?;
+    let store = match cli::resolve_store(root_arg, &env) {
+        Ok(store) => store,
+        Err(deferral) => return Ok(without_text(hook, &deferral.why)),
+    };
+    let current = match cli::current_dir() {
+        Ok(current) => current,
+        Err(deferral) => return Ok(without_text(hook, &deferral.why)),
+    };
     let input = if hook {
-        hook_payload(&env)?
+        hook_payload(&env)
     } else {
         Payload::default()
     };
     let cwd = payload::project_folder(input.map.as_ref(), &current);
     let began = Instant::now();
+    let started = session_start(&Index {
+        cwd: &cwd,
+        env: &env,
+        store: store.as_deref(),
+        limit,
+    });
     let Started {
         mut text,
         stats,
         registry,
         due_cache,
-    } = session_start(&Index {
-        cwd: &cwd,
-        env: &env,
-        store: store.as_deref(),
-        limit,
-        writes_registry: true,
-    })
-    .map_err(|why| Deferral::new(Kind::Unported, why.0))?;
+    } = match started {
+        Ok(started) => started,
+        Err(why) => return Ok(without_text(hook, &why.0)),
+    };
     text.push_str(&codex::mem_note(&env));
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
@@ -269,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn what_argparse_words_itself_is_left_to_python() {
+    fn what_argparse_words_itself_is_not_parsed() {
         for words in [
             vec!["--hook=1"],
             vec!["--hoo"],

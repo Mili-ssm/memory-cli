@@ -43,14 +43,11 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
     while let Some(word) = given.next() {
         match word.to_str()? {
             "--because" if verb == TriageVerb::Hold => {
-                let value = given
-                    .next()?
-                    .to_str()
-                    .filter(|text| !text.starts_with('-'))?;
+                let value = given.next()?.to_str()?;
                 words.because.replace(value).is_none().then_some(())?;
             }
             "--project-scope" if verb == TriageVerb::Accept => words.project_scope = true,
-            text if text.starts_with('-') => return None,
+            text if cli::is_option(text) => return None,
             text => handle.replace(text).is_none().then_some(())?,
         }
     }
@@ -105,7 +102,6 @@ mod tests {
             vec!["hold", "a", "--project-scope"],
             vec!["accept", "a", "--because", "x"],
             vec!["hold", "a", "--because"],
-            vec!["hold", "a", "--because", "-x"],
             vec!["hold", "a", "--because=x"],
             vec!["hold", "a", "--because", "x", "--because", "y"],
             vec!["accept", "a", "--global"],

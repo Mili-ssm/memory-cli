@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -493,20 +494,16 @@ def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], Non
 
 
 DEFERRED = {
-    "unknown-name": (add(name="notes"), {}, None),
-    "name-in-capitals": (add(name="Plans"), {}, None),
-    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
-    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
-    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
-    "heading-dashes": (add(heading="--- !!"), {}, None),
     "help": (["project-synthesis", "add", "--help"], {}, None),
     "extra-word": ([*add(), "more"], {}, None),
 }
 
 
 REFUSED = {
+    "name-in-capitals": (add(name="Plans"), {}, None),
+    "unknown-name": (add(name="notes"), {}, None),
     "missing-path": (add(paths="src/nowhere.py"), {}, None),
     "one-missing-path": (add(paths="src/a.py,nowhere"), {}, None),
     "path-through-a-file": (add(paths="src/a.py/x"), {}, None),
@@ -686,11 +683,6 @@ LINKED = {
 }
 
 
-# Python ends these with a traceback (an OSError or a decode error it does not catch): its text names the interpreter's
-# frames, so only the binary's side is checked: it writes nothing and leaves the call to Python.
-RAISES = {"file-is-a-folder", "syntheses-is-a-file", "memory-is-a-file"}
-
-
 @pytest.mark.parametrize(
     "args",
     [
@@ -768,8 +760,22 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         args,
         env=env,
         setup=both(*steps),
-        oracle=case not in RAISES,
     )
+
+
+UNWRITABLE = {
+    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
+    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
+    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
+}
+
+
+@pytest.mark.parametrize("case", list(UNWRITABLE))
+def test_a_file_that_cannot_be_made_is_refused(case, lone, machine, tmp_path):
+    args, _, setup = UNWRITABLE[case]
+    assert setup is not None
+    call = Call(args)
+    answered(lone, machine, tmp_path, call, both(body_of(BODY), setup), 2, "is not a file")
 
 
 @pytest.mark.parametrize("case", list(REFUSED))
@@ -782,8 +788,14 @@ def test_a_refusal_is_answered_natively_in_pythons_words(case, lone, machine, tm
     assert code in {2, 4} and not out and err.startswith("mem: ")
 
 
-def test_a_call_outside_a_project_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), add(body="../proj/body.txt"), where="elsewhere")
+def test_a_heading_of_dashes_is_read_and_refused(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, add(heading="--- !!"), setup=body_of(BODY))
+    assert code == 2 and not out and "no letters or digits" in err
+
+
+def test_a_call_outside_a_project_is_refused(lone, machine, tmp_path):
+    call = Call(add(body="../proj/body.txt"), where="elsewhere")
+    answered(lone, machine, tmp_path, call, body_of(BODY), 2, "not inside a project")
 
 
 SECRETS = {
@@ -830,5 +842,6 @@ def test_a_path_refused_after_standard_input_is_read_is_answered_natively(lone, 
     assert code == 2 and not out and err.startswith("mem: invalid path '../x'")
 
 
-def test_a_store_option_the_binary_cannot_resolve_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["--root", "~nobody-here/x", *add()], oracle=False)
+def test_a_store_option_that_cannot_be_resolved_is_refused(lone, machine, tmp_path):
+    call = Call(["--root", "~nobody-here/x", *add()])
+    answered(lone, machine, tmp_path, call, body_of(BODY), 2, "give --root or MEM_STORE")

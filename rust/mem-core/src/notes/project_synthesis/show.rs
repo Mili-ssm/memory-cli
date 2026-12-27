@@ -1,13 +1,13 @@
 //! `mem show p:NAME[#HANDLE]` (`commands/read.py` `_show_project_handle`, `_project_synthesis_block`): the parts of
-//! a project synthesis with their freshness, or one part's text and its stamp. Read-only; a shape this port does not
-//! read exactly as Python does is [`PartShown::Defer`], answered before anything is printed.
+//! a project synthesis with their freshness, or one part's text and its stamp. Read-only.
 
 use super::load;
 use super::manage::existing;
 use super::tree::{self, Freshness};
-use super::{FOLDER, locate_project};
-use crate::config::Env;
+use super::{FOLDER, Unlocated, project_folders};
+use crate::config::{Env, resolve_store};
 use crate::memories::locations::Locations;
+use crate::memories::names_a_link;
 use crate::platform::sandbox;
 use crate::py;
 use std::path::Path;
@@ -21,8 +21,6 @@ pub enum PartShown {
     Failed { message: String, refused: bool },
     /// The session is in no project: `mem: not inside a project`, and the call stops.
     NoProject,
-    /// Python must answer.
-    Defer(&'static str),
 }
 
 /// `describe`.
@@ -46,10 +44,15 @@ fn unavailable(message: String) -> PartShown {
 /// Shows `reference` (`p:NAME` or `p:NAME#HANDLE`) of the project the session is in.
 #[must_use]
 pub fn show_part(env: &Env, cwd: &Path, reference: &str) -> PartShown {
-    let (memory, top) = match locate_project(env, cwd) {
-        Ok(Some(found)) => found,
-        Ok(None) => return PartShown::NoProject,
-        Err(why) => return PartShown::Defer(why),
+    let (memory, top) = match project_folders(env, cwd) {
+        Ok(found) => found,
+        Err(Unlocated::NoProject) => return PartShown::NoProject,
+        Err(Unlocated::Refused(message, code)) => {
+            return PartShown::Failed {
+                message,
+                refused: code == 2,
+            };
+        }
     };
     let text = reference.strip_prefix("p:").unwrap_or(reference);
     let (name, handle) = match text.split_once('#') {
@@ -65,9 +68,7 @@ pub fn show_part(env: &Env, cwd: &Path, reference: &str) -> PartShown {
         Some((name, handle)) => (name, Some(handle)),
         None => (text, None),
     };
-    let Ok(loaded) = load::load_each(&memory) else {
-        return PartShown::Defer("a project synthesis this port does not read");
-    };
+    let loaded = load::load_each(&memory);
     let broken = format!("{FOLDER}/{name}.md");
     if let Some((path, error)) = loaded.broken.iter().find(|(path, _)| *path == broken) {
         return unavailable(format!("{path} cannot be read: {error}"));
@@ -119,51 +120,32 @@ pub enum NamedProject {
     Registered,
     /// No project of that name: `mem: no project named NAME (see mem projects list)`, exit 2.
     Unknown,
-    /// The registry cannot be read: only Python words the error.
-    UnreadableRegistry,
-    /// Python must answer.
-    Defer(&'static str),
+    /// The registry or the store's links cannot be read: the message.
+    Unreadable(String),
 }
 
-/// The pure decision: a name that is not registered is unknown unless a live store link may name it by slug or
-/// alias (`_stored_link`), which this port does not read.
-fn decide(registered: bool, live_links: bool) -> NamedProject {
-    match (registered, live_links) {
-        (true, _) => NamedProject::Registered,
-        (false, true) => {
-            NamedProject::Defer("a project named by a store link (slug or alias lookup)")
-        }
-        (false, false) => NamedProject::Unknown,
-    }
-}
-
-/// Looks `name` up in the registry and the store's links, reading both here.
+/// Looks `name` up in the registry, then among the slugs and aliases of the store's live links.
 #[must_use]
 pub fn named_project(env: &Env, name: &str) -> NamedProject {
-    let Ok(folders) = Locations::new(env, sandbox::active(env)) else {
-        return NamedProject::Defer("a ~user store path Python expands");
+    let unreadable = |why: &str| NamedProject::Unreadable(why.to_owned());
+    let Ok(store) = resolve_store(None, env) else {
+        return unreadable("cannot resolve the store path (MEM_STORE)");
     };
+    let folders = Locations::with_store(env, sandbox::active(env), store.clone());
     let Ok(registry) = folders.registry() else {
-        return NamedProject::UnreadableRegistry;
+        return unreadable(
+            "the registry of projects cannot be read; repair or delete projects.json",
+        );
     };
-    let registered = registry.iter().any(|entry| entry.name == name);
-    if registered {
-        return decide(true, false);
+    if registry.iter().any(|entry| entry.name == name) {
+        return NamedProject::Registered;
     }
-    match folders.has_live_links() {
-        Ok(live) => decide(false, live),
-        Err(_) => NamedProject::Defer("a store whose links cannot be read"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{NamedProject, decide};
-
-    #[test]
-    fn a_name_is_unknown_only_when_nothing_registers_or_links_it() {
-        assert_eq!(decide(true, true), NamedProject::Registered);
-        assert_eq!(decide(false, false), NamedProject::Unknown);
-        assert!(matches!(decide(false, true), NamedProject::Defer(_)));
+    match store
+        .filter(|s| s.is_dir())
+        .map_or(Ok(false), |s| names_a_link(&s, name))
+    {
+        Ok(true) => NamedProject::Registered,
+        Ok(false) => NamedProject::Unknown,
+        Err(()) => unreadable("the links of the store cannot be read"),
     }
 }

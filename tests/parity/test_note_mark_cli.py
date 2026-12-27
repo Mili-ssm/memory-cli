@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import parity.write_cli_world as world
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -358,6 +359,20 @@ def defers(rig, args, **options):
     assert handed_over(args, code, err)
 
 
+@pytest.mark.parametrize("url", ["https://exämple.org/x", "https://[::1]/x"])
+def test_a_source_with_accents_or_an_ipv6_host_is_written_as_python_writes_it(
+    url, lone, machine, tmp_path
+):
+    code, _, err = marked((lone, machine, tmp_path), marks("confirm", source=url))
+    assert (code, err) == (0, "")
+    assert url in text_of(tmp_path, "knowledge/cache/alpha-note.md")
+
+
+def test_a_source_with_a_space_is_refused_before_any_write(lone, machine, tmp_path):
+    call = Call(marks("confirm", source="https://example.org/a b"))
+    answered(lone, machine, tmp_path, call, None, 2, "the source must be an http(s) URL")
+
+
 STRAY_DISPUTES = {
     "non-string": "[1, 2]",
     "nested-list": "[[a, b], [c]]",
@@ -405,9 +420,6 @@ DEFERRED = {
     "help": {"args": ["note", "confirm", "--help"]},
     "confirm-clear": {"args": ["note", "confirm", "alpha-note", "--clear"]},
     "dash-value": {"args": marks("confirm", quote="-q")},
-    "source-with-a-space": {"args": marks("confirm", source="https://example.org/a b")},
-    "source-not-ascii": {"args": marks("confirm", source="https://exämple.org/x")},
-    "source-with-a-bracket": {"args": marks("confirm", source="https://[::1]/x")},
 }
 
 

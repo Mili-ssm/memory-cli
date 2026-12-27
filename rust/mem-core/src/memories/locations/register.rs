@@ -1,14 +1,12 @@
 //! The registry entry a session start refreshes (`memories/locations.py::register_project`, called through
 //! `commands/memory/shared.py::register_project`).
 //!
-//! Python rewrites `projects.json` on every start: the project's `seen` date becomes today, the file is replaced
-//! whole with `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"`. Session start never writes: it builds the bytes
-//! Python would write (entries and keys in the order the file holds them) and compares them with the file. Equal
-//! bytes mean Python's write changes nothing, so the start goes on; any difference (a new project, an older `seen`
-//! date, a file written some other way) is [`Unsupported`] and the command goes to Python, which writes.
+//! Every start rewrites `projects.json`: the project's `seen` date becomes today and the file is replaced whole
+//! (2-space indent, entries and keys in the order the file holds them). [`plan`] builds the new bytes; the caller
+//! writes them when they differ.
 //!
 //! A registry Python cannot read (`read_registry` raises `ValueError`, which `register_project` swallows) is not
-//! written either, so there is nothing to defer.
+//! written either.
 
 use crate::config::{Env, data_dir};
 use crate::files::resolve;
@@ -256,20 +254,6 @@ pub fn write(planned: &Planned) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     done
-}
-
-/// `register_project` for a session start: `Ok` when Python's write would leave `projects.json` as it is (or writes
-/// nothing at all).
-///
-/// # Errors
-/// [`Unsupported`] when Python would create or change the file.
-pub(crate) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
-    match plan(env, project, today)? {
-        Some(planned) if planned.changes => Err(Unsupported::new(
-            "Python would create or change the registry of projects",
-        )),
-        _ => Ok(()),
-    }
 }
 
 mod edit;
