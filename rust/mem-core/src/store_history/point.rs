@@ -54,20 +54,14 @@ pub fn decide(root: &Path, env: &Env, judge: Judge) -> Result<Process, &'static 
 
 /// The sync's read side, before the commit and before any other effect: `None` for a store that syncs nothing.
 /// `budget_start` is the start of the commit point (the sync's budget runs from it).
-///
-/// # Errors
-/// None: `memories::curate` still reads a reason, and the `Result` goes with that.
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "memories::curate still reads a reason"
-)]
+#[must_use]
 pub fn start_sync<'a>(
     root: &Path,
     env: &Env,
     runner: &'a Process,
     budget_start: Instant,
-) -> Result<Option<Sync<'a>>, &'static str> {
-    Ok(sync::start(root, env, runner, budget_start))
+) -> Option<Sync<'a>> {
+    sync::start(root, env, runner, budget_start)
 }
 
 /// `commit_if_changed` with the validator of the call; `now` is `time.time()`, the real clock, which

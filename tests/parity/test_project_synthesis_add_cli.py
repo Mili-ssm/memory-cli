@@ -842,5 +842,6 @@ def test_a_path_refused_after_standard_input_is_read_is_answered_natively(lone, 
     assert code == 2 and not out and err.startswith("mem: invalid path '../x'")
 
 
-def test_a_store_option_the_binary_cannot_resolve_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["--root", "~nobody-here/x", *add()], oracle=False)
+def test_a_store_option_that_cannot_be_resolved_is_refused(lone, machine, tmp_path):
+    call = Call(["--root", "~nobody-here/x", *add()])
+    answered(lone, machine, tmp_path, call, body_of(BODY), 2, "give --root or MEM_STORE")
