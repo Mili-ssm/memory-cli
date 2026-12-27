@@ -16,6 +16,11 @@ mod store;
 mod unlink;
 
 pub(in crate::memories) use store::stored_folder;
+
+/// Whether a live link of `store` has `name` as its slug or an alias; `Err` when the links cannot be read.
+pub(crate) fn names_a_link(store: &std::path::Path, name: &str) -> Result<bool, ()> {
+    stored_folder(store, name).map(|folder| folder.is_some())
+}
 pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 
 use super::command::{Outcome, done, refuse_unreachable};

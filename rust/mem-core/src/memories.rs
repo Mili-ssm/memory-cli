@@ -92,6 +92,7 @@ pub(crate) use model::{short_fault, short_problems};
 pub use move_memory::move_memory;
 pub use parse::parse_text;
 pub use project_children::{ProjectsChildrenCall, projects_children};
+pub(crate) use project_link::names_a_link;
 pub use project_link::{
     ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
 };

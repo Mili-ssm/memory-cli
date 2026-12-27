@@ -5,8 +5,9 @@ use super::load;
 use super::manage::existing;
 use super::tree::{self, Freshness};
 use super::{FOLDER, Unlocated, project_folders};
-use crate::config::Env;
+use crate::config::{Env, resolve_store};
 use crate::memories::locations::Locations;
+use crate::memories::names_a_link;
 use crate::platform::sandbox;
 use crate::py;
 use std::path::Path;
@@ -127,9 +128,10 @@ pub enum NamedProject {
 #[must_use]
 pub fn named_project(env: &Env, name: &str) -> NamedProject {
     let unreadable = |why: &str| NamedProject::Unreadable(why.to_owned());
-    let Ok(folders) = Locations::new(env, sandbox::active(env)) else {
+    let Ok(store) = resolve_store(None, env) else {
         return unreadable("cannot resolve the store path (MEM_STORE)");
     };
+    let folders = Locations::with_store(env, sandbox::active(env), store.clone());
     let Ok(registry) = folders.registry() else {
         return unreadable(
             "the registry of projects cannot be read; repair or delete projects.json",
@@ -138,9 +140,12 @@ pub fn named_project(env: &Env, name: &str) -> NamedProject {
     if registry.iter().any(|entry| entry.name == name) {
         return NamedProject::Registered;
     }
-    match folders.linked_name(name) {
+    match store
+        .filter(|s| s.is_dir())
+        .map_or(Ok(false), |s| names_a_link(&s, name))
+    {
         Ok(true) => NamedProject::Registered,
         Ok(false) => NamedProject::Unknown,
-        Err(_) => unreadable("the links of the store cannot be read"),
+        Err(()) => unreadable("the links of the store cannot be read"),
     }
 }

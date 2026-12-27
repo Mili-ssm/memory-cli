@@ -186,7 +186,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return Ok(2);
     }
     if let Some(name) = project.as_deref()
-        && let Some(code) = unknown_project(&env, name)?
+        && let Some(code) = unknown_project(&env, name)
     {
         return Ok(code);
     }
@@ -200,7 +200,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return show_handles(Some(root), &env, &paths, &sections, &mode);
     }
     if whole("s:") {
-        return show_syntheses(root, &env, &paths, &mode, flags);
+        return Ok(show_syntheses(root, &env, &paths, &mode, flags));
     }
     let bare = bare_memories(root, &env, project.as_deref(), &paths)?;
     if with_prefix("m:") + with_prefix("s:") + with_prefix("p:") == 0 && !bare.contains(&true) {
@@ -294,18 +294,18 @@ fn show_memories_only(
 }
 
 /// `_other_projects` of `--project NAME`: `Some(2)` after saying the project is unknown, `None` when it is registered.
-fn unknown_project(env: &Env, name: &str) -> Result<Option<i32>, Deferral> {
+fn unknown_project(env: &Env, name: &str) -> Option<i32> {
     match named_project(env, name) {
-        NamedProject::Registered => Ok(None),
+        NamedProject::Registered => None,
         NamedProject::Unknown => {
             text_mode::write_stderr(&format!(
                 "mem: no project named {name} (see mem projects list)\n"
             ));
-            Ok(Some(2))
+            Some(2)
         }
         NamedProject::Unreadable(why) => {
             text_mode::write_stderr(&format!("mem: {why}\n"));
-            Ok(Some(1))
+            Some(1)
         }
     }
 }
@@ -390,17 +390,17 @@ fn not_found(arg: &str) -> String {
 }
 
 /// `_show_project_handle`; `None` when the session is in no project and the call stops.
-fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Option<Part>, Deferral> {
+fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Option<Part> {
     if call.project.is_some() || !call.sections.is_empty() {
-        return Ok(Some(Part {
+        return Some(Part {
             blocks: vec![not_found(arg)],
             stderr: format!("mem: --project and --section do not apply to `p:` handles ({arg})\n"),
             failed: true,
             refused: true,
             ..Part::default()
-        }));
+        });
     }
-    Ok(match show_project_part(call.env, cwd, arg) {
+    match show_project_part(call.env, cwd, arg) {
         ProjectPartShown::Block(block) => Some(Part {
             blocks: vec![block],
             ..Part::default()
@@ -413,7 +413,7 @@ fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Result<Option<Part>, Def
             ..Part::default()
         }),
         ProjectPartShown::NoProject => None,
-    })
+    }
 }
 
 /// `_synthesis_block` of one `s:` argument.
@@ -504,7 +504,7 @@ fn show_mixed(call: &Mixed, paths: &[String], bare: &[bool]) -> Handled {
     // every decision to hand the call over comes before the first print
     for (at, arg) in paths.iter().enumerate() {
         let part = if arg.starts_with("p:") {
-            let Some(part) = project_part(call, arg, &cwd)? else {
+            let Some(part) = project_part(call, arg, &cwd) else {
                 all.stderr.push_str("mem: not inside a project\n");
                 stopped = true;
                 break;
@@ -599,14 +599,8 @@ fn show_handles(
     Ok(shown.code)
 }
 
-/// Prints the syntheses the `s:` arguments name; `None` when Python must answer.
-fn show_syntheses(
-    root: &Path,
-    env: &Env,
-    references: &[String],
-    mode: &Mode,
-    flags: Flags,
-) -> Handled {
+/// Prints the syntheses the `s:` arguments name.
+fn show_syntheses(root: &Path, env: &Env, references: &[String], mode: &Mode, flags: Flags) -> i32 {
     let (mut blocks, mut messages) = (Vec::new(), Vec::<String>::new());
     for reference in references {
         match synthesis_block(root, reference, mode, flags) {
@@ -620,12 +614,12 @@ fn show_syntheses(
     let found = messages.is_empty();
     let stdout = format!("{}\n", blocks.join("\n\n"));
     if let Err(code) = cli::emit(stdout.as_bytes(), messages.concat().as_bytes()) {
-        return Ok(code);
+        return code;
     }
     if found {
         log_usage(Some(root), env, (&[], &[]), &mode.sections, mode);
     }
-    Ok(i32::from(!found))
+    i32::from(!found)
 }
 
 /// Prints the notes asked for; the notes shown, once each, when every one was found and readable, else the exit

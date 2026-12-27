@@ -166,7 +166,7 @@ fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
         err.push('\n');
         return Ok(Printed::refuse(err));
     };
-    let groups = groups(root, &corpus, &rel, request)?;
+    let groups = groups(root, &corpus, &rel, request);
     let (out, footer) = render(&corpus, &rel, request, &groups);
     err.push_str(&footer);
     Ok(Printed { out, err, code: 0 })
@@ -178,18 +178,18 @@ fn groups<'a>(
     corpus: &'a Corpus,
     rel: &str,
     request: &Request,
-) -> Result<Vec<(&'static str, Vec<&'a notes::Note>)>, Deferral> {
+) -> Vec<(&'static str, Vec<&'a notes::Note>)> {
     if request.mentions {
         let found = notes::unlinked_mentions(root, corpus, rel).unwrap_or_default();
-        return Ok(vec![("mentions", found)]);
+        return vec![("mentions", found)];
     }
     let related = notes::related(root, corpus, rel, request.limit)
         .unwrap_or_else(|| unreachable!("the note is in the corpus"));
-    Ok(vec![
+    vec![
         ("links-to", related.links_to),
         ("linked-from", related.linked_from),
         ("similar", related.similar),
-    ])
+    ]
 }
 
 /// `_related_print`: the stdout lines and the stderr counts line.

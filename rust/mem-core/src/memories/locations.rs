@@ -123,19 +123,6 @@ impl<'a> Locations<'a> {
         }
     }
 
-    /// Whether a live link of the store has `name` as its slug or an alias (`_stored_link`).
-    ///
-    /// # Errors
-    /// [`Refusal`] where the links cannot be read.
-    pub(crate) fn linked_name(&self, name: &str) -> Result<bool, Refusal> {
-        let Some(store) = self.store.as_deref().filter(|s| s.is_dir()) else {
-            return Ok(false);
-        };
-        super::project_link::stored_folder(store, name)
-            .map(|folder| folder.is_some())
-            .map_err(|()| python("the links of the store cannot be read"))
-    }
-
     /// Whether the store holds a link of any kind, a tombstone included (`read_links` finds one).
     ///
     /// # Errors

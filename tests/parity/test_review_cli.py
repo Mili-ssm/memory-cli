@@ -377,9 +377,7 @@ def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, 
 @pytest.mark.parametrize("topics", ["a: [\n", "llm: {}\nllm: {}\n"], ids=["yaml-error", "twice"])
 def test_unusable_topics_do_not_stop_the_review(topics, commands, tmp_path):
     root = hub(tmp_path, lambda r: (all_three(r), write(r, "topics.yaml", topics)))
-    code, _, err, _ = run(
-        commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {}
-    )
+    code, _, err, _ = run(commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {})
     assert code == 0, err
 
 

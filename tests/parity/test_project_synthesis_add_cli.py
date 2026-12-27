@@ -18,8 +18,8 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.write_cli_answers import answered
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
