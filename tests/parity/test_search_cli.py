@@ -77,9 +77,7 @@ DEFERRED = {
     "abbreviation": ["--lim", "2"],
     "dashes-alone": ["--"],
     "dashes-then-limit": ["--", "--limit", "3"],
-    "second-dashes": ["--", "--", "retry"],
     "dashes-after-value-option": ["--also", "--", "retry"],
-    "query-before-dashes": ["retry", "--", "cache"],
     "bad-limit": ["--limit", "0"],
     "bad-offset": ["--offset", "x"],
     "bad-scope": ["--scope", "bogus"],
@@ -527,3 +525,14 @@ def test_unmapped_yaml_error_is_left_to_python(kind, commands, broken_file, lone
     assert (lone[0] != 0, lone[1], "mem-py" in lone[2]) == (True, "", True), lone
     if process_mode.handover_allowed():  # `rust-only` has no `mem-py` to hand over to
         same_output(commands, broken_file.machine, tmp_path, ARGS)
+
+
+@pytest.mark.parametrize(
+    "extra", [["--", "--", "retry"], ["retry", "--", "cache"]], ids=["second-dashes", "after-query"]
+)
+def test_words_left_after_the_dashes_are_a_usage_error(extra, commands):
+    done = subprocess.run(
+        [*commands["lone"], "search", *extra], capture_output=True, check=False, timeout=120
+    )
+    assert (done.returncode, done.stdout) == (2, b""), done
+    assert b"usage: mem" in done.stderr

@@ -9,7 +9,6 @@
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
-use mem_core::memories::Deferral;
 use mem_core::memories::{KINDS, TermsClass, TermsRequest, terms_command};
 use std::ffi::OsString;
 
@@ -22,7 +21,6 @@ fn is_kind(word: &str) -> bool {
 #[derive(Debug)]
 enum Stop {
     Usage(&'static str),
-    HandOver(Deferral),
 }
 
 /// The options and the term of `terms add`; `None` for any other shape.
@@ -55,7 +53,7 @@ fn parse_add(options: &[OsString]) -> Result<Option<TermsRequest<'_>>, Stop> {
 /// The request of the call; `None` for any other shape.
 fn parse(rest: &[OsString]) -> Result<Option<TermsRequest<'_>>, Stop> {
     let Some((sub, options)) = rest.split_first() else {
-        return cli::byte_exact("a terms call with no subcommand").map_err(Stop::HandOver);
+        return Ok(None);
     };
     Ok(match sub.to_str() {
         Some("list") if options.is_empty() => Some(TermsRequest::List),
@@ -77,7 +75,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let request = match parse(rest) {
         Ok(request) => request.or_unparsed(&["terms"], rest)?,
         Err(Stop::Usage(message)) => return Ok(cli::usage_refusal(message)),
-        Err(Stop::HandOver(why)) => return Err(why),
     };
     let env = Env::from_process();
     cli::answer(terms_command(&env, &request))
@@ -87,7 +84,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 mod tests {
     use super::{Stop, parse};
     use crate::cli::argv;
-    use mem_core::memories::{Kind, TermsClass, TermsRequest};
+    use mem_core::memories::{TermsClass, TermsRequest};
 
     #[test]
     fn list_add_and_remove_are_native() {
@@ -133,10 +130,7 @@ mod tests {
 
     #[test]
     fn a_call_with_no_subcommand_is_left_to_the_usage_answer() {
-        assert!(matches!(
-            parse(&argv(&[])),
-            Err(Stop::HandOver(why)) if why.kind == Kind::ByteExact
-        ));
+        assert!(matches!(parse(&argv(&[])), Ok(None)));
     }
 
     #[test]

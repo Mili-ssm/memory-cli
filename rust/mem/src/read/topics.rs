@@ -75,7 +75,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             eprintln!("mem: cannot find: {message}");
             Ok(1)
         }
-        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
+        Err(Stop::Unsupported) => Ok(cli::refuse_unreadable_store("topics")),
     }
 }
 

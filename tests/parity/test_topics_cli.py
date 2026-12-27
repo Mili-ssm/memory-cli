@@ -158,7 +158,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "unknown-option": (store, ["--bogus"], {}),
     "two-ids": (store, ["alpha", "beta"], {}),
     "abbreviated-help": (store, ["--he"], {}),
-    "negative-number-id": (store, ["-1"], {}),
 }
 
 
@@ -266,6 +265,11 @@ def test_a_topic_id_that_is_not_text_is_named(commands, tmp_path):
     code, out, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
     assert (code, out) == (1, ""), err
     assert "topic id 3" in err
+
+
+def test_a_negative_number_is_read_as_a_topic_id(commands, tmp_path):
+    args = ["-1"]
+    same(commands, (tmp_path / "both", store), args, "lone", {})
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

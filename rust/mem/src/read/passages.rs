@@ -17,7 +17,7 @@ use crate::stdin::{self, Errors};
 use clap::{Arg, Command};
 use mem_core::config::Env;
 use mem_core::files;
-use mem_core::memories::{Deferral, tokenize};
+use mem_core::memories::tokenize;
 use mem_core::notes::{self, Resolved};
 use mem_core::platform::WINDOWS;
 use mem_core::py::json::surrogate_of;
@@ -114,7 +114,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     }
     let raw_names =
         env.get("PYTHONIOENCODING").is_none() && stdin::errors(&env) == Some(Errors::Escape);
-    let printed = answer(&root, &request, raw_names)?;
+    let printed = answer(&root, &request, raw_names);
     let code = cli::finish(
         &printed_bytes(&printed.out, Stream::Out),
         &printed_bytes(&printed.err, Stream::Err),
@@ -127,41 +127,46 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 }
 
 /// `cmd_passages` over the store at `root`.
-fn answer(root: &Path, request: &Request, raw_names: bool) -> Result<Printed, Deferral> {
-    let literature = notes::literature_rels(root)
-        .or_else(|_| cli::unported("a note file Python cannot stat (`cannot read passages`)"))?;
+fn unreadable(why: &str) -> Printed {
+    Printed::refuse(2, format!("mem: cannot read passages: {why}.\n"))
+}
+
+fn answer(root: &Path, request: &Request, raw_names: bool) -> Printed {
+    let Ok(literature) = notes::literature_rels(root) else {
+        return unreadable("a note file cannot be read");
+    };
     let rel = match notes::resolve_note(root, &request.path, true) {
         Resolved::One(_, rel) => Some(rel),
         Resolved::None => None,
         Resolved::Many(found) => {
-            return Ok(Printed::refuse(
-                1,
-                notes::ambiguous_text(&request.path, &found),
-            ));
+            return Printed::refuse(1, notes::ambiguous_text(&request.path, &found));
         }
     };
-    let stem = stem(rel.as_deref().unwrap_or(&request.path))
-        .or_unported("a note name whose stem pathlib words differently")?;
+    let Some(stem) = stem(rel.as_deref().unwrap_or(&request.path)) else {
+        return unreadable(&format!("{} names no note", request.path));
+    };
     let source = match rel.as_ref().filter(|rel| literature.contains(*rel)) {
-        Some(_) => notes::source_text(root, &stem)
-            .or_else(|_| cli::unported("a source file Python cannot stat"))?,
+        Some(_) => match notes::source_text(root, &stem) {
+            Ok(source) => source,
+            Err(_) => {
+                return unreadable(&format!("the source under .sources/{stem} cannot be read"));
+            }
+        },
         None => None,
     };
     let (Some(rel), Some(source)) = (rel, source) else {
-        return Ok(Printed::refuse(1, no_source(&request.path, &stem)));
+        return Printed::refuse(1, no_source(&request.path, &stem));
     };
-    // Python prints the raw byte of an invalid source name where its streams escape it; the note's own name also
-    // reaches the usage log and the refusals, which this port holds no other way
-    if files::has_stand_in(&rel) || files::has_stand_in(&stem) {
-        return cli::unported("a note name that is not UTF-8");
+    // a name that is not text is printed only where the output escapes it, and never goes into the usage log
+    if files::has_stand_in(&rel)
+        || files::has_stand_in(&stem)
+        || (files::has_stand_in(&source.name) && !raw_names)
+    {
+        return unreadable("a note or source file name is not UTF-8 text; rename it");
     }
-    if files::has_stand_in(&source.name) && !raw_names {
-        return cli::unported(
-            "a source name that is not UTF-8, where Python's streams do not escape it",
-        );
-    }
-    let bytes = std::fs::read(&source.path)
-        .or_else(|_| cli::unported("a source file Python cannot read"))?;
+    let Ok(bytes) = std::fs::read(&source.path) else {
+        return unreadable(&format!("the source under .sources/{stem} cannot be read"));
+    };
     let found = notes::passages(
         &String::from_utf8_lossy(&bytes),
         &request.query,
@@ -170,7 +175,7 @@ fn answer(root: &Path, request: &Request, raw_names: bool) -> Result<Printed, De
     );
     let shown = format!(".sources/{stem}/{}", source.name);
     let logged = Some((rel, found.windows.len()));
-    Ok(if found.windows.is_empty() {
+    if found.windows.is_empty() {
         Printed {
             out: String::new(),
             err: format!("no matching passage in {shown} ({} words)\n", found.total),
@@ -198,7 +203,7 @@ fn answer(root: &Path, request: &Request, raw_names: bool) -> Result<Printed, De
             code: 0,
             logged,
         }
-    })
+    }
 }
 
 /// `Path(rel).stem` as Python 3.12's `pathlib` words it (3.14 changed a trailing dot): the last component, cut at its

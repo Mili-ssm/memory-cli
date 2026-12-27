@@ -67,7 +67,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             text_mode::write_stderr(&format!("mem: {message}\n"));
             Ok(2)
         }
-        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
+        Err(Stop::Unsupported) => Ok(cli::refuse_unreadable_store("check")),
     }
 }
 

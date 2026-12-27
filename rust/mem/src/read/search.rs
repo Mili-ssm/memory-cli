@@ -21,11 +21,13 @@ mod run;
 use super::args::{count, detail, filter_arguments};
 use crate::cli::{self, BROKEN_PIPE, Parsed, Step};
 use crate::cli::{Handled, OrDefer};
+use crate::read::show;
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::Env;
 use mem_core::files;
 use mem_core::memories::tokenize;
 use mem_core::notes::Detail;
+use mem_core::platform::sandbox;
 use mem_core::platform::text_mode;
 use mem_core::usage;
 use run::Stream;
@@ -274,7 +276,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Some(message) = options.refusal() {
         return Ok(cli::usage_refusal(message));
     }
-    let done = run::execute(&options, store, &env)?;
+    if !sandbox::active(&env)
+        && let Some(code) = options
+            .projects
+            .iter()
+            .find_map(|name| show::unknown_project(&env, name))
+    {
+        return Ok(code);
+    }
+    let done = run::execute(&options, store, &env);
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();

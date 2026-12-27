@@ -51,7 +51,7 @@ fn printed(raw: &str) -> Option<String> {
     }
 }
 
-/// The folder as Python prints it; `None` when this port cannot say.
+/// The folder as printed; `None` when it cannot be resolved.
 fn folder_text(target: Target, env: &Env) -> Option<String> {
     let raw = match target {
         Target::Named(word) => word.to_owned(),
@@ -101,12 +101,18 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (_root, rest) = cli::split_args(args, &["init"]).or_not_mine()?;
     let target = parse(rest).or_unparsed(&["init"], rest)?;
     let env = Env::from_process();
-    let text = folder_text(target, &env).or_unported("a folder path this port cannot spell")?;
+    let Some(text) = folder_text(target, &env) else {
+        return Ok(cli::refuse(
+            "the store folder cannot be resolved: give \"mem init\" a full path.",
+        ));
+    };
     let folder = PathBuf::from(&text);
-    let (stdout, stderr, code) = match decide(
-        &text,
-        &look(&folder).or_unported("a folder this port cannot read")?,
-    ) {
+    let Some(seen) = look(&folder) else {
+        return Ok(cli::refuse(&format!(
+            "cannot read the folder {text}: check its permissions."
+        )));
+    };
+    let (stdout, stderr, code) = match decide(&text, &seen) {
         Verdict::Refuse(message) => (String::new(), format!("mem: {message}\n"), 2),
         Verdict::Existing => (format!("{text}\n"), String::new(), 0),
         Verdict::Create => match create(&folder) {

@@ -23,9 +23,7 @@ fn parse(rest: &[OsString]) -> Result<Option<&str>, ()> {
 /// Runs `mem projects unlink` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root, rest) = cli::split_args(args, &["projects"]).or_not_mine()?;
-    let (unlink, options) = rest
-        .split_first()
-        .or_byte_exact("a projects call with no subcommand")?;
+    let (unlink, options) = rest.split_first().or_unparsed(&["projects"], rest)?;
     if unlink != "unlink" {
         return cli::not_mine();
     }
