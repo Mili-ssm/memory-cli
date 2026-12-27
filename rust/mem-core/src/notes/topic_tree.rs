@@ -31,10 +31,11 @@ pub struct Tree {
 /// # Errors
 /// [`Stop`]: an unknown topic, a topics file that cannot be used or a folder that cannot be read.
 pub fn topic_tree(root: &Path, topic: Option<&str>) -> Result<Tree, Stop> {
-    for path in [root.join("topics.yaml"), root.to_path_buf()] {
-        if files::stat_raises(&path) || discover::stat_raises(root) {
-            return Err(Stop::Message(format!("cannot read {}", path.display())));
-        }
+    if files::stat_raises(&root.join("topics.yaml")) || discover::stat_raises(root) {
+        return Err(Stop::Message(format!(
+            "cannot read a file or folder of {}: check its permissions",
+            root.display()
+        )));
     }
     let known = Topics::load_worded(root)?;
     let topic = topic.filter(|t| !t.is_empty());

@@ -392,16 +392,25 @@ LOOSE_REASON: dict[str, Callable[[Path], object]] = {
 }
 
 # name -> mutation; each one holds something the binary leaves to Python.
-DEFERRED: dict[str, Callable[[Path], object]] = {
-    # the line of a duplicate key's error is not proven, so the binary leaves it to Python
-    "duplicate-key-in-note": lambda r: write(r, KNOW, "---\nclaim: a\nclaim: b\n---\nbody\n"),
-    "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
+# name -> (builds the store, the file the finding names)
+ODD: dict[str, tuple[Callable[[Path], object], str]] = {
+    "duplicate-key-in-note": (
+        lambda r: write(r, KNOW, "---\nclaim: a\nclaim: b\n---\nbody\n"),
+        KNOW,
+    ),
+    "non-text-topic-id": (
+        lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
+        "topics.yaml",
+    ),
 }
 
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
-    DEFERRED["non-utf8-name"] = lambda r: (
-        r / "knowledge/computing" / os.fsdecode(b"bad\xff.md")
-    ).write_text(knowledge_note(), encoding="utf-8")
+    ODD["non-utf8-name"] = (
+        lambda r: (r / "knowledge/computing" / os.fsdecode(b"bad\xff.md")).write_text(
+            knowledge_note(), encoding="utf-8"
+        ),
+        "bad\ufffd.md",
+    )
 
 ARGUMENTS = {
     "none": [],
@@ -520,13 +529,13 @@ def test_problems_are_printed_and_make_the_exit_status_1(commands, tmp_path):
     assert "2017-Vaswani-attention.md:1: invalid name" in out
 
 
-@pytest.mark.parametrize("name", list(DEFERRED))
-def test_a_store_python_judges_is_handed_over(name, commands, tmp_path):
-    same(commands, (tmp_path / "both", DEFERRED[name]), [], "rust")
-    root = hub(tmp_path / "lone", DEFERRED[name])
-    code, _, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
-    assert code != 0
-    assert "mem-py" in err
+@pytest.mark.parametrize("name", list(ODD))
+def test_an_odd_store_is_judged_natively(name, commands, tmp_path):
+    mutate, named = ODD[name]
+    root = hub(tmp_path, mutate)
+    code, out, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
+    assert code == 1, (out, err)
+    assert named in out, (out, err)
 
 
 def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):

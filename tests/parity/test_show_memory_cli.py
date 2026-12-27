@@ -21,6 +21,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     TODAY,
     Call,
@@ -532,7 +533,6 @@ DEFERRED = {
     "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
     "ranges-alone-synthesis": ([SHOW, "s:tiny", "--ranges"], {}),
     "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
-    "synthesis-that-does-not-load": ([SHOW, "s:no-summary"], {}),
     "section-in-unicode": ([SHOW, "m:full", "--section", "conclusi\u0131n"], {}),
     "parent-over-budget": (
         [SHOW, "m:plain"],
@@ -564,6 +564,11 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         assert "--ranges needs --outline" in err, err
     else:
         assert "mem-py" in err and code != 0
+
+
+def test_a_synthesis_that_does_not_load_is_named(lone, machine, tmp_path):
+    call = Call([SHOW, "s:no-summary"])
+    answered(lone, machine, tmp_path, call, None, 1, "no-summary")
 
 
 def storeless(machine: Machine) -> Machine:

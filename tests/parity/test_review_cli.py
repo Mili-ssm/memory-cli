@@ -226,16 +226,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "week-date": (all_three, ["--today", "2021-W01-1"], {}),
     "empty-date": (all_three, ["--today", ""], {}),
     "non-ascii-digits": (all_three, ["--today", "٢021-06-01"], {}),
-    "yaml-error-in-topics": (
-        lambda r: (all_three(r), write(r, "topics.yaml", "a: [\n")),
-        ["--today", "2021-06-01"],
-        {},
-    ),
-    "duplicate-topic": (
-        lambda r: (all_three(r), write(r, "topics.yaml", "llm: {}\nllm: {}\n")),
-        ["--today", "2021-06-01"],
-        {},
-    ),
 }
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
     DEFERRED["non-utf8-note-name"] = (
@@ -382,6 +372,15 @@ def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, 
     code, _, err, _ = run(commands["lone"], lone_root, lone_data, args, env)
     assert handed_over(["review", *args], code, err)
     assert snapshot(lone_root, lone_data) == before
+
+
+@pytest.mark.parametrize("topics", ["a: [\n", "llm: {}\nllm: {}\n"], ids=["yaml-error", "twice"])
+def test_unusable_topics_do_not_stop_the_review(topics, commands, tmp_path):
+    root = hub(tmp_path, lambda r: (all_three(r), write(r, "topics.yaml", topics)))
+    code, _, err, _ = run(
+        commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {}
+    )
+    assert code == 0, err
 
 
 @pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid"), reason="POSIX permissions")
