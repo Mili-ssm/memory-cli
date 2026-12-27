@@ -408,7 +408,7 @@ def test_an_argument_that_is_not_text_is_refused_and_such_a_variable_is_ignored(
             assert outcomes[2][:2] == outcomes[0][:2]
         else:
             assert outcomes[2][0] != 0
-            assert b"mem-py" in outcomes[2][2]
+            assert b"usage: mem" in outcomes[2][2]
 
 
 def test_a_missing_store_is_handed_over(commands, tmp_path):
