@@ -301,7 +301,7 @@ fn the_check_names_a_breach_of_either_rule() {
             "driver/research/scoped.rs: `Command::new` belongs in driver/mem_child.rs",
             "driver/settle.rs: driver settle uses driver synthesize",
             "driver/settle/inc.rs: `include!` of a file that is not .rs is not read",
-            "driver.rs: `Command::new` used 2 times, 1 allowed",
+            "driver.rs: `Command::new` belongs in driver/mem_child.rs",
             "driver/settle/named.rs: `\"KeyboardInterrupt\"` belongs in driver.rs",
         ]
     );
