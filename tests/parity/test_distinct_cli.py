@@ -360,6 +360,9 @@ def notes(files: dict[str, str]) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         folder = work / "home" / "store" / "knowledge" / "notes"
         folder.mkdir(parents=True, exist_ok=True)
+        # `restore` renders the index, which needs the topics
+        topics = work / "home" / "store" / "topics.yaml"
+        topics.write_text("notes: {}\n", encoding="utf-8", newline="\n")
         for name, text in files.items():
             (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
 
