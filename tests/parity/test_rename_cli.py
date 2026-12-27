@@ -300,7 +300,7 @@ INSTRUCTION = (
     "update links\n"
 )
 TOO_LONG = "-".join(["abcdefghi"] * 9)
-REFUSED: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
+REFUSED = {
     "no-note": (rename("nothing"), f"mem: nothing{NOT_RENAMED}"),
     "a-prefix": (rename("retry"), f"mem: retry{NOT_RENAMED}"),
     "empty-note": (rename(""), f"mem: {NOT_RENAMED}"),
@@ -629,7 +629,7 @@ DEFERRED = {
 
 
 # (words, setup, what the refusal says)
-REFUSED: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
+NOT_TAKEN: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
     "stem-with-a-folder": (rename("lonely-note", "../x"), None, "cannot contain a folder"),
     "stem-with-a-folder-below": (rename("lonely-note", "a/b"), None, "cannot contain a folder"),
     "distinct-from-with-a-number": (
@@ -671,9 +671,9 @@ REFUSED: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
 }
 
 
-@pytest.mark.parametrize("case", list(REFUSED))
+@pytest.mark.parametrize("case", list(NOT_TAKEN))
 def test_what_a_rename_cannot_take_is_refused_before_any_write(case, lone, machine, tmp_path):
-    args, setup, said = REFUSED[case]
+    args, setup, said = NOT_TAKEN[case]
     answered(lone, machine, tmp_path, Call(args), setup, 2, said)
 
 
