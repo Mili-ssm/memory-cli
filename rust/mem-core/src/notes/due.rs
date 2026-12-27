@@ -10,6 +10,7 @@ use super::meta::get;
 use super::topics::{Topics, TopicsError};
 use crate::files;
 use crate::py::dates::{epoch_days, iso_date};
+use crate::py::json::surrogate_of;
 use crate::yaml::Value;
 use std::collections::HashSet;
 use std::path::Path;
@@ -109,8 +110,7 @@ pub fn due_counts(root: &Path, today: &str) -> (usize, usize) {
 }
 
 /// `due_requirements + due_retests + due_rereads`: the lines `mem review` prints on the day `today` (a real
-/// `YYYY-MM-DD`). `None` for what Python must judge: a topics file or a requirements file whose `stat` raises, a
-/// topics file this port does not read, a path with an invalid-byte stand-in (Python cannot always print it).
+/// `YYYY-MM-DD`). `None` for a topics file or a requirements file whose `stat` raises.
 #[must_use]
 pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
     let today = epoch_days(today)?;
@@ -131,9 +131,15 @@ pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
             format!("{rel}:1: re-read: added {date}; vendor documentation changes (spec 5.3)")
         }))
         .collect();
-    let printable = lines.iter().all(|line| {
-        line.chars()
-            .all(|c| crate::py::json::surrogate_of(c).is_none())
-    });
-    printable.then_some(lines)
+    // a path that is not UTF-8 is printed with U+FFFD for its bad bytes
+    Some(
+        lines
+            .into_iter()
+            .map(|line| {
+                line.chars()
+                    .map(|c| surrogate_of(c).map_or(c, |_| char::REPLACEMENT_CHARACTER))
+                    .collect()
+            })
+            .collect(),
+    )
 }

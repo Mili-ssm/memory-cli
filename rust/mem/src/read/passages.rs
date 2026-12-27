@@ -3,8 +3,7 @@
 //! `mem passages PATH QUERY`, native: the windows of a literature note's local source text that best match the query,
 //! in the words of the Python engine. As `related.rs`, the binary prints only what Python prints and hands any other
 //! call over unchanged: an argument clap and argparse read differently, a `--count` or `--words` argparse's `int()`
-//! reads differently (or past the machine's range), a note name that is not UTF-8, a source name that is not UTF-8 where
-//! the streams do not escape it, a store
+//! reads differently (or past the machine's range), a store
 //! whose files Python would fail on (`mem: cannot read passages: ...` carries the operating system's text), and the
 //! usage error of a query with no words while the terminal could change how argparse prints it (`COLUMNS`, colour
 //! variables, a terminal on stdout or stderr).
@@ -13,7 +12,6 @@
 //! usage line follows a call that printed.
 
 use crate::cli::{self, Handled, OrDefer, Parsed};
-use crate::stdin::{self, Errors};
 use clap::{Arg, Command};
 use mem_core::config::Env;
 use mem_core::files;
@@ -112,16 +110,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             "query has no searchable words: use letters or digits",
         ));
     }
-    let raw_names =
-        env.get("PYTHONIOENCODING").is_none() && stdin::errors(&env) == Some(Errors::Escape);
-    let printed = answer(&root, &request, raw_names);
+    let printed = answer(&root, &request);
+    // a name that is not UTF-8 is printed, and logged, with U+FFFD for its bad bytes
     let code = cli::finish(
-        &printed_bytes(&printed.out, Stream::Out),
-        &printed_bytes(&printed.err, Stream::Err),
+        lossy(&printed.out).as_bytes(),
+        lossy(&printed.err).as_bytes(),
         printed.code,
     );
     if let Some((rel, hits)) = &printed.logged {
-        log_usage(&root, &env, &request, rel, *hits);
+        log_usage(&root, &env, &request, &lossy(rel), *hits);
     }
     Ok(code)
 }
@@ -131,7 +128,7 @@ fn unreadable(why: &str) -> Printed {
     Printed::refuse(2, format!("mem: cannot read passages: {why}.\n"))
 }
 
-fn answer(root: &Path, request: &Request, raw_names: bool) -> Printed {
+fn answer(root: &Path, request: &Request) -> Printed {
     let Ok(literature) = notes::literature_rels(root) else {
         return unreadable("a note file cannot be read");
     };
@@ -157,13 +154,6 @@ fn answer(root: &Path, request: &Request, raw_names: bool) -> Printed {
     let (Some(rel), Some(source)) = (rel, source) else {
         return Printed::refuse(1, no_source(&request.path, &stem));
     };
-    // a name that is not text is printed only where the output escapes it, and never goes into the usage log
-    if files::has_stand_in(&rel)
-        || files::has_stand_in(&stem)
-        || (files::has_stand_in(&source.name) && !raw_names)
-    {
-        return unreadable("a note or source file name is not UTF-8 text; rename it");
-    }
     let Ok(bytes) = std::fs::read(&source.path) else {
         return unreadable(&format!("the source under .sources/{stem} cannot be read"));
     };
@@ -223,24 +213,11 @@ fn stem(rel: &str) -> Option<String> {
     Some(stem.to_owned())
 }
 
-/// Text as a stream prints it when it holds the stand-in of an invalid byte (a name that is not UTF-8): standard
-/// output writes the byte (`surrogateescape`), standard error spells the lone surrogate (`backslashreplace`).
-fn printed_bytes(text: &str, stream: Stream) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    for c in text.chars() {
-        match (surrogate_of(c), stream) {
-            (Some(lone), Stream::Out) => out.push(u8::try_from(lone - 0xdc00).unwrap_or(b'?')),
-            (Some(lone), Stream::Err) => out.extend(format!("\\u{lone:04x}").bytes()),
-            (None, _) => out.extend(c.encode_utf8(&mut [0; 4]).bytes()),
-        }
-    }
-    out
-}
-
-#[derive(Clone, Copy)]
-enum Stream {
-    Out,
-    Err,
+/// `text` with U+FFFD for each stand-in of a byte that is not UTF-8 (a file name).
+fn lossy(text: &str) -> String {
+    text.chars()
+        .map(|c| surrogate_of(c).map_or(c, |_| char::REPLACEMENT_CHARACTER))
+        .collect()
 }
 
 fn no_source(path: &str, stem: &str) -> String {

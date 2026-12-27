@@ -1,4 +1,4 @@
-use super::{Stream, plan, printed_bytes, stem};
+use super::{lossy, plan, stem};
 use std::ffi::OsString;
 
 fn words(list: &[&str]) -> Vec<OsString> {
@@ -63,12 +63,7 @@ fn the_stem_is_python_3_12s() {
 }
 
 #[test]
-fn a_stand_in_prints_as_the_byte_on_standard_output_and_as_its_escape_on_standard_error() {
+fn a_byte_that_is_not_utf8_prints_as_the_replacement_character() {
     let text = format!("big{}.txt", char::from_u32(0x10_ffff).unwrap());
-    assert_eq!(printed_bytes(&text, Stream::Out), b"big\xff.txt");
-    assert_eq!(printed_bytes(&text, Stream::Err), b"big\\udcff.txt");
-    assert_eq!(
-        printed_bytes("caf\u{e9}", Stream::Out),
-        "caf\u{e9}".as_bytes()
-    );
+    assert_eq!(lossy(&text), "big\u{fffd}.txt");
 }
