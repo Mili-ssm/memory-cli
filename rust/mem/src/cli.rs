@@ -413,9 +413,12 @@ pub(crate) enum Parsed {
     Defer,
 }
 
-/// The words after the command as text; `None` when one is not UTF-8. A bare `--` ends the options, as clap reads it.
+/// The words after the command as text; `None` when one is not UTF-8 (argparse reads it as bytes) or is a bare `--`
+/// (clap reads it as the end of the options, argparse refuses it as an unrecognized argument).
 pub(crate) fn plain_words(rest: &[OsString]) -> Option<Vec<&str>> {
-    rest.iter().map(|word| word.to_str()).collect()
+    rest.iter()
+        .map(|word| word.to_str().filter(|text| *text != "--"))
+        .collect()
 }
 
 /// Parses `words` (after the command) with `command`, whose `bin_name` heads the argv clap sees.
@@ -566,8 +569,9 @@ mod tests {
     }
 
     #[test]
-    fn words_are_text() {
-        assert_eq!(plain_words(&argv(&["a", "--"])), Some(vec!["a", "--"]));
+    fn words_are_text_and_never_a_bare_double_dash() {
+        assert_eq!(plain_words(&argv(&["a", "--b"])), Some(vec!["a", "--b"]));
+        assert_eq!(plain_words(&argv(&["a", "--"])), None);
     }
 
     #[cfg(unix)]
