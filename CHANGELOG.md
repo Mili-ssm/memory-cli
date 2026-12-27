@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 - Hooks no longer start Python: what one cannot use is a line in the host's log and it goes on, and a part of the session text that cannot be built is left out with a line saying why. A command line the native parser cannot read is a usage error (exit 2).
+- Rust port: every command line the previous version accepts is read again: a text that starts with a dash (`--because "- no"`, `--claim=--x`, `search "-foo bar"`), a repeated option (the last one wins) and a trailing `--`.
 
 ### Fixed
 
