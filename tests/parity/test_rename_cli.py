@@ -300,7 +300,7 @@ INSTRUCTION = (
     "update links\n"
 )
 TOO_LONG = "-".join(["abcdefghi"] * 9)
-REFUSED = {
+REFUSED: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
     "no-note": (rename("nothing"), f"mem: nothing{NOT_RENAMED}"),
     "a-prefix": (rename("retry"), f"mem: retry{NOT_RENAMED}"),
     "empty-note": (rename(""), f"mem: {NOT_RENAMED}"),
@@ -629,7 +629,7 @@ DEFERRED = {
 
 
 # (words, setup, what the refusal says)
-REFUSED = {
+REFUSED: dict[str, tuple[list[str], Callable[[Path], None] | None, str]] = {
     "stem-with-a-folder": (rename("lonely-note", "../x"), None, "cannot contain a folder"),
     "stem-with-a-folder-below": (rename("lonely-note", "a/b"), None, "cannot contain a folder"),
     "distinct-from-with-a-number": (
