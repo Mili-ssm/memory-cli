@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import datetime
 import json
-import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     TODAY,
     Call,
@@ -356,10 +356,6 @@ REJECTS = {
         {"one": linked(general="g-pending"), "broken": "no frontmatter at all\n"}, "a"
     ),
 }
-# pathlib folds case when it sorts paths on Windows: a reject over two counted projects goes to Python there
-FORWARDED_ON_WINDOWS = (
-    {"two-projects": REJECTS.pop("two-projects")} if sys.platform == "win32" else {}
-)
 
 
 @pytest.mark.parametrize("case", list(REJECTS))
@@ -376,8 +372,10 @@ def test_a_reject_unlinks_the_project_records_as_python_does(case, lone, machine
     assert out.startswith("m:g-pending\trejected\nunlinked ")
 
 
-def test_a_reject_that_leaves_the_temporary_test_to_python_still_agrees(beside, machine, tmp_path):
-    """Without `MEM_COUNT_TEMP_PROJECTS` the machine's projects are or are not counted by what `gettempdir()` finds."""
+def test_a_reject_counts_projects_by_the_temporary_folders_as_python_does(
+    beside, machine, tmp_path
+):
+    """Without `MEM_COUNT_TEMP_PROJECTS` a project in a temporary folder is not counted."""
     compare(
         beside,
         machine,
@@ -436,14 +434,6 @@ def test_a_reason_in_the_equals_or_repeated_form_is_held_as_python_holds_it(
     assert code == 0
 
 
-@pytest.mark.parametrize("case", list(FORWARDED_ON_WINDOWS))
-def test_a_reject_over_projects_pathlib_sorts_by_folded_case_is_left_to_python(
-    case, lone, beside, machine, tmp_path
-):
-    rig = (lone, beside, machine, tmp_path)
-    defers(rig, ["triage", "reject", "g-pending"], env=COUNTED, setup=FORWARDED_ON_WINDOWS[case])
-
-
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
@@ -452,11 +442,12 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-REJECT_DEFERRALS = {
-    "registry-not-json": registry_of("{not json"),
-    "registry-wrong-shape": registry_of("[]\n"),
-    "record-that-may-name-it": child_project(
-        {"broken": "no frontmatter\ngeneral: g-pending\n"}, "a"
+UNREADABLE = {
+    "registry-not-json": (registry_of("{not json"), "registry of projects cannot be read"),
+    "registry-wrong-shape": (registry_of("[]\n"), "registry of projects cannot be read"),
+    "record-that-may-name-it": (
+        child_project({"broken": "no frontmatter\ngeneral: g-pending\n"}, "a"),
+        "broken.md may name it",
     ),
 }
 
@@ -474,16 +465,13 @@ def test_a_reject_with_one_folder_under_two_names_is_answered_as_python_answers(
     )
 
 
-@pytest.mark.parametrize("case", list(REJECT_DEFERRALS))
-def test_a_reject_python_refuses_by_what_it_cannot_read_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_a_reject_that_cannot_look_for_the_project_records_is_refused_before_any_write(
+    case, lone, machine, tmp_path
 ):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["triage", "reject", "g-pending"],
-        env=COUNTED,
-        setup=REJECT_DEFERRALS[case],
-    )
+    setup, said = UNREADABLE[case]
+    call = Call(["triage", "reject", "g-pending"], env=COUNTED)
+    answered(lone, machine, tmp_path, call, setup, 2, said)
 
 
 def test_a_reason_with_a_secret_is_refused_as_python_refuses_it(lone, machine, tmp_path):
