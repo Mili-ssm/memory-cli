@@ -107,15 +107,16 @@ fn parse(rest: &[OsString]) -> Option<Form> {
 }
 
 /// `apply`, with `--safe` and `--from FILE` (`-` or none: standard input), each at most once; `None` for any other
-/// shape. The flags of the queue are taken and change nothing: the action lines name their memories, in both scopes.
+/// shape. `--global` merges only global memories; the other flags of the queue are taken and change nothing.
 #[derive(Debug, PartialEq)]
 struct Apply<'a> {
     safe: bool,
+    global: bool,
     from: Option<&'a str>,
 }
 
 fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
-    let (mut apply, mut safe, mut from) = (false, false, None);
+    let (mut apply, mut safe, mut global, mut from) = (false, false, false, None);
     let mut words = rest.iter().map(|word| word.to_str());
     while let Some(word) = words.next() {
         match word? {
@@ -125,14 +126,15 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
                 let value = words.next()??;
                 from = Some(value);
             }
-            "--project" | "--global" | "--notes" | "--done" => {}
+            "--global" => global = true,
+            "--project" | "--notes" | "--done" => {}
             "--new-since" => {
                 words.next()??;
             }
             _ => return None,
         }
     }
-    apply.then_some(Apply { safe, from })
+    apply.then_some(Apply { safe, global, from })
 }
 
 /// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input. The inner `Err` is
@@ -199,7 +201,11 @@ fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
         env,
         cwd: &cwd,
         store: root.filter(|folder| folder.is_dir()),
-        only: CurateOnly::Both,
+        only: if asked.global {
+            CurateOnly::Global
+        } else {
+            CurateOnly::Both
+        },
         today: &today,
         sandboxed: sandbox::active(env),
     };
@@ -424,6 +430,7 @@ mod apply_tests {
     fn apply_takes_safe_and_from_once_each_in_any_order() {
         let plain = Apply {
             safe: false,
+            global: false,
             from: None,
         };
         assert_eq!(parse_apply(&argv(&["apply"])), Some(plain));
@@ -431,6 +438,7 @@ mod apply_tests {
             parse_apply(&argv(&["--from", "-", "apply", "--safe"])),
             Some(Apply {
                 safe: true,
+                global: false,
                 from: Some("-")
             })
         );
@@ -438,6 +446,7 @@ mod apply_tests {
             parse_apply(&argv(&["--global", "apply", "--new-since", "0", "--safe"])),
             Some(Apply {
                 safe: true,
+                global: true,
                 from: None
             })
         );

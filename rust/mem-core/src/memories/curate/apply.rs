@@ -16,7 +16,7 @@
 //! line. After the first write the call can no longer be handed over (Python would run line 1 again), so a later
 //! line that defers is printed as `left` with the deferral's reason instead of Python's exact answer.
 
-use super::Call;
+use super::{Call, Only};
 use crate::memories::command::act::Call as HandleCall;
 use crate::memories::command::refuse_unreachable;
 use crate::memories::merge::{curate_pair, merge, merge_decided};
@@ -115,7 +115,7 @@ fn handle_call<'a>(call: &Call<'a>, handle: &'a str) -> HandleCall<'a> {
         cwd: call.cwd,
         store: call.store,
         handle,
-        is_global: false,
+        is_global: call.only == Only::Global,
         because: None,
         approved: false,
         today: call.today,

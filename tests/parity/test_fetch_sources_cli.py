@@ -543,7 +543,7 @@ def test_an_argument_that_is_not_text_is_refused_and_such_a_variable_is_ignored(
             outcomes.append((
                 done.returncode,
                 done.stdout.replace(str(base).encode(), b""),
-                done.stderr,
+                done.stderr.replace(str(base).encode(), b""),
             ))
         assert outcomes[1] == outcomes[2]
         if extra_env:  # a variable no command needs is ignored
