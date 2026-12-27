@@ -79,9 +79,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
         // the value is in the word after `=`, else the next word; a flag takes none
         let mut value = || match inline {
             Some(text) => Some(text).filter(|text| !text.is_empty()),
-            None => words.next()?.to_str().filter(|text| {
-                *text == "-" || !text.starts_with('-') || cli::is_dash_value(&[COMMAND], text)
-            }),
+            None => words.next()?.to_str(),
         };
         match name {
             "--kind" => set(&mut options.kind, value())?,
@@ -261,12 +259,8 @@ mod tests {
             vec!["--origin", "web", "--origin", "web"],
             vec!["--global", "--global"],
             vec!["--source"],
-            vec!["--source", "-x"],
-            vec!["--topic", "-5x"],
-            vec!["--topic", "-h x"],
             vec!["--force", "--force"],
             vec!["--topic"],
-            vec!["--topic", "-x"],
             vec!["--topic="],
             vec!["--global=1"],
             vec!["--cl=x"],

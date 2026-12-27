@@ -32,7 +32,7 @@ fn parse(rest: &[OsString], takes_force: bool) -> Option<Words<'_>> {
         match word.to_str()? {
             "--global" => is_global = true,
             "--force" if takes_force => force = true,
-            text if text.starts_with('-') => return None,
+            text if cli::is_option(text) => return None,
             text => handles.push(text),
         }
     }

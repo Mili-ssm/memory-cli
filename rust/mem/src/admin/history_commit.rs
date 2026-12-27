@@ -91,7 +91,7 @@ fn count_and_words(mut rest: &[OsString]) -> Option<(Option<i64>, &[OsString])> 
 /// `-m=TEXT`: both versions of argparse read the rest of the word as the value).
 fn message<'a>(word: &'a str, rest: &mut std::slice::Iter<'a, OsString>) -> Option<&'a str> {
     match word.strip_prefix("-m") {
-        Some("") => rest.next()?.to_str().filter(|text| !text.starts_with('-')),
+        Some("") => rest.next()?.to_str(),
         Some(glued) => {
             Some(glued.strip_prefix('=').unwrap_or(glued)).filter(|text| !text.is_empty())
         }
@@ -118,7 +118,7 @@ fn parse_init(words: &[OsString]) -> Option<Call<'_>> {
         [folder] => {
             let folder = folder.to_str()?;
             // an empty word is no folder for Python: the store is resolved
-            (!folder.starts_with('-'))
+            (!cli::is_option(folder))
                 .then_some(Call::Init(Some(folder).filter(|folder| !folder.is_empty())))
         }
         _ => None,

@@ -39,7 +39,7 @@ fn parse_add(options: &[OsString]) -> Result<Option<TermsRequest<'_>>, Stop> {
                 Some(value) if is_kind(value) => kind = Some(value),
                 _ => return Ok(None),
             },
-            _ if text.starts_with('-') => return Ok(None),
+            _ if cli::is_option(text) => return Ok(None),
             _ if term.replace(text).is_some() => return Ok(None),
             _ => {}
         }
@@ -63,7 +63,7 @@ fn parse(rest: &[OsString]) -> Result<Option<TermsRequest<'_>>, Stop> {
         Some("remove") => match options {
             [term] => term
                 .to_str()
-                .filter(|term| !term.starts_with('-'))
+                .filter(|term| !cli::is_option(term))
                 .map(|term| TermsRequest::Remove { term }),
             _ => None,
         },

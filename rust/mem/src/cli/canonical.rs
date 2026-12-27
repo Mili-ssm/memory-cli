@@ -1,17 +1,17 @@
 //! The command line the native commands read: every spelling argparse accepts that the per-command parsers do not (an
-//! unambiguous abbreviation of a long option, `--opt=value` for an option that takes a value) written in its canonical
-//! form (`--option value`). `main` hands the native commands this line and Python the original one.
+//! unambiguous abbreviation of a long option, `--opt=value`, a repeated option, a `--` before plain words) written in
+//! one form (`--option value`, the last occurrence only). `main` hands the native commands this line and Python the
+//! original one, and refuses first (`usage::refused`) the lines argparse refuses: a value may start with a dash here,
+//! which argparse would read as an option in two words.
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
-//! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an `=`
-//! value of an option of several values or an optional one, a value that starts with a dash, a `--` separator that is not the plain
-//! shape of [`separator`], a help word (`-h`, `--help` and its abbreviations), an unknown or ambiguous option, a
-//! command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
-//! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
-//! line. `mem-settle` (`rust/mem/src/bin/mem-settle.rs`) does not normalize: it defers such forms.
+//! table. From the first word it cannot model, the line stays as written: an unknown short option, several `=` values,
+//! a `--` separator that is not the plain shape of [`separator`], a help word (`-h`, `--help` and its abbreviations),
+//! an unknown or ambiguous option, a command the table lacks, a word that is not text. `mem-settle`
+//! (`rust/mem/src/bin/mem-settle.rs`) does not normalize.
 
 use super::options::{NODES, Node, Opt, Repeat, Takes, Value};
-use super::unparsed::{Resolved, find, is_negative_number, is_option_like, resolve, split_equals};
+use super::unparsed::{Resolved, as_value, find, is_option_like, resolve, split_equals};
 use mem_core::py;
 use std::ffi::OsString;
 
@@ -25,6 +25,14 @@ fn canonical_in(nodes: &[Node], args: &[OsString]) -> Vec<OsString> {
     let mut at = 0;
     at += root(args, &mut out);
     walk(nodes, &args[at..], &mut out);
+    out
+}
+
+/// `args` with only an abbreviation of the leading `--root` spelled in full.
+pub(super) fn rooted(args: &[OsString]) -> Vec<OsString> {
+    let mut out = Vec::with_capacity(args.len());
+    let at = root(args, &mut out);
+    out.extend_from_slice(&args[at..]);
     out
 }
 
@@ -84,7 +92,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             }
             return stop(args, at, out);
         }
-        if !is_option_like(word) {
+        if !is_option_like(word) || as_value(current, word) == Some(true) {
             if current.subcommands.is_empty() {
                 positionals = positionals.map(|count| count + 1);
             } else {
@@ -129,37 +137,31 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                 positionals = None;
                 vec![long.into()]
             }
-            // `--more=x` is `--more x`; `--read=x` is not `--read x` (a word after it is not another value)
-            // `-` (standard input) and a whole negative number read as values after a space too, so those `=` values
-            // are written that way; any other dash-led value would be an option there, and stays as written
-            (Takes::One | Takes::Optional, Some(value))
-                if !value.is_empty()
-                    && (!value.starts_with('-')
-                        || value == "-"
-                        || (opt.takes == Takes::One && is_negative_number(value))) =>
+            // every value of an option of one value goes in the next word, whatever it starts with (a `--for=` is
+            // `--for ''`): the command parsers take that word, and `usage::refused` has seen the original line
+            (Takes::One, Some(value)) => vec![long.into(), number(opt, value).into()],
+            // `--more=x` is `--more x`; `--read=x` is not `--read x` (a word after it is not another value); an empty
+            // or dash-led value of an optional one stays as written
+            (Takes::Optional, Some(value))
+                if !value.is_empty() && (!is_option_like(value) || value == "-") =>
             {
-                vec![long.into(), number(opt, value).into()]
+                vec![long.into(), value.into()]
             }
-            // `--for=` is `--for ''`: an empty word is a plain word for argparse (an option that takes one value reads it);
-            // an optional value keeps its `=` form: argparse reads both alike (3.12 and 3.15), but no command's own
-            // parser is known to read an empty optional value, so it stays handed over
-            (Takes::One, Some("")) => vec![long.into(), "".into()],
             (Takes::One, None) => {
                 let value = words.next().map(|(_, value)| value);
                 match value.and_then(|value| value.to_str()) {
-                    // a word that starts with no dash is a value whatever it holds, and so is a negative number
-                    Some(text) if !is_option_like(text) || is_negative_number(text) => {
+                    Some(text) if text != "--" && as_value(current, text) == Some(true) => {
                         vec![long.into(), number(opt, text).into()]
                     }
                     _ => return stop(args, at, out),
                 }
             }
-            // help (left as written: most commands hand it to Python, and the readers that print it natively are out of this
-            // rewrite's reach), a flag with a value (argparse refuses it), an empty or dash-led value, several values
+            // help (left as written), a flag with a value (argparse refuses it), several values
             _ => return stop(args, at, out),
         };
         split |= positionals.is_none_or(|count| count > 0);
-        if opt.repeat == Repeat::Last {
+        // a repeat keeps the last value (argparse has checked each one), unless the option collects them
+        if matches!(opt.takes, Takes::One | Takes::Nothing) && opt.repeat != Repeat::Append {
             if !forget_earlier(opt, &mut placed, out) {
                 return stop(args, at, out);
             }
@@ -190,9 +192,13 @@ fn separator<'a>(
         .iter()
         .all(|word| word.to_str().is_some_and(|text| !text.starts_with('-')));
     let choices = node.positional_choices.iter().any(|list| !list.is_empty());
+    // at the end of a line it says nothing to a parser that has the positionals it needs
+    if after.is_empty() {
+        let reads = node.max_positionals != Some(0) && before >= node.min_positionals;
+        return reads.then_some(after);
+    }
     (node.subcommands.is_empty()
         && !choices
-        && !after.is_empty()
         && plain
         && !(split && node.max_positionals.is_none())
         && total >= node.min_positionals
@@ -210,7 +216,7 @@ fn short_with_value(node: &Node, word: &str, next: Option<&OsString>) -> Option<
         return Some(1);
     }
     let value = next?.to_str()?;
-    (!is_option_like(value)).then_some(2)
+    (value != "--" && as_value(node, value) == Some(true)).then_some(2)
 }
 
 /// A number `int()` or `float()` reads in another spelling (`" 5 "`, `+5`, `1_000`, other digits, `5e-1`) written the
@@ -228,9 +234,9 @@ fn number(opt: &Opt, text: &str) -> String {
     plain.unwrap_or_else(|| text.to_owned())
 }
 
-/// argparse keeps the last occurrence of an option that stores one value or a flag (`Repeat::Last`): removes the
-/// words of an earlier occurrence, which `placed` locates in `out`. `false` when that occurrence would still be an
-/// error for argparse (a value outside the choices), so the line must stay as written.
+/// argparse keeps the last occurrence: removes the words of an earlier one, which `placed` locates in `out`. `false`
+/// when that occurrence would still be an error for argparse (a value outside the choices), so the line must stay as
+/// written.
 fn forget_earlier(opt: &Opt, placed: &mut Vec<(&Opt, usize)>, out: &mut Vec<OsString>) -> bool {
     let Some(at) = placed
         .iter()
@@ -369,7 +375,10 @@ mod tests {
         // an option that takes one value reads `=` and an empty word alike
         assert_eq!(canon(&["remember", "--for="]), ["remember", "--for", ""]);
         assert_eq!(canon(&["remember", "--cla="]), ["remember", "--claim", ""]);
-        same(&["remember", "--for=-1d"]);
+        assert_eq!(
+            canon(&["remember", "--for=-1d"]),
+            ["remember", "--for", "-1d"]
+        );
         assert_eq!(
             canon(&["remember", "--for=-5"]),
             ["remember", "--for", "-5"]
@@ -415,8 +424,11 @@ mod tests {
         same(&["confirm", "--s", "x"]);
         // a flag given a value
         same(&["confirm", "--global=x"]);
-        // a value that starts with a dash, or is empty
-        same(&["remember", "--claim=-x"]);
+        // a value that starts with a dash is written after its option: `usage::refused` has seen the line as written
+        assert_eq!(
+            canon(&["remember", "--claim=-x"]),
+            ["remember", "--claim", "-x"]
+        );
         // (an empty value of an option that takes one is `--claim ""`, in the test above)
         same(&["remember", "--claim", "-5"]);
         // an unknown option, a short option
@@ -432,7 +444,7 @@ mod tests {
         );
         assert_eq!(
             canon(&["remember", "--clai", "x", "-5", "--kin", "y"]),
-            ["remember", "--claim", "x", "-5", "--kin", "y"]
+            ["remember", "--claim", "x", "-5", "--kind", "y"]
         );
         same(&["no-such-command", "--clai", "x"]);
         same(&[]);

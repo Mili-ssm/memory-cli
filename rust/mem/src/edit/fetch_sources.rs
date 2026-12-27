@@ -1,8 +1,7 @@
 //! Mirrors `memory_cli/commands/sources.py` (`cmd_fetch_sources`).
 //!
-//! `mem [--root ROOT] fetch-sources [PATH...] [--force] [--text-only]`: the paths first, then each flag spelled in
-//! full (argparse reads a path that follows a flag differently by version, so that order and every other shape,
-//! `-h`, abbreviations and `=` forms go to `mem-py` unchanged). The answer is native only where no note would be
+//! `mem [--root ROOT] fetch-sources [PATH...] [--force] [--text-only]`: the paths in one run, before or after the
+//! flags. The answer is native only where no note would be
 //! downloaded the way Python does not (`mem_core::notes::fetch_sources`); every other run is handed over before
 //! anything is written, and a download that has started is never handed over.
 
@@ -27,12 +26,13 @@ fn parse(rest: &[OsString]) -> Option<Words> {
         force: false,
         text_only: false,
     };
-    let mut flagged = false;
+    // a flag after a path: argparse has then given `PATH...` its words
+    let mut closed = false;
     for word in rest {
         match word.to_str()? {
-            "--force" => (words.force, flagged) = (true, true),
-            "--text-only" => (words.text_only, flagged) = (true, true),
-            text if text.starts_with('-') || flagged => return None,
+            "--force" => (words.force, closed) = (true, !words.paths.is_empty()),
+            "--text-only" => (words.text_only, closed) = (true, !words.paths.is_empty()),
+            text if cli::is_option(text) || closed => return None,
             text => words.paths.push(text.to_owned()),
         }
     }
@@ -103,15 +103,13 @@ mod tests {
     #[test]
     fn any_other_shape_goes_to_python() {
         for call in [
-            &["--force", "a"][..],
-            &["a", "--force", "b"],
+            &["a", "--force", "b"][..],
             &["a", "--text"],
             &["--text-only=1"],
             &["-h"],
             &["--help"],
             &["--"],
             &["-x"],
-            &["-"],
         ] {
             let call = argv(call);
             assert!(parse(&call).is_none(), "{call:?}");

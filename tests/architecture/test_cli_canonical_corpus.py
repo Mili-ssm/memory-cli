@@ -2,7 +2,8 @@
 
 `rust/mem/src/cli/canonical.rs` asserts the rewrite of each row's original line; this test asserts the invariant the
 rewrite rests on: argparse reads the canonical line exactly as it reads the original (same namespace, or the same
-refusal with the same exit code and messages).
+refusal with the same exit code and messages). One spelling differs on purpose: a value written after `=` that starts
+with a dash goes after its option, where the Rust parsers take it (argparse would read an option there).
 """
 
 import contextlib
@@ -36,6 +37,18 @@ def outcome(words: list[str]) -> tuple[str, str]:
     return "parsed", repr(sorted(parsed.items(), key=lambda item: item[0]))
 
 
+def as_argparse_takes(original: list[str], canonical: list[str]) -> list[str]:
+    """`canonical` with each dash-led value that `original` wrote after `=` joined back to its option."""
+    out: list[str] = []
+    for word in canonical:
+        if out and word.startswith("-") and f"{out[-1]}={word}" in original:
+            out[-1] = f"{out[-1]}={word}"
+        else:
+            out.append(word)
+    return out
+
+
 @pytest.mark.parametrize(("original", "canonical"), ROWS, ids=[row[0] for row in ROWS])
 def test_argparse_reads_the_canonical_line_as_the_original(original: str, canonical: str) -> None:
-    assert outcome(argv(canonical)) == outcome(argv(original))
+    words = argv(original)
+    assert outcome(as_argparse_takes(words, argv(canonical))) == outcome(words)

@@ -56,7 +56,6 @@ fn only_commit_with_an_optional_message_is_native() {
     for other in [
         argv(&["log"]),
         argv(&["commit", "-m"]),
-        argv(&["commit", "-m", "-x"]),
         argv(&["commit", "-m="]),
         argv(&["commit", "--message", "x"]),
         argv(&["commit", "--point", "middle"]),

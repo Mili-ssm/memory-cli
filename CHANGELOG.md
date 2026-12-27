@@ -6,8 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Hooks no longer start Python: what one cannot use is a line in the host's log and it goes on, and a part of the session text that cannot be built is left out with a line saying why. A command line the native parser cannot read is a usage error (exit 2).
+- Rust port: every command line the previous version accepts is read again: a text that starts with a dash (`--because "- no"`, `--claim=--x`, `search "-foo bar"`), a repeated option (the last one wins) and a trailing `--`.
 - `mem related --unlinked-mentions` searches text with accents and other scripts, and `mem project-synthesis`, `mem check`, `mem topics`, `mem show` and `mem curate --notes` answer or refuse odd stores themselves, naming the file or value at fault; `mem synthesis list --topic`, `mem curate --notes` and `mem synthesis integrate --candidates` say when they go on without a broken `topics.yaml`; `mem project-synthesis` outside a project exits 2.
-
 - Rust port: `ack` of every background command also closes a `running` status that names no start, which its status already reads as a run that did not finish.
 - Rust port: the settings file of every background session, and the log of `mem-synthesize`, are readable by their owner only.
 - `mem-synthesize` deletes its `synthesize-*` and `backfill-*` run folders older than 30 days when a new run starts; before, they piled up in the state folder.

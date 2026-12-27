@@ -47,14 +47,14 @@ fn parse(words: &[OsString]) -> Option<Words<'_>> {
             }
             "--group" => &mut found.group,
             "--expect-notes" => &mut found.expect_notes,
-            _ if word.starts_with('-') => return None,
+            _ if cli::is_option(word) => return None,
             _ => {
                 found.file.is_none().then_some(())?;
                 found.file = Some(word);
                 continue;
             }
         };
-        *slot = Some(words.next()?.to_str().filter(|v| !v.starts_with('-'))?);
+        *slot = Some(words.next()?.to_str()?);
     }
     Some(found)
 }
@@ -177,12 +177,9 @@ mod tests {
         for other in [
             argv(&["a", "b"]),
             argv(&["r", "--group"]),
-            argv(&["r", "--group", "--expect-notes"]),
             argv(&["r", "--group=a"]),
             argv(&["r", "--grou", "a"]),
             argv(&["--help"]),
-            argv(&["-"]),
-            argv(&["--recover", "--group", "-g"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }

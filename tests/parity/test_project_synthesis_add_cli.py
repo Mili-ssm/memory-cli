@@ -496,7 +496,6 @@ def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], Non
 DEFERRED = {
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
-    "heading-dashes": (add(heading="--- !!"), {}, None),
     "help": (["project-synthesis", "add", "--help"], {}, None),
     "extra-word": ([*add(), "more"], {}, None),
 }
@@ -787,6 +786,11 @@ def test_a_refusal_is_answered_natively_in_pythons_words(case, lone, machine, tm
     steps = [body_of(BODY), *([setup] if setup is not None else [])]
     code, out, err = run_one(lone, machine, tmp_path, args, env=env, setup=both(*steps))
     assert code in {2, 4} and not out and err.startswith("mem: ")
+
+
+def test_a_heading_of_dashes_is_read_and_refused(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, add(heading="--- !!"), setup=body_of(BODY))
+    assert code == 2 and not out and "no letters or digits" in err
 
 
 def test_a_call_outside_a_project_is_refused(lone, machine, tmp_path):

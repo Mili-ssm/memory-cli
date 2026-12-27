@@ -21,7 +21,7 @@ fn the_words_decide_before_any_store_is_read() {
         Some(Step::Run(Some(id))) if id == "a"
     ));
     assert!(matches!(plan(&argv(&["--help"])), Some(Step::Help(_))));
-    for rest in [&["--"][..], &["a", "b"], &["--bogus"], &["-1"]] {
+    for rest in [&["--"][..], &["a", "b"], &["--bogus"]] {
         assert!(plan(&argv(rest)).is_none(), "{rest:?}");
     }
 }

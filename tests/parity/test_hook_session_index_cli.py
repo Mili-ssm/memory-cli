@@ -5,10 +5,8 @@ warmed by Python so the day's due-note count and the registry are current) and c
 every file the run left in the data folder. The hook log is compared with its real-clock fields (`t`, `ms`) masked
 and nothing else.
 
-A binary with no `mem-py` beside it (`lone`) runs every case that must be native: a deferral there fails. A sweep with
-no interpreter to start it is handed over BEFORE the input is read and must leave the machine as it was; input only
-Python reads runs `mem-py session-index --hook` as a child AFTER the read, and with no `mem-py` prints the fixed rules
-text. Skipped when the Rust binary or the `mem-py` launcher is missing.
+A binary with no `mem-py` beside it (`lone`) runs every case: the hook answers everything itself.
+Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
 
 from __future__ import annotations
@@ -17,7 +15,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sysconfig
 import time
@@ -27,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.hooks.session_index import fallback
 from parity import matching_store, memory_search_store, search_store
-from parity.write_cli_world import MEM_NAME, place_launcher, write_launcher
+from parity.write_cli_world import MEM_NAME, place_launcher
 
 if TYPE_CHECKING:
     from parity.memory_search_store import Machine
@@ -370,9 +367,6 @@ def test_a_missing_plugin_record_is_written_natively(commands, shared, tmp_path)
     assert out[3]["plugin-root"] == str(plugin).encode()
 
 
-ONLY_PYTHON = b'{"n": 1e999}'  # JSON only Python reads: a number out of the float range
-
-
 def test_a_lone_surrogate_in_the_input_is_answered_natively(commands, shared, tmp_path):
     out = side(commands["lone"], shared, tmp_path / "run", [], stdin=b'{"source": "\\ud800"}')
     assert out[0] == 0
@@ -380,227 +374,51 @@ def test_a_lone_surrogate_in_the_input_is_answered_natively(commands, shared, tm
     assert len(log_lines(out)) == 1
 
 
-def test_a_start_python_must_answer_prints_the_rules_when_there_is_no_python(
+def test_an_input_that_cannot_be_read_is_logged_and_the_rules_are_printed(
     commands, shared, tmp_path
 ):
-    out = side(commands["lone"], shared, tmp_path / "run", [], stdin=ONLY_PYTHON, data_files=STATUS)
-    assert out[0] == 0
+    """A number out of the float range: the hook says so on standard error and prints the fixed rules."""
+    out = side(
+        commands["lone"], shared, tmp_path / "run", [], stdin=b'{"n": 1e999}', data_files=STATUS
+    )
     assert out[1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"
+    assert out[0] == 0
+    assert "memory: hook: session-index: " in out[2] and "so it was skipped" in out[2]
     assert "hooks/log.jsonl" not in out[3]
 
 
-def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the install
-    folder: Path,
-    binary: Path,
-    body: str,
-    *,
-    package: bool = True,
-    shebang: str | None = None,
-    launcher_runs_body: bool = False,
-    editable: bool = False,
-) -> list[str]:
-    """The binary with a `mem-py` whose interpreter is a script running `body`; the sweep and the child both use it.
-
-    `launcher_runs_body` is for the cases where only the child (`mem-py` itself) runs `body`: macOS does not chain
-    a script to an interpreter that is itself a script (the child would silently run as an empty `sh` script), so the
-    interpreter is `sh` under another name and `mem-py` holds the body.
-
-    `package` puts a `memory_cli` in the `site-packages` of the interpreter's prefix, as an installation has it
-    (without it the binary cannot know where Python looks for the package). `shebang` replaces the launcher's line.
-    `editable` puts it in `editable_source(folder)` instead, which a plain `.pth` in that `site-packages` names."""
-    shutil.copy2(binary, folder / "mem")
-    interpreter = folder / "fake-python"
-    if launcher_runs_body:
-        interpreter.symlink_to("/bin/sh")
-        launcher = f"#!{shebang or interpreter}\n{body}\n"
-    else:
-        interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
-        interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
-        launcher = f"#!{shebang or interpreter}\n"
-    write_launcher(folder / "mem-py", launcher)
-    if package:
-        root = editable_source(folder) if editable else site_of(folder)
-        resources = root / "memory_cli" / "core" / "resources.py"
-        resources.parent.mkdir(parents=True)
-        resources.write_text("", newline="\n")
-        (root / "memory_cli" / "__init__.py").write_text("", newline="\n")
-        if editable:
-            site_of(folder).mkdir(parents=True)
-            (site_of(folder) / "_editable_impl_memory_cli.pth").write_text(f"{root}\n")
-    return [str(folder / "mem")]
-
-
-def editable_source(folder: Path) -> Path:
-    return (folder.parent / "source-tree").resolve()
-
-
-def site_of(folder: Path) -> Path:
-    return (folder.parent / "lib" / "python3.12" / "site-packages").resolve()
-
-
-@POSIX
-def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp_path):
-    folder = tmp_path / "prefix" / "slow-bin"
-    folder.mkdir(parents=True)
-    command = fake_python(folder, mem_binary, "exec sleep 30", launcher_runs_body=True)
-    began = time.monotonic()
-    out = side(command, shared, tmp_path / "run", [], stdin=ONLY_PYTHON, data_files=STATUS)
-    elapsed = time.monotonic() - began
-    assert 3.5 < elapsed < 8
-    assert out[:3] == (0, b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n", "")
-
-
-@POSIX
-def test_a_child_that_fails_gives_the_rules(mem_binary, shared, tmp_path):
-    folder = tmp_path / "prefix" / "failing-bin"
-    folder.mkdir(parents=True)
-    command = fake_python(folder, mem_binary, "echo partial; exit 3", launcher_runs_body=True)
-    out = side(command, shared, tmp_path / "run", [], stdin=ONLY_PYTHON)
-    assert out[:3] == (0, fallback("claude").encode() + b"\n", "")
-
-
-# --- the detached sweep ------------------------------------------------------------------------------------------
-
-
-def wait_for(path: Path) -> str:
-    for _ in range(100):
-        if path.is_file() and path.read_text(encoding="utf-8").endswith("end\n"):
-            return path.read_text(encoding="utf-8")
-        time.sleep(0.05)
-    pytest.fail("the sweep never ran")
-
-
-@POSIX
-def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
-    folder = tmp_path / "prefix" / "sweep-bin"
-    folder.mkdir(parents=True)
-    seen = tmp_path / "sweep.txt"
-    command = fake_python(
-        folder,
-        mem_binary,
-        f'{{ echo "args: $*"; echo "runner: $MEM_RUNNER_OPTION"; echo "store: $MEM_STORE"; '
-        f'echo "pythonpath: $PYTHONPATH"; echo "sid: $(ps -o pgid= -p $$ | tr -d " ") pid: $$"; cat; echo; echo end; }} > "{seen}"',
-    )
-    stdin = b"\xef\xbb\xbf" + payload(shared, source="sweep")
+def test_a_part_that_cannot_be_built_is_left_out_with_a_line(commands, shared, tmp_path):
+    """A status file holding a value the text cannot carry: its line goes, the rest of the text is printed."""
+    status = {"corroborate/status.json": b'{"failure": {"reason": 1.5, "at": 1}}'}
     out = side(
-        command,
-        shared,
-        tmp_path / "run",
-        [],
-        stdin=stdin,
-        env={
-            "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true",
-            "CLAUDE_PLUGIN_OPTION_RUNNER": "mine",
-            "CLAUDE_CODE_EXECPATH": "/opt/claude",
-            "PYTHONPATH": "/keep::/more",
-            "MEM_STORE": None,
-            "CLAUDE_PLUGIN_OPTION_STORE": str(shared.store),
-        },
+        commands["lone"], shared, tmp_path / "run", [], stdin=payload(shared), data_files=status
     )
     assert out[0] == 0
-    text = wait_for(seen)
-    assert "args: -P -m memory_cli --bin mem-capture sweep --claude /opt/claude\n" in text
-    assert "runner: mine\n" in text
-    assert f"pythonpath: {site_of(folder)}:/keep:/more\n" in text
-    assert f"store: {shared.store}\n" in text
-    ids = re.search(r"sid: (\d+) pid: (\d+)", text)
-    assert ids is not None
-    # a group of its own: `ps` on macOS has no session id, and `setsid` makes the group
-    sid, pid = ids.groups()
-    assert sid == pid
-    assert (
-        json.loads(text.split("pid: " + pid + "\n", 1)[1].rsplit("\nend\n", 1)[0].strip())["source"]
-        == "sweep"
-    )
+    assert b"memory: left out the corroboration status: " in out[1]
+    assert b"Store: " in out[1]
 
 
-@POSIX
-def test_an_editable_install_puts_its_source_folder_on_the_sweeps_pythonpath(
-    mem_binary, shared, tmp_path
-):
-    """`PACKAGE_DIR.parent` of an editable install is the source tree a plain `.pth` names, not `site-packages`."""
-    folder = tmp_path / "prefix" / "editable-bin"
-    folder.mkdir(parents=True)
-    seen = tmp_path / "sweep.txt"
-    command = fake_python(
-        folder,
-        mem_binary,
-        f'{{ echo "pythonpath: $PYTHONPATH"; echo end; }} > "{seen}"',
-        editable=True,
-    )
+def test_a_sweep_starts_with_no_interpreter(commands, shared, tmp_path):
+    """The lone binary has no `mem-capture` beside it: it runs the sweep itself, which logs the unusable input."""
     out = side(
-        command,
+        commands["lone"],
         shared,
         tmp_path / "run",
         [],
         stdin=payload(shared),
-        env={"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true", "PYTHONPATH": "/keep"},
-    )
-    assert out[0] == 0
-    assert f"pythonpath: {editable_source(folder)}:/keep\n" in wait_for(seen)
-
-
-@POSIX
-def test_the_sweep_runs_the_interpreter_an_env_launcher_names(mem_binary, shared, tmp_path):
-    folder = tmp_path / "prefix" / "env-bin"
-    folder.mkdir(parents=True)
-    seen = tmp_path / "sweep.txt"
-    command = fake_python(
-        folder,
-        mem_binary,
-        f'{{ echo "args: $*"; echo end; }} > "{seen}"',
-        shebang="/usr/bin/env fake-python",
-    )
-    out = side(
-        command,
-        shared,
-        tmp_path / "run",
-        [],
-        stdin=payload(shared),
-        env={
-            "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true",
-            "PATH": f"{folder}:{os.environ['PATH']}",
-        },
-    )
-    assert out[0] == 0
-    assert out[1].startswith(b"memory: the mem command")
-    assert wait_for(seen).startswith("args: -P -m memory_cli --bin mem-capture sweep")
-
-
-@POSIX
-def test_a_sweep_where_python_would_look_elsewhere_for_the_package_is_handed_over(
-    mem_binary, shared, tmp_path
-):
-    """Its `PYTHONPATH` cannot be known (no `memory_cli` in the interpreter's installation): Python answers, and
-    nothing was read or written before."""
-    folder = tmp_path / "prefix" / "bare-bin"
-    folder.mkdir(parents=True)
-    command = fake_python(folder, mem_binary, "exit 7", package=False, launcher_runs_body=True)
-    before = files_of(shared.home / "state" / "agent-memory")
-    out = side(
-        command,
-        shared,
-        tmp_path / "run",
-        [],
-        stdin=payload(shared),
-        warm=False,
         env={"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"},
     )
-    assert out[0] == 7  # `mem-py` ran, with the whole argv
-    assert out[3] == before
+    assert (out[0], out[2]) == (0, "")
+    assert out[1].startswith(b"memory: the mem command")
+    wait_for(tmp_path / "run" / "capture", "sweep-input")
 
 
-def test_a_sweep_with_no_interpreter_is_handed_over_before_anything_is_read(
-    commands, shared, tmp_path
-):
-    env: dict[str, str | None] = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"}
-    before = files_of(shared.home / "state" / "agent-memory")
-    out = side(
-        commands["lone"], shared, tmp_path / "run", [], stdin=payload(shared), warm=False, env=env
-    )
-    assert out[0] != 0
-    assert "mem-py" in out[2]
-    assert out[3] == before  # nothing written
+def wait_for(folder: Path, text: str) -> None:
+    for _ in range(200):
+        if any(text in p.read_text(encoding="utf-8") for p in folder.glob("*.jsonl")):
+            return
+        time.sleep(0.05)
+    pytest.fail("the sweep never ran")
 
 
 def path_with_mem(commands) -> str:
@@ -819,5 +637,7 @@ def test_a_text_that_outlasts_the_limit_is_the_rules_as_in_python(commands, shar
             )
         )
         assert 3.5 < time.monotonic() - began < 8
-    assert results[0] == results[1]
-    assert results[1][1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"
+    python, lone = results
+    assert (lone[0], lone[1], lone[3]) == (python[0], python[1], python[3])
+    assert "session-index: the session text took too long, so it was skipped" in lone[2]
+    assert lone[1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"

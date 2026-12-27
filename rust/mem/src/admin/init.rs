@@ -36,7 +36,7 @@ fn parse(rest: &[OsString]) -> Option<Target<'_>> {
         [] => Some(Target::Default),
         [folder] => folder
             .to_str()
-            .filter(|text| !text.starts_with('-'))
+            .filter(|text| !cli::is_option(text))
             .map(Target::Named),
         _ => None,
     }
