@@ -68,6 +68,13 @@ NATIVE = {
     "write-remember-empty-claim-refused": (["remember", "--kind", "lesson", "--claim="], 2),
     "write-abbreviated": (["confirm", "live-lesson", "--no="], 0),
     "write-dash-led-value-refused": (["confirm", "live-lesson", "--note", "-x"], 2),
+    # a forgotten value is an error, never the text that gets stored
+    "write-separator-as-value-refused": (["remember", "--claim", "--", "--kind", "lesson"], 2),
+    "write-accented-dash-value-refused": (["confirm", "live-lesson", "--note", "-é"], 2),
+    "write-repeated-option": (["confirm", "live-lesson", "--note", "one", "--note", "two"], 0),
+    "read-stats-path-alone-refused": (["stats", "a"], 2),
+    "write-unify-mixed-forms-refused": (["unify", "a", "--drop", "b"], 2),
+    "write-curate-from-alone-refused": (["curate", "--from", "x"], 2),
     # one case for each shape a value or a word that starts with a dash, a repeat or a `--` takes
     "write-dash-value-after-equals": (
         ["confirm", "live-lesson", "--source", "s", "--note=--no"],
@@ -90,7 +97,7 @@ NATIVE = {
 
 
 @pytest.mark.parametrize(("args", "status"), list(NATIVE.values()), ids=list(NATIVE))
-def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
+def test_an_option_spelling_is_read_natively_as_python_reads_it(
     args, status, lone, machine, tmp_path
 ):
     [(code, _, _)] = compare(lone, machine, tmp_path, [Call(args)])

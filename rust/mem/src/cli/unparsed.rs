@@ -475,7 +475,8 @@ fn read_option<'n, 'w>(
             let Some(value) = rest.next() else {
                 return Some(no_value(opt));
             };
-            if !as_value(node, value)? {
+            // a forgotten value must not be stored as `--`
+            if value == "--" || !as_value(node, value)? {
                 return Some(no_value(opt));
             }
             let why = match value {
@@ -592,8 +593,8 @@ pub(super) fn as_value(node: &Node, word: &str) -> Option<bool> {
     if !is_option(word) {
         return Some(true);
     }
-    if !word.is_ascii() {
-        return None;
+    if !word.is_ascii() && word.contains(char::is_numeric) {
+        return None; // perhaps a number in the digits of another script
     }
     // a number of another shape (`-1e3`) is read differently by the Python versions, other whitespace is not a space
     (!is_unreadable(word)).then_some(false)
@@ -1061,12 +1062,20 @@ mod tests {
     }
 
     #[test]
+    fn a_separator_or_a_dash_led_word_in_place_of_a_value_is_a_missing_value() {
+        for word in ["--", "-x", "-\u{e9}"] {
+            let refused = Some((Kind::ByteExact, NO_VALUE));
+            assert_eq!(demo(&["--claim", word]), refused, "{word}");
+        }
+    }
+
+    #[test]
     fn what_argparse_reads_in_a_way_not_modelled_is_not_told() {
         assert_eq!(demo(&["--claim", "x"]), None);
         assert_eq!(demo(&["--claim", "a b", "-5x"]), None);
         assert_eq!(demo(&["-n5"]), None);
         assert_eq!(demo(&["-hx"]), None);
-        assert_eq!(demo(&["--claim", "--"]), None);
+        assert_eq!(demo(&["--claim", "-\u{663}"]), None);
         assert_eq!(verdict(&["missing"], &["--x"]), None);
         assert_eq!(
             demo(&["--claim", "x", "--hoo"]),
