@@ -20,12 +20,12 @@
 mod plan;
 mod section_note;
 
-use self::plan::{Args, Refused, listed_topics, plan};
+use self::plan::{Args, listed_topics, plan};
 pub(in crate::notes) use self::section_note::{
     Held, NoteFields, Prepared, Section, prepare, write as write_section_note,
 };
 use super::answer::refused;
-use super::check::{check, text_is_judged};
+use super::check::check;
 use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
@@ -33,15 +33,12 @@ use super::search::Corpus;
 use super::synthesis::{
     Entry, Unlinked, Unread, body_text, entries, fingerprint, note_fingerprint, section_ref,
 };
-use super::topics::Topics;
+use super::topics::{Topics, TopicsError};
 use super::{Stop, check_index_after, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
-use crate::memories::{
-    Outcome, Screened, defer_byte_exact, defer_unported, done, screen_refusing, tokenize,
-    writable_store,
-};
+use crate::memories::{Outcome, Screened, done, screen_refusing, tokenize, writable_store};
 use crate::platform::safe_io;
 use crate::yaml::Value;
 use std::fmt::Write as _;
@@ -92,9 +89,14 @@ fn similar_query<'a>(kind: &str, args: &Args<'a>) -> Option<&'a str> {
 
 /// The hint lines that look at the store after the write; empty when Python would print none.
 fn similar_hint(root: &Path, query: &str, rel: &str) -> String {
-    let Ok((corpus, _)) = Corpus::build(root, &Filters::default()) else {
+    let Ok((corpus, warnings)) = Corpus::build(root, &Filters::default()) else {
         return String::new();
     };
+    let mut warned = String::new();
+    for warning in &warnings {
+        let _ = writeln!(warned, "{}", warning.trim_end());
+    }
+    let warnings = warned;
     let found: Vec<String> = corpus
         .rank(query, SIMILAR_LIMIT + 1)
         .into_iter()
@@ -110,18 +112,17 @@ fn similar_hint(root: &Path, query: &str, rel: &str) -> String {
         })
         .collect();
     if found.is_empty() {
-        return String::new();
+        return warnings;
     }
     let lead =
         "Similar notes exist: link them, or edit the existing note if it states the same claim.\n";
-    format!("{lead}{}", found.concat())
+    format!("{warnings}{lead}{}", found.concat())
 }
 
-/// `_new_covering_hint`: the syntheses that list one of the note's own topics, by handle. `None` when this port
-/// cannot read a synthesis as Python does.
-fn covering_hint(root: &Path, known: &Topics, topics: &str) -> Option<String> {
+/// `_new_covering_hint`: the syntheses that list one of the note's own topics, by handle.
+fn covering_hint(root: &Path, known: &Topics, topics: &str) -> String {
     let own = known.leaves(&listed_topics(topics));
-    let loaded = entries(root).ok()?;
+    let loaded = entries(root).unwrap_or_default();
     let mut hint = String::new();
     for syn in loaded
         .iter()
@@ -137,14 +138,27 @@ fn covering_hint(root: &Path, known: &Topics, topics: &str) -> Option<String> {
             syn.handle, syn.title
         );
     }
-    Some(hint)
+    hint
+}
+
+/// The words of a [`Stop`].
+fn why(stop: &Stop) -> &str {
+    match stop {
+        Stop::Message(message) => message,
+        Stop::Unsupported => "a name or value in the store cannot be read",
+    }
 }
 
 /// `_new_check_hint`: the check problems of the new note, after the write.
 fn check_hint(root: &Path, rel: &str) -> String {
-    // `decide` saw the store judged; a note made by this port adds nothing `check` reads differently.
-    let Ok(problems) = check(root) else {
-        return String::new();
+    let problems = match check(root) {
+        Ok(problems) => problems,
+        Err(stop) => {
+            return format!(
+                "check: {rel} was not checked ({}): run mem check\n",
+                why(&stop)
+            );
+        }
     };
     let found: Vec<String> = problems
         .iter()
@@ -176,15 +190,15 @@ struct Decided {
     restamped: Option<String>,
 }
 
-/// What the decisions end in: the note to write, or the refusal Python words (exit 1) once its scans have passed.
+/// What the decisions end in: the note to write, or the refusal (exit 1), printed once the scans have passed.
 enum Decision {
     Write(Decided),
     Refused(String),
 }
 
 /// `_note_refuse_existing`: the message when a research folder or the note's path is taken, as `Path.exists()`
-/// sees them (links followed). A link to nothing is refused too: Python writes through it, but a link in a store does
-/// not read the same on every OS. `Err` for a path whose state this port cannot read as Python does.
+/// sees them (links followed). A link to nothing is refused too: a link in a store does not read the same on every
+/// OS. `Err` is the refusal of a path whose state cannot be read.
 fn refused_existing(root: &Path, kind: &str, rel: &str) -> Result<Option<String>, Outcome> {
     enum State {
         Free,
@@ -201,7 +215,9 @@ fn refused_existing(root: &Path, kind: &str, rel: &str) -> Result<Option<String>
                 Err(_) => State::Free,
             })
         }
-        Err(_) => defer_unported("a path whose state Python words itself"),
+        Err(_) => Err(failed(&format!(
+            "cannot look at {rel}: check the path and its permissions"
+        ))),
     };
     let dangling = |what: &str| {
         format!("{what} is a link to nothing: remove the link, then run the command again")
@@ -232,8 +248,7 @@ struct Link {
     text: String,
 }
 
-/// The link of `--part-of`; `None` when the call gives none, `Err` when the call ends here: handed to Python or refused
-/// natively as Python words it.
+/// The link of `--part-of`; `None` when the call gives none, `Err` when the call ends here in a refusal.
 fn link_of(
     root: &Path,
     part_of: Option<&str>,
@@ -251,8 +266,12 @@ fn link_of(
             return Err(failed(&message));
         }
     };
-    let stamp = fingerprint(&linked.text)
-        .map_or_else(|| defer_unported("a part this port does not judge"), Ok)?;
+    let Some(stamp) = fingerprint(&linked.text) else {
+        screened.make_list()?;
+        return Err(failed(&format!(
+            "{reference}: the section holds a link whose path cannot be decoded: fix it first"
+        )));
+    };
     Ok(Some(Link {
         part_of: linked.part_of,
         stamp,
@@ -263,46 +282,40 @@ fn link_of(
 /// The note once `new_note` has restamped it for the references of the part (`_new_write`): `None` when the stamp
 /// stands.
 fn restamped(link: &Link, planned: &plan::Plan) -> Result<Option<String>, Outcome> {
-    // Python re-reads the note it wrote (BOM dropped, CRLF folded): the text in memory stands for it only when
-    // that changes nothing.
-    if planned.text.contains('\r') || planned.text.starts_with('\u{feff}') {
-        return defer_unported("a note text Python reads differently from what it wrote");
-    }
     let target = format!("../{}", planned.rel);
-    let Some(stamp) = note_fingerprint(&link.text, &target) else {
-        return defer_unported("a part this port does not judge");
-    };
-    if stamp == link.stamp {
-        return Ok(None);
-    }
-    set_field(&planned.text, "part_of_hash", Some(&Value::Str(stamp)))
-        .map(Some)
-        .or_else(|_| defer_unported("a stamp Python writes in its own way"))
+    note_fingerprint(&link.text, &target)
+        .filter(|stamp| *stamp != link.stamp)
+        .map(|stamp| {
+            set_field(&planned.text, "part_of_hash", Some(&Value::Str(stamp)))
+                .map_err(|_| failed("the stamp of the part cannot be written: nothing was written"))
+        })
+        .transpose()
 }
 
 /// The decisions that need the store, whoever the note is for (`mem new`, the note of `synthesis add`): the topics,
-/// the template, the paths, the index, the store `check` must judge. `Defer` when Python must answer; nothing has
-/// been written.
+/// the template, the paths and the index. Nothing has been written.
 fn judge(
     (kind, today): (&str, &str),
     root: &Path,
     args: &Args,
     (body, link): (Option<&str>, Option<&Link>),
 ) -> Result<Decision, Outcome> {
-    let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
+    let unusable = |why: &str| failed(&format!("cannot read template or topics: {why}"));
+    let known = Topics::load(root).map_err(|TopicsError::Message(why)| unusable(&why))?;
     let template = root.join("templates").join(format!("{kind}.md"));
     let template_body = read_text(&template)
         .ok()
         .and_then(|text| split(&text).ok())
-        .map_or_else(
-            || defer_unported("a template that cannot be read"),
-            |(_, body, _)| Ok(body),
-        )?;
+        .map(|(_, body, _)| body)
+        .ok_or_else(|| {
+            unusable(&format!(
+                "templates/{kind}.md is missing or has no readable frontmatter"
+            ))
+        })?;
     let text_body = body.unwrap_or(&template_body);
     let planned = match plan(kind, args, &known, text_body, today) {
         Ok(planned) => planned,
-        Err(Refused::Refuses(message)) => return Ok(Decision::Refused(message)),
-        Err(Refused::Unjudged(why)) => return defer_unported(why),
+        Err(message) => return Ok(Decision::Refused(message)),
     };
     if let Some(message) = refused_existing(root, kind, &planned.rel)? {
         return Ok(Decision::Refused(message));
@@ -314,20 +327,24 @@ fn judge(
         Err(_) => folder.parent().is_some_and(files::is_dir),
     };
     if !folder_ok {
-        return defer_unported("a folder Python cannot make or reaches through a link");
+        let rel = planned
+            .rel
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder);
+        return Ok(Decision::Refused(format!(
+            "{rel} is a link or a file, or its parent is not a folder: replace it with a folder"
+        )));
     }
     let restamped = link
         .map(|link| restamped(link, &planned))
         .transpose()?
         .flatten();
-    if body.is_some() && (!text_is_judged(&planned.text) || check(root).is_err()) {
-        return defer_unported("a store whose check Python words itself");
-    }
-    // Python writes first and refuses after (exit 1, "created but the index was not updated"): a refusal it words
-    // is answered by the write path below; what only Python can word is handed over.
+    // a refused render is answered by the write path below, after the note is written
     let written = [(planned.rel.clone(), Some(planned.text.clone()))];
     if matches!(check_index_after(root, &written), Err(Stop::Unsupported)) {
-        return defer_unported("an index this port does not judge");
+        return Ok(Decision::Refused(
+            "the index cannot be rebuilt with this note: run mem check".to_owned(),
+        ));
     }
     Ok(Decision::Write(Decided {
         plan: planned,
@@ -349,21 +366,14 @@ fn decide(
         refused @ Decision::Refused(_) => return Ok(refused),
     };
     if let ("knowledge", Some(topics), None) = (call.kind, args.find("topics"), link) {
-        let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
-        decided.covering = covering_hint(root, &known, topics).map_or_else(
-            || defer_unported("a synthesis Python reads differently"),
-            Ok,
-        )?;
-    }
-    if similar_query(call.kind, args).is_some()
-        && !Corpus::build(root, &Filters::default()).is_ok_and(|(_, warnings)| warnings.is_empty())
-    {
-        return defer_byte_exact("notes Python skips with a warning");
+        // `judge` has loaded the topics
+        let (known, _) = Topics::load_or_warn(root);
+        decided.covering = covering_hint(root, &known, topics);
     }
     Ok(Decision::Write(decided))
 }
 
-/// Runs `mem new`: the answer, or `Defer` before anything was written.
+/// Runs `mem new`.
 #[must_use]
 pub fn new_note(call: &Request) -> Outcome {
     let root = match writable_store(call.store) {
@@ -378,7 +388,7 @@ pub fn new_note(call: &Request) -> Outcome {
             Ok(text) => Some(text),
             Err(Unread::Refused(message)) => return refused(&message),
             Err(Unread::Unjudged) => {
-                return Outcome::unported("a body Python reads differently or refuses");
+                return failed("cannot read the body from standard input: pipe UTF-8 text");
             }
         },
     };

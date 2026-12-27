@@ -109,20 +109,27 @@ fn source_copies(folder: &Path) -> Vec<std::path::PathBuf> {
 /// `_download_source`: the extension of the copy written, or the reason it failed.
 fn download_source(folder: &Path, url: &str, network: &Network) -> Result<&'static str, String> {
     let (data, content_type) = (network.fetch)(url)?;
+    // a stored source is never replaced by an empty one
+    if data.is_empty() {
+        return Err("the server sent an empty answer".to_owned());
+    }
     let ext = source_extension(url, &content_type);
     std::fs::create_dir_all(folder).map_err(|error| files::io_error(folder, &error).message)?;
     if ext == "txt" {
-        let listing = Folder::read(folder).map_err(|_| "the source folder cannot be listed")?;
+        let listing = Folder::read(folder)?;
         if listing.has_text_besides_source() {
             return Err("the folder already holds a .txt".to_owned());
         }
     }
-    for old in source_copies(folder) {
-        std::fs::remove_file(&old).map_err(|error| files::io_error(&old, &error).message)?;
-    }
+    // the new copy is written before the old ones go, so a failed write keeps them
     let target = folder.join(format!("source.{ext}"));
     safe_io::replace_file(&target, &data, None)
         .map_err(|error| files::io_error(&target, &error).message)?;
+    for old in source_copies(folder) {
+        if old != target {
+            std::fs::remove_file(&old).map_err(|error| files::io_error(&old, &error).message)?;
+        }
+    }
     Ok(ext)
 }
 
@@ -135,7 +142,7 @@ fn fetched_line(note: &Note, folder: &Path, ext: &str, env: &Env, cwd: &Path) ->
     if ext != "html" {
         return line;
     }
-    match text_copy::write_text_copy(folder, &note.rel, env, cwd) {
+    match text_copy::write_text_copy(folder, env, cwd) {
         None => line,
         Some(reason) => format!("{line} (no text: {reason})"),
     }

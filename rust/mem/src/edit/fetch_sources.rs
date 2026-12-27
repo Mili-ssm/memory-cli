@@ -1,9 +1,7 @@
 //! Mirrors `memory_cli/commands/sources.py` (`cmd_fetch_sources`).
 //!
 //! `mem [--root ROOT] fetch-sources [PATH...] [--force] [--text-only]`: the paths in one run, before or after the
-//! flags. The answer is native only where no note would be
-//! downloaded the way Python does not (`mem_core::notes::fetch_sources`); every other run is handed over before
-//! anything is written, and a download that has started is never handed over.
+//! flags (`mem_core::notes::fetch_sources`).
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -52,7 +50,11 @@ fn fetch(root_arg: Option<&str>, rest: &[OsString]) -> Handled {
     if let Some(code) = cli::refuse_unreadable(&env, &[]) {
         return Ok(code);
     }
-    let cwd = cli::current_dir()?;
+    let Ok(cwd) = std::env::current_dir() else {
+        return Ok(cli::refuse(
+            "the current folder cannot be read: change to another folder.",
+        ));
+    };
     let sandboxed = sandbox::active(&env);
     let network = FetchNetwork {
         fetch: &|url| fetch_page(url, sandboxed),
@@ -101,7 +103,7 @@ mod tests {
     }
 
     #[test]
-    fn any_other_shape_goes_to_python() {
+    fn any_other_shape_is_left_to_argparse() {
         for call in [
             &["a", "--force", "b"][..],
             &["a", "--text"],

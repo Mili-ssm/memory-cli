@@ -1,11 +1,8 @@
 //! `source.txt` from a folder's copies, for a folder that was just downloaded into (`_write_text_copy`): the largest
 //! HTML copy converted by `html_to_text`, else the largest PDF converted by `pdftotext`.
 //!
-//! Nothing here can hand the run over: a page is already on disk. A page whose charset this port does not decode
-//! (FS2's `UnsupportedCharset`) keeps its HTML, writes no text and says so in its reason, naming the command that
-//! converts it (`--text-only` hands that folder to Python); the PDF fallback is not tried, because Python would have
-//! converted that page. This is a known functional difference: Python decodes e.g. `shift_jis` there and writes
-//! `source.txt`. More native codecs are backlog (issue #326).
+//! A page whose charset is not decoded keeps its HTML, writes no text and says so in its reason; the PDF fallback
+//! is not tried (more codecs are backlog, issue #326).
 
 use super::folder::{Folder, Source};
 use super::pdftotext;
@@ -40,7 +37,7 @@ enum Page {
 }
 
 /// `_text_from_page`.
-fn text_from_page(folder: &Path, rel: &str, page: &str) -> Page {
+fn text_from_page(folder: &Path, page: &str) -> Page {
     let path = folder.join(page);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -48,11 +45,7 @@ fn text_from_page(folder: &Path, rel: &str, page: &str) -> Page {
     };
     let text = match html_to_text(&bytes) {
         Ok(text) => text,
-        Err(unsupported) => {
-            return Page::Stopped(format!(
-                "{unsupported} here; run mem fetch-sources --text-only {rel} to convert it"
-            ));
-        }
+        Err(unsupported) => return Page::Stopped(unsupported.to_string()),
     };
     if py::word_count(&text) < MIN_TEXT_WORDS {
         return Page::Short;
@@ -65,22 +58,23 @@ fn text_from_pdf(folder: &Path, pdf: String, env: &Env, cwd: &Path) -> Option<St
     let source = Source { pdf, folder };
     match pdftotext::job(env, &source) {
         Ok(Some(job)) => pdftotext::run(&job, env, cwd).err(),
-        // `Err` is the Windows hand-over, which `pdftotext::ready` already ruled out for a run that downloads.
-        _ => Some("pdftotext is not installed".to_owned()),
+        Ok(None) => Some("pdftotext is not installed".to_owned()),
+        Err(why) => Some(why),
     }
 }
 
 /// `_write_text_copy`: `None` when `source.txt` was written, else the reason.
-pub(super) fn write_text_copy(folder: &Path, rel: &str, env: &Env, cwd: &Path) -> Option<String> {
-    let Ok(listing) = Folder::read(folder) else {
-        return Some("the source folder cannot be listed".to_owned());
+pub(super) fn write_text_copy(folder: &Path, env: &Env, cwd: &Path) -> Option<String> {
+    let listing = match Folder::read(folder) {
+        Ok(listing) => listing,
+        Err(why) => return Some(why),
     };
     if listing.has_text() {
         return Some("the folder already holds a .txt".to_owned());
     }
     let mut reason = "no HTML or PDF copy".to_owned();
     if let Ok(Some(page)) = listing.largest_page() {
-        match text_from_page(folder, rel, &page) {
+        match text_from_page(folder, &page) {
             Page::Written => return None,
             Page::Stopped(why) => return Some(why),
             Page::Short => reason = too_short(),

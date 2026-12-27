@@ -18,7 +18,7 @@ fn knowledge(slug: &str, topics: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn planned(fields: &[(&'static str, String)]) -> Result<super::Plan, super::Refused> {
+fn planned(fields: &[(&'static str, String)]) -> Result<super::Plan, String> {
     let borrowed: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
     plan(
         "knowledge",

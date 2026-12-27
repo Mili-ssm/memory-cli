@@ -4,7 +4,6 @@
 use super::folder::Source;
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer_unported};
 use crate::platform::{capture, executables};
 use crate::py::{self, PyError, repr::repr_str};
 use std::path::Path;
@@ -18,7 +17,7 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) struct Job {
     program: String,
     pdf: String,
-    pub(super) text: String,
+    text: String,
 }
 
 /// How a conversion ended.
@@ -27,62 +26,30 @@ pub(super) enum Converted {
     Words(usize),
     /// Nothing usable: the reason after `no text <note>:`.
     Reason(String),
-    /// `source.txt` is not UTF-8, where Python dies with a traceback after the child has run.
+    /// `source.txt` is not UTF-8.
     Unreadable(PyError),
 }
 
-/// `web.pdftotext_installed` and the arguments of the run; `None` when the tool is missing.
-pub(super) fn job(env: &Env, source: &Source) -> Result<Option<Job>, Outcome> {
-    if cfg!(windows) {
-        return defer_unported("a PDF conversion on Windows");
-    }
+/// `web.pdftotext_installed` and the arguments of the run; `None` when the tool is missing, `Err` when it cannot be
+/// run on these paths.
+pub(super) fn job(env: &Env, source: &Source) -> Result<Option<Job>, String> {
     if env.is_unreadable("PATH") {
-        return defer_unported("a PATH that is not text");
+        return Err("the PATH variable is not UTF-8 text".to_owned());
     }
     let path = env.get("PATH").unwrap_or_default();
     let Some(program) = executables::resolve("pdftotext", Some(path), false) else {
         return Ok(None);
     };
-    let text_of = |path: &Path| files::path_text(path);
-    let words = (
-        text_of(Path::new(&program)),
-        text_of(&source.folder.join(&source.pdf)),
-        text_of(&source.folder.join("source.txt")),
-    );
-    let (Some(program), Some(pdf), Some(text)) = words else {
-        return defer_unported("a path Python words differently");
+    let text_of = |path: &Path| {
+        files::path_text(path)
+            .or_else(|| path.to_str().map(str::to_owned))
+            .ok_or("its path is not UTF-8 text")
     };
-    Ok(Some(Job { program, pdf, text }))
-}
-
-/// What a run that may download must settle before its first request: it cannot hand over once a page has been
-/// fetched, so a conversion that would have to be handed over (Windows, a PATH that is not text, a store path Python
-/// words differently) is judged now. `Ok` means [`job`] gives an answer for every PDF the run may fetch.
-pub(super) fn ready(env: &Env, store: &Path) -> Result<(), Outcome> {
-    if env.is_unreadable("PATH") {
-        return defer_unported("a PATH that is not text");
-    }
-    let installed = executables::resolve(
-        "pdftotext",
-        Some(env.get("PATH").unwrap_or_default()),
-        false,
-    )
-    .is_some();
-    if cfg!(windows) && installed {
-        return defer_unported("a PDF conversion on Windows");
-    }
-    if installed && files::path_text(store).is_none() {
-        return defer_unported("a path Python words differently");
-    }
-    Ok(())
-}
-
-/// Whether two conversions write the same `source.txt`: the second would find the first's text, which only
-/// Python's order shows. Paths equal ignoring case count as the same: `A` and `a` share a folder on a
-/// case-insensitive filesystem.
-pub(super) fn shares_a_text<'a>(mut texts: impl Iterator<Item = &'a str>) -> bool {
-    let mut seen = std::collections::HashSet::new();
-    texts.any(|text| !seen.insert(text.to_lowercase()))
+    Ok(Some(Job {
+        program: text_of(Path::new(&program))?,
+        pdf: text_of(&source.folder.join(&source.pdf))?,
+        text: text_of(&source.folder.join("source.txt"))?,
+    }))
 }
 
 /// The `TimeoutExpired` text: `Command '[...]' timed out after 60 seconds`, the command as Python's list repr.
@@ -158,29 +125,7 @@ pub(super) fn convert(job: &Job, env: &Env, cwd: &Path) -> Converted {
 
 #[cfg(test)]
 mod tests {
-    use super::{Job, shares_a_text, timeout_text};
-
-    fn job(text: &str) -> Job {
-        Job {
-            program: "pdftotext".to_owned(),
-            pdf: "x.pdf".to_owned(),
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn folders_that_differ_only_in_case_share_a_text() {
-        let (a, lower, b) = (
-            job("/s/.sources/A/source.txt"),
-            job("/s/.sources/a/source.txt"),
-            job("/s/.sources/b/source.txt"),
-        );
-        let texts = |jobs: [&Job; 2]| jobs.map(|job| job.text.clone());
-        assert!(shares_a_text(
-            texts([&a, &lower]).iter().map(String::as_str)
-        ));
-        assert!(!shares_a_text(texts([&a, &b]).iter().map(String::as_str)));
-    }
+    use super::timeout_text;
 
     #[test]
     fn a_timeout_reads_as_pythons_timeout_expired() {

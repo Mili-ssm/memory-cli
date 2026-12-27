@@ -28,7 +28,7 @@ mod text_copy;
 
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer_unported, done};
+use crate::memories::{Outcome, done};
 use crate::net::url::split;
 use crate::notes::discover::stat_raises;
 use crate::notes::meta::get;
@@ -60,7 +60,11 @@ pub struct Request<'a> {
 /// The literature notes to work on, and the `failed` line of each path that is not one.
 fn literature_notes(call: &Request) -> Result<(Vec<Note>, Vec<String>), Outcome> {
     if stat_raises(call.store) {
-        return defer_unported("a note file Python cannot stat");
+        return Err(done(
+            String::new(),
+            "mem: cannot look at the store: check its permissions\n".to_owned(),
+            2,
+        ));
     }
     let notes: Vec<Note> = discover_notes(call.store)
         .into_iter()
@@ -95,32 +99,6 @@ fn answer(lines: &[String], ok: bool) -> Outcome {
     )
 }
 
-/// `fetch_sources`'s `_http_url` where the answer is "not a url to fetch"; `true` for any text `urlparse` could
-/// read as an http(s) scheme (it drops tabs and line breaks anywhere and leading control characters and spaces).
-fn may_be_http(url: &str) -> bool {
-    let kept: String = url
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
-    let kept = kept.trim_start_matches(|c: char| c <= ' ' || c.is_whitespace());
-    kept.get(..4)
-        .is_some_and(|head| head.eq_ignore_ascii_case("http"))
-}
-
-/// Whether `urlparse` might raise `ValueError` on the text (Python then ends with a traceback): a `//` netloc
-/// with a bracket (`Invalid IPv6 URL`, bracketed-host checks) or a non-ASCII character (NFKC check). Any `//`
-/// form with those is handed over, not emulated.
-fn urlparse_may_raise(url: &str) -> bool {
-    let kept: String = url
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
-    kept.contains("//")
-        && kept
-            .chars()
-            .any(|c| matches!(c, '[' | ']') || !c.is_ascii())
-}
-
 fn url_of(note: &Note) -> Option<&str> {
     match get(&note.meta, "url") {
         Some(Value::Str(url)) => Some(url),
@@ -128,29 +106,29 @@ fn url_of(note: &Note) -> Option<&str> {
     }
 }
 
-fn source_folder(call: &Request, note: &Note) -> Result<PathBuf, Outcome> {
+/// The note's source folder, or why it cannot be used.
+fn source_folder(call: &Request, note: &Note) -> Result<PathBuf, String> {
     if files::has_stand_in(&note.rel) {
-        return defer_unported("a note name Python prints with its raw bytes");
+        return Err("the file name is not UTF-8 text: rename the note".to_owned());
     }
-    Ok(call.store.join(SOURCES_DIR).join(stem(&note.rel)))
+    let folder = call.store.join(SOURCES_DIR).join(stem(&note.rel));
+    if files::stat_raises(&folder) {
+        let name = stem(&note.rel);
+        return Err(format!(
+            "cannot look at {SOURCES_DIR}/{name}: check its permissions"
+        ));
+    }
+    Ok(folder)
 }
 
-/// `_http_url`: the note's url when `urlparse` reads an http(s) scheme; `Err` is the hand-over for a url Python's
-/// `urlparse` may refuse (it then ends with a traceback).
-fn http_url(note: &Note) -> Result<Option<&str>, Outcome> {
-    let Some(url) = url_of(note) else {
-        return Ok(None);
-    };
-    if urlparse_may_raise(url) {
-        return defer_unported("a url Python's urlparse may refuse");
-    }
-    if !may_be_http(url) {
-        return Ok(None);
-    }
-    let Ok(parts) = split(url, "") else {
-        return defer_unported("a url Python's urlparse may refuse");
-    };
-    Ok(matches!(parts.scheme.as_str(), "http" | "https").then_some(url))
+/// `_http_url`: the note's url when it has an http(s) scheme, or why it is not one to fetch.
+fn http_url(note: &Note) -> Result<&str, &'static str> {
+    const NOT_HTTP: &str = "url must start with http:// or https://";
+    let url = url_of(note).ok_or(NOT_HTTP)?;
+    let parts = split(url, "").map_err(|_| "the url cannot be read: fix it in the note")?;
+    matches!(parts.scheme.as_str(), "http" | "https")
+        .then_some(url)
+        .ok_or(NOT_HTTP)
 }
 
 /// Why a note's folder rules out a download (`_fetch_refusal`), judged from the folder as it is now.
@@ -165,7 +143,7 @@ fn refusal(call: &Request, note: &Note, folder: &Path) -> Option<(Counter, Strin
     }
     let cached = match Folder::read(folder) {
         Ok(listing) => listing.has_regular_entry(),
-        Err(_) => return None,
+        Err(why) => return Some((Counter::Failed, format!("failed {}: {why}", note.rel))),
     };
     cached.then(|| {
         (
@@ -173,39 +151,6 @@ fn refusal(call: &Request, note: &Note, folder: &Path) -> Option<(Counter, Strin
             format!("skipped {} (already cached)", note.rel),
         )
     })
-}
-
-/// One note of a `fetch` run, judged before the first effect.
-struct Target<'a> {
-    note: &'a Note,
-    folder: PathBuf,
-    /// The url to download (`None`: `url must start with http:// or https://`).
-    url: Option<&'a str>,
-}
-
-/// The hand-over checks of every note, from reads alone; the urls are parsed only for a note that reaches that step
-/// (a symlinked or cached folder never does, and cannot stop doing so within the run).
-fn targets<'a>(call: &Request, notes: &'a [Note]) -> Result<Vec<Target<'a>>, Outcome> {
-    let mut found = Vec::new();
-    for note in notes {
-        let folder = source_folder(call, note)?;
-        if files::stat_raises(&folder) {
-            return defer_unported("a source folder Python cannot stat");
-        }
-        if !call.force && files::is_dir(&folder) && !files::is_link(&folder) {
-            Folder::read(&folder)?;
-        }
-        let url = if refusal(call, note, &folder).is_some() {
-            None
-        } else {
-            http_url(note)?
-        };
-        found.push(Target { note, folder, url });
-    }
-    if found.iter().any(|target| target.url.is_some()) {
-        pdftotext::ready(call.env, call.store)?;
-    }
-    Ok(found)
 }
 
 #[derive(Clone, Copy)]
@@ -216,20 +161,27 @@ enum Counter {
 }
 
 /// `_fetch_one`: the counter and line of one note, and whether a request went out.
-fn fetch_one(call: &Request, target: &Target, paused: bool) -> (Counter, String, bool) {
-    if let Some((counter, line)) = refusal(call, target.note, &target.folder) {
+fn fetch_one(call: &Request, note: &Note, paused: bool) -> (Counter, String, bool) {
+    let failed = |why: &str| {
+        (
+            Counter::Failed,
+            format!("failed {}: {why}", note.rel),
+            false,
+        )
+    };
+    let folder = match source_folder(call, note) {
+        Ok(folder) => folder,
+        Err(why) => return failed(&why),
+    };
+    if let Some((counter, line)) = refusal(call, note, &folder) {
         return (counter, line, false);
     }
-    let Some(url) = target.url else {
-        let line = format!(
-            "failed {}: url must start with http:// or https://",
-            target.note.rel
-        );
-        return (Counter::Failed, line, false);
+    let url = match http_url(note) {
+        Ok(url) => url,
+        Err(why) => return failed(why),
     };
     let cwd = (call.env, call.cwd);
-    let (kind, line) =
-        download::fetch_one(target.note, &target.folder, url, paused, call.network, cwd);
+    let (kind, line) = download::fetch_one(note, &folder, url, paused, call.network, cwd);
     let counter = if kind == "fetched" {
         Counter::Fetched
     } else {
@@ -239,14 +191,10 @@ fn fetch_one(call: &Request, target: &Target, paused: bool) -> (Counter, String,
 }
 
 fn fetch(call: &Request, notes: &[Note], mut lines: Vec<String>) -> Outcome {
-    let targets = match targets(call, notes) {
-        Ok(targets) => targets,
-        Err(outcome) => return outcome,
-    };
     let (mut fetched, mut skipped, mut failed) = (0, 0, lines.len());
     let mut requested = false;
-    for target in &targets {
-        let (counter, line, went_out) = fetch_one(call, target, requested);
+    for note in notes {
+        let (counter, line, went_out) = fetch_one(call, note, requested);
         lines.push(line);
         match counter {
             Counter::Fetched => fetched += 1,
@@ -269,20 +217,20 @@ enum Step {
     Had,
     /// Nothing is written: the reason.
     Without(String),
-    /// `source.txt` is written in this folder from this text (an HTML copy converted by `html_to_text`); the third
-    /// field is the text file's path, for the check that no two notes write the same one.
-    Page(String, PathBuf, String),
+    /// `source.txt` is written in this folder from this text (an HTML copy converted by `html_to_text`).
+    Page(String, PathBuf),
     /// `source.txt` comes from a PDF.
     Convert(Job),
 }
 
 /// `_folder_text_status` up to the point a child process starts, from reads alone.
-fn text_step(call: &Request, note: &Note) -> Result<Step, Outcome> {
+fn text_step(call: &Request, note: &Note) -> Step {
+    plan_text(call, note).unwrap_or_else(Step::Without)
+}
+
+fn plan_text(call: &Request, note: &Note) -> Result<Step, String> {
     let folder = source_folder(call, note)?;
     let name = stem(&note.rel);
-    if files::stat_raises(&folder) {
-        return defer_unported("a source folder Python cannot stat");
-    }
     if !files::is_dir(&folder) {
         return Ok(Step::Absent);
     }
@@ -296,18 +244,10 @@ fn text_step(call: &Request, note: &Note) -> Result<Step, Outcome> {
     let mut reason = "no HTML or PDF copy".to_owned();
     if let Some(page) = listing.largest_page()? {
         let path = folder.join(&page);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) => return Ok(Step::Without(files::io_error(&path, &error).message)),
-        };
-        let Ok(text) = html_to_text(&bytes) else {
-            return defer_unported("a page charset this port does not decode");
-        };
+        let bytes = std::fs::read(&path).map_err(|error| files::io_error(&path, &error).message)?;
+        let text = html_to_text(&bytes).map_err(|unsupported| unsupported.to_string())?;
         if py::word_count(&text) >= text_copy::MIN_TEXT_WORDS {
-            let Some(target) = files::path_text(&folder.join("source.txt")) else {
-                return defer_unported("a path Python words differently");
-            };
-            return Ok(Step::Page(text, folder, target));
+            return Ok(Step::Page(text, folder));
         }
         reason = text_copy::too_short();
     }
@@ -326,40 +266,20 @@ fn text_step(call: &Request, note: &Note) -> Result<Step, Outcome> {
     }
 }
 
-/// Every note's step, from reads alone, or the hand-over.
-fn text_steps<'a>(call: &Request, notes: &'a [Note]) -> Result<Vec<(&'a Note, Step)>, Outcome> {
-    let mut steps = Vec::new();
-    for note in notes {
-        steps.push((note, text_step(call, note)?));
-    }
-    let texts = steps.iter().filter_map(|(_, step)| match step {
-        Step::Convert(job) => Some(job.text.as_str()),
-        Step::Page(_, _, target) => Some(target.as_str()),
-        _ => None,
-    });
-    if pdftotext::shares_a_text(texts) {
-        return defer_unported("two notes that share a source folder to convert");
-    }
-    Ok(steps)
-}
-
 /// The lines and counts of `--text-only`, the PDFs converted in order.
 fn text_only(call: &Request, notes: &[Note], mut lines: Vec<String>) -> Outcome {
     let ok = lines.is_empty();
-    let steps = match text_steps(call, notes) {
-        Ok(steps) => steps,
-        Err(outcome) => return outcome,
-    };
     let (mut written, mut without, mut had) = (0, 0, 0);
-    for (note, step) in steps {
-        let reason = match step {
+    for note in notes {
+        // judged just before it is converted: a folder two notes share has its text by then
+        let reason = match text_step(call, note) {
             Step::Absent => continue,
             Step::Had => {
                 had += 1;
                 continue;
             }
             Step::Without(reason) => reason,
-            Step::Page(text, folder, _) => match text_copy::write_text(&folder, &text) {
+            Step::Page(text, folder) => match text_copy::write_text(&folder, &text) {
                 Ok(()) => {
                     lines.push(format!(
                         "text {} ({} words)",
@@ -378,9 +298,7 @@ fn text_only(call: &Request, notes: &[Note], mut lines: Vec<String>) -> Outcome 
                     continue;
                 }
                 Converted::Reason(reason) => reason,
-                Converted::Unreadable(error) => {
-                    return done(String::new(), format!("{}\n", error.text()), 1);
-                }
+                Converted::Unreadable(error) => error.text(),
             },
         };
         lines.push(format!("no text {}: {reason}", note.rel));
@@ -392,7 +310,7 @@ fn text_only(call: &Request, notes: &[Note], mut lines: Vec<String>) -> Outcome 
     answer(&lines, ok)
 }
 
-/// Runs `mem fetch-sources`: the answer, or the hand-over (decided before anything is written).
+/// Runs `mem fetch-sources`.
 #[must_use]
 pub fn fetch_sources(call: &Request) -> Outcome {
     let (notes, lines) = match literature_notes(call) {
