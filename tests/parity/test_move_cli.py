@@ -600,7 +600,7 @@ UNDOS = {
 
 
 @pytest.mark.parametrize("case", list(UNDOS))
-def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, beside, machine, tmp_path):
+def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
     setup, side, wanted, words = UNDOS[case]
     project = {"MEM_PROJECT": str(machine.root / "home" / "ws")}
     call = (
@@ -608,16 +608,6 @@ def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, beside,
         if side == "source"
         else Call(["restore", "decision"], where="ws", env=project)
     )
-    if os.name == "nt":
-        # a stored reference carries `m:`, which the binary cannot tell from a drive: the undo is Python's
-        defers(
-            (lone, beside, machine, tmp_path),
-            call.args,
-            setup=setup,
-            where=call.where,
-            env=call.env,
-        )
-        return
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
     assert code == wanted and words in out + err
 
@@ -645,7 +635,6 @@ def test_a_write_that_fails_mid_undo_is_worded_with_paths_shown_from_the_project
     assert err.startswith("mem: ") and "../.memory/.curation-log" in err and "/home/" not in err
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the undo of a move is Python's on Windows")
 def test_an_undo_and_a_second_restore_leave_the_files_python_leaves(lone, machine, tmp_path):
     calls = [
         Call(["move", "decision", "--to", "parent"], where=HERE),
@@ -666,7 +655,7 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, 
     compare(lone, machine, tmp_path / "lone", calls, registry())
 
 
-def test_a_copy_an_interrupted_move_left_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_copy_an_interrupted_move_left_only_marks_the_source(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         registry()(work)
         copy = work / "home" / "ws" / ".memory" / "interrupted.md"
@@ -676,9 +665,10 @@ def test_a_copy_an_interrupted_move_left_goes_to_python(lone, beside, machine, t
             newline="\n",
         )
 
-    defers(
-        (lone, beside, machine, tmp_path), ["move", "interrupted", "--to", "parent"], setup=setup
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["move", "interrupted", "--to", "parent"], setup=setup
     )
+    assert (code, out) == (0, "m:interrupted\tmoved to ..\n")
 
 
 def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(

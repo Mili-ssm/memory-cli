@@ -3,7 +3,7 @@
 //! has used yet, and log that it was used.
 //!
 //! Native for a project or global memory with a logged text, and for the undo of a move (a record with `moved_to`
-//! or `moved_from`: `unmove`). Anything the log reading cannot answer exactly (`log`) goes to Python; a synthesis (`s:`) or a
+//! or `moved_from`: `unmove`). A log that cannot be read or used is refused; a synthesis (`s:`) or a
 //! note is told apart by the caller, which knows the notes (`mem_core::notes`), before it asks for a memory.
 
 mod log;
@@ -51,9 +51,9 @@ fn unreadable_log(folder: &Path, why: &str) -> Outcome {
     ))
 }
 
-/// The answer for a log reading that stopped: a hand-over to Python, or, for a lone surrogate (Python fails with a
-/// traceback when it encodes the text to write), a refusal with nothing written.
-fn from_log(why: &'static str) -> Outcome {
+/// The refusal for a log whose entries cannot be used: nothing is written. A lone surrogate is exit 1, as the
+/// write of its text fails in Python.
+fn from_log(folder: &Path, why: &'static str) -> Outcome {
     if why == log::LONE_SURROGATE {
         return done(
             String::new(),
@@ -61,13 +61,16 @@ fn from_log(why: &'static str) -> Outcome {
             1,
         );
     }
-    Outcome::deferred(why)
+    refuse(&format!(
+        "{} holds {why}: repair it by hand; nothing was written.",
+        folder.join(LOG_FILE).display()
+    ))
 }
 
 /// `last_log_entry` for the handle's record in `folder`: the newest logged entry no restore has used.
 fn last_entry(folder: &Path, handle: &str) -> Result<Option<log::Found>, Outcome> {
     match read_log(folder)? {
-        Some(text) => log::last_entry(&text, handle).map_err(from_log),
+        Some(text) => log::last_entry(&text, handle).map_err(|why| from_log(folder, why)),
         None => Ok(None),
     }
 }
@@ -106,11 +109,10 @@ pub struct GroupMember {
     pub key: String,
 }
 
-/// `records.last_log_entry` for the record `handle` in `folder`; `Defer` when the log is not read exactly as
-/// Python reads it.
+/// `records.last_log_entry` for the record `handle` in `folder`.
 ///
 /// # Errors
-/// The [`Outcome::Defer`] that hands the call to Python.
+/// The refusal for a log that cannot be read or used.
 pub fn last_logged(folder: &Path, handle: &str) -> Result<Option<Logged>, Outcome> {
     Ok(last_entry(folder, handle)?.map(|found| Logged {
         before: found.before,
@@ -127,12 +129,12 @@ pub fn last_logged(folder: &Path, handle: &str) -> Result<Option<Logged>, Outcom
 /// `_restore_group_members`: the files of `group` no restore has undone, oldest first, from the log in `folder`.
 ///
 /// # Errors
-/// The [`Outcome::Defer`] that hands the call to Python.
+/// The refusal for a log that cannot be read or used.
 pub fn group_members(folder: &Path, group: &str) -> Result<Vec<GroupMember>, Outcome> {
     let Some(text) = read_log(folder)? else {
         return Ok(Vec::new());
     };
-    log::group_members(&text, group).map_err(from_log)
+    log::group_members(&text, group).map_err(|why| from_log(folder, why))
 }
 
 /// `safe_io.replace_file(path, text)` of one member of a group undo.
@@ -221,7 +223,7 @@ fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
     })
 }
 
-/// `mem restore`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
+/// `mem restore` of a memory.
 #[must_use]
 pub fn restore(call: &Call) -> Outcome {
     act(call, &COMMAND, |memory| plan(call, memory))
