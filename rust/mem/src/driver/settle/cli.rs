@@ -56,7 +56,7 @@ impl Args {
 }
 
 /// What `--help` prints.
-pub(super) const HELP: &str = r#"usage: mem-settle [-h] [--store STORE] [--claude CLAUDE] [--budget BUDGET]
+pub(super) const HELP: &str = r"usage: mem-settle [-h] [--store STORE] [--claude CLAUDE] [--budget BUDGET]
                   [--runner {claude,codex}] [--minutes MINUTES] [--dry-run]
                   [--self-check]
                   [{run,status,ack}]
@@ -80,7 +80,7 @@ options:
                         this long ago (default 30; 0 at the end of a session)
   --dry-run             say whether `run` would start; change nothing
   --self-check          no model: prove the lock, the gates and the tool list
-"#;
+";
 
 const OPTIONS: [&str; 8] = [
     "--store",
