@@ -48,12 +48,7 @@ const ONLY_IN: &[(&str, &str)] = &[
 ];
 
 /// A use that is justified where it stands: (token, file, number of uses, why). One more use is a breach.
-const EXCEPTIONS: &[(&str, &str, usize, &str)] = &[(
-    "Command::new",
-    "driver.rs",
-    1,
-    "the hand-over to the Python entry, before any driver runs",
-)];
+const EXCEPTIONS: &[(&str, &str, usize, &str)] = &[];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("a readable source folder") {

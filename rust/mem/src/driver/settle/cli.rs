@@ -129,9 +129,17 @@ fn read(args: &[OsString]) -> Result<Parsed, String> {
                     .ok()
                     .filter(|m: &f64| m.is_finite() && *m >= 0.0);
             }
+            // a negative number is a value here, so that it is refused by name
             "--budget" => {
+                let text = match inline {
+                    Some(text) => text,
+                    None => tokens
+                        .next()
+                        .transpose()?
+                        .ok_or("argument --budget: expected one argument")?,
+                };
                 let budget =
-                    start::budget(value()?).map_err(|why| format!("argument --budget: {why}"))?;
+                    start::budget(text).map_err(|why| format!("argument --budget: {why}"))?;
                 found.budget = Some(budget);
             }
             "--runner" => {
