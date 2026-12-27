@@ -120,11 +120,8 @@ pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
     {
         return None;
     }
-    let (retests, rereads) = match due_notes(root, today) {
-        Ok(due) => due,
-        // `load_topics` raises `FrontmatterError` for these, which the query reads as no topics
-        Err(TopicsError::Message(_)) => (Vec::new(), Vec::new()),
-    };
+    // topics that cannot be used read as no notes to review
+    let (retests, rereads) = due_notes(root, today).unwrap_or_default();
     let lines: Vec<String> = requirements::due_lines(root, today)
         .into_iter()
         .chain(retests.into_iter().map(|(rel, date)| {

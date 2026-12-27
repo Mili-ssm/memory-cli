@@ -101,8 +101,8 @@ pub fn check(root: &Path) -> Result<Vec<Problem>, Stop> {
     layout::names(&context, &mut problems)?;
     layout::flat(&context, &mut problems)?;
     layout::domain(&context, &mut problems);
-    schema::fields(&context, &mut problems)?;
-    schema::consistency(&context, &mut problems)?;
+    schema::fields(&context, &mut problems);
+    schema::consistency(&context, &mut problems);
     topics::used(&context, &mut problems);
     topics::file(&context, &mut problems);
     links::broken(&context, &mut problems)?;

@@ -160,7 +160,7 @@ def store_file(rel: str, text: str) -> Callable[[Path], None]:
     return setup
 
 
-DEFERRED = {
+ODD = {
     "a-synthesis-that-does-not-load": (
         FILES,
         store_file("syntheses/broken.md", "not a synthesis\n"),
@@ -183,23 +183,11 @@ def machine(tmp_path_factory) -> Machine:
     return build(tmp_path_factory.mktemp("curate-notes-defer"), FILES)
 
 
-@pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, tmp_path_factory, tmp_path
-):
-    files, setup = DEFERRED[case]
+@pytest.mark.parametrize("case", list(ODD))
+def test_an_odd_file_is_listed_around(case, lone, tmp_path_factory, tmp_path):
+    files, setup = ODD[case]
     machine = build(tmp_path_factory.mktemp(f"curate-notes-{case[:12]}"), files)
-    calls = [Call(NOTES)]
-    if case == "a-synthesis-that-does-not-load":
-        answered(lone, machine, tmp_path, calls[0], setup, 0, "notes disputed")
-        return
-    compare(beside, machine, tmp_path / "beside", calls, setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(code, _, err)] = execute(lone, machine, work, calls)
-    assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    answered(lone, machine, tmp_path, Call(NOTES), setup, 0, "notes disputed")
 
 
 @pytest.mark.parametrize("code", [False, True], ids=["text", "code"])

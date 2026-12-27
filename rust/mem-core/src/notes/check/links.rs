@@ -83,16 +83,16 @@ pub(super) fn broken(context: &Context, out: &mut Vec<Problem>) -> Result<(), St
     for found in parallel::map(&markdown_files(context.root)?, |path| {
         broken_in(context.root, path)
     }) {
-        out.extend(found?);
+        out.extend(found);
     }
     Ok(())
 }
 
 /// The broken links of one file; none for a file that is not text.
-fn broken_in(root: &Path, path: &Path) -> Result<Vec<Problem>, Stop> {
+fn broken_in(root: &Path, path: &Path) -> Vec<Problem> {
     let mut out = Vec::new();
     let Ok(text) = read_text(path) else {
-        return Ok(out);
+        return out;
     };
     let parts: Vec<_> = path
         .strip_prefix(root)
@@ -115,5 +115,5 @@ fn broken_in(root: &Path, path: &Path) -> Result<Vec<Problem>, Stop> {
             ));
         }
     }
-    Ok(out)
+    out
 }

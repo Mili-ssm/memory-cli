@@ -1,8 +1,6 @@
 //! `mem curate --notes` (`commands/curate.py`: `_curate_notes` and its helpers): the queue of the knowledge notes.
 //!
-//! Read, decide, print; nothing is written. Every shape this port does not word like Python (a synthesis or
-//! topic file that does not load cleanly, a note whose fields hold odd types, a part whose stamp needs the unit
-//! parser) is the [`Outcome::Defer`] of the call, settled before anything is printed.
+//! Read, decide, print; nothing is written. A field that holds another type than expected counts as absent.
 
 mod same;
 
@@ -13,10 +11,11 @@ use super::split::find::{Part, find};
 use super::synthesis::{Loaded, is_current, is_summary, load};
 
 mod current;
-use super::topics::{Topics, TopicsError};
+use super::Stop;
+use super::topics::Topics;
 use super::{Note, discover_notes};
 use crate::files::code_points;
-use crate::memories::{Outcome, defer_unported, done};
+use crate::memories::{Outcome, done};
 use crate::py::squash;
 use crate::yaml::{Value, python::str_of};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,26 +33,6 @@ fn text_of(note: &Note, key: &str) -> String {
 
 fn flat(note: &Note, key: &str) -> String {
     squash(&text_of(note, key))
-}
-
-/// A knowledge or literature note whose fields hold shapes Python reads in a way this port does not.
-fn odd_shape(note: &Note) -> bool {
-    let topics = match get(&note.meta, "topics") {
-        None => false,
-        Some(Value::List(items)) => items
-            .iter()
-            .any(|t| matches!(t, Value::List(_) | Value::Map(_))),
-        Some(_) => true,
-    };
-    let part = !matches!(
-        get(&note.meta, "part_of"),
-        None | Some(Value::Null | Value::Str(_))
-    );
-    let distinct = !matches!(
-        get(&note.meta, "distinct_from"),
-        None | Some(Value::Null | Value::List(_))
-    );
-    topics || part || distinct
 }
 
 fn topics_of(note: &Note) -> Vec<&str> {
@@ -116,14 +95,9 @@ impl Queues {
 }
 
 /// `_curate_notes_file`: sorts one knowledge note into the queues.
-fn sort_note(
-    note: &Note,
-    library: &[Loaded],
-    known: &Topics,
-    queues: &mut Queues,
-) -> Result<(), Outcome> {
+fn sort_note(note: &Note, library: &[Loaded], known: &Topics, queues: &mut Queues) {
     if note.kind != "knowledge" || note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
-        return Ok(());
+        return;
     }
     let name = handle(&note.rel);
     if get(&note.meta, "disputed").is_some_and(disputed_ok) {
@@ -153,7 +127,7 @@ fn sort_note(
                 flat(note, "claim")
             ));
         }
-        return Ok(());
+        return;
     };
     let (syn, section) = part.split_once('#').unwrap_or((part, ""));
     let found = library
@@ -161,20 +135,20 @@ fn sort_note(
         .find(|s| s.handle == syn)
         .and_then(|s| s.sections.iter().find(|p| p.handle == section));
     if let Some(found) = found {
-        // the unit parser first, as Python; for a part it does not judge (a backtick, a non-ASCII character, ...),
-        // the judge that needs no units still answers a part without links
+        // the unit parser first; for a part it does not judge, the judge that needs no units still answers a part
+        // without links
         let stored = get(&note.meta, "part_of_hash");
         let target = format!("../{}", note.rel);
-        let Some(current) = is_current(stored, &found.text, &target)
+        match is_current(stored, &found.text, &target)
             .or_else(|| current::is_current(stored, &found.text))
-        else {
-            return defer_unported("a part stamp that needs the unit parser");
-        };
-        if !current {
-            queues.stale.push(format!("  {name}  s:{syn}#{section}"));
+        {
+            Some(true) => {}
+            Some(false) => queues.stale.push(format!("  {name}  s:{syn}#{section}")),
+            None => queues.stale.push(format!(
+                "  {name}  s:{syn}#{section}  (stamp cannot be checked)"
+            )),
         }
     }
-    Ok(())
 }
 
 /// `_curate_notes_crowded`: the topics with many notes and no synthesis.
@@ -254,29 +228,23 @@ fn candidates(live: &[&Note], library: &[Loaded], known: &Topics) -> Vec<String>
 /// Runs `mem curate --notes` over the store at `root`.
 #[must_use]
 pub fn curate_notes(root: &Path) -> Outcome {
-    match report(root) {
-        Ok(outcome) | Err(outcome) => outcome,
-    }
-}
-
-fn report(root: &Path) -> Result<Outcome, Outcome> {
-    let Ok(library) = load(root) else {
-        return defer_unported("a synthesis that does not load cleanly");
+    let library = match load(root) {
+        Ok(library) => library,
+        Err(Stop::Message(message)) => return done(String::new(), format!("mem: {message}\n"), 1),
+        Err(Stop::Unsupported) => {
+            return done(
+                String::new(),
+                "mem: the syntheses cannot be read\n".to_owned(),
+                1,
+            );
+        }
     };
-    let known = match Topics::load(root) {
-        Ok(known) => known,
-        Err(TopicsError::Message(_)) => Topics::default(),
-    };
+    // an unusable `topics.yaml` counts no topics; `mem check` names it
+    let known = Topics::load(root).unwrap_or_default();
     let notes = discover_notes(root);
-    if notes
-        .iter()
-        .any(|n| n.error.is_none() && matches!(n.kind, "knowledge" | "literature") && odd_shape(n))
-    {
-        return defer_unported("a note whose fields hold odd types");
-    }
     let mut queues = Queues::default();
     for note in &notes {
-        sort_note(note, &library, &known, &mut queues)?;
+        sort_note(note, &library, &known, &mut queues);
     }
     let mut out = queues.blocks();
     let live: Vec<&Note> = notes.iter().filter(|n| is_live(n)).collect();
@@ -288,7 +256,7 @@ fn report(root: &Path) -> Result<Outcome, Outcome> {
     } else {
         format!("{}\n", out.join("\n"))
     };
-    Ok(done(stdout, String::new(), 0))
+    done(stdout, String::new(), 0)
 }
 
 #[cfg(test)]
