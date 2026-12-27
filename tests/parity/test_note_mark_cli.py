@@ -370,7 +370,7 @@ def test_a_source_with_accents_or_an_ipv6_host_is_written_as_python_writes_it(
 
 def test_a_source_with_a_space_is_refused_before_any_write(lone, machine, tmp_path):
     call = Call(marks("confirm", source="https://example.org/a b"))
-    answered(lone, machine, tmp_path, call, None, 2, "http(s) URL without spaces")
+    answered(lone, machine, tmp_path, call, None, 2, "the source must be an http(s) URL")
 
 
 STRAY_DISPUTES = {

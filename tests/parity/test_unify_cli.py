@@ -651,10 +651,6 @@ DEFERRED = {
     "no-body-file": (["unify", "alpha-note", "beta-note"], {}),
     "body-file-without-a-value": (["unify", "alpha-note", "beta-note", "--body-file"], {}),
     "an-option": (unify("alpha-note", "beta-note", flags=("--force",)), {}),
-    "a-word-after-an-option": (
-        ["unify", "alpha-note", "--body-file", "body.md", "beta-note"],
-        {},
-    ),
     "dash-note": (unify("-alpha-note", "beta-note"), {}),
     "abbreviated-command": (["unif", "alpha-note", "beta-note", "--body-file", "body.md"], {}),
 }
@@ -681,6 +677,12 @@ def test_a_store_whose_index_is_refused_is_unified_as_python_unifies_it(
     )
     assert (code, out) == (1, "")
     assert err.startswith("mem: the unified notes have 1 problems, so nothing was written:\n")
+
+
+def test_a_note_named_after_an_option_is_joined_as_python_joins_it(lone, machine, tmp_path):
+    args = ["unify", "alpha-note", "--body-file", "body.md", "beta-note"]
+    code, out, err = unified((lone, machine, tmp_path), args)
+    assert (code, err) == (0, ""), out
 
 
 def test_an_unreadable_note_is_refused_before_any_write(lone, machine, tmp_path):

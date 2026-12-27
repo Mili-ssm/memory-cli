@@ -85,6 +85,11 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if verb != "split" {
         return cli::not_mine();
     }
+    if rest.is_empty() {
+        return Ok(cli::usage_refusal(
+            "give one of --candidate, --preview, --apply, --undo, --recover or --status",
+        ));
+    }
     let call = parse(rest).or_unparsed(&["synthesis", "split"], rest)?;
     let env = Env::from_process();
     let writes = !matches!(

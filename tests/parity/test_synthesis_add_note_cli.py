@@ -297,11 +297,10 @@ def test_a_refusal_leaves_the_store_as_it_was(case, lone, machine, tmp_path):
         assert not (store_of(work) / "syntheses" / ".curation-log").exists()
 
 
-def test_the_note_body_is_read_from_standard_input(lone, machine, tmp_path):
-    code, _, err = run_one(
-        lone, machine, tmp_path, with_note(**{"note-body-file": "-"}), stdin=NOTE_BODY
-    )
-    assert (code, err) == (0, "")
+def test_the_note_body_cannot_come_from_standard_input(lone, machine, tmp_path):
+    call = Call(with_note(**{"note-body-file": "-"}), stdin=NOTE_BODY)
+    setup = files(part(), NOTE_BODY)
+    answered(lone, machine, tmp_path, call, setup, 1, "--note-body-file needs a file")
 
 
 # --- what stays with Python ----------------------------------------------------------------------------------------

@@ -22,6 +22,7 @@
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
+use mem_core::memories::done;
 use mem_core::memories::{Deferral, Kind, Outcome};
 use mem_core::notes::{
     AttachRequest, DetachRequest, Lifted, NewSynthesisRequest, NoteRequest, PartRequest,
@@ -391,6 +392,9 @@ fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
     }
 }
 
+const NOTE_BODY_ON_STDIN: &str =
+    "mem: --note-body-file needs a file: standard input is only for --body-file.\n";
+
 /// The store of the call: `list` only reads it, every other verb writes (`_SYNTHESIS_WRITES`).
 fn store_for(call: &Call, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
     if matches!(call, Call::List(_)) {
@@ -460,6 +464,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     if matches!(call, Call::NoteOptionsRefused(_)) {
         return Ok(cli::usage_refusal(NOTE_OPTIONS_TOGETHER));
+    }
+    if let Call::Part(words) = &call
+        && words
+            .note
+            .as_ref()
+            .is_some_and(|note| note.body_file == "-")
+    {
+        // standard input is read once, for the section: the previous version found the note's body empty
+        return cli::answer(done(String::new(), NOTE_BODY_ON_STDIN.to_owned(), 1));
     }
     if let Call::List(topic) = call {
         return cli::answer(list_syntheses(&root, topic));

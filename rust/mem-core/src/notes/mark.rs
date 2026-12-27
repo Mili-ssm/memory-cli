@@ -81,7 +81,7 @@ fn source_mark(fact: &str, source: &str, quote: &str) -> Result<Marks, Outcome> 
         return Err(refusal("the fact and the quote must not be empty"));
     }
     if netloc(&source).is_none() {
-        return Err(refusal("the source must be an http(s) URL without spaces"));
+        return Err(refusal("the source must be an http(s) URL"));
     }
     Ok((fact, source, quote))
 }

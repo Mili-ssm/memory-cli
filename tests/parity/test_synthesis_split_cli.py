@@ -276,13 +276,23 @@ DEFERRED = {
         candidate(),
         store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("\n", "\r")),
     ),
-    "no-choice": (["synthesis", "split"], None),
     "two-choices": (["synthesis", "split", "--status", "--recover"], None),
     "help": (["synthesis", "split", "--help"], None),
     "joined-value": (["synthesis", "split", "--candidate=s:queues#basics", "queue"], None),
-    "a-value-that-starts-with-a-dash": (candidate(topic="-queue"), None),
     "a-missing-topic": (["synthesis", "split", "--candidate", "s:queues#basics"], None),
 }
+
+
+@pytest.mark.parametrize(
+    ("args", "said"),
+    [
+        (["synthesis", "split"], "one of --candidate"),
+        (candidate(topic="-queue"), "-queue"),
+    ],
+    ids=["no-choice", "a-value-that-starts-with-a-dash"],
+)
+def test_a_split_line_that_cannot_be_run_is_a_usage_error(args, said, lone, machine, tmp_path):
+    answered(lone, machine, tmp_path, Call(args), None, 2, said)
 
 
 # What Python refuses and the binary words itself: same code, output and files as Python, an error line.
