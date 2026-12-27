@@ -56,10 +56,31 @@ impl Args {
 }
 
 /// What `--help` prints.
-pub(super) const HELP: &str =
-    "usage: mem-settle [-h] [--store STORE] [--claude CLAUDE] [--budget BUDGET] \
-[--runner {claude,codex}] [--minutes MINUTES] [--dry-run] [--self-check] [{run,status,ack}]
-";
+pub(super) const HELP: &str = r#"usage: mem-settle [-h] [--store STORE] [--claude CLAUDE] [--budget BUDGET]
+                  [--runner {claude,codex}] [--minutes MINUTES] [--dry-run]
+                  [--self-check]
+                  [{run,status,ack}]
+
+mem-settle: one bounded settling run in the background (plan
+2026-11-17-memory-seamless, stage W).
+
+positional arguments:
+  {run,status,ack}
+
+options:
+  -h, --help            show this help message and exit
+  --store STORE         default: the store `mem` resolves (MEM_STORE, else the
+                        default)
+  --claude CLAUDE
+  --budget BUDGET       USD per run (default 0.25)
+  --runner {claude,codex}
+                        claude or codex; outranks MEM_RUNNER, the runner
+                        config file and the plugin option (default claude)
+  --minutes MINUTES     a run starts only when the last apply ended more than
+                        this long ago (default 30; 0 at the end of a session)
+  --dry-run             say whether `run` would start; change nothing
+  --self-check          no model: prove the lock, the gates and the tool list
+"#;
 
 const OPTIONS: [&str; 8] = [
     "--store",
