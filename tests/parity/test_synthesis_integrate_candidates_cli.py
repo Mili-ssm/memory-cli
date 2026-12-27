@@ -163,8 +163,9 @@ def test_a_store_without_syntheses_or_topics_prints_an_empty_list(lone, machine,
 
 
 def test_a_topic_file_that_is_no_mapping_leaves_every_topic_as_its_own(lone, machine, tmp_path):
-    code, out, err = run_one(lone, machine, tmp_path, setup=store_file("topics.yaml", "- a\n- b\n"))
-    assert (code, err) == (0, "")
+    said = "listed without the topic tree: topics.yaml must be a mapping"
+    setup = store_file("topics.yaml", "- a\n- b\n")
+    out, _ = answered(lone, machine, tmp_path, Call(CANDIDATES), setup, 0, said)
     assert [n["handle"] for n in json.loads(out)[-1]["notes"]] == [
         "n1"
     ]  # n2 lists cache: `caches` takes it

@@ -112,3 +112,14 @@ fn a_broken_file_is_skipped_with_its_error() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_topic_tree_that_cannot_be_read_is_said_and_the_topic_is_only_itself() {
+    let dir = store(&[("a.md", synthesis("A", "[queue]", "2026-12-02", ""))]);
+    std::fs::write(dir.path().join("topics.yaml"), "a: [\n").expect("topics");
+    let Outcome::Done { stdout, stderr, .. } = list_syntheses(dir.path(), Some("queue")) else {
+        panic!("answered");
+    };
+    assert!(stdout.starts_with("s:a\t"), "{stdout}");
+    assert!(stderr.contains("listed without the topic tree"), "{stderr}");
+}

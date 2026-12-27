@@ -49,6 +49,20 @@ impl Topics {
         Self::read(root, true).map_err(|failure| failure.error)
     }
 
+    /// For a listing that goes on without topics: none when `topics.yaml` is missing or cannot be used, and the line
+    /// for standard error that says it cannot (empty otherwise).
+    #[must_use]
+    pub fn load_or_warn(root: &Path) -> (Self, String) {
+        match Self::load(root) {
+            Ok(known) => (known, String::new()),
+            Err(_) if !root.join("topics.yaml").exists() => (Self::default(), String::new()),
+            Err(TopicsError::Message(message)) => (
+                Self::default(),
+                format!("mem: listed without the topic tree: {message}\n"),
+            ),
+        }
+    }
+
     /// Like [`Topics::load`], with the line of the file the problem is at.
     ///
     /// # Errors

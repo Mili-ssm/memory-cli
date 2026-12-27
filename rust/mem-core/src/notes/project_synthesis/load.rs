@@ -66,7 +66,8 @@ fn parse(file: &str, text: &str) -> Result<Vec<Part>, String> {
     let Some(split) = frontmatter::split(text) else {
         return Err(format!("{file}: no valid frontmatter with a title"));
     };
-    let meta = yaml::load(&split.head(), Profile::Safe).unwrap_or(Value::Null);
+    let meta = yaml::load(&split.head(), Profile::Safe)
+        .map_err(|error| format!("{file}: its frontmatter cannot be read: {error}"))?;
     let titled = matches!(&meta, Value::Map(pairs)
         if pairs.iter().any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")));
     if !titled {

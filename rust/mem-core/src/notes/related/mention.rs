@@ -25,6 +25,14 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !is_word(c)).filter(|w| !w.is_empty())
 }
 
+/// The word whatever its case, letter by letter: `İ` (whose lowercase is `i` and a combining dot) equals `i`, and the
+/// final `ς` equals `σ`, the lowercase of the same capital.
+fn folded(word: &str) -> impl Iterator<Item = char> {
+    word.chars()
+        .filter_map(|c| c.to_lowercase().next())
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+}
+
 /// What a note is looked for by.
 struct Needle {
     phrase: Vec<String>,
@@ -32,10 +40,10 @@ struct Needle {
     author: Option<(Vec<char>, Vec<char>)>,
 }
 
-/// The phrase (lowercased) and the author and year to look for.
+/// The phrase ([`folded`]) and the author and year to look for.
 fn needle(note: &Note) -> Needle {
     let title = title(note);
-    let mut phrase: Vec<String> = words(&title).map(str::to_lowercase).collect();
+    let mut phrase: Vec<String> = words(&title).map(|w| folded(w).collect()).collect();
     if phrase.len() < MIN_TITLE_WORDS {
         phrase.clear();
     }
@@ -81,8 +89,12 @@ fn phrase_in(text: &str, phrase: &[String]) -> bool {
     if phrase.is_empty() {
         return false;
     }
-    let words: Vec<String> = words(text).map(str::to_lowercase).collect();
-    words.windows(phrase.len()).any(|run| run == phrase)
+    let words: Vec<&str> = words(text).collect();
+    words.windows(phrase.len()).any(|run| {
+        run.iter()
+            .zip(phrase)
+            .all(|(word, wanted)| folded(word).eq(wanted.chars()))
+    })
 }
 
 impl Needle {

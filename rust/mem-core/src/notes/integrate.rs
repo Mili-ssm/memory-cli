@@ -166,10 +166,9 @@ fn parts_json(syn: &Loaded) -> String {
     format!("[{}]", parts.join(", "))
 }
 
-fn candidates_json(root: &Path) -> Result<String, Outcome> {
-    let known = Topics::load(root).unwrap_or_default();
+fn candidates_json(root: &Path, known: &Topics) -> Result<String, Outcome> {
     let notes = discover_notes(root);
-    let loose = loose_notes(&notes, &known)?;
+    let loose = loose_notes(&notes, known)?;
     let syntheses: Vec<Loaded> = entries(root)
         .unwrap_or_default()
         .into_iter()
@@ -221,8 +220,9 @@ fn candidates_json(root: &Path) -> Result<String, Outcome> {
 /// The answer of `mem synthesis integrate --candidates` for the store at `root`.
 #[must_use]
 pub fn candidates(root: &Path) -> Outcome {
-    match candidates_json(root) {
-        Ok(json) => done(format!("{json}\n"), String::new(), 0),
+    let (known, warning) = Topics::load_or_warn(root);
+    match candidates_json(root, &known) {
+        Ok(json) => done(format!("{json}\n"), warning, 0),
         Err(outcome) => outcome,
     }
 }

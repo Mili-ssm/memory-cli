@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `mem related --unlinked-mentions` searches text with accents and other scripts, and `mem project-synthesis`, `mem check`, `mem topics`, `mem show` and `mem curate --notes` answer or refuse odd stores themselves, naming the file or value at fault; `mem project-synthesis` outside a project exits 2.
+- `mem related --unlinked-mentions` searches text with accents and other scripts, and `mem project-synthesis`, `mem check`, `mem topics`, `mem show` and `mem curate --notes` answer or refuse odd stores themselves, naming the file or value at fault; `mem synthesis list --topic`, `mem curate --notes` and `mem synthesis integrate --candidates` say when they go on without a broken `topics.yaml`; `mem project-synthesis` outside a project exits 2.
 
 - Rust port: `ack` of every background command also closes a `running` status that names no start, which its status already reads as a run that did not finish.
 - Rust port: the settings file of every background session, and the log of `mem-synthesize`, are readable by their owner only.

@@ -152,6 +152,13 @@ fn accents_and_other_scripts_match_whatever_the_case_or_the_text_around() {
 }
 
 #[test]
+fn a_dotted_capital_i_matches_an_i() {
+    let city = knowledge("k/a.md", "\u{130}stanbul has seven hills", "");
+    let cites = knowledge("k/b.md", "B", "They say Istanbul has seven hills.");
+    assert_eq!(mentions(vec![city, cites], "k/a.md"), ["k/b.md"]);
+}
+
+#[test]
 fn a_link_label_is_not_a_mention_and_a_link_target_is_not_looked_for() {
     let subject = knowledge("k/a.md", "Retry the cache queue", "");
     let label = knowledge("k/b.md", "B", "[Retry the cache queue](c.md)");

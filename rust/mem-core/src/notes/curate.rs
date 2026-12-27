@@ -239,8 +239,7 @@ pub fn curate_notes(root: &Path) -> Outcome {
             );
         }
     };
-    // an unusable `topics.yaml` counts no topics; `mem check` names it
-    let known = Topics::load(root).unwrap_or_default();
+    let (known, warning) = Topics::load_or_warn(root);
     let notes = discover_notes(root);
     let mut queues = Queues::default();
     for note in &notes {
@@ -256,7 +255,7 @@ pub fn curate_notes(root: &Path) -> Outcome {
     } else {
         format!("{}\n", out.join("\n"))
     };
-    done(stdout, String::new(), 0)
+    done(stdout, warning, 0)
 }
 
 #[cfg(test)]
