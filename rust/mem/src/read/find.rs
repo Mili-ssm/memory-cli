@@ -95,7 +95,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             return Ok(1);
         }
         Err(Stop::Unsupported) => {
-            return cli::unported("a store content the loaders do not support");
+            return Ok(cli::refuse_unreadable_store("find"));
         }
     };
     for warning in &found.warnings {

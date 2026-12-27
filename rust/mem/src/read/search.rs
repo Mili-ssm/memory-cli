@@ -274,7 +274,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Some(message) = options.refusal() {
         return Ok(cli::usage_refusal(message));
     }
-    let done = run::execute(&options, store, &env)?;
+    let done = run::execute(&options, store, &env);
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();

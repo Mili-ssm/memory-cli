@@ -44,8 +44,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    let lines = notes::review_lines(&root, &today)
-        .or_unported("a store content the loaders do not support")?;
+    let Some(lines) = notes::review_lines(&root, &today) else {
+        return Ok(cli::refuse_unreadable_store("review"));
+    };
     let out = lines.iter().fold(String::new(), |mut out, line| {
         out.push_str(line);
         out.push('\n');

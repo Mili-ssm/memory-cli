@@ -1,6 +1,5 @@
-use super::{Request, plan, shown};
+use super::{Request, plan};
 use crate::cli::argv;
-use std::path::Path;
 
 fn request(rest: &[&str]) -> Option<Request> {
     plan(&argv(rest))
@@ -25,15 +24,5 @@ fn the_words_decide_before_any_store_is_read() {
         &["--orphans", "--"],
     ] {
         assert!(plan(&argv(rest)).is_none(), "{rest:?}");
-    }
-}
-
-#[test]
-fn a_root_prints_as_pathlib_prints_it_or_is_left_to_python() {
-    // pathlib prints a `/` as `\` on Windows, so a root holding one goes to Python there
-    assert_eq!(shown(Path::new("/a/b")), (!cfg!(windows)).then_some("/a/b"));
-    assert_eq!(shown(Path::new("store")), Some("store"));
-    for odd in ["/a/b/", "./a", "/a//b", "/a/./b", "//a"] {
-        assert_eq!(shown(Path::new(odd)), None, "{odd}");
     }
 }

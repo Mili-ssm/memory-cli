@@ -4,7 +4,7 @@
 //! `--unlinked-mentions` the notes that name it without linking. As `find.rs`: the binary prints only what the Python
 //! engine prints, and any other call hands over to `mem-py` unchanged: an argument clap and argparse read differently,
 //! and a note whose YAML error Python words. A store that is no folder is refused by
-//! `cli::store_folder` as Python does. `Corpus::build` fails natively, with `mem: cannot relate: <message>` and
+//! `cli::store_folder_refusing` as Python does. `Corpus::build` fails natively, with `mem: cannot relate: <message>` and
 //! exit 1, only for the three messages of an unusable `topics.yaml` (missing or a folder, not a mapping, not UTF-8),
 //! the same words and status as Python (compared in `tests/parity/test_related_cli.py`).
 //!
@@ -15,7 +15,7 @@ use crate::cli::{self, Parsed};
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::Env;
-use mem_core::memories::{Deferral, tokenize};
+use mem_core::memories::tokenize;
 use mem_core::notes::{self, Corpus, Detail, Filters, HitOptions, Resolved, Stop, format_hit_with};
 use std::ffi::OsString;
 use std::path::Path;
@@ -116,11 +116,11 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["related"]).or_not_mine()?;
     let env = Env::from_process();
     let request = plan(rest).or_unparsed(&["related"], rest)?;
-    let root = match cli::store_folder(root_arg, &env) {
+    let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
-    let printed = answer(&root, &request)?;
+    let printed = answer(&root, &request);
     Ok(cli::finish(
         printed.out.as_bytes(),
         printed.err.as_bytes(),
@@ -129,21 +129,18 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 }
 
 /// `cmd_related` over the store at `root`.
-fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
+fn answer(root: &Path, request: &Request) -> Printed {
     if request.path.starts_with("m:") {
-        return Ok(Printed::refuse(
+        return Printed::refuse(
             "mem: related works on notes only; for a memory, search its words: mem search --scope memories \"<words>\"\n"
                 .to_owned(),
-        ));
+        );
     }
     let rel = match notes::resolve_note(root, &request.path, true) {
         Resolved::One(_, rel) => Some(rel),
         Resolved::None => None,
         Resolved::Many(found) => {
-            return Ok(Printed::refuse(notes::ambiguous_text(
-                &request.path,
-                &found,
-            )));
+            return Printed::refuse(notes::ambiguous_text(&request.path, &found));
         }
     };
     let filters = Filters {
@@ -153,10 +150,13 @@ fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
     let (corpus, warnings) = match Corpus::build(root, &filters) {
         Ok(built) => built,
         Err(Stop::Message(message)) => {
-            return Ok(Printed::refuse(format!("mem: cannot relate: {message}\n")));
+            return Printed::refuse(format!("mem: cannot relate: {message}\n"));
         }
         Err(Stop::Unsupported) => {
-            return cli::unported("a store content the loaders do not support");
+            return Printed::refuse(
+                "mem: related: the store holds a name or value that cannot be read; fix what \"mem check\" names.\n"
+                    .to_owned(),
+            );
         }
     };
     let mut err = warnings.iter().fold(String::new(), |acc, w| acc + w + "\n");
@@ -164,12 +164,12 @@ fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
         err.push_str("mem: not a note: ");
         err.push_str(&request.path);
         err.push('\n');
-        return Ok(Printed::refuse(err));
+        return Printed::refuse(err);
     };
     let groups = groups(root, &corpus, &rel, request);
     let (out, footer) = render(&corpus, &rel, request, &groups);
     err.push_str(&footer);
-    Ok(Printed { out, err, code: 0 })
+    Printed { out, err, code: 0 }
 }
 
 /// The lists to print, by relation name.

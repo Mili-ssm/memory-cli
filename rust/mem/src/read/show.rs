@@ -246,24 +246,18 @@ fn gate_without_store(request: &Request, named: Option<&Path>, env: &Env) -> Res
         // with no store and fails with a traceback
         // case-sensitive, as Python's `str.endswith`
         let note_like = |path: &String| path.contains('/') || path.as_bytes().ends_with(b".md");
-        if all_found
-            && request
-                .paths
-                .iter()
-                .any(|path| !handle(path) && note_like(path))
-        {
-            return Err(cli::unported("a memory name Python reads as a note path"));
-        }
+        // a name with `/` or ending `.md` is a note path, which needs a store
+        all_found &= !request
+            .paths
+            .iter()
+            .any(|path| !handle(path) && note_like(path));
     }
-    if !all_found {
+    // a synthesis needs the store
+    if !all_found || request.paths.iter().any(|path| path.starts_with("s:")) {
         return Err(match named {
             Some(folder) => cli::refuse_store_path(folder),
             None => cli::refuse_no_store(env),
         });
-    }
-    // the shown memories are the whole of it: a synthesis argument needs the store Python does not have here
-    if request.paths.iter().any(|path| path.starts_with("s:")) {
-        return Err(cli::unported("a synthesis handle that names a memory"));
     }
     Ok(())
 }
@@ -417,11 +411,16 @@ fn project_part(call: &Mixed, arg: &str, cwd: &Path) -> Option<Part> {
 }
 
 /// `_synthesis_block` of one `s:` argument.
-fn synthesis_part(call: &Mixed, arg: &str) -> Result<Part, Deferral> {
+fn synthesis_part(call: &Mixed, arg: &str) -> Part {
     let Some(root) = call.root else {
-        return cli::unported("a synthesis handle without a store");
+        return Part {
+            blocks: vec![not_found(arg)],
+            stderr: format!("mem: {arg} needs a store: run \"mem init\".\n"),
+            failed: true,
+            ..Part::default()
+        };
     };
-    Ok(match synthesis_block(root, arg, call.mode, call.flags) {
+    match synthesis_block(root, arg, call.mode, call.flags) {
         Answer::Block(block) => Part {
             blocks: vec![block],
             ..Part::default()
@@ -432,7 +431,7 @@ fn synthesis_part(call: &Mixed, arg: &str) -> Result<Part, Deferral> {
             failed: true,
             ..Part::default()
         },
-    })
+    }
 }
 
 /// `_show_memory_handle` of one `m:` argument.
@@ -511,7 +510,7 @@ fn show_mixed(call: &Mixed, paths: &[String], bare: &[bool]) -> Handled {
             };
             part
         } else if arg.starts_with("s:") {
-            synthesis_part(call, arg)?
+            synthesis_part(call, arg)
         } else if let Some(root) = call.root.filter(|_| !arg.starts_with("m:") && !bare[at]) {
             note_part(root, arg, call.mode)
         } else {

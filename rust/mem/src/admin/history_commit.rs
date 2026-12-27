@@ -29,7 +29,6 @@ use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
 use mem_core::files;
-use mem_core::memories::Deferral;
 use mem_core::notes::check;
 use mem_core::py;
 use mem_core::store_history::commit::{Report, local_stamp, manual_message, session_message};
@@ -156,9 +155,22 @@ fn parse_commit(options: &[OsString]) -> Option<Asked<'_>> {
     })
 }
 
-/// The git runner, once the call is one this port answers; the hand-over, with its reason, when Python must answer.
-fn decide(root: &Path, env: &Env) -> Result<Process, Deferral> {
-    point::decide(root, env, &problems).or_else(cli::unported)
+/// The answer of a commit that cannot be made, decided before any effect: the reason on stderr and exit 2, or for
+/// the session hook exit 0 without a word and the reason kept in the hook log.
+fn no_commit(root: &Path, env: &Env, asked: &Asked, started: Instant, why: &str) -> i32 {
+    let Some(hook) = asked.hook else {
+        return cli::refuse(&format!("history: {why}; nothing was committed."));
+    };
+    let report = Report {
+        commit: None,
+        held: Vec::new(),
+        warnings: Vec::new(),
+        error: Some(why.to_owned()),
+    };
+    hook::log_started(env, hook);
+    hook::record_result(root, &report);
+    hook::log_done(env, hook, started, &report);
+    0
 }
 
 /// `invalid_changed`'s `check(store)`: the paths with a problem now; `None` when the store cannot be judged.
@@ -202,19 +214,19 @@ fn commit_with(
     point::commit_with(root, env, runner, &problems, unix_now(), message)
 }
 
-/// The sync's read side, before the commit and before any other effect: `None` for a call that syncs nothing, the
-/// hand-over when Python must answer. The hook form leaves the store to a running curation, which syncs nothing.
+/// The sync's read side, before the commit and before any other effect: `None` for a call that syncs nothing. The
+/// hook form leaves the store to a running curation, which syncs nothing.
 fn start_sync<'a>(
     root: &Path,
     env: &Env,
     runner: &'a Process,
     asked: &Asked,
     budget_start: Instant,
-) -> Result<Option<Sync<'a>>, Deferral> {
+) -> Result<Option<Sync<'a>>, &'static str> {
     if asked.hook.is_some_and(|_| hook::curation_holds(env, root)) {
         return Ok(None);
     }
-    point::start_sync(root, env, runner, budget_start).or_else(cli::unported)
+    point::start_sync(root, env, runner, budget_start)
 }
 
 /// The session hook's run: silent, exit 0, a record in the hook log and the reason of a failure kept.
@@ -255,7 +267,11 @@ fn repository(root_arg: Option<&str>, env: &Env, silent: bool) -> Result<PathBuf
     };
     let git_dir = root.join(".git");
     if files::stat_raises(&root) || files::stat_raises(&git_dir) {
-        return Err(cli::unported("a store path Python cannot stat"));
+        return Err(Ok(if silent {
+            0
+        } else {
+            cli::refuse_unstated(&root)
+        }));
     }
     let refused = if !root.is_dir() {
         Some("the store folder does not exist: {}")
@@ -271,27 +287,24 @@ fn repository(root_arg: Option<&str>, env: &Env, silent: bool) -> Result<PathBuf
         return Err(Ok(0));
     }
     // only a refusal prints the store, as pathlib does
-    let Some(shown) = files::path_text(&root) else {
-        return Err(cli::unported("a store path Python cannot print"));
-    };
-    Err(Ok(cli::refuse(&words.replace("{}", &shown))))
+    Err(Ok(cli::refuse(&words.replace("{}", &cli::shown(&root)))))
 }
 
-/// `_history_log`: the last `count` commits, one line each. Reads only; a log Python cannot print goes to Python.
+/// `_history_log`: the last `count` commits, one line each. Reads only.
 fn list(root_arg: Option<&str>, count: i64) -> Handled {
     let env = Env::from_process();
     let root = match repository(root_arg, &env, false) {
         Ok(root) => root,
         Err(answer) => return answer,
     };
-    let runner = Process::new(root).or_unported("a history listing without git on PATH")?;
+    let Some(runner) = Process::new(root) else {
+        return Ok(cli::refuse("history: git is not on the PATH."));
+    };
     let number = format!("-n{}", count.max(1));
     let args = ["log", number.as_str(), "--date=short", "--format=%h %ad %s"];
     match git_run::checked(&runner, &args) {
         Ok(done) => {
-            let Ok(text) = String::from_utf8(done.stdout) else {
-                return cli::unported("a commit log that is not UTF-8");
-            };
+            let text = String::from_utf8_lossy(&done.stdout);
             let lines = py::splitlines(&text).join("\n");
             Ok(cli::finish(format!("{lines}\n").as_bytes(), b"", 0))
         }
@@ -324,8 +337,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     // `_commit_points` reads the sync's clock before `invalid_changed` judges the store: the budget counts the check
     let budget_start = Instant::now();
-    let runner = decide(&root, &env)?;
-    let sync = start_sync(&root, &env, &runner, &asked, budget_start)?;
+    let runner = match point::decide(&root, &env, &problems) {
+        Ok(runner) => runner,
+        Err(why) => return Ok(no_commit(&root, &env, &asked, started, why)),
+    };
+    let sync = match start_sync(&root, &env, &runner, &asked, budget_start) {
+        Ok(sync) => sync,
+        Err(why) => return Ok(no_commit(&root, &env, &asked, started, why)),
+    };
     if let Some(hook) = asked.hook {
         return Ok(run_hook(&root, &env, &runner, &asked, hook, started, sync));
     }

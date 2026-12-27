@@ -14,12 +14,12 @@ use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem::installation;
 use mem_core::config::{self, Env};
-use mem_core::memories::{Outcome, StatsCall, memory_line};
+use mem_core::memories::{StatsCall, memory_line};
 use mem_core::notes::{self, KINDS, Stop, Summary};
 use mem_core::platform::sandbox;
 use mem_core::py;
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 fn command() -> Command {
     Command::new("stats")
@@ -74,27 +74,14 @@ fn plan(rest: &[OsString]) -> Option<Request> {
     Some(Request { orphans, paths })
 }
 
-/// `str(Path(root))` when it is the text the root was given in: no empty or `.` component, no trailing separator.
-/// `None` for any other spelling, which pathlib would write differently.
-fn shown(root: &Path) -> Option<&str> {
-    let text = root.to_str().filter(|text| !text.contains('\0'))?;
-    let normal: PathBuf = root.components().collect();
-    let plain = normal.as_os_str() == root.as_os_str()
-        && !root.components().any(|part| part == Component::CurDir)
-        && !(cfg!(windows) && text.contains('/'));
-    plain.then_some(text)
-}
-
 /// `store: ROOT (from SOURCE)` names where the store came from, as `common.store_source` words it.
-fn source_name(root_arg: Option<&str>, env: &Env) -> Option<&'static str> {
-    Some(
-        match config::store_source_for(cfg!(windows), root_arg, env)? {
-            config::StoreSource::Root => "--root",
-            config::StoreSource::MemStore => "MEM_STORE",
-            config::StoreSource::ConfigFile => "config file",
-            config::StoreSource::Default => "default",
-        },
-    )
+fn source_name(root_arg: Option<&str>, env: &Env) -> &'static str {
+    match config::store_source_for(cfg!(windows), root_arg, env) {
+        Some(config::StoreSource::Root) => "--root",
+        Some(config::StoreSource::MemStore) => "MEM_STORE",
+        Some(config::StoreSource::ConfigFile) => "config file",
+        Some(config::StoreSource::Default) | None => "default",
+    }
 }
 
 /// Everything the default mode prints, read.
@@ -147,21 +134,21 @@ fn usage_entries(env: &Env) -> usize {
 /// no Python installation beside it.
 const SCRIPT: &str = include_str!("../../../../memory_cli/mem.py");
 
-/// The lines of `memory_cli/mem.py`: the installed file Python counts when a launcher sits beside the binary (`None`
-/// when that installation or file is not exact), else the copy built in.
-fn script_lines(env: &Env) -> Option<usize> {
-    if crate::fallback::launcher().is_none() {
-        return Some(py::line_count(SCRIPT));
-    }
-    let script = installation::install(env)?
-        .package_parent()
-        .join("memory_cli/mem.py");
-    let text = String::from_utf8(std::fs::read(script).ok()?).ok()?;
-    Some(py::line_count(&text))
+/// The lines of `memory_cli/mem.py`: the installed file when a launcher sits beside the binary and it reads, else
+/// the copy built in.
+fn script_lines(env: &Env) -> usize {
+    let installed = || {
+        crate::fallback::launcher()?;
+        let script = installation::install(env)?
+            .package_parent()
+            .join("memory_cli/mem.py");
+        String::from_utf8(std::fs::read(script).ok()?).ok()
+    };
+    installed().map_or_else(|| py::line_count(SCRIPT), |text| py::line_count(&text))
 }
 
 /// `mem stats --orphans`: the orphan notes inside `paths`, one per line.
-fn orphans(root: &Path, paths: &[String]) -> Handled {
+fn orphans(root: &Path, paths: &[String]) -> i32 {
     match notes::orphans_in(root, paths) {
         Ok(found) => {
             let out = found.iter().fold(String::new(), |mut out, rel| {
@@ -169,22 +156,19 @@ fn orphans(root: &Path, paths: &[String]) -> Handled {
                 out.push('\n');
                 out
             });
-            Ok(cli::finish(out.as_bytes(), b"", 0))
+            cli::finish(out.as_bytes(), b"", 0)
         }
         Err(Stop::Message(message)) => {
             eprintln!("mem: {message}");
-            Ok(2)
+            2
         }
-        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
+        Err(Stop::Unsupported) => cli::refuse_unreadable_store("stats"),
     }
 }
 
-/// The default mode, or `None` for a store Python must count.
+/// The default mode.
 fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
-    let (store, source) = (
-        shown(root).or_unported("a store this port cannot name")?,
-        source_name(root_arg, env).or_unported("a store this port cannot name")?,
-    );
+    let (store, source) = (cli::shown(root), source_name(root_arg, env));
     let cwd = cli::current_dir()?;
     let today = config::today(env);
     let call = StatsCall {
@@ -194,20 +178,19 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
         store: Some(root),
         today: &today,
     };
+    let memory_line = match memory_line(&call) {
+        Ok(line) => line,
+        Err(outcome) => return cli::answer(outcome),
+    };
+    let Ok(summary) = notes::summarize(root) else {
+        return Ok(cli::refuse_unreadable_store("stats"));
+    };
     let report = Report {
-        store,
+        store: &store,
         source,
-        memory_line: match memory_line(&call) {
-            Ok(line) => line,
-            Err(Outcome::Defer(why)) => return Err(why),
-            Err(Outcome::Done { .. }) => {
-                return cli::unported("a memory line this port cannot build");
-            }
-        },
-        summary: notes::summarize(root)
-            .ok()
-            .or_unported("a store content the loaders do not support")?,
-        script_lines: script_lines(env).or_unported("script lines this port cannot read")?,
+        memory_line,
+        summary,
+        script_lines: script_lines(env),
         usage_entries: usage_entries(env),
     };
     Ok(cli::finish(render(&report).as_bytes(), b"", 0))
@@ -229,16 +212,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Some(code) = cli::refuse_unreadable(&env, &[]) {
         return Ok(code);
     }
-    // Python words the paths of a Windows hub its own way
-    if request.orphans && cfg!(windows) {
-        return cli::unported("a Windows hub path Python words its own way");
-    }
     let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
     if request.orphans {
-        orphans(&root, &request.paths)
+        Ok(orphans(&root, &request.paths))
     } else {
         counts(&root, root_arg, &env)
     }
