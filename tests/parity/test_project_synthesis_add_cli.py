@@ -782,9 +782,7 @@ def test_a_refusal_is_answered_natively_in_pythons_words(case, lone, machine, tm
 
 
 def test_a_heading_of_dashes_is_read_and_refused(lone, machine, tmp_path):
-    code, out, err = run_one(
-        lone, machine, tmp_path, add(heading="--- !!"), setup=body_of(BODY)
-    )
+    code, out, err = run_one(lone, machine, tmp_path, add(heading="--- !!"), setup=body_of(BODY))
     assert code == 2 and not out and "no letters or digits" in err
 
 

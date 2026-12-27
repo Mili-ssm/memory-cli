@@ -69,8 +69,14 @@ NATIVE = {
     "write-abbreviated": (["confirm", "live-lesson", "--no="], 0),
     "write-dash-led-value-refused": (["confirm", "live-lesson", "--note", "-x"], 2),
     # one case for each shape a value or a word that starts with a dash, a repeat or a `--` takes
-    "write-dash-value-after-equals": (["confirm", "live-lesson", "--source", "s", "--note=--no"], 0),
-    "write-dash-value-with-a-space": (["confirm", "live-lesson", "--source", "s", "--note", "- one"], 0),
+    "write-dash-value-after-equals": (
+        ["confirm", "live-lesson", "--source", "s", "--note=--no"],
+        0,
+    ),
+    "write-dash-value-with-a-space": (
+        ["confirm", "live-lesson", "--source", "s", "--note", "- one"],
+        0,
+    ),
     "write-negative-number-value": (["confirm", "live-lesson", "--source", "s", "--note", "-5"], 0),
     "read-search-text-with-a-dash": (["search", "-retry cache"], 0),
     "read-search-negative-number": (["search", "-1"], 0),
