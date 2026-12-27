@@ -627,7 +627,6 @@ DEFERRED = {
     "stem-with-a-folder": (rename("lonely-note", "../x"), {"oracle": False}),
     "stem-with-a-folder-below": (rename("lonely-note", "a/b"), {"oracle": False}),
     "abbreviated-command": (["renam", "lonely-note", "alone-note"], {}),
-    "broken-topics": (rename("lonely-note", "alone-note"), {"setup": with_a_broken_index}),
     "distinct-from-with-a-number": (
         rename("retry-with-a-token", "retry-with-a-nonce"),
         {"setup": with_mixed_distinct_from, "oracle": False},
@@ -703,6 +702,15 @@ def test_what_the_binary_leaves_to_python_in_rename_is_left_before_any_write(
 ):
     args, options = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, **options)
+
+
+def test_broken_topics_leave_the_rename_done_and_the_index_reported(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "lone")
+    with_a_broken_index(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(rename("lonely-note", "alone-note"))])
+    assert (code, out) == (1, ""), err
+    assert "renamed but the index was not updated" in err
+    assert list(store_of(work).rglob("alone-note.md"))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows keeps no non-searchable folders")
