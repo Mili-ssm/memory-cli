@@ -132,6 +132,7 @@ fn main() {
                     // a line argparse refuses, or a help request: answered with this binary's own text
                     Err(why) => cli::usage_answer(&canonical)
                         .or_else(|| cli::refused_input(&why, &env))
+                        .or_else(|| cli::refused_form(&why, &canonical))
                         .map_or(why, |code| std::process::exit(code)),
                 }
             }

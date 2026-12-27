@@ -380,6 +380,30 @@ pub(crate) fn refused_input(why: &Deferral, env: &Env) -> Option<i32> {
     stdin::refused_body().then(|| refuse("standard input is not UTF-8 text."))
 }
 
+/// The usage error (exit status 2) for a line argparse would take in a form this binary does not: it names the form,
+/// the words and the command's usage. `None` for a hand-over that is not about the command line.
+pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> Option<i32> {
+    if !unparsed::is_form(why.why) {
+        return None;
+    }
+    let words: Vec<String> = args
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    let path = match words.as_slice() {
+        [root, _, command, ..] if root == "--root" => command.as_str(),
+        [first, command, ..] if first.starts_with("--root=") => command.as_str(),
+        [command, ..] => command.as_str(),
+        [] => "",
+    };
+    let message = format!(
+        "this command line cannot be read ({}): {}",
+        why.why,
+        words.join(" ")
+    );
+    usage_error(path, &message).or_else(|| Some(usage_refusal(&message)))
+}
+
 /// What the clap preamble of a command decided.
 pub(crate) enum Parsed {
     /// `--help`: the text clap prints (`print_help`), the exit status 0.
@@ -389,12 +413,9 @@ pub(crate) enum Parsed {
     Defer,
 }
 
-/// The words after the command as text; `None` when one is not UTF-8 (argparse reads it as bytes) or is a bare `--`
-/// (clap reads it as the end of the options, argparse refuses it as an unrecognized argument).
+/// The words after the command as text; `None` when one is not UTF-8. A bare `--` ends the options, as clap reads it.
 pub(crate) fn plain_words(rest: &[OsString]) -> Option<Vec<&str>> {
-    rest.iter()
-        .map(|word| word.to_str().filter(|text| *text != "--"))
-        .collect()
+    rest.iter().map(|word| word.to_str()).collect()
 }
 
 /// Parses `words` (after the command) with `command`, whose `bin_name` heads the argv clap sees.
@@ -545,9 +566,8 @@ mod tests {
     }
 
     #[test]
-    fn words_are_text_and_never_a_bare_double_dash() {
-        assert_eq!(plain_words(&argv(&["a", "--b"])), Some(vec!["a", "--b"]));
-        assert_eq!(plain_words(&argv(&["a", "--"])), None);
+    fn words_are_text() {
+        assert_eq!(plain_words(&argv(&["a", "--"])), Some(vec!["a", "--"]));
     }
 
     #[cfg(unix)]
