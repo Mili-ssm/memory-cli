@@ -2,12 +2,11 @@
 //! `_under_push_lock`, `_sync_checked`, `sync`, and the merge: `ensure_merge_driver`, `_compute`, `_merge_commit`,
 //! `_apply_locked`, `_integrate`) for a store listed in the `push` file.
 //!
-//! Python syncs after the commit; this port reads first and writes after, so a hand-over leaves no trace:
+//! The sync reads first and writes after:
 //!
 //! 1. [`start`], before the commit: reads the integration state and the upstream, looks at the push lock without
-//!    taking it, runs the fetch (it only moves remote-tracking refs, and Python fetches again after a hand-over)
-//!    and counts what the upstream has that the store lacks. Anything this port cannot answer as Python does is a
-//!    [`Start::Handover`].
+//!    taking it, runs the fetch (it only moves remote-tracking refs) and counts what the upstream has that the store
+//!    lacks. What stops the sync is its outcome word: the commit is made all the same.
 //! 2. [`Sync::finish`], after the commit: the pending marker, the push lock, the merge driver, the merge of an
 //!    upstream that is ahead (under the commit lock, with the marker that lets the next commit recover it), the
 //!    push, the outcome word.
@@ -355,20 +354,13 @@ pub fn route_projects(store: &Path) -> Option<bool> {
     Some(projects_routing(store) == Routing::Covered)
 }
 
-/// What [`start`] found.
-pub enum Start<'a> {
-    /// No sync: not a listed store.
-    Skip,
-    /// Python must answer; the reason names why. Nothing was written.
-    Handover(&'static str),
-    Ready(Sync<'a>),
-}
-
 enum State {
     /// No usable upstream: `no-upstream`.
     NoUpstream,
     /// Another push or sync holds the push lock: nothing to do but the pending marker.
     Busy,
+    /// The sync cannot run, with the failure word: the commit is made all the same.
+    Failed(&'static str),
     /// `fetched` is the failure word of the fetch, `None` after a good one; `driver` the line to register.
     Open {
         fetched: Option<&'static str>,
@@ -386,20 +378,19 @@ pub struct Sync<'a> {
     write_lock_dir: Option<PathBuf>,
 }
 
-/// The read side of the sync, before the commit. `now` is the start of the commit point (the budget's origin).
+/// The read side of the sync, before the commit: `None` for a store that is not listed, or one a merge or rebase
+/// is stopped in (the commit says so, and nothing is pushed). `now` is the start of the commit point (the budget's
+/// origin).
 #[must_use]
-pub fn start<'a>(store: &Path, env: &Env, git: &'a dyn Git, now: Instant) -> Start<'a> {
+pub fn start<'a>(store: &Path, env: &Env, git: &'a dyn Git, now: Instant) -> Option<Sync<'a>> {
     if !push_listed(store, env) {
-        return Start::Skip;
+        return None;
     }
     let git_dir = store.join(".git");
     let budget = Budget(now + BUDGET);
     let write_lock_dir = config::state_dir(env);
-    let state = match early(&git_dir, git, &budget, write_lock_dir.is_some()) {
-        Ok(state) => state,
-        Err(reason) => return Start::Handover(reason),
-    };
-    Start::Ready(Sync {
+    let state = early(&git_dir, git, &budget, write_lock_dir.is_some())?;
+    Some(Sync {
         git,
         git_dir,
         budget,
@@ -408,49 +399,38 @@ pub fn start<'a>(store: &Path, env: &Env, git: &'a dyn Git, now: Instant) -> Sta
     })
 }
 
-fn early(
-    git_dir: &Path,
-    git: &dyn Git,
-    budget: &Budget,
-    can_merge: bool,
-) -> Result<State, &'static str> {
+fn early(git_dir: &Path, git: &dyn Git, budget: &Budget, can_merge: bool) -> Option<State> {
     let runner = Limited { git, budget };
-    let timed_out = |failed: Failed| match failed {
-        Failed::Timeout => "a git call timed out",
-        Failed::Error => "a git call failed",
+    if integration_marker(git_dir) {
+        return None;
+    }
+    match text(&runner, &["ls-files", "-u"]) {
+        Ok(unmerged) if !py::strip(&unmerged).is_empty() => return None,
+        Ok(_) => {}
+        Err(failed) => return Some(State::Failed(word(failed))),
+    }
+    let plan = match read_plan(&runner) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => return Some(State::NoUpstream),
+        Err(failed) => return Some(State::Failed(word(failed))),
     };
-    if integration_marker(git_dir)
-        || !py::strip(&text(&runner, &["ls-files", "-u"]).map_err(timed_out)?).is_empty()
-    {
-        return Err("a merge or rebase is in progress");
+    if locks::is_held(&git_dir.join(PUSH_LOCK_NAME)) {
+        return Some(State::Busy);
     }
-    let Some(plan) = read_plan(&runner).map_err(timed_out)? else {
-        return Ok(State::NoUpstream);
+    let Some(driver) = running_driver() else {
+        return Some(State::Failed("other"));
     };
-    let lock = git_dir.join(PUSH_LOCK_NAME);
-    // `open_lock` refuses a link: Python's answer to one is its own
-    if fs::symlink_metadata(&lock).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Err("a push lock that is a link");
-    }
-    if locks::is_held(&lock) {
-        return Ok(State::Busy);
-    }
-    // `ensure_merge_driver` reads the attributes as text: Python's answer to a file that is not is its own
-    if fs::read(attributes_path(git_dir)).is_ok_and(|bytes| String::from_utf8(bytes).is_err()) {
-        return Err("an attributes file that is not UTF-8");
-    }
-    let driver = running_driver().ok_or("the running mem binary has no text path")?;
     let fetched = fetch(git, budget, &plan);
-    if fetched.is_none() {
-        let behind = text(&runner, &["rev-list", "--count", "HEAD..@{u}"])
+    // a merge is written under the memory write lock, which needs the state folder
+    if fetched.is_none()
+        && !can_merge
+        && text(&runner, &["rev-list", "--count", "HEAD..@{u}"])
             .ok()
-            .and_then(|count| py::strip(&count).parse::<u64>().ok())
-            .ok_or("the upstream could not be compared")?;
-        if behind > 0 && !can_merge {
-            return Err("a merge needs the memory write lock and there is no state folder");
-        }
+            .is_none_or(|count| py::strip(&count) != "0")
+    {
+        return Some(State::Failed("other"));
     }
-    Ok(State::Open { fetched, driver })
+    Some(State::Open { fetched, driver })
 }
 
 /// `_run_fetch`: `None` after a good fetch, else a failure word.
@@ -720,10 +700,12 @@ impl Sync<'_> {
             || text(runner, &["ls-files", "-u"]).map_or(true, |out| !py::strip(&out).is_empty())
     }
 
-    /// The states that never reach the lock: `no-upstream`, or a lock another sync holds (the pending marker only).
+    /// The states that never reach the lock: `no-upstream`, a failure word, or a lock another sync holds (the pending marker only).
     fn without_lock(&self) -> Option<&'static str> {
-        if matches!(self.state, State::NoUpstream) {
-            return Some("no-upstream");
+        match self.state {
+            State::NoUpstream => return Some("no-upstream"),
+            State::Failed(word) => return Some(word),
+            _ => {}
         }
         let runner = Limited {
             git: self.git,

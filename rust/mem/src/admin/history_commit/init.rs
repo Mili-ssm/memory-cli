@@ -92,7 +92,7 @@ fn appendable(store: &Path) -> Result<(), &'static str> {
 
 /// The refusal of a store's `.gitignore`, before anything is written.
 fn refuse_gitignore(why: &str) -> i32 {
-    cli::refuse(&format!(
+    cli::fail(&format!(
         "history: the store's .gitignore {why}; fix or remove it and run \"mem history init\" again."
     ))
 }
@@ -112,10 +112,10 @@ pub(super) fn run(word: Option<&str>, root_arg: Option<&str>) -> Handled {
         Err(answer) => return answer,
     };
     let Some(runner) = Process::new(store.clone()) else {
-        return Ok(cli::refuse("history: git is not on the PATH."));
+        return Ok(cli::fail("history: git is not on the PATH."));
     };
     if oversized(&store).is_none() {
-        return Ok(cli::refuse(
+        return Ok(cli::fail(
             "history: a file name under the store is not UTF-8 text; rename it.",
         ));
     }

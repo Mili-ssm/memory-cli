@@ -1,5 +1,5 @@
 use super::{
-    DIVERGED_NAME, Git, MIN_STEP, PENDING_NAME, PUSH_LOCK_NAME, Routing, Start, clamp, driver_line,
+    DIVERGED_NAME, Git, MIN_STEP, PENDING_NAME, PUSH_LOCK_NAME, Routing, clamp, driver_line,
     failure_word, projects_routing, push_listed, start, usable,
 };
 use crate::config::Env;
@@ -172,26 +172,15 @@ fn script(ahead: &str, behind: &str) -> Script {
 }
 
 fn ready<'a>(store: &Path, env: &Env, git: &'a Script) -> super::Sync<'a> {
-    match start(store, env, git, Instant::now()) {
-        Start::Ready(sync) => sync,
-        Start::Skip => panic!("skipped"),
-        Start::Handover(why) => panic!("handed over: {why}"),
-    }
+    start(store, env, git, Instant::now()).expect("a sync")
 }
 
 #[test]
 fn a_store_that_is_not_listed_has_no_sync() {
     let (_dir, store, _) = world();
     let git = script("1\n", "0\n");
-    assert!(matches!(
-        start(
-            &store,
-            &Env::from_pairs([("HOME", "/nonexistent")]),
-            &git,
-            Instant::now()
-        ),
-        Start::Skip
-    ));
+    let env = Env::from_pairs([("HOME", "/nonexistent")]);
+    assert!(start(&store, &env, &git, Instant::now()).is_none());
     assert!(git.calls.borrow().is_empty());
 }
 
@@ -227,7 +216,7 @@ fn a_sync_in_step_pushes_nothing_and_leaves_no_marker() {
 }
 
 #[test]
-fn an_upstream_with_new_commits_is_not_handed_over_and_nothing_is_written_before_the_commit() {
+fn an_upstream_with_new_commits_has_nothing_written_before_the_commit() {
     let (_dir, store, env) = world();
     let git = script("1\n", "2\n");
     let _ = ready(&store, &env, &git);
@@ -242,13 +231,10 @@ fn an_upstream_with_new_commits_is_not_handed_over_and_nothing_is_written_before
 }
 
 #[test]
-fn a_store_in_a_merge_is_handed_over() {
+fn a_store_in_a_merge_has_no_sync() {
     let (_dir, store, env) = world();
     std::fs::write(store.join(".git").join("MERGE_HEAD"), "x").unwrap();
-    assert!(matches!(
-        start(&store, &env, &script("1\n", "0\n"), Instant::now()),
-        Start::Handover(_)
-    ));
+    assert!(start(&store, &env, &script("1\n", "0\n"), Instant::now()).is_none());
 }
 
 #[test]

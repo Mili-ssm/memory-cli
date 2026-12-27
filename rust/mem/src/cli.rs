@@ -337,6 +337,12 @@ pub(crate) fn refuse(reason: &str) -> i32 {
     2
 }
 
+/// A command that could not do its work: the reason on stderr, exit 1.
+pub(crate) fn fail(reason: &str) -> i32 {
+    text_mode::write_stderr(&format!("mem: {reason}\n"));
+    1
+}
+
 /// The variables a command reads to find its files and settings.
 const NEEDED: [&str; 15] = [
     "HOME",
