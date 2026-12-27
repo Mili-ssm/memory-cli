@@ -34,29 +34,6 @@ const BAD_VALUE: &str = "a value argparse cannot convert";
 const CONFLICT: &str = "options argparse allows only one of";
 const FEW_WORDS: &str = "a missing positional argument";
 
-/// Whether `why` says that the command's parser did not read the line.
-pub(super) fn is_form(why: &str) -> bool {
-    [
-        UNPARSED,
-        ABBREVIATED,
-        EQUALS,
-        DASH_VALUE,
-        STDIN_VALUE,
-        SEPARATOR,
-        REFUSED,
-        STRAY,
-        AMBIGUOUS,
-        NO_VALUE,
-        BAD_CHOICE,
-        NO_REQUIRED,
-        HELP,
-        BAD_VALUE,
-        CONFLICT,
-        FEW_WORDS,
-    ]
-    .contains(&why)
-}
-
 /// The hand-over for `rest`, the words after the command `path` (`["synthesis", "split"]`; the walk goes on into a
 /// subcommand that `rest` names), which the command's own parser did not read.
 pub(crate) fn unparsed<S: AsRef<OsStr>>(path: &[&str], rest: &[S]) -> Deferral {

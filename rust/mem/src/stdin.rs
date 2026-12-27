@@ -1,8 +1,7 @@
 //! Standard input for the commands that read it before they decide (owner decision 2026-12-08).
 //!
-//! `read_all` takes the whole input once and keeps it: when the command then defers, `main` hands the same bytes to
-//! `mem-py` (`fallback::run`), because nothing else can read them again. The kept bytes are a process-wide cell, the
-//! one hidden state of this module, because every command shares the `fn(&[OsString]) -> Option<i32>` shape.
+//! `read_all` takes the whole input once and keeps it, so a second reader sees the same bytes. The kept bytes are a
+//! process-wide cell, the one hidden state of this module.
 //! `body` is the text of a body (`common._read_body`), always UTF-8; `None` makes the caller refuse it.
 
 use mem_core::config::Env;
@@ -25,7 +24,6 @@ pub(crate) fn read_all() -> Option<&'static [u8]> {
         return None;
     }
     let mut bytes = Vec::new();
-    // A mid-stream read error forwards nothing read so far: the child then reads whatever is left of the stream.
     stdin.read_to_end(&mut bytes).ok()?;
     Some(KEPT.get_or_init(|| bytes))
 }
@@ -59,11 +57,6 @@ pub(crate) fn native_lines(text: &str) -> String {
 /// Whether [`body`] found bytes that are not UTF-8.
 pub(crate) fn refused_body() -> bool {
     NOT_TEXT.get().is_some()
-}
-
-/// The input `read_all` took, for the process that takes over from this one.
-pub(crate) fn kept() -> Option<&'static [u8]> {
-    KEPT.get().map(Vec::as_slice)
 }
 
 /// The locale name Python's `LC_CTYPE` follows (`LC_ALL`, then `LC_CTYPE`, then `LANG`), lower case; empty when none is set.

@@ -22,45 +22,65 @@ use cli::{Command, Parsed};
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
 use plan::Store;
+const NAME: &str = "mem-settle";
 use std::ffi::OsString;
 
 /// `entry/settle.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => return None,
+        Preflight::Refused(refusal) => return refusal.print(),
     }
-    match cli::parse(args)? {
-        Parsed::SelfCheck => Some(crate::driver::self_check::command(env)),
+    match cli::parse(args) {
+        Parsed::Help => {
+            text_mode::write_stdout(cli::HELP);
+            0
+        }
+        Parsed::SelfCheck => crate::driver::self_check::command(env),
         Parsed::Refused(why) => {
-            text_mode::write_stderr(&format!("mem-settle: error: {why}\n"));
-            Some(2)
+            text_mode::write_stderr(&format!(
+                "mem-settle: error: {why}
+"
+            ));
+            2
         }
         Parsed::Command(command, given) => on_store(command, &given, env),
     }
 }
 
 /// `status`, `ack` or `run` on the store the call names.
-fn on_store(command: Command, given: &cli::Args, env: &Env) -> Option<i32> {
-    let store = match plan::store_of(given, env)? {
-        Store::Found(path) => path,
-        Store::Missing(shown) => return Some(no_store(command, shown.as_deref())),
+fn on_store(command: Command, given: &cli::Args, env: &Env) -> i32 {
+    let Some(found) = plan::store_of(given, env) else {
+        return crate::driver::refuse(NAME, "the store path cannot be resolved: give a full path");
     };
-    match command {
+    let store = match found {
+        Store::Found(path) => path,
+        Store::Missing(shown) => return no_store(command, shown.as_deref()),
+    };
+    let answered = match command {
         Command::Status => status::show(&store, env),
         Command::Ack => status::ack(&store, env),
-        Command::Run if given.dry_run => dry_run::show(&plan::run_plan(&store, given, env, true)?),
-        Command::Run => {
-            let plan = plan::run_plan(&store, given, env, false)?;
-            mem_core::platform::interrupt::install();
-            Some(run::start(&plan))
+        Command::Run if given.dry_run => {
+            plan::run_plan(&store, given, env, true).and_then(|plan| dry_run::show(&plan))
         }
-    }
+        Command::Run => plan::run_plan(&store, given, env, false).map(|plan| {
+            mem_core::platform::interrupt::install();
+            run::start(&plan)
+        }),
+    };
+    answered.unwrap_or_else(|| {
+        let folder = plan::state_of(&store, env).map_or_else(
+            || "the state folder".to_owned(),
+            |dir| dir.display().to_string(),
+        );
+        // a run that cannot be made is a failure, not a usage error
+        text_mode::write_stderr(&format!(
+            "mem-settle: cannot use {folder}: check status.json, the runs folder and their permissions
+"
+        ));
+        1
+    })
 }
 
 /// `_no_store`: `run` is silent and exits 0 (it starts from a hook); the others tell it on stderr and exit 2.

@@ -25,8 +25,9 @@ pub(crate) enum Parsed {
     /// `--self-check` wins over the rest of the argv.
     SelfCheck,
     Command(Command, Args),
-    /// A `--budget` that is no budget: the call ends with this message.
+    /// A line that is not read: the call ends with this message.
     Refused(String),
+    Help,
 }
 
 /// The arguments a command acts on, as the user gave them.
@@ -54,65 +55,102 @@ impl Args {
     }
 }
 
-/// A plain decimal (`7`, `0.25`): the one form of a number whose `float()` and Rust's `parse` agree and cannot
-/// raise or overflow.
-fn decimal(text: &str) -> Option<f64> {
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
-    let digits = |part: &str| {
-        !part.is_empty() && part.len() < 16 && part.bytes().all(|b| b.is_ascii_digit())
-    };
-    (digits(whole) && digits(fraction)).then(|| text.parse().ok())?
+/// What `--help` prints.
+pub(super) const HELP: &str =
+    "usage: mem-settle [-h] [--store STORE] [--claude CLAUDE] [--budget BUDGET] \
+[--runner {claude,codex}] [--minutes MINUTES] [--dry-run] [--self-check] [{run,status,ack}]
+";
+
+const OPTIONS: [&str; 8] = [
+    "--store",
+    "--claude",
+    "--budget",
+    "--runner",
+    "--minutes",
+    "--dry-run",
+    "--self-check",
+    "--help",
+];
+
+/// What the argv asks for, read as argparse reads it: `--opt=value` and a cut option name are taken.
+#[must_use]
+pub(crate) fn parse(args: &[OsString]) -> Parsed {
+    read(args).unwrap_or_else(Parsed::Refused)
 }
 
-/// What the argv asks for, or `None` to hand the call to Python.
-#[must_use]
-pub(crate) fn parse(args: &[OsString]) -> Option<Parsed> {
+fn read(args: &[OsString]) -> Result<Parsed, String> {
     let mut command = None;
     let mut self_check = false;
     let mut found = Args::default();
-    let mut tokens = args.iter().map(|arg| arg.to_str());
+    let mut tokens = args.iter().map(|arg| {
+        arg.to_str()
+            .ok_or_else(|| "an argument is not UTF-8 text".to_owned())
+    });
     while let Some(token) = tokens.next() {
         let token = token?;
-        // `--budget` as argparse takes it: a value after `=` or as the next word, and a cut option name
         let (name, inline) = token
             .split_once('=')
+            .filter(|_| token.starts_with("--"))
             .map_or((token, None), |(name, value)| (name, Some(value)));
-        if name.len() > 2 && "--budget".starts_with(name) {
-            let text = inline.or_else(|| tokens.next().flatten())?;
-            match start::budget(text) {
-                Ok(budget) => found.budget = Some(budget),
-                Err(why) => return Some(Parsed::Refused(format!("argument --budget: {why}"))),
-            }
-            continue;
-        }
-        let mut value = || tokens.next().flatten().filter(|v| !v.starts_with('-'));
-        match token {
+        let mut full = OPTIONS
+            .iter()
+            .filter(|option| name.len() > 2 && option.starts_with(name));
+        let name = match (name, full.next(), full.next()) {
+            ("-h", ..) => "--help",
+            (_, Some(option), None) => option,
+            _ => name,
+        };
+        let mut value = || match inline {
+            Some(value) => Ok(value),
+            None => tokens
+                .next()
+                .transpose()?
+                .filter(|value| !value.starts_with('-'))
+                .ok_or_else(|| format!("argument {name}: expected one argument")),
+        };
+        match name {
             "run" | "status" | "ack" if command.is_none() => {
-                command = Some(match token {
+                command = Some(match name {
                     "run" => Command::Run,
                     "status" => Command::Status,
                     _ => Command::Ack,
                 });
             }
-            "--dry-run" => found.dry_run = true,
-            "--self-check" => self_check = true,
-            "--store" => found.store = Some(value().filter(|v| !v.is_empty())?.to_owned()),
+            "--help" => return Ok(Parsed::Help),
+            "--dry-run" if inline.is_none() => found.dry_run = true,
+            "--self-check" if inline.is_none() => self_check = true,
+            "--store" => found.store = Some(value()?.to_owned()).filter(|v| !v.is_empty()),
             "--claude" => found.claude = Some(value()?.to_owned()),
-            "--minutes" => found.minutes = Some(decimal(value()?)?),
-            "--runner" => {
-                found.runner = Some(
-                    value()
-                        .filter(|v| matches!(*v, "claude" | "codex"))?
-                        .to_owned(),
-                );
+            // a number from 0, else the default
+            "--minutes" => {
+                found.minutes = value()?
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|m: &f64| m.is_finite() && *m >= 0.0);
             }
-            _ => return None,
+            "--budget" => {
+                let budget =
+                    start::budget(value()?).map_err(|why| format!("argument --budget: {why}"))?;
+                found.budget = Some(budget);
+            }
+            "--runner" => {
+                let runner = value()?;
+                if !matches!(runner, "claude" | "codex") {
+                    return Err(format!(
+                        "argument --runner: invalid choice: '{runner}' (choose from 'claude', 'codex')"
+                    ));
+                }
+                found.runner = Some(runner.to_owned());
+            }
+            _ => return Err(format!("unrecognized arguments: {token}")),
         }
     }
     if self_check {
-        return Some(Parsed::SelfCheck);
+        return Ok(Parsed::SelfCheck);
     }
-    Some(Parsed::Command(command?, found))
+    let command = command.ok_or("a command is required")?;
+    Ok(Parsed::Command(command, found))
 }
 
 #[cfg(test)]
@@ -126,7 +164,7 @@ mod tests {
 
     #[test]
     fn the_exact_forms_are_read_in_any_order() {
-        let Some(Parsed::Command(command, args)) = parse(&argv(&[
+        let Parsed::Command(command, args) = parse(&argv(&[
             "--minutes",
             "0",
             "run",
@@ -144,16 +182,16 @@ mod tests {
         );
         assert!(matches!(
             parse(&argv(&["status"])),
-            Some(Parsed::Command(Command::Status, _))
+            Parsed::Command(Command::Status, _)
         ));
         for form in [
             &["--self-check"][..],
             &["run", "--self-check"],
             &["--store", "/s", "--self-check", "status"],
         ] {
-            assert_eq!(parse(&argv(form)), Some(Parsed::SelfCheck), "{form:?}");
+            assert_eq!(parse(&argv(form)), Parsed::SelfCheck, "{form:?}");
         }
-        let Some(Parsed::Command(command, args)) =
+        let Parsed::Command(command, args) =
             parse(&argv(&["ack", "--runner", "claude", "--claude", ""]))
         else {
             panic!("a command");
@@ -172,7 +210,7 @@ mod tests {
             &["run", "--budget=0"],
             &["run", "--bud", "x", "--bogus"],
         ] {
-            let Some(Parsed::Refused(why)) = parse(&argv(case)) else {
+            let Parsed::Refused(why) = parse(&argv(case)) else {
                 panic!("a refusal: {case:?}");
             };
             assert!(why.starts_with("argument --budget: "), "{why}");
@@ -183,20 +221,31 @@ mod tests {
     }
 
     #[test]
-    fn what_python_reads_otherwise_is_left_to_it() {
+    fn an_equals_form_and_a_cut_name_are_read_as_argparse_reads_them() {
+        for case in [
+            &["run", "--minutes=0"][..],
+            &["run", "--min", "0"],
+            &["--runner=claude", "run"],
+        ] {
+            assert!(
+                matches!(parse(&argv(case)), Parsed::Command(Command::Run, _)),
+                "{case:?}"
+            );
+        }
+        assert_eq!(parse(&argv(&["--help"])), Parsed::Help);
+    }
+
+    #[test]
+    fn a_line_that_is_not_read_is_refused() {
         for case in [
             &[][..],
-            &["run", "--minutes=0"],
-            &["run", "--min", "0"],
             &["run", "--budget"],
-            &["run", "--store", ""],
             &["run", "status"],
             &["run", "--runner", "other"],
-            &["--help"],
             &["run", "--"],
             &["run", "extra"],
         ] {
-            assert!(parse(&argv(case)).is_none(), "{case:?}");
+            assert!(matches!(parse(&argv(case)), Parsed::Refused(_)), "{case:?}");
         }
     }
 }

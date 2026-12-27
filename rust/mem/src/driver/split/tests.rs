@@ -5,7 +5,6 @@ use super::SplitResult;
 use super::run::{Run, dict};
 use super::run_locked::attempt;
 use crate::driver::Step;
-use crate::driver::env::Package;
 use crate::driver::mem_child::Done;
 use mem_core::headless;
 use mem_core::py::json::Mode;
@@ -225,17 +224,8 @@ impl World {
             let raw = Self::reply(cmd, say, Some(COST));
             Ok(headless::parse(&raw).expect("a stream"))
         };
-        let package = Package::Absent;
-        let mut run = Run::new(
-            &store,
-            self.folder(),
-            "claude",
-            1.0,
-            &package,
-            &mem,
-            &session,
-        )
-        .expect("a run");
+        let mut run =
+            Run::new(&store, self.folder(), "claude", 1.0, &mem, &session).expect("a run");
         attempt(&mut run).expect("no interrupt");
         run.result
     }

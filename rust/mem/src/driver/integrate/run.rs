@@ -12,7 +12,7 @@
 
 use super::reconcile::{Job, reconcile};
 use super::{Child, NAME, Places, cli};
-use crate::driver::env::{self, Package};
+use crate::driver::env;
 use crate::driver::jobs::{self, new_group, truncate_failure};
 use crate::driver::mem_child::{Mem, history_commit, history_commit_finishing};
 use crate::driver::run as kit;
@@ -60,10 +60,9 @@ const UNREADABLE: [&str; 4] = [
     "could not read",
     "no such file",
 ];
-/// The briefs of `memory_cli/integrate/briefs`, embedded for an install with no Python package beside this binary.
+/// The briefs of `memory_cli/integrate/briefs`, embedded when the binary is built.
 const PLACE_BRIEF: &str = include_str!("../../../../../memory_cli/integrate/briefs/place-brief.md");
 const CHECK_BRIEF: &str = include_str!("../../../../../memory_cli/integrate/briefs/check-brief.md");
-const BRIEFS_PATH: &str = "memory_cli/integrate/briefs";
 
 /// One synthesis's row of the summary table.
 struct Tally {
@@ -95,7 +94,6 @@ struct Run<'a> {
     job: Job<'a>,
     mem: &'a Mem<'a>,
     session_env: &'a HashMap<String, String>,
-    package: &'a Package,
     claude: &'a str,
     budget: f64,
     tallies: Vec<Tally>,
@@ -131,20 +129,13 @@ fn placeholders(text: &str) -> Vec<String> {
 ///
 /// # Errors
 /// The brief cannot be read, or a placeholder is left (Python's `AssertionError`).
-pub(super) fn brief_text(package: &Package, name: &str, input: &Path) -> Step<String> {
+pub(super) fn brief_text(name: &str, input: &Path) -> Step<String> {
     let embedded = if name == "place" {
         PLACE_BRIEF
     } else {
         CHECK_BRIEF
     };
-    let text = match package {
-        Package::At(folder) => {
-            let path = folder.join(BRIEFS_PATH).join(format!("{name}-brief.md"));
-            fs::read_to_string(&path).map_err(os(&path))?
-        }
-        Package::Absent => embedded.to_owned(),
-    };
-    let text = py::universal_newlines(&text).replace("{INPUT_FILE}", &input.to_string_lossy());
+    let text = py::universal_newlines(embedded).replace("{INPUT_FILE}", &input.to_string_lossy());
     let left = placeholders(&text);
     if left.is_empty() {
         return Ok(text);
@@ -184,7 +175,7 @@ impl Run<'_> {
         fs::write(&input_file, serialized.as_bytes()).map_err(os(&input_file))?;
         let settings = self.root().join("settings.json");
         kit::write_settings(&settings, Vec::new()).map_err(os(&settings))?;
-        let brief = brief_text(self.package, name, &input_file)?;
+        let brief = brief_text(name, &input_file)?;
         let started = Instant::now();
         let remaining = self.budget - self.cost();
         let spec = session_spec(self.claude, work, &brief, &settings, remaining);
@@ -770,7 +761,6 @@ fn start<'a>(
         },
         mem,
         session_env: &child.session,
-        package: &child.package,
         claude,
         budget,
         tallies: Vec::new(),

@@ -4,7 +4,7 @@
 use super::phases::Phase;
 use crate::driver::Step;
 use crate::driver::Stop;
-use crate::driver::env::{self, Package};
+use crate::driver::env;
 use crate::driver::jobs::{self, truncate_failure};
 use crate::driver::mem_child::Mem;
 use crate::driver::run as kit;
@@ -42,7 +42,6 @@ impl State {
             .ok_or_else(|| PyError::new("RuntimeError", "no state folder"))?;
         let dir = store_dir(&data, "auto", store)
             .map_err(|why| PyError::new("OSError", format!("{why:?}")))?;
-        let package = env::package_of(env).unwrap_or(Package::Absent);
         let exe = env::sibling_mem()
             .ok_or_else(|| PyError::new("OSError", "cannot find the mem binary beside this one"))?;
         let session = mem_child_env(env.vars(), store, &[]);
@@ -50,7 +49,7 @@ impl State {
             store: store.to_owned(),
             data,
             dir,
-            child_env: env::child_env(session, package.parent()),
+            child_env: env::child_env(session),
             exe,
         })
     }

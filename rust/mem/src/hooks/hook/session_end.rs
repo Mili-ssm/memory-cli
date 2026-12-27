@@ -56,12 +56,11 @@ pub(super) fn run(env: &Env) -> Result<(), &'static str> {
             return Ok(());
         }
     };
-    let capture =
-        is_true(&exported, AUTO_CAPTURE).then(|| detached::target(&exported, Some("mem-capture")));
+    let capture = is_true(&exported, AUTO_CAPTURE).then(|| detached::target(Some("mem-capture")));
     if matches!(capture, Some(None)) {
         super::skipped("session-end", NO_PROGRAM); // the capture only: the tail still runs
     }
-    let tail = detached::target(&exported, None).ok_or(NO_PROGRAM)?;
+    let tail = detached::target(None).ok_or(NO_PROGRAM)?;
     let raw = input::decode(&input::read_stdin(input::DEADLINE));
     let claude = find_claude(exported.vars());
     let runner = exported.get_exact(RUNNER).unwrap_or_default();

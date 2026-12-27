@@ -3,7 +3,7 @@
 //! (environment, files) and writes nothing; `None` hands the call to Python.
 
 use super::cli::Args;
-use crate::driver::env::{self, Package};
+use crate::driver::env;
 use crate::driver::jobs;
 use crate::driver::run as kit;
 use crate::driver::start;
@@ -16,10 +16,7 @@ use mem_core::runner::{self, Runner};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The brief inside the Python package, which Python reads at run time (`SYNTHESIZE_BRIEFS`).
-const BRIEF_PATH: &str = "memory_cli/synthesize/briefs/settle-brief.md";
-/// The same brief embedded when the binary is built (the wheel is built from the same tree), for a run with no
-/// Python installation beside the binary; with one, its own copy is read, as Python does.
+/// The settling brief, embedded when the binary is built.
 const BRIEF: &str = include_str!("../../../../../memory_cli/synthesize/briefs/settle-brief.md");
 
 /// The store a call is about.
@@ -156,28 +153,20 @@ fn status_is_readable(status: &[(String, PyValue)]) -> bool {
 /// `dry`: a `--dry-run` only asks `mem settle due`, so what only a run needs (the brief, the lock, the run folder)
 /// is not checked.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Option<RunPlan> {
-    // a launcher that names no Python (`uv tool install` on Windows copies it away from its venv) leaves no Python to
-    // hand over to, and a run needs none: its brief is embedded and its `mem` is beside this binary
-    let package = env::package_of(env).unwrap_or(Package::Absent);
-    run_plan_with(store, args, env, process_env(args, dry)?, &package, dry)
+    run_plan_with(store, args, env, process_env(args, dry)?, dry)
 }
 
-/// [`run_plan`] with the process environment `base` and the installation's `package` given (`os.environ` as
+/// [`run_plan`] with the process environment `base` given (`os.environ` as
 /// `cmd_run` reads it).
 pub(super) fn run_plan_with(
     store: &Path,
     args: &Args,
     env: &Env,
     base: HashMap<String, String>,
-    package: &Package,
     dry: bool,
 ) -> Option<RunPlan> {
     let runner = runner_choice(args, env);
-    let brief = py::universal_newlines(&match package {
-        _ if dry => String::new(),
-        Package::At(folder) => std::fs::read_to_string(folder.join(BRIEF_PATH)).ok()?,
-        Package::Absent => BRIEF.to_owned(),
-    });
+    let brief = py::universal_newlines(if dry { "" } else { BRIEF });
     let mem = env::sibling_mem()?;
     let dir = state_of(store, env)?;
     // a `{NAME}` left in the brief (or one a path would bring in) is an assertion failure after the run started
@@ -214,7 +203,7 @@ pub(super) fn run_plan_with(
         claude,
         budget: args.budget(),
         minutes: args.minutes(),
-        child_env: env::child_env(env.clone(), package.parent()),
+        child_env: env::child_env(env.clone()),
         env,
         mem,
         brief,

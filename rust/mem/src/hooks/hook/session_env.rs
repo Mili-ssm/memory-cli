@@ -80,7 +80,7 @@ fn made_default_store(env: &Env) -> Option<String> {
     // no data folder: `mem init` could only fail
     config::default_store_path_for(WINDOWS, env)?;
     if paths::default_store(env).is_none()
-        && let Some(target) = detached::target(env, None)
+        && let Some(target) = detached::target(None)
     {
         detached::run_bounded(env, &target, &["init"], &[], INIT_LIMIT);
     }
@@ -101,7 +101,7 @@ fn settle(env: &Env, started: Instant, claude: &str) {
     let left = BUDGET.saturating_sub(started.elapsed().as_secs()); // whole seconds, as bash `SECONDS`
     if let Some(store) = store
         && left >= 1
-        && let Some(target) = detached::target(env, None)
+        && let Some(target) = detached::target(None)
     {
         let memories = env.get_exact(OPTION_MEMORIES).unwrap_or_default();
         detached::run_bounded(

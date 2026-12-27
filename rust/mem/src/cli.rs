@@ -1,15 +1,12 @@
-//! What the native commands share: the top-level command line (`[--root ROOT] COMMAND ...`), the environments
-//! in which Python's own checks must speak first, the clap preamble and the one way output is written (text mode, as Python's `print`: `\n` is `\r\n` on Windows).
-//!
-//! Environment that hands a call to Python (`MEM_IMPL=python` does so for every command, in `main.rs`):
+//! What the commands share: the top-level command line (`[--root ROOT] COMMAND ...`), the environments that change
+//! what a command does, the clap preamble and the one way output is written (text mode: `\n` is `\r\n` on Windows).
 //!
 //! | Variable | Effect | Where |
 //! |---|---|---|
 //! | `MEM_SANDBOX=1` | the commands that resolve locations pass `sandboxed` to the resolution (no links, parents or children, no registry write) including `hook` and `session-index` (the session start in `mem-core`; `session-start-sync` starts nothing); `memories`, `new`, `synthesis` and `project-synthesis` apply Python's refusal table natively | `sandbox::active`, `defers_for_sandbox`, `sandbox_gate` |
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
-//! | a spelling of either that only Python judges exactly | the call is deferred | the same |
-//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2, with the line about an unmarked default folder when there is one (a folder Python raises on is left to it); a command whose options the sandbox refuses calls `sandbox_gate` first; `history commit --hook` exits 0 silently (not in a sandboxed session, which Python words) | each command, `no_store_exit` |
+//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2, with the line about an unmarked default folder when there is one; a command whose options the sandbox refuses calls `sandbox_gate` first; `history commit --hook` exits 0 silently (not in a sandboxed session, which Python words) | each command, `no_store_exit` |
 //!
 //! Reading the command line: `show`, `find` and `index` use clap (`parse`), whose inferred long options, `=` forms
 //! and help match argparse's for their options; `search` uses clap too, after a hand pre-scan that hands abbreviated
@@ -390,18 +387,14 @@ pub(crate) fn refused_input(why: &Deferral, env: &Env) -> Option<i32> {
     }
     if why.why == NO_CURRENT_DIR {
         return Some(refuse(
-            "the current folder cannot be read: change to a folder that exists.",
+            "the current folder cannot be read (is it gone?): change to a folder that exists.",
         ));
     }
     stdin::refused_body().then(|| refuse("standard input is not UTF-8 text."))
 }
 
-/// The usage error (exit status 2) for a line argparse would take in a form this binary does not: it names the form,
-/// the words and the command's usage. `None` for a hand-over that is not about the command line.
-pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> Option<i32> {
-    if !unparsed::is_form(&why.why) {
-        return None;
-    }
+/// The usage error (exit status 2) for a line no command read: why, the words and the command's usage.
+pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> i32 {
     let words: Vec<String> = args
         .iter()
         .map(|word| word.to_string_lossy().into_owned())
@@ -417,7 +410,7 @@ pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> Option<i32> {
         why.why,
         shortened(&words.join(" "))
     );
-    usage_error(path, &message).or_else(|| Some(usage_refusal(&message)))
+    usage_error(path, &message).unwrap_or_else(|| usage_refusal(&message))
 }
 
 /// What the clap preamble of a command decided.

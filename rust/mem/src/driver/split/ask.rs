@@ -1,9 +1,8 @@
 //! `Run.ask`: one tool-free session over data inlined in its prompt, and the rule for what it spent.
 
 use super::run::Run;
-use crate::driver::env::Package;
+use crate::driver::Step;
 use crate::driver::session::{EPSILON, MAX_INPUT_BYTES, answer_line, python_bool, session_spec};
-use crate::driver::{Step, os};
 use mem_core::headless::{self, NO_COST, Parsed, Session};
 use mem_core::py;
 use mem_core::py::json::Mode;
@@ -11,7 +10,7 @@ use mem_core::py::json::dump::{Layout, dumps_with};
 use mem_core::py::json::value::PyValue;
 use std::time::Instant;
 
-/// The briefs of `memory_cli/split/briefs`, embedded for an install with no Python package beside this binary.
+/// The briefs of `memory_cli/split/briefs`, embedded when the binary is built.
 const EDITOR_BRIEF: &str = include_str!("../../../../../memory_cli/split/briefs/editor-brief.md");
 const CHECKER_BRIEF: &str = include_str!("../../../../../memory_cli/split/briefs/checker-brief.md");
 
@@ -34,22 +33,12 @@ pub(super) const CHECKER: Role = Role {
     effort: Some("high"),
 };
 
-fn brief(package: &Package, role: Role) -> Step<String> {
-    let embedded = if role.name == EDITOR.name {
+fn brief(role: Role) -> String {
+    py::universal_newlines(if role.name == EDITOR.name {
         EDITOR_BRIEF
     } else {
         CHECKER_BRIEF
-    };
-    let text = match package {
-        Package::At(folder) => {
-            let path = folder
-                .join("memory_cli/split/briefs")
-                .join(format!("{}-brief.md", role.name));
-            std::fs::read_to_string(&path).map_err(os(&path))?
-        }
-        Package::Absent => embedded.to_owned(),
-    };
-    Ok(py::universal_newlines(&text))
+    })
 }
 
 /// No tool exists and every one that could act is refused.
@@ -91,10 +80,7 @@ impl Run<'_> {
             ))?;
             return Ok(None);
         }
-        let prompt = format!(
-            "{}\n\n## Input (data)\n\n{serialized}\n",
-            brief(self.package, role)?
-        );
+        let prompt = format!("{}\n\n## Input (data)\n\n{serialized}\n", brief(role));
         let cmd = headless::command(&spec_of(self, role, &prompt));
         let started = Instant::now();
         let log = self.root.join(format!("{name}.jsonl"));

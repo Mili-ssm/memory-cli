@@ -21,7 +21,7 @@ const RUNS: [(&str, &str, &[&str]); 2] = [
 /// Runs the tail; `words` are those after `--tail`.
 pub(super) fn run(env: &Env, words: &[&str]) {
     commit_then_runs(env, words, COMMIT_LIMIT, |entry, args| {
-        let target = detached::target(env, entry)?;
+        let target = detached::target(entry)?;
         detached::spawn(env, &target, args, None, &[]).ok()
     });
 }

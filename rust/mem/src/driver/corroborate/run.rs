@@ -382,8 +382,7 @@ impl<'a> Run<'a> {
             }
             .into());
         };
-        let package = child::package_of(self.env).unwrap_or(child::Package::Absent);
-        let env = child::child_env(self.process.clone(), package.parent());
+        let env = child::child_env(self.process.clone());
         let log = |text: &str| append_line(root, text);
         let mut applier = Applier::new(Setup {
             journal: Journal::new(root),

@@ -8,7 +8,7 @@ use super::propose::propose;
 use super::reconcile::reconcile;
 use super::run::{Run, said};
 use crate::driver::Stop;
-use crate::driver::env::{self, Package};
+use crate::driver::env;
 use crate::driver::mem_child::Mem;
 use crate::driver::session::{self, SESSION_TIMEOUT};
 use crate::driver::{Step, os};
@@ -44,10 +44,9 @@ pub fn run_locked(store: &Path, env: &Env, claude: &str, budget: f64) -> Step<Sp
         .into_iter()
         .collect();
     let session_env = mem_child_env(env.vars(), store, &extra);
-    let package = env::package_of(env).unwrap_or(Package::Absent);
     let exe = env::sibling_mem()
         .ok_or_else(|| PyError::new("OSError", "cannot find the mem binary beside this one"))?;
-    let child_env = env::child_env(session_env.clone(), package.parent());
+    let child_env = env::child_env(session_env.clone());
     let mem = Mem {
         exe: &exe,
         store,
@@ -57,7 +56,7 @@ pub fn run_locked(store: &Path, env: &Env, claude: &str, budget: f64) -> Step<Sp
     let session = |cmd: &[String], work: &Path, log: &Path| {
         session::run(cmd, work, &session_env, SESSION_TIMEOUT, log)
     };
-    let mut run = Run::new(store, folder, claude, budget, &package, &call, &session)?;
+    let mut run = Run::new(store, folder, claude, budget, &call, &session)?;
     attempt(&mut run)?;
     Ok(run.result)
 }

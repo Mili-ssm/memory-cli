@@ -6,32 +6,18 @@
 //! folder of `memory_cli` first on `PYTHONPATH` when it is known, as a child may still hand over to Python.
 
 use mem::driver::{SELF_ENTRY, native_binary};
-use mem::installation;
 use mem_core::config::Env;
 use mem_core::platform::processes::{kill_tree, spawn_detached};
 use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-
-/// `child_env` of `core/resources.py`: the folder with `memory_cli` first on `PYTHONPATH`.
-fn python_path(package_parent: &Path, current: &str, separator: &str) -> String {
-    let mut parts = vec![package_parent.to_string_lossy().into_owned()];
-    parts.extend(
-        current
-            .split(separator)
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned),
-    );
-    parts.join(separator)
-}
 
 /// What a start runs, found before the hook reads or writes anything.
 pub(super) struct Target {
     program: PathBuf,
     /// The words before the run's own: none for a native binary of its own.
     prefix: Vec<String>,
-    package_parent: Option<PathBuf>,
 }
 
 /// The words that make this binary run `entry` itself.
@@ -43,17 +29,12 @@ fn own_words(entry: Option<&str>) -> Vec<String> {
 
 /// What runs `entry` (a console script, `None` for `mem`): its native binary, else this executable; `None` only when
 /// the running executable cannot be found.
-pub(super) fn target(env: &Env, entry: Option<&str>) -> Option<Target> {
-    let package_parent = installation::install(env).map(|i| i.package_parent().to_owned());
-    let (program, prefix) = match native_binary(entry, env) {
+pub(super) fn target(entry: Option<&str>) -> Option<Target> {
+    let (program, prefix) = match native_binary(entry) {
         Some(program) => (program, Vec::new()),
         None => (std::env::current_exe().ok()?, own_words(entry)),
     };
-    Some(Target {
-        program,
-        prefix,
-        package_parent,
-    })
+    Some(Target { program, prefix })
 }
 
 /// Starts `target` with `args` and does not wait on it; its output is discarded and a failure to start is ignored.
@@ -97,16 +78,6 @@ pub(super) fn spawn(
         .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Some(package_parent) = &target.package_parent {
-        command.env(
-            "PYTHONPATH",
-            python_path(
-                package_parent,
-                env.get_exact("PYTHONPATH").unwrap_or_default(),
-                if cfg!(windows) { ";" } else { ":" },
-            ),
-        );
-    }
     // the rest of `resources.child_env` (Windows only): UTF-8 mode unless set, and `harden_env`
     if cfg!(windows) {
         if env.get_exact("PYTHONUTF8").is_none() {
@@ -151,24 +122,11 @@ pub(super) fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitSta
 
 #[cfg(test)]
 mod tests {
-    use super::{own_words, python_path};
+    use super::own_words;
 
     #[test]
     fn the_binary_names_the_entry_it_runs_itself() {
         assert_eq!(own_words(Some("mem-capture")), ["__entry", "mem-capture"]);
         assert_eq!(own_words(None), Vec::<String>::new());
-    }
-
-    #[test]
-    fn the_package_folder_comes_first_on_the_python_path() {
-        let folder = std::path::Path::new("/site");
-        assert_eq!(python_path(folder, "", ":"), "/site");
-        assert_eq!(python_path(folder, "/a::/b", ":"), "/site:/a:/b");
-        // Windows separates with `;`, and a `:` there is a drive
-        let folder = std::path::Path::new(r"C:\site");
-        assert_eq!(
-            python_path(folder, r"D:\a;;E:\b", ";"),
-            r"C:\site;D:\a;E:\b"
-        );
     }
 }

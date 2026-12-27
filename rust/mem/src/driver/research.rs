@@ -102,27 +102,17 @@ fn mem_env(vars: &HashMap<String, String>, store: &Path) -> HashMap<String, Stri
     env
 }
 
-/// `entry/research.py::main` for the argv `args`: the exit code, or `None` for what Python must answer (a
-/// `MEM_IMPL=python`, which forces the Python entry).
+/// `entry/research.py::main` for the argv `args`: the exit code.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => {
-            return Some(refuse(
-                NAME,
-                "an environment variable is not text this build can read",
-            ));
-        }
+        Preflight::Refused(refusal) => return refusal.print(),
     }
     match cli::parse(args, env) {
-        Parsed::Run(args) => Some(serve(&args, env)),
-        Parsed::SelfCheck => Some(crate::driver::self_check::command(env)),
-        Parsed::Exit(code) => Some(code),
+        Parsed::Run(args) => serve(&args, env),
+        Parsed::SelfCheck => crate::driver::self_check::command(env),
+        Parsed::Exit(code) => code,
     }
 }
 
@@ -176,7 +166,6 @@ fn research(args: &Args, store: &Path, limits: &Limits, budget: f64, env: &Env) 
     };
     let mut vars = env.vars().clone();
     env::without_headless_vars(&mut vars);
-    let package = env::package_of(env).unwrap_or(env::Package::Absent);
     let plan = Plan {
         question: &question,
         depth: &args.depth,
@@ -189,7 +178,7 @@ fn research(args: &Args, store: &Path, limits: &Limits, budget: f64, env: &Env) 
         claude,
         store: store.to_owned(),
         session_env: session_env(&vars),
-        child_env: env::child_env(mem_env(&vars, store), package.parent()),
+        child_env: env::child_env(mem_env(&vars, store)),
         mem,
         settings: folder.join("settings.json"),
     };

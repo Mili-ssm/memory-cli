@@ -5,7 +5,7 @@ use super::cli::Args;
 use super::pipeline::Context;
 use super::topic::run_topic;
 use crate::driver::Stop;
-use crate::driver::env::{self, Package};
+use crate::driver::env;
 use crate::driver::mem_child::{Mem, history_commit};
 use crate::driver::paths::{make_dirs, make_private_dir};
 use crate::driver::run as kit;
@@ -177,8 +177,7 @@ impl Setup {
     /// `None` (the message printed) when the `mem` binary is not beside this one.
     pub(super) fn of(env: &Env, store: &Path) -> Option<Self> {
         let session_env = mem_child_env(env.vars(), store, &[]);
-        let package = env::package_of(env).unwrap_or(Package::Absent);
-        let child_env = env::child_env(session_env.clone(), package.parent());
+        let child_env = env::child_env(session_env.clone());
         let Some(mem) = env::sibling_mem() else {
             complain("mem-synthesize: cannot find the mem binary beside this one");
             return None;

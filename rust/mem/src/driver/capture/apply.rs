@@ -74,7 +74,6 @@ impl<'a> Applier<'a> {
             project.to_string_lossy().into_owned(),
         );
         let named = Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        let package = env::package_of(&named).unwrap_or(env::Package::Absent);
         let mem = mem
             .map(|exe| exe.to_string_lossy().into_owned())
             .into_iter()
@@ -87,7 +86,7 @@ impl<'a> Applier<'a> {
             places,
             project,
             named,
-            child: env::child_env(vars, package.parent()),
+            child: env::child_env(vars),
             mem,
             session: format!("session {stem}"),
             day: day_of(transcript, today),

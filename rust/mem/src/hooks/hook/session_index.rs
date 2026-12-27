@@ -113,7 +113,7 @@ pub(super) fn output(env: &Env, started: Instant, codex: bool) -> Vec<u8> {
     if let Ok(env) = &exported
         && env.get_exact(options::AUTO_CAPTURE) == Some("true")
     {
-        if let Some(target) = detached::target(env, Some(sweep::ENTRY)) {
+        if let Some(target) = detached::target(Some(sweep::ENTRY)) {
             let runner = env.get_exact(options::RUNNER).unwrap_or_default();
             sweep::start(env, &target, &input, runner);
         } else {

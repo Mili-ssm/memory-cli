@@ -35,30 +35,26 @@ const NAME: &str = "mem-synthesize";
 
 /// `entry/synthesize.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => return None,
+        Preflight::Refused(refusal) => return refusal.print(),
     }
     let args = match cli::parse(args) {
         Parsed::Run(args) => args,
-        Parsed::SelfCheck => return Some(crate::driver::self_check::command(env)),
-        Parsed::Exit(code) => return Some(code),
+        Parsed::SelfCheck => return crate::driver::self_check::command(env),
+        Parsed::Exit(code) => return code,
     };
     if let Some(code) = codex_refused(&args, env) {
-        return Some(code);
+        return code;
     }
     let Some(store) = store_of(&args, env) else {
-        return Some(EXIT_USAGE);
+        return EXIT_USAGE;
     };
-    Some(match &args.backfill {
+    match &args.backfill {
         Some(handles) => backfill::run(&args, handles, &store, env),
         None => run::topics(&args, &store, env),
-    })
+    }
 }
 
 fn codex_refused(args: &cli::Args, env: &Env) -> Option<i32> {

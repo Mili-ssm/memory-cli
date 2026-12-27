@@ -31,30 +31,41 @@ const OPTION: &str = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE";
 
 /// `entry/capture.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => return None,
+        Preflight::Refused(refusal) => return refusal.print(),
     }
     let parsed = cli::parse(args);
     let runner = match &parsed {
         Parsed::Run(run) => run.runner.as_deref(),
         Parsed::Hook(hook) => hook.runner.as_deref(),
-        Parsed::Exit(code) => return Some(*code),
-        Parsed::Exclude(_) | Parsed::Ack => return manage::answer(&parsed, env),
+        Parsed::Exit(code) => return *code,
+        Parsed::Exclude(_) | Parsed::Ack => return or_cannot_run(manage::answer(&parsed, env)),
     };
     if let Some(code) = crate::driver::codex::refuse_codex(NAME, runner, env) {
-        return Some(code);
+        return code;
     }
-    match parsed {
-        Parsed::Run(run) => window::run(&run, env, crate::driver::env::process_vars()?),
-        Parsed::Hook(hook) => background(&hook, args, env),
-        _ => None,
-    }
+    let Some(vars) = crate::driver::env::process_vars() else {
+        return crate::driver::refuse(NAME, "an environment variable is not UTF-8 text");
+    };
+    let answered = match parsed {
+        Parsed::Run(run) => window::run(&run, env, vars),
+        Parsed::Hook(hook) => background(&hook, env, vars),
+        Parsed::Exit(code) => Some(code),
+        Parsed::Exclude(_) | Parsed::Ack => manage::answer(&parsed, env),
+    };
+    or_cannot_run(answered)
+}
+
+/// The exit code `answered`, or the refusal of a call that cannot be made.
+fn or_cannot_run(answered: Option<i32>) -> i32 {
+    answered.unwrap_or_else(|| {
+        crate::driver::refuse(
+            NAME,
+            "cannot run: check the transcript, --project, --out and the memory folders, and their permissions",
+        )
+    })
 }
 
 /// What a background run works with.
@@ -66,10 +77,10 @@ struct Host<'a> {
     claude: Option<String>,
 }
 
-fn background(hook: &cli::Hook, args: &[OsString], env: &Env) -> Option<i32> {
+fn background(hook: &cli::Hook, env: &Env, vars: HashMap<String, String>) -> Option<i32> {
     let host = Host {
         env,
-        vars: crate::driver::env::process_vars()?,
+        vars,
         data: state_dir(env)?,
         claude: start::claude_of(hook.claude.as_deref(), env),
     };
@@ -78,8 +89,7 @@ fn background(hook: &cli::Hook, args: &[OsString], env: &Env) -> Option<i32> {
     }
     let input = read_input();
     Some(match &hook.trigger {
-        Some(trigger) => auto::hook(&host, trigger, &input)
-            .unwrap_or_else(|| crate::driver::defer_with_input(NAME, args, &input)),
+        Some(trigger) => auto::hook(&host, trigger, &input),
         None => sweep::hook(&host, &input),
     })
 }

@@ -2,7 +2,7 @@
 //! nothing left behind, and the caller's store and state are not touched. A line per check, then `self-check passed`
 //! and exit 0, or `self-check failed: WHY` and exit 1. What the drivers decide is unit-tested, not checked here.
 
-use super::env::{self, Package, check_env};
+use super::env::{self, check_env};
 use super::mem_child::{self, Child, Limits};
 use super::{jobs, run, start};
 use mem_core::config::Env;
@@ -131,8 +131,7 @@ fn say(line: &str) {
 
 /// Every check in the empty folder `tmp`, a line for each that passed.
 fn checks(env: &Env, tmp: &Path) -> Result<(), String> {
-    let package = env::package_of(env).unwrap_or(Package::Absent);
-    let vars = env::child_env(check_env(env.vars().clone(), tmp), package.parent());
+    let vars = env::child_env(check_env(env.vars().clone(), tmp));
     let passed = |found: String| say(&format!("ok: {found}"));
     passed(mem_works(env::sibling_mem().as_deref(), &vars, tmp)?);
     passed(lock_works(&tmp.join("private"))?);

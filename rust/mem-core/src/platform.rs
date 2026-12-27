@@ -19,7 +19,6 @@
 //! - `text_mode`: Python's text-mode newline translation of `sys.stdout` / `sys.stderr` on Windows.
 //! - `capture`: a detached child run to completion with its output captured, timeout and drain (`core/headless.py` `run_raw`).
 //!
-//! - `relay` (Unix): a child that stands in for an `exec`: signals reach it, its signal death is re-raised.
 //!
 //! Not ported: `catchable_signals` (signal handling is chosen with the first command that needs it).
 
@@ -31,8 +30,6 @@ pub mod interrupt;
 pub mod locks;
 pub mod modes;
 pub mod processes;
-#[cfg(unix)]
-pub mod relay;
 pub mod resolver;
 pub mod safe_io;
 pub mod sandbox;

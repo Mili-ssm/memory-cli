@@ -37,19 +37,15 @@ const NAME: &str = "mem-corroborate";
 /// `entry/corroborate.py::main` for the argv `args`: the exit code, or `None` when Python must answer
 /// (`MEM_IMPL=python`, or a protocol the preflight defers).
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => return None,
+        Preflight::Refused(refusal) => return refusal.print(),
     }
-    Some(match parse(args) {
+    match parse(args) {
         Ok(call) => dispatch(&call, env),
         Err(code) => code,
-    })
+    }
 }
 
 #[derive(Debug, PartialEq)]

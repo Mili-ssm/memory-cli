@@ -12,7 +12,6 @@
 use crate::cli::{self, Parsed};
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
-use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::memories::{StatsCall, memory_line};
 use mem_core::notes::{self, KINDS, Stop, Summary};
@@ -130,22 +129,8 @@ fn usage_entries(env: &Env) -> usize {
         .map_or(0, |bytes| bytes.split(|b| *b == b'\n').count() - 1)
 }
 
-/// `memory_cli/mem.py` as it was when the binary was built (the wheel is built from the same tree), for a binary with
-/// no Python installation beside it.
+/// `memory_cli/mem.py` as it was when the binary was built (the wheel is built from the same tree).
 const SCRIPT: &str = include_str!("../../../../memory_cli/mem.py");
-
-/// The lines of `memory_cli/mem.py`: the installed file when a launcher sits beside the binary and it reads, else
-/// the copy built in.
-fn script_lines(env: &Env) -> usize {
-    let installed = || {
-        crate::fallback::launcher()?;
-        let script = installation::install(env)?
-            .package_parent()
-            .join("memory_cli/mem.py");
-        String::from_utf8(std::fs::read(script).ok()?).ok()
-    };
-    installed().map_or_else(|| py::line_count(SCRIPT), |text| py::line_count(&text))
-}
 
 /// `mem stats --orphans`: the orphan notes inside `paths`, one per line.
 fn orphans(root: &Path, paths: &[String]) -> i32 {
@@ -190,7 +175,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
         source,
         memory_line,
         summary,
-        script_lines: script_lines(env),
+        script_lines: py::line_count(SCRIPT),
         usage_entries: usage_entries(env),
     };
     Ok(cli::finish(render(&report).as_bytes(), b"", 0))

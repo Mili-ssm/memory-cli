@@ -4,10 +4,8 @@
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Some(code) =
-        mem::driver::integrate::answer(&args, &mem_core::config::Env::from_process())
-    {
-        std::process::exit(code);
-    }
-    std::process::exit(mem::driver::defer_to_python("mem-integrate", &args));
+    std::process::exit(mem::driver::integrate::answer(
+        &args,
+        &mem_core::config::Env::from_process(),
+    ));
 }

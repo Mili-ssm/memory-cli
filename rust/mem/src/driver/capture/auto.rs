@@ -115,25 +115,34 @@ pub(super) fn project_of(host: &Host, cwd: &Path) -> Result<Project, String> {
     Ok(found)
 }
 
-/// `auto` from a hook: the exit code, or `None` when Python must answer (nothing is written).
-pub(super) fn hook(host: &Host, trigger: &str, input: &[u8]) -> Option<i32> {
+/// `auto` from a hook: the exit code.
+pub(super) fn hook(host: &Host, trigger: &str, input: &[u8]) -> i32 {
     let Some((transcript, cwd)) = hook_input(input, host.env) else {
         let reason = "hook input: no JSON with a readable transcript_path and cwd";
         log_unusable(&host.data, trigger, reason);
-        return Some(0);
+        return 0;
+    };
+    let Ok(project) = project_of(host, &cwd) else {
+        // a hook never blocks the session: the run is logged as skipped
+        log_unusable(
+            &host.data,
+            trigger,
+            "the project of the folder cannot be resolved",
+        );
+        return 0;
     };
     let request = Request {
         trigger,
         transcript: &transcript,
-        project: project_of(host, &cwd).ok()?,
+        project,
         lock_wait: rules::LOCK_WAIT_SECONDS,
     };
     interrupt::install();
-    Some(match run(host, &request) {
+    match run(host, &request) {
         Ok(_) => 0,
         Err(Stop::Interrupted(signal)) => interrupt::exit_code(signal),
         Err(_) => 1,
-    })
+    }
 }
 
 struct Job<'a> {

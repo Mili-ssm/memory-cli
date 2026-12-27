@@ -73,8 +73,6 @@ pub enum Preflight {
     /// Nothing is refused: the command runs.
     Go,
     Refused(Refusal),
-    /// Never returned now; the drivers still match it.
-    Defer(&'static str),
 }
 
 /// `core/today.py::pin_from_env`, then `core/protocol.py::require`, in that order: what Python does before it

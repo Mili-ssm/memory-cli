@@ -127,10 +127,9 @@ impl Tool {
     /// `None` when there is no `mem` beside this binary, or its installation cannot be read.
     #[must_use]
     pub fn of(host: &Host<'_>) -> Option<Self> {
-        let package = env::package_of(host.env)?;
         Some(Self {
             mem: env::sibling_mem()?,
-            env: child_env(host.process.clone(), package.parent()),
+            env: child_env(host.process.clone()),
         })
     }
 }

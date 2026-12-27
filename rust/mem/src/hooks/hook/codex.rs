@@ -6,7 +6,6 @@
 //! the host. Also here: the line the session text gets where Codex has no `mem` command (`commands/hooks.py`).
 
 use super::paths;
-use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::platform::{WINDOWS, executables};
 use mem_core::py;
@@ -73,7 +72,7 @@ pub(in crate::hooks) fn mem_note(env: &Env) -> String {
         return String::new();
     }
     let command = config::plugin_root(env).map_or_else(
-        || beside_interpreter(env).unwrap_or_else(|| "mem".to_owned()),
+        || beside_binary().unwrap_or_else(|| "mem".to_owned()),
         |root| paths::spelled(&root.join("bin").join("mem")),
     );
     format!(
@@ -82,9 +81,9 @@ pub(in crate::hooks) fn mem_note(env: &Env) -> String {
     )
 }
 
-/// The `mem` next to the interpreter of this installation.
-fn beside_interpreter(env: &Env) -> Option<String> {
-    beside(installation::interpreter(env)?.parent()?)
+/// The `mem` in the scripts folder this binary was installed in.
+fn beside_binary() -> Option<String> {
+    beside(std::env::current_exe().ok()?.parent()?)
 }
 
 /// `shell_mem`'s look beside the interpreter in `folder`: on Windows a program or script `mem` there or in its
@@ -104,7 +103,7 @@ mod windows_tests {
     use super::{beside, paths};
 
     #[test]
-    fn mem_beside_the_interpreter_is_a_program_or_a_script_here_then_in_scripts() {
+    fn mem_beside_the_binary_is_a_program_or_a_script_here_then_in_scripts() {
         let dir = tempfile::tempdir().expect("temp dir");
         let scripts = dir.path().join("Scripts");
         std::fs::create_dir(&scripts).expect("Scripts");

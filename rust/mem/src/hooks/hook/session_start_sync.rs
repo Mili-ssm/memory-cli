@@ -51,7 +51,7 @@ pub(super) fn run(env: &Env) -> Result<(), &'static str> {
     if exported.get_exact("MEM_STORE").is_none_or(str::is_empty) {
         return Ok(());
     }
-    let target = detached::target(&exported, None).ok_or(NO_PROGRAM)?;
+    let target = detached::target(None).ok_or(NO_PROGRAM)?;
     detached::start(&exported, &target, &COMMAND, None, &[]);
     Ok(())
 }

@@ -16,7 +16,7 @@ mod status;
 mod undo;
 
 use crate::driver::Step;
-use crate::driver::env::{self, Package};
+use crate::driver::env;
 use crate::driver::mem_child::Mem;
 use crate::driver::refuse;
 use crate::protocol::{self, Preflight};
@@ -35,31 +35,27 @@ const WHY_CODEX: &str = "Codex placed 0 of 17 appends in 4 runs, trial 2026-11-2
 
 /// `entry/integrate.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => return None,
+        Preflight::Refused(refusal) => return refusal.print(),
     }
     let given = match cli::parse(args) {
         Parsed::Run(given) => given,
-        Parsed::Exit(code) => return Some(code),
+        Parsed::Exit(code) => return code,
     };
     if given.self_check {
-        return Some(crate::driver::self_check::command(env));
+        return crate::driver::self_check::command(env);
     }
     if let Some(code) =
         crate::driver::codex::refuse_codex_because(NAME, given.runner.as_deref(), env, WHY_CODEX)
     {
-        return Some(code);
+        return code;
     }
     let Some(store) = store_of(&given, env) else {
-        return Some(2);
+        return 2;
     };
-    Some(dispatch(&given, &store, env))
+    dispatch(&given, &store, env)
 }
 
 pub(crate) use run::Finished;
@@ -150,7 +146,6 @@ pub(super) struct Child {
     /// The environment of the `mem` calls (`resources.child_env` of the same).
     env: HashMap<String, String>,
     exe: PathBuf,
-    package: Package,
 }
 
 impl Child {
@@ -164,16 +159,14 @@ impl Child {
             .into_iter()
             .collect();
         let session = mem_child_env(env.vars(), store, &extra);
-        let package = env::package_of(env).unwrap_or(Package::Absent);
         let Some(exe) = env::sibling_mem() else {
             crate::driver::refuse(NAME, "cannot find the mem binary beside this one");
             return None;
         };
         Some(Self {
-            env: env::child_env(session.clone(), package.parent()),
+            env: env::child_env(session.clone()),
             session,
             exe,
-            package,
         })
     }
 

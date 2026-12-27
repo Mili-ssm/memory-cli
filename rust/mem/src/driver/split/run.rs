@@ -3,7 +3,6 @@
 use super::SplitResult;
 use super::apply::write_private;
 use crate::driver::Stop;
-use crate::driver::env::Package;
 use crate::driver::jobs::{new_group, truncate_failure};
 use crate::driver::mem_child::Done;
 use crate::driver::run as kit;
@@ -31,7 +30,6 @@ pub(super) struct Run<'a> {
     pub settings: PathBuf,
     pub claude: &'a str,
     pub budget: f64,
-    pub package: &'a Package,
     pub mem_call: MemCall<'a>,
     pub session: SessionCall<'a>,
     pub result: SplitResult,
@@ -55,7 +53,6 @@ impl<'a> Run<'a> {
         folder: PathBuf,
         claude: &'a str,
         budget: f64,
-        package: &'a Package,
         mem_call: MemCall<'a>,
         session: SessionCall<'a>,
     ) -> Step<Self> {
@@ -71,7 +68,6 @@ impl<'a> Run<'a> {
             settings,
             claude,
             budget,
-            package,
             mem_call,
             session,
             result: SplitResult::default(),

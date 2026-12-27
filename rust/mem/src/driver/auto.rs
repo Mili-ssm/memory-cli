@@ -27,24 +27,20 @@ const NAME: &str = "mem-auto";
 
 /// `entry/auto.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
-pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") {
-        return None;
-    }
+pub fn answer(args: &[OsString], env: &Env) -> i32 {
     match protocol::preflight(env) {
         Preflight::Go => {}
-        Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer(_) => return None,
+        Preflight::Refused(refusal) => return refusal.print(),
     }
     let given = match cli::parse(args) {
         Parsed::Run(given) => given,
-        Parsed::Exit(code) => return Some(code),
+        Parsed::Exit(code) => return code,
     };
     if given.self_check {
-        return Some(crate::driver::self_check::command(env));
+        return crate::driver::self_check::command(env);
     }
     let Some(command) = given.command else {
-        return Some(refuse(NAME, "error: a command is required"));
+        return refuse(NAME, "error: a command is required");
     };
     if command == Command::Run
         && let Some(code) = crate::driver::codex::refuse_codex(
@@ -53,23 +49,23 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
             env,
         )
     {
-        return Some(code); // before the store check: a run that starts from a hook is silent otherwise
+        return code; // before the store check: a run that starts from a hook is silent otherwise
     }
     let store = crate::driver::env::resolve_store(given.store.as_deref(), env);
     let store = match store {
         Some(store) if is_file(&store.join(STORE_MARKER)) => store,
-        _ if command == Command::Run => return Some(0), // silent: it starts from a hook
+        _ if command == Command::Run => return 0, // silent: it starts from a hook
         other => {
             let shown =
                 other.map_or_else(|| "None".to_owned(), |s| s.to_string_lossy().into_owned());
             mem_core::platform::text_mode::write_stderr(&format!("{NAME}: no store at {shown}\n"));
-            return Some(EXIT_USAGE);
+            return EXIT_USAGE;
         }
     };
-    Some(match command {
+    match command {
         Command::Run => run::command(&store, env, &given),
         Command::Due => commands::due(&store, env, given.threshold.as_deref()),
         Command::Status => commands::status(&store, env),
         Command::Ack => commands::ack(&store, env),
-    })
+    }
 }

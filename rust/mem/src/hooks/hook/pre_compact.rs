@@ -23,7 +23,7 @@ fn captures(env: &Env) -> bool {
 pub(super) fn output(env: &Env, codex: bool) -> Vec<u8> {
     if captures(env) {
         let raw = input::decode(&input::read_stdin(input::DEADLINE));
-        if let Some(target) = detached::target(env, Some(ENTRY)) {
+        if let Some(target) = detached::target(Some(ENTRY)) {
             let claude = find_claude(env.vars());
             let mut args = vec!["auto", "--trigger", "pre-compact"];
             if !claude.is_empty() {

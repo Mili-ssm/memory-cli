@@ -1,9 +1,6 @@
-//! The environment a driver run builds, and the installation it finds beside the binary: the variables of the session
-//! that started it, the environment of the `mem` calls (`resources.child_env`), the `mem` next to this binary and the
-//! Python package a `mem` call may fall back on.
+//! The environment a driver run builds: the variables of the session that started it, the environment of the `mem`
+//! calls (`resources.child_env`) and the `mem` next to this binary.
 
-use crate::fallback;
-use crate::installation;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{self, is_file};
 use mem_core::memories::GLOBAL_DIR;
@@ -84,26 +81,8 @@ pub(crate) fn process_vars() -> Option<HashMap<String, String>> {
     Some(vars)
 }
 
-/// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`, when there is a Python package
-/// to name (an install with no `mem-py` has none: the `mem` it starts is this binary's sibling).
-pub(crate) fn child_env(
-    mut env: HashMap<String, String>,
-    package_parent: Option<&Path>,
-) -> HashMap<String, String> {
-    let separator = if cfg!(windows) { ";" } else { ":" };
-    let mut parts: Vec<String> = package_parent
-        .map(|folder| folder.to_string_lossy().into_owned())
-        .into_iter()
-        .collect();
-    parts.extend(
-        env.get("PYTHONPATH")
-            .map(String::as_str)
-            .unwrap_or_default()
-            .split(separator)
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned),
-    );
-    env.insert("PYTHONPATH".to_owned(), parts.join(separator));
+/// `resources.child_env`: the environment a `mem` call runs with, hardened, in UTF-8 mode on Windows unless set.
+pub(crate) fn child_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
     if cfg!(windows) {
         env.entry("PYTHONUTF8".to_owned())
             .or_insert_with(|| "1".to_owned());
@@ -117,33 +96,6 @@ pub(crate) fn sibling_mem() -> Option<PathBuf> {
     let name = if cfg!(windows) { "mem.exe" } else { "mem" };
     let found = std::env::current_exe().ok()?.parent()?.join(name);
     found.is_file().then_some(found)
-}
-
-/// Where the Python package of this installation is, for `PYTHONPATH` of the `mem` calls.
-pub(crate) enum Package {
-    /// No `mem-py` launcher sits beside this binary, or a caller that needs no Python could not read its installation: no installation to name (every hand-over fails anyway).
-    Absent,
-    /// `PACKAGE_DIR.parent` of the installation the launcher names.
-    At(PathBuf),
-}
-
-impl Package {
-    /// The folder that leads `PYTHONPATH` of the `mem` calls, when there is one.
-    pub(crate) fn parent(&self) -> Option<&Path> {
-        match self {
-            Self::At(folder) => Some(folder),
-            Self::Absent => None,
-        }
-    }
-}
-
-/// The package folder as Python's `PACKAGE_DIR.parent`; `None` when a launcher exists whose installation this
-/// binary cannot read, so Python must answer.
-pub(crate) fn package_of(env: &Env) -> Option<Package> {
-    if fallback::launcher().is_none() {
-        return Some(Package::Absent);
-    }
-    installation::install(env).map(|install| Package::At(install.package_parent().to_owned()))
 }
 
 /// `locations.global_memories_root`: the folder of global memories, as the background commands see it.
@@ -176,7 +128,7 @@ pub(crate) fn global_memories(env: &Env) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHECK_FOLDERS, check_env, child_env};
+    use super::{CHECK_FOLDERS, check_env};
     use std::path::Path;
 
     #[test]
@@ -191,14 +143,5 @@ mod tests {
         for (name, folder) in CHECK_FOLDERS {
             assert_eq!(Path::new(&env[name]), tmp.join(folder), "{name}");
         }
-    }
-
-    #[test]
-    fn the_package_folder_leads_pythonpath_only_when_there_is_one() {
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        let base = || [("PYTHONPATH".to_owned(), format!("/x{sep}{sep}/y"))].into();
-        let with = child_env(base(), Some(std::path::Path::new("/pkg")));
-        assert_eq!(with["PYTHONPATH"], format!("/pkg{sep}/x{sep}/y"));
-        assert_eq!(child_env(base(), None)["PYTHONPATH"], format!("/x{sep}/y"));
     }
 }
