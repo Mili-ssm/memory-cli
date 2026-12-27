@@ -289,10 +289,7 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "help": (offline, ["--help"], {}),
     "short-help": (offline, ["-h"], {}),
     "unknown-option": (offline, ["--bogus"], {}),
-    "flag-before-the-path": (offline, ["--text-only", A], {}),
-    "flag-between-paths": (offline, [A, "--text-only", B], {}),
     "equals-form": (offline, [A, "--text-only=1"], {}),
-    "double-dash": (offline, ["--text-only", "--", A], {}),
     "dash-led-path": (offline, ["-x", "--text-only"], {}),
     "text-only-a-page-in-a-charset-the-port-does-not-decode": (
         with_files({f"{A_FOLDER}/source.html": SHIFT_JIS_PAGE}),
@@ -378,6 +375,10 @@ WINDOWS_HANDS_OVER = (
 def test_a_pdf_conversion_is_handed_over_on_windows(name, commands, tmp_path):
     mutate, args = WINDOWS_HANDS_OVER[name]
     handed_over(commands, tmp_path, Case(mutate, args), python=False)
+
+
+NATIVE["flag-before-the-path"] = (offline, ["--text-only", A])
+NATIVE["double-dash"] = (offline, ["--text-only", "--", A])
 
 
 @pytest.mark.parametrize("name", list(NATIVE))
@@ -470,6 +471,16 @@ def handed_over(commands, tmp_path, case: Case, *, python: bool):
 def test_a_call_python_judges_is_handed_over_and_writes_nothing(name, commands, tmp_path):
     mutate, args, env = DEFERRED[name]
     handed_over(commands, tmp_path, Case(mutate, args, env), python=True)
+
+
+def test_a_path_on_each_side_of_a_flag_is_refused(commands, tmp_path):
+    case = Case(offline, [A, "--text-only", B])
+    lone = tmp_path / "lone"
+    hub(lone, case.mutate)
+    before = tree(lone / "hub")
+    code, out, err = run(commands["lone"], lone, case.args, environment(lone, case))
+    assert code == 2 and not out and "mem-py" not in str(err)
+    assert tree(lone / "hub") == before
 
 
 # `urlparse` raises on these and Python ends with a traceback: the binary hands the call over before any effect.

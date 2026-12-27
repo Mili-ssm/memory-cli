@@ -4,7 +4,7 @@
 //! more that do not start with a dash, `--body-file` once with its value in the next word (a path, or `-` for
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to
 //! `mem-py`, `stdin.rs`), and the two flags at most once, spelled in full, anywhere around the words. `--help` and
-//! `-h`, a missing word or `--body-file`, an abbreviation, a `=` form, a word split by an option and every refusal
+//! `-h`, a missing word or `--body-file`, and every refusal
 //! of Python's that this port does not word go to `mem-py` unchanged (`mem_core::notes::unify_notes`): the
 //! decision is made before the first write. The text of an argparse usage error is Python's on every system.
 
@@ -28,7 +28,6 @@ struct Words<'a> {
 fn parse(rest: &[OsString]) -> Option<Words<'_>> {
     let mut positionals: Vec<&str> = Vec::new();
     let (mut body_file, mut drop, mut approved) = (None, false, false);
-    let mut block_closed = false;
     let mut given = rest.iter();
     while let Some(word) = given.next() {
         let text = word.to_str()?;
@@ -42,13 +41,9 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
             "--owner-approved" => (!std::mem::replace(&mut approved, true)).then_some(())?,
             _ if cli::is_option(text) => return None,
             _ => {
-                // argparse takes the words in one block: an option between two of them is Python's
-                (!block_closed).then_some(())?;
                 positionals.push(text);
-                continue;
             }
         }
-        block_closed = !positionals.is_empty();
     }
     let (keep, others) = positionals.split_first()?;
     (!others.is_empty()).then_some(Words {
@@ -133,7 +128,6 @@ mod tests {
             &["a", "b"],
             &["a", "b", "--body-file"],
             &["a", "b", "--body-file", "x", "--body-file", "y"],
-            &["a", "--body-file", "x", "b"],
             &["a", "b", "--drop", "--drop", "--body-file", "x"],
             &["a", "b", "--body-file=x"],
             &["a", "b", "--body", "x"],

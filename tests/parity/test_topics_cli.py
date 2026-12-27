@@ -302,7 +302,7 @@ def test_a_note_folder_that_cannot_be_searched_is_handed_over(commands, tmp_path
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="other systems refuse the bytes")
-def test_a_non_text_argument_is_handed_over_and_such_a_variable_is_ignored(commands, tmp_path):
+def test_a_non_text_argument_is_refused_and_such_a_variable_is_ignored(commands, tmp_path):
     root = build(tmp_path, store)
     before = snapshot(root)
     environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
@@ -318,8 +318,8 @@ def test_a_non_text_argument_is_handed_over_and_such_a_variable_is_ignored(comma
         if extra_env:  # a variable no command needs is ignored
             assert done.returncode == 0, done.stderr
         else:
-            assert done.returncode != 0
-            assert b"mem-py" in done.stderr
+            assert done.returncode == 2
+            assert b"cannot be read" in done.stderr
     assert snapshot(root) == before
 
 
