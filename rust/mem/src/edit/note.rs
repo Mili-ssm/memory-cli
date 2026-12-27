@@ -102,13 +102,12 @@ fn parse_edit(rest: &[OsString]) -> Option<Read<'_, EditWords<'_>>> {
     let section = match (section, body_file) {
         (Some(heading), Some(file)) if !file.is_empty() => Some((heading, file)),
         (None, None) => None,
-        (Some(_), None) | (None, Some(_)) => {
+        _ => {
             return Some(Read::Refused(
                 "--section and --body-file go together",
                 body_file,
             ));
         }
-        _ => return None,
     };
     Some(Read::Words(EditWords {
         note,

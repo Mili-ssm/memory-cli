@@ -291,16 +291,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "unknown-option": (offline, ["--bogus"], {}),
     "equals-form": (offline, [A, "--text-only=1"], {}),
     "dash-led-path": (offline, ["-x", "--text-only"], {}),
-    "text-only-a-page-in-a-charset-the-port-does-not-decode": (
-        with_files({f"{A_FOLDER}/source.html": SHIFT_JIS_PAGE}),
-        ["--text-only"],
-        {},
-    ),
-    "text-only-the-second-folder-has-such-a-page": (
-        with_files({f"{A_FOLDER}/n.txt": "t", f"{B_FOLDER}/source.html": SHIFT_JIS_PAGE}),
-        ["--text-only"],
-        {},
-    ),
 }
 
 
@@ -364,18 +354,9 @@ def same(commands, tmp_path, case: Case):
     return seen["python"]
 
 
-# These convert a PDF, which Windows hands over (see the module doc): there they are hand-over checks.
-CONVERTS_A_PDF = ("text-only-no-source",)
-WINDOWS_HANDS_OVER = (
-    {name: NATIVE.pop(name) for name in CONVERTS_A_PDF} if sys.platform == "win32" else {}
-)
-
-
-@pytest.mark.parametrize("name", list(WINDOWS_HANDS_OVER))
-def test_a_pdf_conversion_is_handed_over_on_windows(name, commands, tmp_path):
-    mutate, args = WINDOWS_HANDS_OVER[name]
-    handed_over(commands, tmp_path, Case(mutate, args), python=False)
-
+# These convert a PDF with the fake tool, a POSIX script.
+if sys.platform == "win32":
+    del NATIVE["text-only-no-source"]
 
 NATIVE["flag-before-the-path"] = (offline, ["--text-only", A])
 NATIVE["double-dash"] = (offline, ["--text-only", "--", A])
@@ -483,44 +464,57 @@ def test_a_path_on_each_side_of_a_flag_is_refused(commands, tmp_path):
     assert tree(lone / "hub") == before
 
 
-# `urlparse` raises on these and Python ends with a traceback: the binary hands the call over before any effect.
-REFUSED_BY_URLPARSE = {
+UNREADABLE_URLS = {
     "unclosed-bracket": (lambda r: literature(r, A, '"ftp://[::1"'), []),
     "no-scheme-netloc-by-path": (lambda r: literature(r, A, '"//[x"'), [A]),
 }
 
 
-@pytest.mark.parametrize("name", list(REFUSED_BY_URLPARSE))
-def test_a_url_urlparse_refuses_is_handed_over_and_python_raises_as_before(
-    name, commands, tmp_path
+def answered_alone(commands, tmp_path, case: Case) -> tuple[list[str], bool]:
+    """The lone binary's exit 0 or 1 lines and whether it left the hub as it was."""
+    lone = tmp_path / "lone"
+    hub(lone, case.mutate)
+    before = tree(lone / "hub")
+    code, out, err = run(commands["lone"], lone, case.args, environment(lone, case))
+    assert code in {0, 1} and "mem-py" not in err, (code, err)
+    return out.splitlines(), tree(lone / "hub") == before
+
+
+@pytest.mark.parametrize("name", list(UNREADABLE_URLS))
+def test_a_url_that_cannot_be_read_is_a_failed_line_and_writes_nothing(name, commands, tmp_path):
+    lines, untouched = answered_alone(commands, tmp_path, Case(*UNREADABLE_URLS[name]))
+    assert f"failed {A}: the url cannot be read: fix it in the note" in lines
+    assert untouched
+
+
+@pytest.mark.parametrize(
+    ("files", "note"),
+    [
+        ({f"{A_FOLDER}/source.html": SHIFT_JIS_PAGE}, A),
+        ({f"{A_FOLDER}/n.txt": "t", f"{B_FOLDER}/source.html": SHIFT_JIS_PAGE}, B),
+    ],
+    ids=["first-folder", "second-folder"],
+)
+def test_a_page_in_a_charset_that_is_not_decoded_has_no_text_and_says_why(
+    files, note, commands, tmp_path
 ):
-    mutate, args = REFUSED_BY_URLPARSE[name]
-    handed_over(commands, tmp_path, Case(mutate, args), python=False)
-    beside, reference = tmp_path / "beside", tmp_path / "python"
-    for base in (beside, reference):
-        hub(base, mutate)
-    seen = run(commands["rust"], beside, args, environment(beside, Case(mutate, args)))
-    expected = run(commands["python"], reference, args, environment(reference, Case(mutate, args)))
-    # The traceback names the launcher that ran, so only its last line is compared.
-    assert (seen[0], seen[1], seen[2].splitlines()[-1]) == (
-        expected[0],
-        expected[1],
-        expected[2].splitlines()[-1],
-    )
-    assert "Invalid IPv6 URL" in seen[2]
-    assert tree(beside / "hub") == tree(reference / "hub")
+    case = Case(with_files(files), ["--text-only"])
+    lines, untouched = answered_alone(commands, tmp_path, case)
+    assert f"no text {note}: the page charset shift_jis is not supported" in lines
+    assert untouched
 
 
 @POSIX_ONLY
-def test_two_conversions_of_one_text_are_handed_over_and_write_nothing(commands, tmp_path):
+def test_two_notes_that_share_a_source_folder_are_converted_one_after_the_other(commands, tmp_path):
     case = Case(two_with_one_stem, ["--text-only"], tool="ok")
-    handed_over(commands, tmp_path, case, python=True)
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows hands a conversion over")
-def test_windows_hands_a_conversion_over(commands, tmp_path):
-    case = Case(pdfs(f"{A_FOLDER}/a.pdf"), ["--text-only"])
-    handed_over(commands, tmp_path, case, python=True)
+    seen = {}
+    for name in ("python", "lone"):
+        base = tmp_path / name
+        hub(base, case.mutate)
+        outcome = run(commands[name], base, case.args, environment(base, case))
+        seen[name] = (outcome, tree(base / "hub"), fake_log(base))
+    assert_same_outcome(["fetch-sources", *case.args], seen["lone"][0], seen["python"][0])
+    assert seen["lone"][1:] == seen["python"][1:]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")

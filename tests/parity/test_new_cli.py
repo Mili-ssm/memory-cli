@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import memory_cli
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -447,19 +448,47 @@ def test_a_year_python_int_reads_is_written_as_python_writes_it(year, lone, mach
 
 
 DEFERRED = {
-    "folder-is-a-file": (knowledge(topics="vault"), {}, folder_is_file),
-    "link-to-nothing-as-the-domain-folder": (knowledge(), {}, dangling_domain_folder),
-    "control-character": (knowledge(claim="two\nlines"), {}, None),
-    "bad-year": (literature(year="21"), {}, None),
-    "negative-year": (literature(year="-5"), {}, None),
-    "author-with-no-ascii-letter": (literature(author="中文"), {}, None),
-    "author-repeated": (literature(slug="grace-hopper-cache"), {}, None),
-    "year-repeated": (literature(slug="2021-cache"), {}, None),
-    "skipped-note": (knowledge(), {}, broken_note),
-    "missing-option": (knowledge()[:-2], {}, None),
-    "bad-choice": (knowledge(level="deep"), {}, None),
-    "help": (["new", "--help"], {}, None),
+    "missing-option": knowledge()[:-2],
+    "bad-choice": knowledge(level="deep"),
+    "help": ["new", "--help"],
 }
+
+# name -> (call, what the refusal names, how the store is made odd)
+REFUSED_BEFORE_A_WRITE = {
+    "folder-is-a-file": (knowledge(topics="vault"), "knowledge/vault", folder_is_file),
+    "link-to-nothing-as-the-domain-folder": (
+        knowledge(),
+        "knowledge/cache",
+        dangling_domain_folder,
+    ),
+    "author-with-no-ascii-letter": (literature(author="中文"), "ASCII letter or digit", None),
+    "author-repeated": (literature(slug="grace-hopper-cache"), "grace-hopper-cache", None),
+    "year-repeated": (literature(slug="2021-cache"), "2021-cache", None),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_BEFORE_A_WRITE))
+def test_a_call_the_store_or_the_name_rules_cannot_take_is_refused(case, lone, machine, tmp_path):
+    args, said, setup = REFUSED_BEFORE_A_WRITE[case]
+    answered(lone, machine, tmp_path, Call(args), setup, 1, said)
+
+
+def test_a_claim_of_two_lines_is_written_as_python_writes_it(lone, machine, tmp_path):
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(knowledge(claim="two\nlines"))])
+    assert code == 0
+
+
+def test_a_note_python_skips_with_a_warning_does_not_stop_the_new_one(lone, machine, tmp_path):
+    answered(
+        lone,
+        machine,
+        tmp_path,
+        Call(knowledge()),
+        broken_note,
+        0,
+        "broken.md",
+        {"home/store/knowledge/cache/queues-need-limits.md": "claim:"},
+    )
 
 
 # --- what Python refuses and the binary refuses in its own words: the status, no write and the value to change -----
@@ -599,21 +628,22 @@ def test_a_refused_index_after_the_write_is_worded_as_python_words_it(
     assert err.startswith("mem: knowledge/cache/queues-need-limits.md was created but the index")
 
 
+@pytest.mark.parametrize("year", ["21", "-5"], ids=["short", "negative"])
+def test_a_year_that_is_not_four_digits_is_refused(year, lone, machine, tmp_path):
+    args = literature(year=year)
+    compare(lone, machine, tmp_path / "compared", [Call(args)])
+    # `compare` checked the files: like Python, `new` makes the forbidden-terms list before this refusal
+    work = reset(machine, tmp_path / "lone")
+    [(code, out, err)] = execute(lone, machine, work, [Call(args)])
+    assert not list((work / "home" / "store").rglob(f"{year}-*"))
+    assert code != 0 and not out and "mem-py" not in err and f"'{year}-" in err, err
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
-    args, env, setup = DEFERRED[case]
-    if case in {"bad-year", "negative-year"}:  # Python's name rule, answered by the binary
-        year = args[args.index("--year") + 1]
-        compare(lone, machine, tmp_path / "compared", [Call(args, env=env)], setup)
-        # `compare` checked the files: like Python, `new` makes the forbidden-terms list before this refusal
-        work = reset(machine, tmp_path / "lone")
-        [(code, out, err)] = execute(lone, machine, work, [Call(args, env=env)])
-        assert not list((work / "home" / "store").rglob(f"{year}-*"))
-        assert code != 0 and not out and "mem-py" not in err and f"'{year}-" in err, err
-        return
-    defers((lone, beside, machine, tmp_path), args, env=env, setup=setup)
+    defers((lone, beside, machine, tmp_path), args=DEFERRED[case])
 
 
 def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):

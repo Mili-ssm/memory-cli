@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import parity.write_cli_world as world
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -517,9 +518,6 @@ DEFERRED = {
     # the usage errors and the help are argparse's, worded differently by Python 3.12 and 3.15
     "help": {"args": ["--help"]},
     "dash-value": {"args": ["beta-note", "--claim", "-x"]},
-    "missing-body-file": {
-        "args": ["beta-note", "--section", "Applies when", "--body-file", "BODY"]
-    },
 }
 
 
@@ -528,3 +526,8 @@ def test_what_the_binary_leaves_to_python_in_note_edit_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     defers((lone, beside, machine, tmp_path), **DEFERRED[case])
+
+
+def test_a_body_file_that_does_not_exist_is_refused(lone, machine, tmp_path):
+    call = Call(["note", "edit", "beta-note", "--section", "Applies when", "--body-file", "BODY"])
+    answered(lone, machine, tmp_path, call, None, 2, "cannot read the body")

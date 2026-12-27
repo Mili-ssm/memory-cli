@@ -343,8 +343,9 @@ def test_an_empty_note_option_is_python_s_usage_error(args, lone, machine, tmp_p
     assert code == 2 and not out
 
 
-def test_a_note_folder_that_is_a_file_is_left_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), with_note(), setup=folder_is_a_file)
+def test_a_note_folder_that_is_a_file_is_refused(lone, machine, tmp_path):
+    setup = together(files(part(), NOTE_BODY), folder_is_a_file)
+    answered(lone, machine, tmp_path, Call(with_note()), setup, 1, "knowledge/cache")
 
 
 def test_a_section_with_a_backslash_link_target_is_refused_without_a_write(lone, machine, tmp_path):
