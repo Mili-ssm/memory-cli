@@ -36,7 +36,6 @@ from parity.fetch_sources_world import (
     NO_TOOL,
     PDF,
     POSIX_ONLY,
-    SHIFT_JIS_PAGE,
     SHORT_PAGE,
     A,
     B,
@@ -526,13 +525,14 @@ def test_a_page_in_a_charset_the_port_does_not_decode_keeps_its_html_and_says_so
     seam_mem, tmp_path, served
 ):
     """Python converts it, so only the expected files and lines are the oracle."""
-    server = served({"/page": Page(SHIFT_JIS_PAGE, "text/html")})
+    page = LONG_PAGE.replace("<head>", '<head><meta charset="utf-7">')
+    server = served({"/page": Page(page, "text/html")})
     base = tmp_path / "rust"
     hub(base, notes(server, a="/page"))
     code, out, _ = run_rust(seam_mem, base, [], {"MEM_TEST_FETCH_LOOPBACK": "1"})
     assert code == 0
     assert out.splitlines() == [
-        f"fetched {A} (no text: the page charset shift_jis is not supported)",
+        f"fetched {A} (no text: the page charset utf-7 is not supported)",
         "fetched 1, skipped 0, failed 0",
     ]
     saved = {rel for rel, kind, _ in tree(base / "hub") if rel.startswith(A_FOLDER)}
