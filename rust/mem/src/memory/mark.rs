@@ -67,15 +67,20 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         None
     };
     if let Some(named) = named {
-        // a call without a store is refused as every command that needs one refuses it
-        let store = match cli::store_folder_refusing(root_arg, &env) {
-            Ok(store) => store,
-            Err(refused) => return refused,
+        let Some(store) = store else {
+            // with no store named at all, the words of every command that needs one
+            return match root
+                .is_none()
+                .then(|| cli::store_folder_refusing(root_arg, &env))
+            {
+                Some(Err(refused)) => refused,
+                _ => Ok(cli::refuse("no writable store; run mem init.")),
+            };
         };
         let request = RestoreRequest {
             env: &env,
             cwd: &cwd,
-            store: &store,
+            store,
             handle: words.handle,
             named,
         };
