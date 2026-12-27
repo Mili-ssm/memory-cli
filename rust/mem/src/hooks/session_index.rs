@@ -10,7 +10,7 @@
 //! the project), then the plugin-root record and the hook log line follow the registry and the due-count cache. On
 //! Windows the input is UTF-8 whatever the console code page. A payload that
 //! cannot be read (bytes that are not UTF-8 in a key or after a backslash) reads as `{}`. When `mem-core` cannot
-//! build the text, `--hook` logs the reason and ends with 0, and the plain call refuses with exit 2.
+//! build the text, `--hook` logs the reason and ends with 0, and the plain call keeps the core's hand-over.
 //!
 //! `--help` comes from clap.
 
@@ -23,6 +23,7 @@ use crate::stdin::{self, Held};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
+use mem_core::memories::{Deferral, Kind};
 use mem_core::platform::WINDOWS;
 use mem_core::py::int::int;
 use mem_core::py::json::value::{PyValue, parse_value_state};
@@ -194,7 +195,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             skipped("session-index", &why.0);
             return Ok(0);
         }
-        Err(why) => return Ok(cli::refuse(&why.0)),
+        Err(why) => return Err(Deferral::new(Kind::Unported, why.0)),
     };
     text.push_str(&codex::mem_note(&env));
     if let Some(planned) = registry {
