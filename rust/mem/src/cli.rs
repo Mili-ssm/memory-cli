@@ -383,7 +383,7 @@ pub(crate) fn refused_input(why: &Deferral, env: &Env) -> Option<i32> {
 /// The usage error (exit status 2) for a line argparse would take in a form this binary does not: it names the form,
 /// the words and the command's usage. `None` for a hand-over that is not about the command line.
 pub(crate) fn refused_form(why: &Deferral, args: &[OsString]) -> Option<i32> {
-    if !unparsed::is_form(why.why) {
+    if !unparsed::is_form(&why.why) {
         return None;
     }
     let words: Vec<String> = args
