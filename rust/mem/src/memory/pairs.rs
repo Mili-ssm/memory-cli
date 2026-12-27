@@ -87,9 +87,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let outcome = match command {
         "distinct" => of_notes(&env, &cwd, store, (words.first, words.second))
             .unwrap_or_else(|| distinct(&call, words.second)),
-        "supersede" => supersede(&call, words.second),
         "merge" => merge(&call, words.second, words.force),
-        _ => return cli::unported("a command this port does not answer"),
+        _ => supersede(&call, words.second),
     };
     cli::answer(outcome)
 }

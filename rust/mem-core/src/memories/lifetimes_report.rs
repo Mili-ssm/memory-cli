@@ -2,11 +2,11 @@
 //! memories and for global memories, the file each value comes from, and the problems in the settings files.
 //!
 //! It reads the settings files and prints; the settings are those of `memories::lifetimes`, merged here the way
-//! `lifetimes.merged` does. A case Python words with an exception this port cannot name, or resolves by writing
-//! (the registry of projects), is [`Outcome::Defer`].
+//! `lifetimes.merged` does.
 
 use super::lifetimes::{Layer, Row, layers, merged, path_text, problems};
 use super::locations::Locations;
+use super::project_registry::unresolved;
 use super::{Outcome, Scope, done};
 use crate::config::Env;
 use std::path::Path;
@@ -27,15 +27,18 @@ struct Found {
 }
 
 /// `lifetimes.load`: the layers merged, highest first, and every problem in Python's order (the files that could
-/// not be read, what each layer holds from the lowest, then the forget-after check). `None` where a problem is one
-/// only Python can word.
-fn load(layers: &[Layer]) -> Option<Found> {
-    if layers.iter().any(|layer| layer.unworded) {
-        return None;
-    }
+/// not be read, what each layer holds from the lowest, then the forget-after check). A file whose problem has no
+/// words of its own is listed as one that cannot be read.
+fn load(layers: &[Layer]) -> Found {
     let rows = merged(layers);
-    let problems = problems(layers, &rows);
-    Some(Found { rows, problems })
+    let mut problems = problems(layers, &rows);
+    problems.extend(
+        layers
+            .iter()
+            .filter(|layer| layer.unworded)
+            .map(|layer| format!("{}: these settings cannot be read", layer.name)),
+    );
+    Found { rows, problems }
 }
 
 /// `_table`: the title and one line per key.
@@ -48,23 +51,24 @@ fn table(title: &str, found: &Found) -> Vec<String> {
     lines
 }
 
-/// `cmd_lifetimes`: what it prints, or why Python must run it.
+/// `cmd_lifetimes`: what it prints, or the refusal of a project that cannot be resolved.
 #[must_use]
 pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
-    let Ok(locations) = Locations::new(call.env, call.sandboxed) else {
-        return Outcome::unported("a ~user store path");
+    let locations = match Locations::new(call.env, call.sandboxed) {
+        Ok(locations) => locations,
+        Err(why) => return unresolved(&why),
     };
-    let Ok(root) = locations.project_root(call.cwd, None) else {
-        return Outcome::unported("a project root Python words itself");
+    let root = match locations.project_root(call.cwd, None) {
+        Ok(root) => root,
+        Err(why) => return unresolved(&why),
     };
     let mut scopes = Vec::new();
     if let Some(root) = root {
-        let Ok(folder) = locations.memory_folder(&root) else {
-            return Outcome::unported("a memory folder Python resolves by writing or raising");
+        let folder = match locations.memory_folder(&root) {
+            Ok(folder) => folder,
+            Err(why) => return unresolved(&why),
         };
-        let Some(text) = path_text(cfg!(windows), &root) else {
-            return Outcome::unported("a project path that is not text");
-        };
+        let text = path_text(cfg!(windows), &root).unwrap_or_else(|| root.display().to_string());
         scopes.push((
             Scope::Project,
             format!("project memories ({text})"),
@@ -75,9 +79,7 @@ pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
     let (mut out, mut problems): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for (scope, title, folder) in scopes {
         let layers: Vec<_> = layers(call.env, call.store, folder.as_deref(), scope).collect();
-        let Some(found) = load(&layers) else {
-            return Outcome::unported("a settings problem only Python can word");
-        };
+        let found = load(&layers);
         out.extend(table(&title, &found));
         // Python filters against the problems of the earlier scopes only, not within one scope.
         let new: Vec<_> = found
@@ -102,7 +104,7 @@ mod tests {
     use crate::memories::Outcome;
     use std::path::Path;
 
-    fn printed(env: &Env, cwd: &Path, store: Option<&Path>) -> Option<String> {
+    fn printed(env: &Env, cwd: &Path, store: Option<&Path>) -> String {
         match lifetimes_report(&LifetimesCall {
             env,
             sandboxed: false,
@@ -115,9 +117,9 @@ mod tests {
                 code,
             } => {
                 assert_eq!((stderr.as_str(), code), ("", 0));
-                Some(stdout)
+                stdout
             }
-            Outcome::Defer(_) => None,
+            Outcome::Defer(why) => panic!("handed over: {why:?}"),
         }
     }
 
@@ -163,7 +165,7 @@ mod tests {
     #[test]
     fn without_settings_the_built_in_table_is_printed_for_both_scopes() {
         let world = world();
-        let out = printed(&world.env(), &world.project, None).expect("native");
+        let out = printed(&world.env(), &world.project, None);
         // Python resolves the project root, so `/var` prints as `/private/var` on macOS.
         let root = world.project.canonicalize().expect("canonical");
         let root = root.to_str().expect("utf-8");
@@ -195,7 +197,7 @@ mod tests {
             "lifetimes:\n  state: 9\n  pitfall: 5\n  forget_after: 10\n  bogus: 2\n",
         )
         .expect("written");
-        let out = printed(&world.env(), &world.project, Some(&world.store)).expect("native");
+        let out = printed(&world.env(), &world.project, Some(&world.store));
         let marker = marker.to_str().expect("utf-8");
         let project_file = project_file.to_str().expect("utf-8");
         assert!(
@@ -221,7 +223,7 @@ mod tests {
         let world = world();
         std::fs::write(world.store.join("mem-store.yaml"), "lifetimes: {state: 3\n")
             .expect("written");
-        let out = printed(&world.env(), &world.project, Some(&world.store)).expect("answered");
+        let out = printed(&world.env(), &world.project, Some(&world.store));
         let marker = world.store.join("mem-store.yaml");
         assert!(
             out.ends_with(&format!(
@@ -241,7 +243,7 @@ mod tests {
             "lifetimes:\r  finding: 10\r",
         ] {
             std::fs::write(&marker, text).expect("written");
-            let out = printed(&world.env(), &world.project, Some(&world.store)).expect("answered");
+            let out = printed(&world.env(), &world.project, Some(&world.store));
             assert!(
                 out.contains(&format!("finding\t10\t{}\n", marker.display())),
                 "{out}"
