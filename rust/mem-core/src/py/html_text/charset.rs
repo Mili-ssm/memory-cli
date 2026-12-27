@@ -4,15 +4,16 @@
 //! Python's codecs, not the WHATWG ones: `iso-8859-1` decodes 0x80 to 0x9F as U+0080 to U+009F, and a byte a code page
 //! leaves undefined (0x81 in `cp1252`) is a decoding error that falls back to latin-1.
 
-use std::fmt;
-
 use super::data::codecs;
+use encoding_rs::Encoding;
+use std::borrow::Cow;
+use std::fmt;
 
 /// How far into the page Python looks for the charset.
 const SNIFF_BYTES: usize = 4096;
 
-/// A charset Python decodes but this port does not: the multi-byte East Asian codecs, EBCDIC code pages, `utf-7`,
-/// `idna`, `punycode` and the escape codecs. The caller decides what to do with such a page.
+/// A charset Python decodes but this port does not: EBCDIC code pages, `utf-7`, `hz`, `johab`, `iso2022_kr`, `idna`,
+/// `punycode` and the escape codecs. The caller decides what to do with such a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedCharset {
     /// The codec's name as `codecs.lookup(..).name` gives it.
@@ -41,8 +42,8 @@ pub(super) fn decode_page(data: &[u8]) -> Result<String, UnsupportedCharset> {
 /// chose, so an unknown name reads as UTF-8 and the codecs this port does not decode are named, never guessed.
 ///
 /// # Errors
-/// [`UnsupportedCharset`] for a codec Python decodes and this port does not (the multi-byte East Asian ones, the
-/// UTF-16 and UTF-32 families, EBCDIC, `utf-7`, ...): the caller must not read the page as if it were checked.
+/// [`UnsupportedCharset`] for a codec Python decodes and this port does not (the UTF-16 and UTF-32 families, EBCDIC,
+/// `utf-7`, ...): the caller must not read the page as if it were checked.
 pub fn decode_replacing(raw: &[u8], name: &str) -> Result<String, UnsupportedCharset> {
     let Some(codec) = codecs().lookup(&normalize(name)) else {
         return Ok(String::from_utf8_lossy(raw).into_owned());
@@ -77,12 +78,30 @@ pub fn decode_replacing(raw: &[u8], name: &str) -> Result<String, UnsupportedCha
                     }
                 })
                 .collect(),
-            None => {
-                return Err(UnsupportedCharset {
-                    codec: codec.to_owned(),
-                });
-            }
+            None => multi_byte(codec)?
+                .decode_without_bom_handling(raw)
+                .0
+                .into_owned(),
         },
+    })
+}
+
+/// The decoder of a multi-byte East Asian codec of Python, as browsers read that charset: a superset of Python's
+/// table, so every page Python decodes is decoded.
+fn multi_byte(codec: &str) -> Result<&'static Encoding, UnsupportedCharset> {
+    Ok(match codec {
+        "shift_jis" | "shift_jis_2004" | "shift_jisx0213" | "cp932" => encoding_rs::SHIFT_JIS,
+        "euc_jp" | "euc_jis_2004" | "euc_jisx0213" => encoding_rs::EUC_JP,
+        _ if codec.starts_with("iso2022_jp") => encoding_rs::ISO_2022_JP,
+        "euc_kr" | "cp949" => encoding_rs::EUC_KR,
+        "gb2312" | "gbk" => encoding_rs::GBK,
+        "gb18030" => encoding_rs::GB18030,
+        "big5" | "big5hkscs" | "cp950" => encoding_rs::BIG5,
+        _ => {
+            return Err(UnsupportedCharset {
+                codec: codec.to_owned(),
+            });
+        }
     })
 }
 
@@ -157,11 +176,9 @@ fn decode_named(data: &[u8], name: &str) -> Result<Option<String>, UnsupportedCh
         "utf-32-be" => utf32_units(data, true),
         _ => match codecs().high_half(codec) {
             Some(high) => single_byte(data, high),
-            None => {
-                return Err(UnsupportedCharset {
-                    codec: codec.to_owned(),
-                });
-            }
+            None => multi_byte(codec)?
+                .decode_without_bom_handling_and_without_replacement(data)
+                .map(Cow::into_owned),
         },
     })
 }

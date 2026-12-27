@@ -30,6 +30,11 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "subtle"
 allow = ["BSD-3-Clause"]
 
+[[licenses.exceptions]]
+# the tables of the East Asian charsets (the code is Apache-2.0 or MIT, the WHATWG data BSD-3-Clause)
+crate = "encoding_rs"
+allow = ["BSD-3-Clause"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

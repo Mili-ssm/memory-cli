@@ -323,9 +323,9 @@ fn each_charset_rule_gives_the_text_python_gives() {
 #[test]
 fn a_charset_python_decodes_but_this_port_does_not_is_reported() {
     assert_eq!(
-        html_to_text(b"<meta charset=shift_jis><p>x"),
+        html_to_text(b"<meta charset=utf-7><p>x"),
         Err(UnsupportedCharset {
-            codec: "shift_jis".to_owned()
+            codec: "utf-7".to_owned()
         })
     );
     assert_eq!(

@@ -476,7 +476,7 @@ def answered_alone(commands, tmp_path, case: Case) -> tuple[list[str], bool]:
     hub(lone, case.mutate)
     before = tree(lone / "hub")
     code, out, err = run(commands["lone"], lone, case.args, environment(lone, case))
-    assert code in {0, 1} and "mem-py" not in err, (code, err)
+    assert code == 1 and "mem-py" not in err, (code, err)
     return out.splitlines(), tree(lone / "hub") == before
 
 
@@ -495,13 +495,19 @@ def test_a_url_that_cannot_be_read_is_a_failed_line_and_writes_nothing(name, com
     ],
     ids=["first-folder", "second-folder"],
 )
-def test_a_page_in_a_charset_that_is_not_decoded_has_no_text_and_says_why(
+def test_a_page_in_an_east_asian_charset_gives_the_text_python_gives(
     files, note, commands, tmp_path
 ):
     case = Case(with_files(files), ["--text-only"])
-    lines, untouched = answered_alone(commands, tmp_path, case)
-    assert f"no text {note}: the page charset shift_jis is not supported" in lines
-    assert untouched
+    seen = {}
+    for name in ("python", "lone"):
+        base = tmp_path / name
+        hub(base, case.mutate)
+        outcome = run(commands[name], base, case.args, environment(base, case))
+        seen[name] = (outcome, tree(base / "hub"))
+    assert_same_outcome(["fetch-sources", *case.args], seen["lone"][0], seen["python"][0])
+    assert seen["lone"][1] == seen["python"][1]
+    assert f"text {note}" in str(seen["lone"][0])
 
 
 @POSIX_ONLY
