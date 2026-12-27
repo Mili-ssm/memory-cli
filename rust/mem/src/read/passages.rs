@@ -14,7 +14,6 @@
 use crate::cli::{self, Handled, OrDefer, Parsed};
 use clap::{Arg, Command};
 use mem_core::config::Env;
-use mem_core::files;
 use mem_core::memories::tokenize;
 use mem_core::notes::{self, Resolved};
 use mem_core::platform::WINDOWS;

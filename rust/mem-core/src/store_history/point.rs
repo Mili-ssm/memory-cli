@@ -45,8 +45,8 @@ pub fn decide(root: &Path, env: &Env, judge: Judge) -> Result<Process, &'static 
     if !absent(&root.join(".git").join(MERGING_NAME)) && config::state_dir(env).is_none() {
         return Err("a stopped merge with no state folder to lock in");
     }
-    let runner = Process::new(root.to_path_buf()).ok_or("a commit without git on PATH")?;
-    oversized(root).ok_or("a name in the tree that is not text")?;
+    let runner = Process::new(root.to_path_buf()).ok_or("git is not on the PATH")?;
+    oversized(root).ok_or("a file name under the store is not UTF-8 text")?;
     // only whether the store can be judged natively; the result is not used
     judge(root).ok_or("a store `mem check` cannot judge")?;
     Ok(runner)
