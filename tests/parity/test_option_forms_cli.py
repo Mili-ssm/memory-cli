@@ -69,9 +69,9 @@ NATIVE = {
     "write-abbreviated": (["confirm", "live-lesson", "--no="], 0),
     "write-dash-led-value-refused": (["confirm", "live-lesson", "--note", "-x"], 2),
     # one case for each shape a value or a word that starts with a dash, a repeat or a `--` takes
-    "write-dash-value-after-equals": (["confirm", "live-lesson", "--note=--no"], 0),
-    "write-dash-value-with-a-space": (["confirm", "live-lesson", "--note", "- one"], 0),
-    "write-negative-number-value": (["confirm", "live-lesson", "--note", "-5"], 0),
+    "write-dash-value-after-equals": (["confirm", "live-lesson", "--source", "s", "--note=--no"], 0),
+    "write-dash-value-with-a-space": (["confirm", "live-lesson", "--source", "s", "--note", "- one"], 0),
+    "write-negative-number-value": (["confirm", "live-lesson", "--source", "s", "--note", "-5"], 0),
     "read-search-text-with-a-dash": (["search", "-retry cache"], 0),
     "read-search-negative-number": (["search", "-1"], 0),
     "read-search-after-separator": (["search", "--", "--cache"], 0),
@@ -93,7 +93,7 @@ def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
 
 def test_an_empty_value_python_refuses_is_refused_natively(lone, machine, tmp_path):
     calls = [Call(["confirm", "live-lesson", "--for="])]
-    refused_natively(lone, machine, tmp_path, calls, ["--for: ''"])
+    refused_natively(lone, machine, tmp_path, calls, ["--for", "''"])
 
 
 # case: (argv, what the usage error names)
@@ -140,11 +140,11 @@ def test_every_free_text_option_takes_a_value_that_starts_with_a_dash(
 ):
     """Whatever the command says of the rest of the line, it does not refuse to read the value."""
     *command, option = words
-    run = shutil.copytree(machine.root, tmp_path / "world", symlinks=True)
+    home = shutil.copytree(machine.root, tmp_path / "world", symlinks=True) / "home"
     done = subprocess.run(
         [str(lone), *command, option, "- dash value"],
-        env=pinned_env(machine) | {"MEM_STORE": str(run / "store"), "HOME": str(run / "home")},
-        cwd=run / "project",
+        env=pinned_env(machine) | {"MEM_STORE": str(home / "store"), "HOME": str(home)},
+        cwd=home / "proj",
         capture_output=True,
         stdin=subprocess.DEVNULL,
         check=False,

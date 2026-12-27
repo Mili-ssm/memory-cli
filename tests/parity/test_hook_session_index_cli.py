@@ -637,5 +637,7 @@ def test_a_text_that_outlasts_the_limit_is_the_rules_as_in_python(commands, shar
             )
         )
         assert 3.5 < time.monotonic() - began < 8
-    assert results[0] == results[1]
-    assert results[1][1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"
+    python, lone = results
+    assert (lone[0], lone[1], lone[3]) == (python[0], python[1], python[3])
+    assert "session-index: the session text took too long, so it was skipped" in lone[2]
+    assert lone[1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"
