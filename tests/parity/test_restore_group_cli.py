@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import parity.write_cli_world as world
 import pytest
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -362,12 +363,23 @@ def paper_group(work: Path) -> None:
 
 
 PAPER_CASE = "member-whose-restored-text-the-index-cannot-judge"
-DEFERRED = {
-    PAPER_CASE: paper_group,
-    "group-of-another-kind": stored_log(line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), group=7)),
-    "member-outside-the-store": stored_log(
-        line(TOKEN, "old\n", sha(STORE_FILES[TOKEN])), line("../outside.md", "old\n", "0" * 64)
+# (setup, what the refusal says)
+REFUSED = {
+    PAPER_CASE: (paper_group, "the index cannot be rebuilt"),
+    "group-of-another-kind": (
+        stored_log(line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), group=7)),
+        "names no group to restore",
     ),
+    "member-outside-the-store": (
+        stored_log(
+            line(TOKEN, "old\n", sha(STORE_FILES[TOKEN])),
+            line("../outside.md", "old\n", "0" * 64),
+        ),
+        "../outside.md, which is not a file of the store",
+    ),
+}
+
+DEFERRED = {
     "member-with-an-origin-that-is-no-text": stored_log(
         line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), **{"from": 3})
     ),
@@ -380,15 +392,16 @@ def test_a_log_line_only_pythons_json_reads_is_skipped(lone, machine, tmp_path):
     assert (code, err) == (0, "")
 
 
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_group_the_restore_cannot_undo_is_refused_before_any_write(case, lone, machine, tmp_path):
+    setup, said = REFUSED[case]
+    call = restore("a-paper" if case == PAPER_CASE else "retry-with-a-token")
+    answered(lone, machine, tmp_path, call, setup, 2, said)
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_the_binary_leaves_to_python_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
-):
-    args = [restore("a-paper" if case == PAPER_CASE else "retry-with-a-token")]
-    if (
-        case != "member-with-an-origin-that-is-no-text"
-    ):  # Python fails with a traceback that names its own path
-        compare(beside, machine, tmp_path / "beside", args, DEFERRED[case])
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, machine, tmp_path):
+    args = [restore("retry-with-a-token")]
     work = reset(machine, tmp_path / "lone")
     DEFERRED[case](work)
     before = snapshot(work)

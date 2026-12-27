@@ -297,6 +297,13 @@ def test_a_refusal_leaves_the_store_as_it_was(case, lone, machine, tmp_path):
         assert not (store_of(work) / "syntheses" / ".curation-log").exists()
 
 
+def test_the_note_body_is_read_from_standard_input(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone, machine, tmp_path, with_note(**{"note-body-file": "-"}), stdin=NOTE_BODY
+    )
+    assert (code, err) == (0, "")
+
+
 # --- what stays with Python ----------------------------------------------------------------------------------------
 
 
@@ -315,11 +322,10 @@ def defers(rig, args, section=None, note=NOTE_BODY, setup=None):
 @pytest.mark.parametrize(
     "args",
     [
-        with_note(**{"note-body-file": "-"}),
         with_note(level="expert-ish"),
         with_note("--origin", "dream"),
     ],
-    ids=["note-body-on-standard-input", "level-outside-choices", "origin-outside-choices"],
+    ids=["level-outside-choices", "origin-outside-choices"],
 )
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     args, lone, beside, machine, tmp_path

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import parity.write_cli_world as world
 import pytest
 from parity.usage_parity import handed_over
+from parity.write_cli_answers import answered
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -656,7 +657,6 @@ DEFERRED = {
     ),
     "dash-note": (unify("-alpha-note", "beta-note"), {}),
     "abbreviated-command": (["unif", "alpha-note", "beta-note", "--body-file", "body.md"], {}),
-    "an-unreadable-note": (unify("alpha-note", "beta-note"), {"setup": unreadable_note}),
 }
 
 
@@ -681,6 +681,12 @@ def test_a_store_whose_index_is_refused_is_unified_as_python_unifies_it(
     )
     assert (code, out) == (1, "")
     assert err.startswith("mem: the unified notes have 1 problems, so nothing was written:\n")
+
+
+def test_an_unreadable_note_is_refused_before_any_write(lone, machine, tmp_path):
+    call = Call(unify("alpha-note", "beta-note"))
+    said = "knowledge/cache/beta-note.md has no readable frontmatter"
+    answered(lone, machine, tmp_path, call, unreadable_note, 2, said)
 
 
 def test_a_store_without_its_marker_is_refused_as_python_refuses_it(lone, machine, tmp_path):
