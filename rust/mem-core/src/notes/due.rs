@@ -8,7 +8,6 @@ use super::Note;
 use super::discover::discover_notes;
 use super::meta::get;
 use super::topics::{Topics, TopicsError};
-use crate::files;
 use crate::py::dates::{epoch_days, iso_date};
 use crate::py::json::surrogate_of;
 use crate::yaml::Value;
@@ -110,16 +109,12 @@ pub fn due_counts(root: &Path, today: &str) -> (usize, usize) {
 }
 
 /// `due_requirements + due_retests + due_rereads`: the lines `mem review` prints on the day `today` (a real
-/// `YYYY-MM-DD`). `None` for a topics file or a requirements file whose `stat` raises.
+/// `YYYY-MM-DD`). A topics or requirements file that cannot be read adds no line.
 #[must_use]
-pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
-    let today = epoch_days(today)?;
-    if ["topics.yaml", "docs/requirements.md"]
-        .iter()
-        .any(|name| files::stat_raises(&root.join(name)))
-    {
-        return None;
-    }
+pub fn review_lines(root: &Path, today: &str) -> Vec<String> {
+    let Some(today) = epoch_days(today) else {
+        return Vec::new();
+    };
     // topics that cannot be used read as no notes to review
     let (retests, rereads) = due_notes(root, today).unwrap_or_default();
     let lines: Vec<String> = requirements::due_lines(root, today)
@@ -132,14 +127,12 @@ pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
         }))
         .collect();
     // a path that is not UTF-8 is printed with U+FFFD for its bad bytes
-    Some(
-        lines
-            .into_iter()
-            .map(|line| {
-                line.chars()
-                    .map(|c| surrogate_of(c).map_or(c, |_| char::REPLACEMENT_CHARACTER))
-                    .collect()
-            })
-            .collect(),
-    )
+    lines
+        .into_iter()
+        .map(|line| {
+            line.chars()
+                .map(|c| surrogate_of(c).map_or(c, |_| char::REPLACEMENT_CHARACTER))
+                .collect()
+        })
+        .collect()
 }

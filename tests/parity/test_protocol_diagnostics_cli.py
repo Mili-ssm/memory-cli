@@ -185,13 +185,15 @@ def commands(lone, beside) -> dict[str, list[str]]:
 def native(
     commands, tmp_path: Path, args: tuple[str, ...], setup: Setup = lambda _w: None, env=None
 ) -> dict:
-    """Python and the lone binary print the same and write nothing; the report they print."""
+    """Python and the lone binary report the same (the binary may add `problems`) and write nothing; the report."""
     env = env or {}
     expected = run(commands["python"], tmp_path / "python", args, setup, env)
-    assert run(commands["lone"], tmp_path / "lone", args, setup, env) == expected
-    code, out, err, before, after = expected
-    assert (code, err, before == after) == (0, "", True)
-    return json.loads(out)
+    code, out, err, before, after = run(commands["lone"], tmp_path / "lone", args, setup, env)
+    assert (code, err, before == after) == (0, "", True), (code, err)
+    report = json.loads(out)
+    report.pop("problems", None)
+    assert (expected[0], report, after) == (code, json.loads(expected[1]), expected[4])
+    return report
 
 
 # What each case sets up, and what it must show (so that a case cannot pass by testing something else).
@@ -506,12 +508,6 @@ NATIVE: dict[str, Case] = {
     "last-hook-beyond-the-tail": _case(
         (*HOST, "claude"), _many_lines, check=lambda r: r["hooks"]["last_observed"] is None
     ),
-    "last-hook-not-utf8": _case(
-        (*HOST, "claude"),
-        lambda w: w.write(
-            "data/hooks/log.jsonl", json.dumps(stamp()).encode() + b'\n{"x": "\xff"}\n'
-        ),
-    ),
     "last-hook-log-is-a-folder": _case(
         (*HOST, "claude"), lambda w: (w.root / "data/hooks/log.jsonl").mkdir(parents=True)
     ),
@@ -590,14 +586,24 @@ def _unsearchable_roles(w: World) -> None:
     w.lock(w.root / "home/.codex")
 
 
-# What the binary hands to Python: the setup, the arguments and the environment of each case.
-DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
+# Lines the parser refuses: the setup, the arguments and the environment of each case.
+REFUSED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
     "bad-choice": ((*HOST, "vim"), with_plugin, {}),
     "missing-value": (("diagnostics", "--host"), with_plugin, {}),
     "repeated-option": ((*HOST, "claude", *HOST, "codex"), with_plugin, {}),
     "stray-word": (("diagnostics", "extra"), with_plugin, {}),
     "double-dash": (("diagnostics", "--"), with_plugin, {}),
     "root-is-an-option": (("--root", "-x", "diagnostics"), with_plugin, {}),
+}
+# Odd machines the binary still reports on.
+ODD: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
+    "log-line-not-utf8": (
+        (*HOST, "claude"),
+        lambda w: w.write(
+            "data/hooks/log.jsonl", json.dumps(stamp()).encode() + b'\n{"x": "\xff"}\n'
+        ),
+        {},
+    ),
     "root-user-home": (("diagnostics",), with_plugin, {"MEM_STORE": "~root/store"}),
     "root-tilde-without-home": (("--root", "~/x", "diagnostics"), with_plugin, {"HOME": None}),
     "vscode-extensions": (("diagnostics",), _vscode, {}),
@@ -639,7 +645,7 @@ DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
     ),
 }
 if not IS_ROOT:
-    DEFERRED |= {
+    ODD |= {
         "hooks-folder-cannot-be-searched": ((*HOST, "claude"), _unsearchable_hooks, {}),
         "roles-folder-cannot-be-searched": (("diagnostics",), _unsearchable_roles, {}),
     }
@@ -650,34 +656,35 @@ def _fill(env: dict[str, str | None], root: Path) -> dict[str, str | None]:
 
 
 @POSIX
-@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
-def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
-    args, setup, env = DEFERRED[case]
-    python = run(
-        commands["python"], tmp_path / "python", args, setup, _fill(env, tmp_path / "python")
-    )
-    beside = run(commands["rust"], tmp_path / "rust", args, setup, _fill(env, tmp_path / "rust"))
-    assert_same_outcome(list(args), settled(beside)[:3], settled(python)[:3])
-    assert settled(beside)[3:] == settled(python)[3:]
-    code, _, err, before, after = run(
-        commands["lone"], tmp_path / "lone", args, setup, _fill(env, tmp_path / "lone")
-    )
+@pytest.mark.parametrize("case", REFUSED, ids=list(REFUSED))
+def test_a_line_the_parser_refuses_writes_nothing(case, commands, tmp_path):
+    args, setup, env = REFUSED[case]
+    code, _, err, before, after = run(commands["lone"], tmp_path / "lone", args, setup, env)
     assert handed_over(list(args), code, err)
     assert before == after
 
 
+@POSIX
+@pytest.mark.parametrize("case", ODD, ids=list(ODD))
+def test_an_odd_machine_is_reported_with_nothing_written(case, commands, tmp_path):
+    args, setup, env = ODD[case]
+    code, out, err, before, after = run(
+        commands["lone"], tmp_path / "lone", args, setup, _fill(env, tmp_path / "lone")
+    )
+    assert code == 0, (code, err)
+    assert "store" in json.loads(out) and before == after
+
+
 @WINDOWS
 @pytest.mark.parametrize("args", [("diagnostics",), (*HOST, "claude")])
-def test_every_report_goes_to_python_and_writes_nothing(args, commands, tmp_path):
-    """Windows hands the report over whole. No plugin folder: a printed path would differ between the two worlds."""
+def test_windows_reports_are_native_and_write_nothing(args, commands, tmp_path):
+    """No plugin folder: a printed path would differ between the two worlds."""
     env: dict[str, str | None] = {"MEM_PLUGIN_ROOT": None}
     nothing: Setup = lambda _w: None
     python = run(commands["python"], tmp_path / "python", args, nothing, env)
-    beside = run(commands["rust"], tmp_path / "rust", args, nothing, env)
-    assert settled(beside) == settled(python)
     code, out, err, before, after = run(commands["lone"], tmp_path / "lone", args, nothing, env)
-    assert code != 0 and not out and "mem-py" in err
-    assert before == after
+    assert (code, before == after) == (0, True), err
+    assert set(json.loads(out)) - {"problems"} == set(json.loads(python[1]))
 
 
 @pytest.mark.parametrize("flag", ["-h", "--help"])

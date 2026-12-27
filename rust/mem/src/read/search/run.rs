@@ -185,7 +185,7 @@ impl Search<'_> {
             words.join(" ")
         );
         if options.detail == Detail::Paths {
-            self.sink.err(&line);
+            self.sink.err(line);
         } else {
             self.sink.out(&line);
         }

@@ -366,8 +366,8 @@ def test_help_is_answered_by_the_binary(flag, commands, tmp_path):
 
 
 @POSIX
-def test_a_root_whose_home_cannot_be_expanded_is_python_s(commands, tmp_path):
+def test_a_root_whose_home_cannot_be_expanded_is_refused(commands, tmp_path):
     kw = {"args": ("--root", "~nosuchuser/x", *COMMAND), "env": {"HOME": None}}
     code, out, err, files = side(commands["lone"], tmp_path / "lone", hooks.summary("x"), **kw)
-    assert code != 0 and out == b"" and "mem-py" in err
+    assert code == 2 and out == b"" and "the store path cannot be resolved" in err
     assert files == hooks.untouched(tmp_path / "fresh")

@@ -226,17 +226,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "empty-date": (all_three, ["--today", ""], {}),
     "non-ascii-digits": (all_three, ["--today", "٢021-06-01"], {}),
 }
-if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
-    DEFERRED["non-utf8-note-name"] = (
-        lambda r: (
-            all_three(r),
-            (r / "knowledge/computing" / os.fsdecode(b"bad\xff.md")).write_text(
-                (r / KNOW).read_text(encoding="utf-8"), encoding="utf-8"
-            ),
-        ),
-        ["--today", "2021-06-01"],
-        {},
-    )
 
 
 @pytest.fixture(scope="module")
@@ -403,24 +392,27 @@ def test_unusable_topics_do_not_stop_the_review(topics, commands, tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid"), reason="POSIX permissions")
-def test_a_requirements_file_that_cannot_be_examined_is_handed_over(commands, tmp_path):
+def test_a_requirements_file_that_cannot_be_examined_is_named_and_left_out(commands, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root reads every folder")
     root = hub(tmp_path, all_three)
     (root / "docs").chmod(0)
     try:
-        results = {
-            name: run(
-                commands[name], root, tmp_path / f"data-{name}", ["--today", "2021-06-01"], {}
-            )
-            for name in ("python", "rust")
-        }
-        code, _, err, _ = run(commands["lone"], root, tmp_path / "data-lone", [], {})
+        code, _, err, _ = run(
+            commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {}
+        )
     finally:
         (root / "docs").chmod(0o755)
-    assert results["rust"][:2] == results["python"][:2]
-    assert code != 0
-    assert "mem-py" in err
+    assert code == 0 and "docs/requirements.md cannot be read" in err, (code, err)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a name that is not UTF-8")
+def test_a_note_name_that_is_not_utf8_is_listed(commands, tmp_path):
+    root = hub(tmp_path, all_three)
+    odd = root / "knowledge/computing" / os.fsdecode(b"bad\xff.md")
+    odd.write_text((root / KNOW).read_text(encoding="utf-8"), encoding="utf-8")
+    code, out, _, _ = run(commands["lone"], root, tmp_path / "data", ["--today", "2021-06-01"], {})
+    assert code == 0 and "bad\ufffd.md" in out
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="argv and environment are text on Windows")

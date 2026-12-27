@@ -110,10 +110,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         ));
     }
     let printed = answer(&root, &request);
-    // a name that is not UTF-8 is printed, and logged, with U+FFFD for its bad bytes
     let code = cli::finish(
-        lossy(&printed.out).as_bytes(),
-        lossy(&printed.err).as_bytes(),
+        &printed_bytes(&printed.out, Stream::Out),
+        &printed_bytes(&printed.err, Stream::Err),
         printed.code,
     );
     if let Some((rel, hits)) = &printed.logged {
@@ -212,7 +211,27 @@ fn stem(rel: &str) -> Option<String> {
     Some(stem.to_owned())
 }
 
-/// `text` with U+FFFD for each stand-in of a byte that is not UTF-8 (a file name).
+/// Text as a stream prints it when it holds the stand-in of an invalid byte (a name that is not UTF-8): standard
+/// output writes the byte (`surrogateescape`), standard error spells the lone surrogate (`backslashreplace`).
+fn printed_bytes(text: &str, stream: Stream) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match (surrogate_of(c), stream) {
+            (Some(lone), Stream::Out) => out.push(u8::try_from(lone - 0xdc00).unwrap_or(b'?')),
+            (Some(lone), Stream::Err) => out.extend(format!("\\u{lone:04x}").bytes()),
+            (None, _) => out.extend(c.encode_utf8(&mut [0; 4]).bytes()),
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+enum Stream {
+    Out,
+    Err,
+}
+
+/// `text` with U+FFFD for each stand-in of a byte that is not UTF-8, for the usage log.
 fn lossy(text: &str) -> String {
     text.chars()
         .map(|c| surrogate_of(c).map_or(c, |_| char::REPLACEMENT_CHARACTER))

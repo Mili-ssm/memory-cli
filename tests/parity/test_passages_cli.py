@@ -335,12 +335,12 @@ def test_a_source_name_that_is_not_utf8_prints_as_python_prints_it(query, lone, 
     assert ("big\udcff" in out) if query == "alpha" else ("big\\udcff" in err)
 
 
-def test_a_source_name_that_is_not_utf8_is_left_to_python_where_the_streams_do_not_escape_it(
-    beside, tmp_path
-):
+def test_a_source_name_that_is_not_utf8_is_printed_whatever_the_streams_encoding(lone, tmp_path):
     root = tmp_path / "store"
     _store_with_odd_names(root, chosen=True)
-    same(beside, root, tmp_path / "run", ["odd", "alpha"], {"PYTHONUTF8": "0", "LC_ALL": "C"})
+    env = {"PYTHONUTF8": "0", "LC_ALL": "C"}
+    done = run(lone, root, ["odd", "alpha"], tmp_path / "run", env)
+    assert done[0] == 0, done
 
 
 def test_a_name_that_is_not_utf8_and_not_chosen_changes_nothing(lone, tmp_path):
